@@ -17,7 +17,8 @@ public enum OperationType {
   JVM_GC_DURATION((byte) 7),
   HTTP1_PARENT((byte) 8),
   HTTP1_TRACEPARENT((byte) 11),
-  HTTP1_TRACEPARENT_RELEASE((byte) 12);
+  HTTP1_TRACEPARENT_RELEASE((byte) 12),
+  CUSTOM_SPAN((byte) 9);
 
   public final byte code;
 

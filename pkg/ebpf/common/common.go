@@ -107,6 +107,7 @@ const (
 	EventTypeJVMGCDuration         = uint8(BpfEventTypeK_eventTypeJvmGcDuration) // JVM garbage-collection duration
 	EventTypeProcessFork           = uint8(BpfEventTypeK_eventTypeProcessFork)   // An instrumented process forked a process
 	EventTypeProcessExec           = uint8(BpfEventTypeK_eventTypeProcessExec)   // A forked process ran exec
+	EventTypeCustomSpan            = uint8(BpfEventTypeK_eventTypeCustomSpan)    // OBI custom-span transport
 )
 
 // Kernel-side classification. These alias the bpf2go-generated constants
@@ -707,6 +708,9 @@ func ReadBPFTraceAsSpan(parseCtx *EBPFParseContext, cfg *config.EBPFTracer, reco
 		return finalizeParsedSpan(parseCtx, span, ignore, err)
 	case EventTypeGoAutoSpan:
 		span, ignore, err := ReadGoAutoSpanEventIntoSpan(record)
+		return finalizeParsedSpan(parseCtx, span, ignore, err)
+	case EventTypeCustomSpan:
+		span, ignore, err := ReadCustomSpanEventIntoSpan(record)
 		return finalizeParsedSpan(parseCtx, span, ignore, err)
 	case EventNodeSpan:
 		span, ignore, err := ReadNodeSpanEventIntoSpan(record)
