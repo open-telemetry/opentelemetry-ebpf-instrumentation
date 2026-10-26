@@ -128,6 +128,7 @@ func (t *typer) makeServiceAttrs(processMatch *ProcessMatch) svc.Attrs {
 	exportModes := services.ExportModeUnset
 	samplerConfig := samplingConfig(*processMatch)
 	var routesConfig *services.CustomRoutesConfig
+	var dynamicSpans []services.DynamicSpan
 	svcFeatures := t.cfg.Metrics.Features
 	exceptions := t.cfg.Exceptions
 	jobTraces := true
@@ -156,6 +157,9 @@ func (t *typer) makeServiceAttrs(processMatch *ProcessMatch) svc.Attrs {
 		if m := s.GetRoutesConfig(); m != nil {
 			routesConfig = m
 		}
+		if spanSelector, ok := s.(interface{ GetDynamicSpans() []services.DynamicSpan }); ok {
+			dynamicSpans = append(dynamicSpans, spanSelector.GetDynamicSpans()...)
+		}
 
 		exceptions = selectorExceptions(s).Resolve(t.cfg.Exceptions)
 		jobTraces = selectorJobTraces(s)
@@ -178,6 +182,7 @@ func (t *typer) makeServiceAttrs(processMatch *ProcessMatch) svc.Attrs {
 		ProcPID:            processMatch.Process.Pid,
 		DynamicSelectorPID: processMatch.DynamicSelectorPID,
 		ExportModes:        exportModes,
+		DynamicSpans:       dynamicSpans,
 		Sampler:            samplerFromConfig(samplerConfig),
 		SamplerConfig:      samplerConfig,
 		Features:           svcFeatures,
