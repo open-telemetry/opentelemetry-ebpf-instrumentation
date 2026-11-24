@@ -143,10 +143,9 @@ collector shuts down.
 ## Map discovery and entry counting
 
 Each collection lists the map IDs of its path and caches metadata for newly
-observed maps. For each hash map, it opens a temporary handle, iterates the
-entries to count them, and closes the handle. If the count fails, that
-collection reports the map's maximum entries without an entry count. Missing
-metadata entries are removed only after a complete list.
+observed maps. For each hash map, it opens a temporary handle, walks the keys to
+count them without reading their values, and closes the handle. Reading values
+would copy one value per possible CPU for every key of a per-CPU map.
 
 Map IDs leave the `LoadSpec` record the same way as program IDs, so the internal
 collector opens every recorded map on each collection, including the maps whose
@@ -154,3 +153,8 @@ entries it does not count, and skips a map the kernel no longer has. When
 opening a map fails for another reason, such as running out of file descriptors,
 the map is skipped for that collection: the Prometheus collector omits it, and
 the internal metrics keep its last value.
+
+If the count fails, that collection reports the map's maximum entries without
+an entry count. The Prometheus collector then exposes no entry count for the
+map; the internal reporters keep exporting the last count they received. Missing
+metadata entries are removed only after a complete list.
