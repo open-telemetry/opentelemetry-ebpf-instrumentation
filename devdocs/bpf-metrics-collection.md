@@ -1,26 +1,25 @@
 # BPF metrics collection
 
 The BPF metrics collector reports execution statistics for eBPF programs and
-entry counts for eBPF LRU hash maps loaded on the host.
+sizes and entry counts for eBPF maps loaded on the host.
 
-Which programs the collector covers depends on the
+Which programs and maps the collector covers depends on the
 [collection path](#collection-paths):
 
 - The Prometheus collector describes the node. Every collection walks the
-  kernel's complete program ID namespace from the beginning, so it captures all
-  existing programs, including programs that were not loaded by OBI. A later
-  collection also discovers programs loaded after the collector started.
-- The internal collector describes OBI. It reports only the programs loaded
-  through `ebpfconvenience.LoadSpec`, which records their IDs when it loads
-  them. When OBI runs as a Collector receiver with a v1 configuration, programs
-  of other components in the same Collector, such as the eBPF profiler, are not
-  reported. The record is shared by the process: when one Collector runs
-  several OBI receivers, each internal collector reports the programs of all of
-  them. Short-lived programs that OBI loads directly to probe kernel features
-  are not reported either. A new OBI loader must use `LoadSpec` for its
-  programs to be reported.
-
-Map metrics are host-wide on both paths.
+  kernel's complete program and map ID namespaces from the beginning, so it
+  captures all existing programs and maps, including those that were not loaded
+  by OBI. A later collection also discovers objects loaded after the collector
+  started.
+- The internal collector describes OBI. It reports only the programs and maps
+  loaded through `ebpfconvenience.LoadSpec`, which records their IDs when it
+  loads them. When OBI runs as a Collector receiver with a v1 configuration,
+  programs and maps of other components in the same Collector, such as the eBPF
+  profiler, are not reported. The record is shared by the process: when one
+  Collector runs several OBI receivers, each internal collector reports the
+  programs and maps of all of them. Short-lived programs and maps that OBI
+  creates directly to probe kernel features are not reported either. A new OBI
+  loader must use `LoadSpec` for its programs and maps to be reported.
 
 ## Supported kernel objects
 
@@ -35,9 +34,36 @@ keeps alive, such as the `uprobe_multi` copies of tail-call targets: `LoadSpec`
 records only the programs it assigns to the loader's objects. As tail-call
 targets they never count executions, so the internal metrics lose no data.
 
-The collector reports entry counts only for `LRUHash` maps. Other map types are
-still encountered during the host-wide walks, but they are not emitted as
-metrics.
+Both collectors report the maximum entries of every map type, except
+global-data maps. They report entry counts for `Hash`, `LRUHash`, `PerCPUHash`
+and `LRUCPUHash` maps only. The count comes from walking the map's keys, and for
+other types that walk does not count the entries in use: the walk of an array
+returns every index, and ring buffers and storage maps have no keys. LPM tries
+are not counted because walking a large trie on every collection is expensive,
+and hash-of-maps hold inner maps rather than entries. The entries of a program
+array are its filled tail-call slots; they are not counted yet.
+
+The maximum entries are not always an entry count: for a ring buffer they are
+the buffer size in bytes, for a program array the number of slots, and for a
+perf event array usually one slot per CPU. Comparing entries with maximum
+entries is meaningful for the hash maps only.
+
+Global-data maps hold a program's global variables: one-slot arrays whose size
+never changes. Loaders name them after their ELF section, `.rodata` with
+cilium/ebpf and `<object>.rodata` with libbpf, and the collector recognises
+them as arrays whose name contains `.rodata`, `.data`, `.bss` or `.kconfig`. A
+loader that names them otherwise shows them as maps with one entry. On kernels
+before 5.2 object names cannot contain a dot, cilium/ebpf drops it, and these
+maps are reported as well.
+
+The internal collector does not list maps that `LoadSpec` does not assign to the
+loader's objects. On OBI these are global-data maps, which are not reported
+anyway.
+
+Map names are the kernel names, cut to 15 characters, so two maps can share a
+name, such as OBI's `python_exception_procs` and `python_exception_pending`;
+`bpf_map_id` tells them apart. Maps that OBI shrinks for disabled features
+report one maximum entry.
 
 ## Collection paths
 
@@ -89,12 +115,12 @@ collector drops it when it fails to open the program, and `LoadSpec` drops
 every such ID when it loads new programs. A Collector receiver that restarts
 OBI in the same process therefore keeps no programs of the previous run, once
 that run has closed them. Enabling the statistics and opening a program by ID
-need `CAP_SYS_ADMIN`. When listing program IDs fails with `EPERM`, such as
-without that capability, `LoadSpec` stops recording programs and the internal
-collector reports none. Metadata is cached when a program is first observed.
-Each reported program is opened temporarily to read its statistics and closed
-before collection continues, so each Prometheus collection opens every program
-on the node once.
+need `CAP_SYS_ADMIN`. When listing program or map IDs fails with `EPERM`, such
+as without that capability, `LoadSpec` stops recording that kind of object and
+the internal collector reports none of it. Metadata is cached when a program is
+first observed. Each reported program is opened temporarily to read its
+statistics and closed before collection continues, so each Prometheus collection
+opens every program on the node once.
 
 The kernel accounts executions and runtime only to the program it enters. A
 program reached through a tail call keeps zero executions, and its runtime is
@@ -116,7 +142,15 @@ collector shuts down.
 
 ## Map discovery and entry counting
 
-Each collection walks every map ID and caches metadata for newly observed maps.
-For each `LRUHash` map, it opens a temporary handle, iterates the entries to
-count them, and closes the handle. Missing metadata entries are removed after a
-complete ID walk.
+Each collection lists the map IDs of its path and caches metadata for newly
+observed maps. For each hash map, it opens a temporary handle, iterates the
+entries to count them, and closes the handle. If the count fails, that
+collection reports the map's maximum entries without an entry count. Missing
+metadata entries are removed only after a complete list.
+
+Map IDs leave the `LoadSpec` record the same way as program IDs, so the internal
+collector opens every recorded map on each collection, including the maps whose
+entries it does not count, and skips a map the kernel no longer has. When
+opening a map fails for another reason, such as running out of file descriptors,
+the map is skipped for that collection: the Prometheus collector omits it, and
+the internal metrics keep its last value.
