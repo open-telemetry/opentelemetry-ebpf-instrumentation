@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -57,11 +58,12 @@ type cachedProgram struct {
 }
 
 type cachedMap struct {
-	supported  bool
-	mapType    string
-	mapName    string
-	mapID      string
-	maxEntries int
+	reported      bool
+	countsEntries bool
+	mapType       string
+	mapName       string
+	mapID         string
+	maxEntries    int
 }
 
 type BPFProgram struct {
@@ -87,6 +89,7 @@ type BpfMapMetrics struct {
 	mapID      string
 	maxEntries int
 	entries    uint64
+	hasEntries bool
 }
 
 const ringbufWriteStatsMapName = "ringbuf_write_stats_storage"
@@ -279,7 +282,9 @@ func (bc *BPFCollector) collectInternalMetrics(ctx context.Context) {
 			}
 
 			for _, metric := range mapMetrics {
-				bc.ctxInfo.Metrics.BpfMapEntries(metric.mapID, metric.mapName, metric.mapType, int(metric.entries))
+				if metric.hasEntries {
+					bc.ctxInfo.Metrics.BpfMapEntries(metric.mapID, metric.mapName, metric.mapType, int(metric.entries))
+				}
 				bc.ctxInfo.Metrics.BpfMapMaxEntries(metric.mapID, metric.mapName, metric.mapType, metric.maxEntries)
 			}
 
@@ -351,14 +356,16 @@ func (bc *BPFCollector) Collect(ch chan<- prometheus.Metric) {
 	}
 	mapMetrics := bc.mapMetrics()
 	for _, metric := range mapMetrics {
-		ch <- prometheus.MustNewConstMetric(
-			bc.mapSizeDesc,
-			prometheus.GaugeValue,
-			float64(metric.entries),
-			metric.mapID,
-			metric.mapName,
-			metric.mapType,
-		)
+		if metric.hasEntries {
+			ch <- prometheus.MustNewConstMetric(
+				bc.mapSizeDesc,
+				prometheus.GaugeValue,
+				float64(metric.entries),
+				metric.mapID,
+				metric.mapName,
+				metric.mapType,
+			)
+		}
 		ch <- prometheus.MustNewConstMetric(
 			bc.mapMaxSizeDesc,
 			prometheus.GaugeValue,
@@ -524,35 +531,9 @@ func (bc *BPFCollector) getMapMetrics() []BpfMapMetrics {
 	for _, id := range ids {
 		seen[id] = struct{}{}
 
-		cached, ok := bc.mapCache[id]
-		if !ok {
-			cached = bc.cacheMap(id)
+		if metric, ok := bc.mapMetric(id); ok {
+			mapMetrics = append(mapMetrics, metric)
 		}
-		if cached == nil || !cached.supported {
-			continue
-		}
-
-		m, err := ebpf.NewMapFromID(id)
-		if err != nil {
-			bc.log.Debug("failed to load map for entry iteration", "ID", id, "error", err)
-			bc.forgetRemovedMap(id, err)
-			continue
-		}
-		count, err := countMapEntries(m)
-		if closeErr := m.Close(); closeErr != nil {
-			bc.log.Debug("failed to close map", "ID", id, "error", closeErr)
-		}
-		if err != nil {
-			continue
-		}
-
-		mapMetrics = append(mapMetrics, BpfMapMetrics{
-			mapType:    cached.mapType,
-			mapName:    cached.mapName,
-			mapID:      cached.mapID,
-			maxEntries: cached.maxEntries,
-			entries:    count,
-		})
 	}
 
 	if completeWalk {
@@ -594,32 +575,107 @@ func (bc *BPFCollector) forgetRemovedMap(id ebpf.MapID, err error) {
 	}
 }
 
-func (bc *BPFCollector) cacheMap(id ebpf.MapID) *cachedMap {
+// mapMetric opens the map only when it has to: to cache it, to count its entries, or, for
+// the internal collector, to skip a map OBI closed, which stays recorded until the next load.
+func (bc *BPFCollector) mapMetric(id ebpf.MapID) (BpfMapMetrics, bool) {
+	cached, ok := bc.mapCache[id]
+	if ok && !cached.reported {
+		return BpfMapMetrics{}, false
+	}
+	if ok && !cached.countsEntries && !bc.obiOnly {
+		return cached.metric(), true
+	}
+
 	m, err := ebpf.NewMapFromID(id)
 	if err != nil {
 		bc.log.Debug("failed to load map", "ID", id, "error", err)
 		bc.forgetRemovedMap(id, err)
-		return nil
+		return BpfMapMetrics{}, false
+	}
+	defer bc.closeMap(id, m)
+
+	if !ok {
+		cached = bc.cacheMap(id, m)
+		if cached == nil || !cached.reported {
+			return BpfMapMetrics{}, false
+		}
 	}
 
-	info, infoErr := m.Info()
-	if closeErr := m.Close(); closeErr != nil {
-		bc.log.Debug("failed to close map", "ID", id, "error", closeErr)
+	metric := cached.metric()
+	if cached.countsEntries {
+		metric.entries, metric.hasEntries = bc.mapEntries(id, m)
 	}
-	if infoErr != nil {
-		bc.log.Debug("failed to get map info", "ID", id, "error", infoErr)
+	return metric, true
+}
+
+func (bc *BPFCollector) cacheMap(id ebpf.MapID, m *ebpf.Map) *cachedMap {
+	info, err := m.Info()
+	if err != nil {
+		bc.log.Debug("failed to get map info", "ID", id, "error", err)
 		return nil
 	}
 
 	cached := &cachedMap{
-		supported:  info.Type == ebpf.LRUHash,
-		mapType:    info.Type.String(),
-		mapName:    info.Name,
-		mapID:      strconv.FormatUint(uint64(id), 10),
-		maxEntries: int(info.MaxEntries),
+		reported:      !isGlobalDataMap(info.Type, info.Name),
+		countsEntries: countsEntries(info.Type),
+		mapType:       info.Type.String(),
+		mapName:       info.Name,
+		mapID:         strconv.FormatUint(uint64(id), 10),
+		maxEntries:    int(info.MaxEntries),
 	}
 	bc.mapCache[id] = cached
 	return cached
+}
+
+func (bc *BPFCollector) closeMap(id ebpf.MapID, m *ebpf.Map) {
+	if err := m.Close(); err != nil {
+		bc.log.Debug("failed to close map", "ID", id, "error", err)
+	}
+}
+
+func (cm *cachedMap) metric() BpfMapMetrics {
+	return BpfMapMetrics{
+		mapType:    cm.mapType,
+		mapName:    cm.mapName,
+		mapID:      cm.mapID,
+		maxEntries: cm.maxEntries,
+	}
+}
+
+// isGlobalDataMap reports the maps that hold a program's global variables. Loaders name
+// them after their ELF section: cilium/ebpf as ".rodata", libbpf as "<object>.rodata".
+// They are one-slot arrays whose size never changes.
+func isGlobalDataMap(mapType ebpf.MapType, name string) bool {
+	if mapType != ebpf.Array {
+		return false
+	}
+
+	for _, section := range []string{".rodata", ".data", ".bss", ".kconfig"} {
+		if strings.Contains(name, section) {
+			return true
+		}
+	}
+	return false
+}
+
+// countsEntries reports the map types whose key walk returns only the keys in use. The
+// walk of an array returns every index, and ring buffers and storage maps have none.
+func countsEntries(mapType ebpf.MapType) bool {
+	switch mapType {
+	case ebpf.Hash, ebpf.LRUHash, ebpf.PerCPUHash, ebpf.LRUCPUHash:
+		return true
+	default:
+		return false
+	}
+}
+
+func (bc *BPFCollector) mapEntries(id ebpf.MapID, m *ebpf.Map) (uint64, bool) {
+	count, err := countMapEntries(m)
+	if err != nil {
+		bc.log.Debug("failed to count map entries", "ID", id, "error", err)
+		return 0, false
+	}
+	return count, true
 }
 
 func countMapEntries(m *ebpf.Map) (uint64, error) {
