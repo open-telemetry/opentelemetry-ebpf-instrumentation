@@ -45,11 +45,11 @@ func exceptionGroupSymbols(t *testing.T, tracer *Tracer) []string {
 func TestGoExceptionProbesAreProcessScoped(t *testing.T) {
 	disableContextPropagationForTest(t)
 
-	disabled := New(nil, exceptionsConfig(false), nil)
+	disabled := New(nil, exceptionsConfig(false), nil, false)
 	assert.Empty(t, exceptionGroupSymbols(t, disabled), "global capture is off")
 	assert.Equal(t, false, disabled.constants(0)["g_exceptions_enabled"])
 
-	tracer := New(nil, exceptionsConfig(true), nil)
+	tracer := New(nil, exceptionsConfig(true), nil, false)
 	assert.Equal(t, true, tracer.constants(0)["g_exceptions_enabled"])
 	assert.Equal(t, []string{
 		goErrorfSymbol, goLegacyErrorfSymbol, goPanicSymbol, goExitSymbol,
@@ -64,7 +64,7 @@ func TestGoExceptionCleanupWithTraceContext(t *testing.T) {
 
 	cfg := exceptionsConfig(true)
 	cfg.EBPF.PopulateTraceContext = true
-	tracer := New(nil, cfg, nil)
+	tracer := New(nil, cfg, nil, false)
 
 	assert.Contains(t, exceptionGroupSymbols(t, tracer), goExitSymbol)
 	assert.Contains(t, tracer.GoProbes(), "runtime.casgstatus")
@@ -84,7 +84,7 @@ func TestGoExceptionCleanupFollowsCaptureSources(t *testing.T) {
 		{"both", goExceptionPIDEnabled | goExceptionPIDPanics | goExceptionPIDFormattedErrors, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tracer := New(nil, exceptionsConfig(true), nil)
+			tracer := New(nil, exceptionsConfig(true), nil, false)
 			links := &exceptionLinks{attached: map[app.PID][]uint64{}, open: map[app.PID]int{}}
 			tracer.attachGoExceptionProbe = links.attach
 			executable := executableIdentity{Dev: 7, Ino: 11}
@@ -133,7 +133,7 @@ func exceptionProbe(symbol string, offset uint64) ebpfcommon.GoProbe {
 }
 
 func TestGoExceptionProbesFollowEachProcess(t *testing.T) {
-	tracer := New(nil, exceptionsConfig(true), nil)
+	tracer := New(nil, exceptionsConfig(true), nil, false)
 	links := &exceptionLinks{attached: map[app.PID][]uint64{}, open: map[app.PID]int{}}
 	tracer.attachGoExceptionProbe = links.attach
 	shared, other := executableIdentity{Dev: 7, Ino: 11}, executableIdentity{Dev: 7, Ino: 12}
@@ -168,7 +168,7 @@ func TestCloseReleasesActiveGoExceptionResources(t *testing.T) {
 		goSymbols = previous
 	})
 
-	tracer := New(nil, exceptionsConfig(true), nil)
+	tracer := New(nil, exceptionsConfig(true), nil, false)
 	links := &exceptionLinks{attached: map[app.PID][]uint64{}, open: map[app.PID]int{}}
 	tracer.attachGoExceptionProbe = links.attach
 	fileInfo := exceptionTestFileInfo(t)
@@ -215,12 +215,12 @@ func TestPrivateExceptionEvents(t *testing.T) {
 	}
 
 	enabled := spec()
-	New(nil, exceptionsConfig(true), nil).privateExceptionEvents(enabled)
+	New(nil, exceptionsConfig(true), nil, false).privateExceptionEvents(enabled)
 	require.Equal(t, ebpf.PinNone, enabled.Maps[BpfMapExceptionEvents].Pinning)
 	require.Equal(t, uint32(1<<18), enabled.Maps[BpfMapExceptionEvents].MaxEntries)
 
 	disabled := spec()
-	New(nil, exceptionsConfig(false), nil).privateExceptionEvents(disabled)
+	New(nil, exceptionsConfig(false), nil, false).privateExceptionEvents(disabled)
 	require.Equal(t, ebpf.PinNone, disabled.Maps[BpfMapExceptionEvents].Pinning)
 	require.Equal(t, uint32(os.Getpagesize()), disabled.Maps[BpfMapExceptionEvents].MaxEntries)
 }
@@ -234,7 +234,7 @@ func TestPythonExceptionMapCompatibility(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			cfg := exceptionsConfig(enabled)
-			goBundles, err := New(nil, cfg, nil).LoadSpecs()
+			goBundles, err := New(nil, cfg, nil, false).LoadSpecs()
 			require.NoError(t, err)
 			genericBundles, err := generictracer.New(nil, cfg, nil).LoadSpecs()
 			require.NoError(t, err)
@@ -256,7 +256,7 @@ func TestPythonExceptionMapCompatibility(t *testing.T) {
 }
 
 func TestGoExceptionProbeSelection(t *testing.T) {
-	tracer := New(nil, exceptionsConfig(true), nil)
+	tracer := New(nil, exceptionsConfig(true), nil, false)
 	links := &exceptionLinks{attached: map[app.PID][]uint64{}, open: map[app.PID]int{}}
 	tracer.attachGoExceptionProbe = links.attach
 	executable := executableIdentity{Dev: 7, Ino: 11}

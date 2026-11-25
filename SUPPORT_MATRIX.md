@@ -253,7 +253,7 @@ OBI currently documents the following asynchronous or runtime-specific context p
 | Framework | Runtime | Baseline | Limitations | Status |
 |:----------|:--------|:---------|:------------|:-------|
 | Go goroutines | Go | Go `1.18+` | Up to 6 nested levels of goroutines | Stable |
-| Go channel span links | Go | Go `1.17+` | Receiver-side links only; supports `runtime.chansend1`, `runtime.chanrecv1`, and `runtime.chanrecv2`; `select` paths are not supported; requires `runtime.hchan` offsets | Experimental |
+| Go channel span links | Go | Go `1.17+` | Receiver-side links only; supports `runtime.chansend1`, `runtime.chanrecv1`, and `runtime.chanrecv2`; `select` paths are not supported; requires `runtime.hchan` offsets; skipped when traces are neither exported nor printed | Experimental |
 | Node.js async hooks | Node.js | Node.js `12.17+`, excluding `13.0`–`13.9` | The injected agent uses `AsyncLocalStorage`, added in `13.10.0` and backported to `12.17.0`, so the 13.x releases below `13.10` are unsupported; the injector reads the runtime version from the executable and skips anything older without signalling it. Custom handling of `SIGUSR1` might interfere | Stable |
 | Ruby Puma server | Ruby | Ruby applications served by Puma | Only works with Puma server | Stable |
 | Java thread pool | Java | JDK `8+` | Parent lookup walks up to 3 thread-nesting levels | Stable |
