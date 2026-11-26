@@ -9,7 +9,7 @@ import "github.com/cilium/ebpf"
 // The generic and Go tracers and the tpinjector share these internal maps, so
 // all of them must call it.
 func ShrinkRustMaps(spec *ebpf.CollectionSpec) {
-	for _, name := range []string{"rust_capabilities", "rust_threads", "rust_task_context"} {
+	for _, name := range []string{"rust_capabilities", "rust_threads", "rust_task_context", "rust_live_spans"} {
 		if m := spec.Maps[name]; m != nil {
 			m.MaxEntries = 1
 		}

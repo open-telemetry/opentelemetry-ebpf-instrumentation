@@ -61,3 +61,18 @@ struct {
     __uint(max_entries, MAX_CONCURRENT_SHARED_REQUESTS);
     __uint(pinning, OBI_PIN_INTERNAL);
 } rust_task_context SEC(".maps");
+
+typedef struct rust_server_span_key {
+    unsigned char span_id[SPAN_ID_SIZE_BYTES];
+    u32 pid;
+    u32 _pad;
+} rust_server_span_key_t;
+
+// Server spans of task-tracked processes whose response has not started yet.
+struct {
+    __uint(type, BPF_MAP_TYPE_LRU_HASH);
+    __type(key, rust_server_span_key_t);
+    __type(value, u8);
+    __uint(max_entries, MAX_CONCURRENT_REQUESTS);
+    __uint(pinning, OBI_PIN_INTERNAL);
+} rust_live_spans SEC(".maps");

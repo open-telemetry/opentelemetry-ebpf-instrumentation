@@ -394,8 +394,11 @@ http2_grpc_end(http2_conn_stream_t *stream, http2_grpc_request_t *prev_info, voi
         }
         if (prev_info->type == k_event_type_http_client) {
             obi_ctx__restore_server(&prev_info->tp);
-        } else if (prev_info->type == k_event_type_http_request && http_server_index_enabled()) {
-            unindex_http_server_trace(stream->pid_conn.pid, &prev_info->tp);
+        } else if (prev_info->type == k_event_type_http_request) {
+            rust_end_server_span(&prev_info->tp);
+            if (http_server_index_enabled()) {
+                unindex_http_server_trace(stream->pid_conn.pid, &prev_info->tp);
+            }
         }
     }
 
