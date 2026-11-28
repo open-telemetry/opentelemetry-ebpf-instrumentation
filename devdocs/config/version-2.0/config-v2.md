@@ -678,7 +678,7 @@ The current shape separates packet/flow capture from TCP stats capture:
 - `capture.network.capture` controls network flow capture and flow-derived telemetry.
 - `capture.network.stats` controls TCP stats telemetry. `enabled` is the stats master switch, and `features` lists enabled stats families: `tcp_rtt`, `tcp_failed_connections`, `tcp_successful_connections`, `tcp_retransmits`, `tcp_io`, and `tcp_resets`. `tcp_resets` is opt-in: `enabled: true` without `features` does not include it.
 
-`tcp_io` can produce substantially more events than the other stats families, so users should opt into it deliberately when they need per-send/per-receive I/O stats.
+`tcp_io` runs on every TCP send and receive on the node, so it costs more CPU than the other stats families. Opt into it deliberately when you need per-connection I/O byte counts.
 
 ### `capture.metrics.features`
 

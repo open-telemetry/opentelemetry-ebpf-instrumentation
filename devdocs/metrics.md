@@ -103,7 +103,7 @@ In [pkg/export/attributes/attr_defs.go](../pkg/export/attributes/attr_defs.go) s
 
 ### BPF program naming convention
 
-Every statsolly BPF program follows the pattern `obi_stats_{probe_type}_{kernel_func}[_{purpose}]`, where `purpose` is only appended when two or more probes share the same hook point (e.g. `tcp_close_srtt` vs `tcp_close_io_flush`).
+Every statsolly BPF program follows the pattern `obi_stats_{probe_type}_{kernel_func}[_{purpose}]`, where `purpose` is only appended when two or more probes share the same hook point (e.g. `tcp_destroy_sock_seg_rst` vs `tcp_destroy_sock_io_flush`).
 
 ### Add a new stat metric
 
@@ -133,7 +133,21 @@ To add a new metric, follow these guidelines:
 
 Transmit counts the bytes handed to TCP for sending, at `tcp_sendmsg_locked` and, before kernel 6.5, `do_tcp_sendpages`. These cover sockets in a sockmap with an `sk_msg` program, such as those context propagation tracks, which send through `tcp_bpf_sendmsg` and never reach `tcp_sendmsg`. Kernel TLS records are counted after encryption. Before 6.5 every sendpage path is counted too: `sendfile()`, splice, and in-kernel senders such as NFS, NVMe/TCP, iSCSI, Ceph and ESP-in-TCP, which often send from a kernel worker thread.
 
+### `obi_stat_tcp_io_bytes_total` export timing
+
+The kernel keeps a running transmit and receive total per socket in the `tcp_io_accum` map, together with the connection and the role read at the first send or receive. User space reads the map every 10 seconds and exports what each total grew since the previous read. When the kernel destroys the socket, the `tcp_destroy_sock` raw tracepoint deletes the entry and sends the final totals through the `stats_events` ring buffer, and user space exports the bytes that no read covered yet. The bytes of a connection therefore appear at most about 10 seconds after they were sent or received, whether or not the connection is still open.
+
 ### Known limitations
+
+#### `obi_stat_tcp_io_bytes_total` bytes that are never exported
+
+- Bytes a socket sent or received since the last read of `tcp_io_accum` are lost when its entry is evicted. The map is an LRU of 16,384 sockets by default, scaled by `ebpf.maps_config.global_scale_factor`, and holds every open socket that sent or received data. Eviction can start before the map is full, because each CPU keeps up to 128 free entries of its own: on a 64-CPU node, from about 8,192 sockets. The least recently used entries go first, so the sockets that lose bytes are mostly idle ones.
+- The same bytes are lost when the `stats_events` ring buffer is full at close. When OBI stops, user space reads the map a last time, so the bytes of sockets still open are exported.
+- User space remembers a socket that left the map for six reads, 50 to 60 seconds, so its close event can still arrive. A close event delivered later than that is exported in full, counting again the bytes earlier reads exported.
+
+#### `obi_stat_tcp_io_bytes_total` of a socket reused with `connect(AF_UNSPEC)`
+
+A socket disconnected with `connect(AF_UNSPEC)` and connected again is not destroyed in between, so it keeps its `tcp_io_accum` entry. The bytes of the new connection are reported with the addresses and ports of the first one, until the socket is destroyed. The role is updated when the new connection is established.
 
 #### `src.port` of sockets that are already closed
 
@@ -146,13 +160,13 @@ tcp_set_state(sk, TCP_CLOSE)
         └── trace_inet_sock_set_state()
 ```
 
-Probes that can run at or after this transition read the port with `parse_full_sock_info` in [bpf/common/sockaddr.h](../bpf/common/sockaddr.h), which falls back to `inet_sport` when `skc_num` is `0`. `inet_sport` is not cleared on close and holds the port the connection used on the wire. These probes are the `inet_sock_set_state` tracepoint (`obi_stat_tcp_failed_connections_total`), the `tcp_close` kprobes (`obi_stat_tcp_rtt_seconds` and the last `obi_stat_tcp_io_bytes_total` batch), which see a closed socket when a reset arrived before the application called `close()`, and the `tcp_send_reset` tracepoint (`obi_stat_tcp_resets_total`), which sees a closed socket when the application aborts the connection.
+Probes that can run at or after this transition read the port with `parse_full_sock_info` in [bpf/common/sockaddr.h](../bpf/common/sockaddr.h), which falls back to `inet_sport` when `skc_num` is `0`. `inet_sport` is not cleared on close and holds the port the connection used on the wire. These probes are the `inet_sock_set_state` tracepoint (`obi_stat_tcp_failed_connections_total`), the `tcp_close` kprobe of `obi_stat_tcp_rtt_seconds`, which sees a closed socket when a reset arrived before the application called `close()`, and the `tcp_send_reset` tracepoint (`obi_stat_tcp_resets_total`), which sees a closed socket when the application aborts the connection.
 
 `src.port` is still `0` for a connection attempt that fails before sending its SYN, for example when no ephemeral port is free. The failed-connections probe does not fall back to `inet_sport` for these attempts, because on a socket reused with `connect(AF_UNSPEC)` it still holds the port of the previous connection. `tcp_disconnect()` resets `segs_out` and the SYN increments it, so `segs_out == 0` identifies them.
 
 #### `network.tcp.handshake.role` of connections OBI did not see open
 
-`obi_stat_tcp_rtt_seconds` and `obi_stat_tcp_io_bytes_total` read the role from the `sock_role` map. The `inet_sock_set_state` tracepoint writes it when a socket reaches `ESTABLISHED`: `client` from `SYN_SENT`, `server` from `SYN_RECV`. A `tcp_destroy_sock` tracepoint deletes it. The role is `unknown` when the socket has no entry:
+The `inet_sock_set_state` tracepoint writes the role to the `sock_role` map when a socket reaches `ESTABLISHED`: `client` from `SYN_SENT`, `server` from `SYN_RECV`. A `tcp_destroy_sock` tracepoint deletes it. `obi_stat_tcp_rtt_seconds` reads it at close, and `obi_stat_tcp_io_bytes_total` at the first send or receive of the socket. A TCP Fast Open socket can read data before it is established; the tracepoint then also writes the role into its io entry, and bytes a read of the map exported before that keep `unknown`. The role is `unknown` when the socket has no entry:
 
 - The connection was established before OBI started, for example a long-lived connection pool after an OBI restart. The handshake is over, so the role cannot be recovered.
 - The entry was evicted. `sock_role` is an LRU map of 65,536 sockets by default, scaled by `ebpf.maps_config.global_scale_factor`, and shared by all these metrics.
@@ -192,6 +206,7 @@ Some stat metrics attach to kernel functions that are called very frequently (e.
 
 - If you need RTT, failed connections, or retransmits **without** TCP IO overhead, enable those individually (`stats_tcp_rtt`, `stats_tcp_failed_connections`, `stats_tcp_successful_connections`, `stats_tcp_retransmits`) instead of using the `stats` aggregate feature — `stats` includes `stats_tcp_io`, which fires on every `tcp_sendmsg_locked` (and `do_tcp_sendpages` before kernel 6.5) and `tcp_cleanup_rbuf` call.
 - `tcp_resets` attaches a `kprobe` to `tcp_rcv_state_process()`, which runs for every segment of a socket that is not `ESTABLISHED`: about three per connection on each side, during the handshake and the close. It writes its map only for segments that carry an RST, a FIN or data on a closing socket, and a `tcp_destroy_sock` raw tracepoint deletes the entry once per socket.
+- `stats_tcp_io` reads the whole `tcp_io_accum` map every 10 seconds, in batches of 1,024 entries: about 16 `bpf()` calls for a full map of 16,384 sockets. Kernels without batch lookup on this map type read one entry at a time, with two calls per entry: about 32,000 calls every 10 seconds for a full map. The stats ring buffer is not parsed while the map is read. User space keeps the last exported total per socket and direction, and a socket that left the map for six reads: under heavy eviction churn up to 6 × 2 × 16,384 entries, about 10 to 20 MB. Its ring buffer events come only from closing sockets, one per direction.
 - The `stats_events` ring buffer and the per-metric eBPF maps (e.g. `tcp_io_accum`) have default size limits; on nodes with a very large number of concurrent connections these can be resized via the `ebpf.*` configuration knobs if events start being dropped.
 
 ### Final notes

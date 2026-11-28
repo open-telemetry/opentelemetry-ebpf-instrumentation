@@ -22,6 +22,7 @@ services:
       - SHUTDOWN_TARGET_ADDRESS=testserver:8083
       - READ_SHUTDOWN_TARGET_ADDRESS=testserver:8084
       - HOLD_TARGET_ADDRESS=testserver:8080
+      - HOLD_START_DELAY=${STAT_HOLD_START_DELAY:-0s}
       - START_DELAY=${STAT_CLIENT_START_DELAY:-0s}
 
   testclient-retransmit:

@@ -31,7 +31,7 @@ func TestFixupSpec(t *testing.T) {
 	const origRetprobeSendmsgName = "real_retprobe_sendmsg"
 	const origRetprobeSendpagesName = "real_retprobe_sendpages"
 	const origCleanupRbufName = "real_cleanup_rbuf"
-	const origCloseIoFlushName = "real_close_io_flush"
+	const origDestroySockIoFlushName = "real_destroy_sock_io_flush"
 	const origDestroySockName = "real_destroy_sock"
 	const origRetransmitName = "real_retransmit"
 	const origSendResetName = "real_send_reset"
@@ -50,7 +50,7 @@ func TestFixupSpec(t *testing.T) {
 				progObiStatsKretprobeTCPSendmsgLocked:                 {Name: origRetprobeSendmsgName, Type: ebpf.Kprobe},
 				progObiStatsKretprobeDoTCPSendpages:                   {Name: origRetprobeSendpagesName, Type: ebpf.Kprobe},
 				progObiStatsKprobeTCPCleanupRbuf:                      {Name: origCleanupRbufName, Type: ebpf.Kprobe},
-				progObiStatsKprobeTCPCloseIoFlush:                     {Name: origCloseIoFlushName, Type: ebpf.Kprobe},
+				progObiStatsRawTpTCPDestroySockIoFlush:                {Name: origDestroySockIoFlushName, Type: ebpf.RawTracepoint},
 				progObiStatsTpTCPDestroySock:                          {Name: origDestroySockName, Type: ebpf.TracePoint},
 				progObiStatsRawTpTCPRetransmitSkb:                     {Name: origRetransmitName, Type: ebpf.RawTracepoint},
 				progObiStatsRawTpTCPSendReset:                         {Name: origSendResetName, Type: ebpf.RawTracepoint},
@@ -78,7 +78,7 @@ func TestFixupSpec(t *testing.T) {
 				progObiStatsKretprobeTCPSendmsgLocked:                 origRetprobeSendmsgName,
 				progObiStatsKretprobeDoTCPSendpages:                   origRetprobeSendpagesName,
 				progObiStatsKprobeTCPCleanupRbuf:                      origCleanupRbufName,
-				progObiStatsKprobeTCPCloseIoFlush:                     origCloseIoFlushName,
+				progObiStatsRawTpTCPDestroySockIoFlush:                origDestroySockIoFlushName,
 				progObiStatsTpTCPDestroySock:                          origDestroySockName,
 				progObiStatsRawTpTCPRetransmitSkb:                     origRetransmitName,
 				progObiStatsRawTpTCPSendReset:                         origSendResetName,
@@ -89,14 +89,14 @@ func TestFixupSpec(t *testing.T) {
 		},
 		{
 			// Regression: stats_tcp_io standalone (no stats_tcp_rtt) must still attach
-			// the io_flush probe on tcp_close to avoid losing the final incomplete batch.
+			// the io_flush probe on tcp_destroy_sock to export the final totals.
 			name:      "disable srtt only",
 			toDisable: []string{progObiStatsKprobeTCPCloseSrtt},
 			want: map[string]string{
 				progObiStatsKprobeTCPCloseSrtt:                    "stats_dummy",
 				progObiStatsTpInetSockSetStateTCPFailedConnection: origTpName,
 				progObiStatsTpInetSockSetStateConnRole:            origConnRoleName,
-				progObiStatsKprobeTCPCloseIoFlush:                 origCloseIoFlushName,
+				progObiStatsRawTpTCPDestroySockIoFlush:            origDestroySockIoFlushName,
 				progObiStatsKprobeTCPSend:                         origSendmsgName,
 				progObiStatsKretprobeTCPSendmsgLocked:             origRetprobeSendmsgName,
 				progObiStatsKprobeTCPCleanupRbuf:                  origCleanupRbufName,
@@ -153,14 +153,14 @@ func TestFixupSpec(t *testing.T) {
 		},
 		{
 			name:      "disable io programs",
-			toDisable: []string{progObiStatsKprobeTCPSend, progObiStatsKretprobeTCPSendmsgLocked, progObiStatsKretprobeDoTCPSendpages, progObiStatsKprobeTCPCleanupRbuf, progObiStatsKprobeTCPCloseIoFlush},
+			toDisable: []string{progObiStatsKprobeTCPSend, progObiStatsKretprobeTCPSendmsgLocked, progObiStatsKretprobeDoTCPSendpages, progObiStatsKprobeTCPCleanupRbuf, progObiStatsRawTpTCPDestroySockIoFlush},
 			want: map[string]string{
-				progObiStatsKprobeTCPCloseSrtt:        origKpName,
-				progObiStatsKprobeTCPSend:             "stats_dummy",
-				progObiStatsKretprobeTCPSendmsgLocked: "stats_dummy",
-				progObiStatsKretprobeDoTCPSendpages:   "stats_dummy",
-				progObiStatsKprobeTCPCleanupRbuf:      "stats_dummy",
-				progObiStatsKprobeTCPCloseIoFlush:     "stats_dummy",
+				progObiStatsKprobeTCPCloseSrtt:         origKpName,
+				progObiStatsKprobeTCPSend:              "stats_dummy",
+				progObiStatsKretprobeTCPSendmsgLocked:  "stats_dummy",
+				progObiStatsKretprobeDoTCPSendpages:    "stats_dummy",
+				progObiStatsKprobeTCPCleanupRbuf:       "stats_dummy",
+				progObiStatsRawTpTCPDestroySockIoFlush: "stats_dummy",
 			},
 		},
 		{
@@ -174,7 +174,7 @@ func TestFixupSpec(t *testing.T) {
 				progObiStatsKretprobeTCPSendmsgLocked,
 				progObiStatsKretprobeDoTCPSendpages,
 				progObiStatsKprobeTCPCleanupRbuf,
-				progObiStatsKprobeTCPCloseIoFlush,
+				progObiStatsRawTpTCPDestroySockIoFlush,
 				progObiStatsTpTCPDestroySock,
 				progObiStatsRawTpTCPRetransmitSkb,
 				progObiStatsRawTpTCPSendReset,
@@ -191,7 +191,7 @@ func TestFixupSpec(t *testing.T) {
 				progObiStatsKretprobeTCPSendmsgLocked:                 "stats_dummy",
 				progObiStatsKretprobeDoTCPSendpages:                   "stats_dummy",
 				progObiStatsKprobeTCPCleanupRbuf:                      "stats_dummy",
-				progObiStatsKprobeTCPCloseIoFlush:                     "stats_dummy",
+				progObiStatsRawTpTCPDestroySockIoFlush:                "stats_dummy",
 				progObiStatsTpTCPDestroySock:                          "stats_dummy",
 				progObiStatsRawTpTCPRetransmitSkb:                     "stats_dummy",
 				progObiStatsRawTpTCPSendReset:                         "stats_dummy",

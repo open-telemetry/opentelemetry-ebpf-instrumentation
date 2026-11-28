@@ -76,8 +76,9 @@ const (
 )
 
 // FeatureStats enables all stat metrics, including TCP IO.
-// Note: FeatureStatsTCPIo fires on every tcp_sendmsg and tcp_cleanup_rbuf call — significantly
-// higher event volume than the other stat metrics (which fire on close, failure, or retransmit).
+// Note: FeatureStatsTCPIo runs a probe on every send and receive call
+// (map lookups and an atomic add per call, no ring buffer event), more often than the other
+// stat metrics, which fire on close, failure, or retransmit.
 // If overhead is a concern, enable the lower-frequency metrics individually and opt into stats_tcp_io explicitly.
 const FeatureStats = FeatureStatsTCPRtt | FeatureStatsTCPFailedConnections | FeatureStatsTCPRetransmits | FeatureStatsTCPIo | FeatureStatsTCPSuccessfulConnections
 

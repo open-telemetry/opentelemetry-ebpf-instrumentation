@@ -1,0 +1,272 @@
+// Copyright The OpenTelemetry Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package stats // import "go.opentelemetry.io/obi/pkg/internal/statsolly/stats"
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"sync"
+	"time"
+
+	ciliumebpf "github.com/cilium/ebpf"
+
+	"go.opentelemetry.io/obi/pkg/internal/shutdown"
+	"go.opentelemetry.io/obi/pkg/internal/statsolly/ebpf"
+	"go.opentelemetry.io/obi/pkg/pipe/msg"
+	"go.opentelemetry.io/obi/pkg/pipe/swarm"
+)
+
+// tcpIoSweepInterval bounds how late the bytes of an idle socket are exported.
+const tcpIoSweepInterval = 10 * time.Second
+
+// tcpIoReadBatchLen is the number of tcp_io_accum entries read per batch syscall.
+const tcpIoReadBatchLen = 1024
+
+// tcpIoMissedSweepsBeforeDrop keeps a socket that left the map for 50 to 60 s, much longer than
+// the ring buffer takes to deliver its close event (pkg/ebpf/common flushes it every 3 s).
+// Dropping it earlier would make a late close event export the whole total again.
+const tcpIoMissedSweepsBeforeDrop = 6
+
+func swlog() *slog.Logger {
+	return slog.With("component", "stat.TCPIoSweeper")
+}
+
+// tcpIoKey identifies one direction of one socket. The kernel keys tcp_io_accum by the socket
+// address, which a new socket can reuse; the creation time tells the two apart.
+type tcpIoKey struct {
+	sockPtr   uint64
+	startNs   uint64
+	direction uint8
+}
+
+type tcpIoEntry struct {
+	sockPtr uint64
+	accum   ebpf.TCPIoAccum
+}
+
+type tcpIoExported struct {
+	total uint64
+	// consecutive sweeps that did not find the socket in the map
+	missed uint8
+}
+
+// TCPIoTotals keeps the running total exported last for each socket and direction, so the
+// sweeper and the close events export every byte once.
+type TCPIoTotals struct {
+	mu       sync.Mutex
+	exported map[tcpIoKey]tcpIoExported
+}
+
+func NewTCPIoTotals() *TCPIoTotals {
+	return &TCPIoTotals{exported: map[tcpIoKey]tcpIoExported{}}
+}
+
+// closeDelta returns the bytes of a closed socket that no sweep exported yet, and forgets it.
+func (t *TCPIoTotals) closeDelta(key tcpIoKey, total uint64) uint64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	last := t.exported[key].total
+	delete(t.exported, key)
+	// only the destroy probe deletes, so no send can follow its copy; the check keeps a bad event
+	// from wrapping the subtraction
+	if total <= last {
+		return 0
+	}
+	return total - last
+}
+
+// sweep reads every socket's running totals and returns a stat for each direction that grew.
+// It holds the lock while reading, so a close event of a socket is applied either before this
+// sweep records its total or after.
+func (t *TCPIoTotals) sweep(read func() ([]tcpIoEntry, error)) ([]*ebpf.Stat, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	entries, err := read()
+	if err != nil {
+		return nil, err
+	}
+
+	current := make(map[tcpIoKey]tcpIoExported, len(t.exported))
+	var stats []*ebpf.Stat
+	for i := range entries {
+		entry := &entries[i]
+		stats = t.sweepDirection(current, stats, entry, uint8(ebpf.CodeDirectionTransmit), entry.accum.TransmitBytes)
+		stats = t.sweepDirection(current, stats, entry, uint8(ebpf.CodeDirectionReceive), entry.accum.ReceiveBytes)
+	}
+
+	// a socket missing from the map was closed, with its event maybe still in the ring buffer,
+	// or evicted
+	for key, last := range t.exported {
+		if _, found := current[key]; found || last.missed+1 >= tcpIoMissedSweepsBeforeDrop {
+			continue
+		}
+		current[key] = tcpIoExported{total: last.total, missed: last.missed + 1}
+	}
+	t.exported = current
+	return stats, nil
+}
+
+func (t *TCPIoTotals) sweepDirection(
+	current map[tcpIoKey]tcpIoExported, stats []*ebpf.Stat, entry *tcpIoEntry, direction uint8, total uint64,
+) []*ebpf.Stat {
+	if total == 0 {
+		return stats
+	}
+	key := tcpIoKey{sockPtr: entry.sockPtr, startNs: entry.accum.StartNs, direction: direction}
+	// Iterate restarts from the first key when the current one is deleted, so it can return a key twice
+	last, seen := current[key]
+	if !seen {
+		last = t.exported[key]
+	}
+	current[key] = tcpIoExported{total: max(total, last.total)}
+	if total <= last.total {
+		return stats
+	}
+	return append(stats, &ebpf.Stat{
+		Type: ebpf.StatTypeTCPIo,
+		TCPIo: &ebpf.TCPIo{
+			Direction: direction,
+			Role:      entry.accum.Role,
+			Bytes:     total - last.total,
+		},
+		CommonAttrs: connToCommonAttrs(entry.accum.Conn),
+	})
+}
+
+// tcpIoMapReader reads tcp_io_accum without deleting from it: only the tcp_destroy_sock probe
+// does, so no probe can write into an entry that userspace just freed.
+type tcpIoMapReader struct {
+	accum *ciliumebpf.Map
+
+	// set when the kernel lacks batch lookup on this map type
+	iterate bool
+
+	keys    []uint64
+	values  []ebpf.TCPIoAccum
+	entries []tcpIoEntry
+}
+
+func newTCPIoMapReader(accum *ciliumebpf.Map) *tcpIoMapReader {
+	return &tcpIoMapReader{
+		accum:  accum,
+		keys:   make([]uint64, tcpIoReadBatchLen),
+		values: make([]ebpf.TCPIoAccum, tcpIoReadBatchLen),
+	}
+}
+
+func (r *tcpIoMapReader) read() ([]tcpIoEntry, error) {
+	r.entries = r.entries[:0]
+	if r.iterate {
+		return r.entries, r.readIterate()
+	}
+
+	err := r.readBatches()
+	if errors.Is(err, ciliumebpf.ErrNotSupported) {
+		swlog().Info("batch map lookup is not supported, falling back to map iteration", "error", err)
+		r.iterate = true
+		r.entries = r.entries[:0]
+		return r.entries, r.readIterate()
+	}
+	return r.entries, err
+}
+
+func (r *tcpIoMapReader) readBatches() error {
+	var cursor ciliumebpf.MapBatchCursor
+	for {
+		n, err := r.accum.BatchLookup(&cursor, r.keys, r.values, nil)
+		for i := range n {
+			r.entries = append(r.entries, tcpIoEntry{sockPtr: r.keys[i], accum: r.values[i]})
+		}
+		if errors.Is(err, ciliumebpf.ErrKeyNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+func (r *tcpIoMapReader) readIterate() error {
+	var (
+		sockPtr uint64
+		accum   ebpf.TCPIoAccum
+	)
+	iterator := r.accum.Iterate()
+	for iterator.Next(&sockPtr, &accum) {
+		r.entries = append(r.entries, tcpIoEntry{sockPtr: sockPtr, accum: accum})
+	}
+	return iterator.Err()
+}
+
+// TCPIoSweeper periodically exports the bytes that sockets accumulated since the last sweep,
+// so a connection that stays open still reports its traffic.
+type TCPIoSweeper struct {
+	totals          *TCPIoTotals
+	reader          *tcpIoMapReader
+	shutdownTimeout time.Duration
+
+	readErrorLogged bool
+}
+
+// NewTCPIoSweeper returns nil when accum is nil, which is when the tcp io metric is disabled.
+func NewTCPIoSweeper(totals *TCPIoTotals, accum *ciliumebpf.Map, shutdownTimeout time.Duration) *TCPIoSweeper {
+	if accum == nil {
+		return nil
+	}
+	return &TCPIoSweeper{totals: totals, reader: newTCPIoMapReader(accum), shutdownTimeout: shutdownTimeout}
+}
+
+// Loop marks out as closeable at once when the sweeper is nil, so a queue shared with the
+// ring buffer tracer still closes.
+func (s *TCPIoSweeper) Loop(out *msg.Queue[[]*ebpf.Stat]) swarm.RunFunc {
+	return func(ctx context.Context) {
+		defer out.MarkCloseable()
+		if s == nil {
+			return
+		}
+
+		// A sweep records its totals before sending them, so its batch must outlive the shutdown
+		// signal by the drain budget, the final sweep's included.
+		sendCtx, cancel := shutdown.DrainContext(ctx, shutdown.DrainTimeout(s.shutdownTimeout))
+		defer cancel()
+
+		ticker := time.NewTicker(tcpIoSweepInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				// the map is still readable: StatsFetcher.Close detaches the probes only
+				s.sweepAndSend(sendCtx, out)
+				return
+			case <-ticker.C:
+				s.sweepAndSend(sendCtx, out)
+			}
+		}
+	}
+}
+
+func (s *TCPIoSweeper) sweepAndSend(ctx context.Context, out *msg.Queue[[]*ebpf.Stat]) {
+	stats, err := s.totals.sweep(s.reader.read)
+	if err != nil {
+		s.logReadError(err)
+		return
+	}
+	if len(stats) > 0 {
+		out.SendCtx(ctx, stats)
+	}
+}
+
+// logReadError warns once: a read that keeps failing would otherwise log every sweep.
+func (s *TCPIoSweeper) logReadError(err error) {
+	if s.readErrorLogged {
+		swlog().Debug("can't read tcp_io_accum", "error", err)
+		return
+	}
+	s.readErrorLogged = true
+	swlog().Warn("can't read tcp_io_accum: the bytes of open connections are exported only when they close",
+		"error", err)
+}

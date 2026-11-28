@@ -27,6 +27,7 @@ type noopFetcher struct{}
 func (noopFetcher) Close() error                    { return nil }
 func (noopFetcher) StatsEventsMap() *ciliumebpf.Map { return nil }
 func (noopFetcher) DebugEventsMap() *ciliumebpf.Map { return nil }
+func (noopFetcher) TCPIoAccumMap() *ciliumebpf.Map  { return nil }
 
 func TestRunForwardsRecordsDrainedAfterTheSignal(t *testing.T) {
 	exported := msg.NewQueue[[]*ebpf.Stat](msg.ChannelBufferLen(10))

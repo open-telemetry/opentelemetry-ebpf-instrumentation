@@ -127,10 +127,15 @@ func main() {
 		}()
 	}
 
-	// Keep one connection open, so a test can find the client's socket in the context propagation sockmap
+	// Keep one connection open, so a test can find the client's socket in the context propagation sockmap,
+	// and see its bytes exported while it is open
 	holdAddress := os.Getenv("HOLD_TARGET_ADDRESS")
 	if holdAddress != "" {
 		go func() {
+			// lets OBI instrument the client before the hold connection sends
+			if delay, err := time.ParseDuration(os.Getenv("HOLD_START_DELAY")); err == nil {
+				time.Sleep(delay)
+			}
 			conn, err := net.DialTimeout("tcp", holdAddress, 2*time.Second)
 			for err != nil {
 				time.Sleep(1 * time.Second)

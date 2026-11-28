@@ -37,7 +37,6 @@ type probe struct {
 // Program names
 const (
 	progObiStatsKprobeTCPCloseSrtt                        = "obi_stats_kprobe_tcp_close_srtt"
-	progObiStatsKprobeTCPCloseIoFlush                     = "obi_stats_kprobe_tcp_close_io_flush"
 	progObiStatsTpTCPDestroySock                          = "obi_stats_tp_tcp_destroy_sock"
 	progObiStatsTpInetSockSetStateConnRole                = "obi_stats_tp_inet_sock_set_state_conn_role"
 	progObiStatsTpInetSockSetStateTCPFailedConnection     = "obi_stats_tp_inet_sock_set_state_tcp_failed_connection"
@@ -46,6 +45,7 @@ const (
 	progObiStatsRawTpTCPSendReset                         = "obi_stats_raw_tp_tcp_send_reset"
 	progObiStatsRawTpTCPReceiveReset                      = "obi_stats_raw_tp_tcp_receive_reset"
 	progObiStatsRawTpTCPDestroySockSegRst                 = "obi_stats_raw_tp_tcp_destroy_sock_seg_rst"
+	progObiStatsRawTpTCPDestroySockIoFlush                = "obi_stats_raw_tp_tcp_destroy_sock_io_flush"
 	progObiStatsKprobeTCPSend                             = "obi_stats_kprobe_tcp_send"
 	progObiStatsKretprobeTCPSendmsgLocked                 = "obi_stats_kretprobe_tcp_sendmsg_locked"
 	progObiStatsKretprobeDoTCPSendpages                   = "obi_stats_kretprobe_do_tcp_sendpages"
@@ -139,7 +139,7 @@ func NewStatsFetcher(cfg *config.EBPFTracer, features *export.Features, selector
 		toDisable = append(toDisable, progObiStatsRawTpTCPSendReset, progObiStatsRawTpTCPReceiveReset, progObiStatsKprobeTCPRcvStateProcess, progObiStatsRawTpTCPDestroySockSegRst)
 	}
 	if !features.StatsTCPIo() {
-		toDisable = append(toDisable, progObiStatsKprobeTCPSend, progObiStatsKretprobeTCPSendmsgLocked, progObiStatsKretprobeDoTCPSendpages, progObiStatsKprobeTCPCleanupRbuf, progObiStatsKprobeTCPCloseIoFlush)
+		toDisable = append(toDisable, progObiStatsKprobeTCPSend, progObiStatsKretprobeTCPSendmsgLocked, progObiStatsKretprobeDoTCPSendpages, progObiStatsKprobeTCPCleanupRbuf, progObiStatsRawTpTCPDestroySockIoFlush)
 	}
 
 	if err := fixupSpec(spec, toDisable); err != nil {
@@ -159,17 +159,24 @@ func NewStatsFetcher(cfg *config.EBPFTracer, features *export.Features, selector
 
 	var closables []io.Closer
 
+	// attached before the io probes, so every tcp_io_accum entry they write is deleted with its socket
+	if features.StatsTCPIo() {
+		l, err := link.AttachRawTracepoint(link.RawTracepointOptions{
+			Name:    RawTracepointTCPDestroySock,
+			Program: objects.ObiStatsRawTpTcpDestroySockIoFlush,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("failed raw tracepoint attachment %s: %w", RawTracepointTCPDestroySock, err)
+		}
+		closables = append(closables, l)
+	}
+
 	// kprobes
 	for _, k := range []probe{
 		{
 			name:    KprobeTCPClose,
 			program: objects.ObiStatsKprobeTcpCloseSrtt,
 			enabled: features.StatsTCPRtt(),
-		},
-		{
-			name:    KprobeTCPClose,
-			program: objects.ObiStatsKprobeTcpCloseIoFlush,
-			enabled: features.StatsTCPIo(),
 		},
 		{
 			name:    KprobeTCPSendMsgLocked,
@@ -372,6 +379,10 @@ func (m *StatsFetcher) StatsEventsMap() *ebpf.Map {
 
 func (m *StatsFetcher) DebugEventsMap() *ebpf.Map {
 	return m.objects.DebugEvents
+}
+
+func (m *StatsFetcher) TCPIoAccumMap() *ebpf.Map {
+	return m.objects.TcpIoAccum
 }
 
 // fixupSpec replaces disabled programs with no-op stubs before loading,

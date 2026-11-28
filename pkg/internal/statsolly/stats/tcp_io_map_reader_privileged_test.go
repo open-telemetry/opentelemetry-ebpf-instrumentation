@@ -1,0 +1,107 @@
+// Copyright The OpenTelemetry Authors
+// SPDX-License-Identifier: Apache-2.0
+
+//go:build linux && (amd64 || arm64) && privileged_tests
+
+package stats
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"testing"
+	"time"
+	"unsafe"
+
+	cebpf "github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/rlimit"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"go.opentelemetry.io/obi/pkg/internal/statsolly/ebpf"
+	"go.opentelemetry.io/obi/pkg/pipe/msg"
+)
+
+func TestTCPIoMapReaderReadsEveryEntry(t *testing.T) {
+	accum := newTCPIoAccumMap(t)
+
+	// more than one batch, so the batch reader follows its cursor
+	const entries = tcpIoReadBatchLen + 10
+	want := map[uint64]ebpf.TCPIoAccum{}
+	for i := range uint64(entries) {
+		sockPtr := 0xffff888000000000 + i*64
+		value := ebpf.TCPIoAccum{
+			TransmitBytes: i + 1,
+			ReceiveBytes:  2 * (i + 1),
+			StartNs:       i,
+			Conn:          ebpf.Conn{S_port: 40000, D_port: 443},
+			Role:          uint8(ebpf.CodeRoleClient),
+		}
+		require.NoError(t, accum.Put(sockPtr, value))
+		want[sockPtr] = value
+	}
+
+	for _, iterate := range []bool{false, true} {
+		t.Run(fmt.Sprintf("iterate=%t", iterate), func(t *testing.T) {
+			reader := newTCPIoMapReader(accum)
+			reader.iterate = iterate
+
+			got, err := reader.read()
+
+			require.NoError(t, err)
+			gotByKey := map[uint64]ebpf.TCPIoAccum{}
+			for _, entry := range got {
+				gotByKey[entry.sockPtr] = entry.accum
+			}
+			assert.Equal(t, want, gotByKey)
+		})
+	}
+}
+
+func TestSweeperExportsTheLastSweepWhenShutdownStarts(t *testing.T) {
+	accum := newTCPIoAccumMap(t)
+	require.NoError(t, accum.Put(uint64(testSockPtr), ebpf.TCPIoAccum{TransmitBytes: 300, StartNs: testStartNs}))
+	out := msg.NewQueue[[]*ebpf.Stat](msg.ChannelBufferLen(1))
+	output := out.Subscribe()
+	// a full queue makes the last send wait: on the cancelled context it would be dropped
+	pending := []*ebpf.Stat{{Type: ebpf.StatTypeTCPRetransmit, TCPRetransmit: true}}
+	out.SendCtx(t.Context(), pending)
+	ctx, signal := context.WithCancel(t.Context())
+	signal()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		NewTCPIoSweeper(NewTCPIoTotals(), accum, time.Minute).Loop(out)(ctx)
+	}()
+	// lets the last send find the queue full
+	time.Sleep(100 * time.Millisecond)
+
+	assert.Equal(t, pending, <-output)
+	got := <-output
+	require.Len(t, got, 1)
+	assert.Equal(t, uint64(300), got[0].TCPIo.Bytes)
+	<-done
+	_, ok := <-output
+	assert.False(t, ok)
+}
+
+// newTCPIoAccumMap creates a map like tcp_io_accum: an LRU hash keyed by struct sock *, far from
+// full, so nothing is evicted.
+func newTCPIoAccumMap(t *testing.T) *cebpf.Map {
+	t.Helper()
+	if os.Geteuid() != 0 {
+		t.Skip("requires BPF privileges; run in an isolated privileged container")
+	}
+	require.NoError(t, rlimit.RemoveMemlock())
+
+	accum, err := cebpf.NewMap(&cebpf.MapSpec{
+		Type:       cebpf.LRUHash,
+		KeySize:    uint32(unsafe.Sizeof(uint64(0))),
+		ValueSize:  uint32(unsafe.Sizeof(ebpf.TCPIoAccum{})),
+		MaxEntries: 4 * tcpIoReadBatchLen,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { accum.Close() })
+	return accum
+}

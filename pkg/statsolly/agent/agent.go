@@ -72,7 +72,8 @@ type Stats struct {
 	agentIP net.IP
 
 	// stat metrics
-	rbTracer *stats.RingBufTracer
+	rbTracer  *stats.RingBufTracer
+	ioSweeper *stats.TCPIoSweeper
 
 	// focuses on TCP/UDP stack internals (kprobes/tracepoints)
 	fetcher ebpFetcher
@@ -84,6 +85,7 @@ type ebpFetcher interface {
 	io.Closer
 	StatsEventsMap() *ciliumebpf.Map
 	DebugEventsMap() *ciliumebpf.Map
+	TCPIoAccumMap() *ciliumebpf.Map
 }
 
 func StatsAgent(ctxInfo *global.ContextInfo, cfg *obi.Config) (*Stats, error) {
@@ -127,14 +129,21 @@ func statsAgent(
 	statsFetcher ebpFetcher,
 	agentIP net.IP,
 ) (*Stats, error) {
-	rbTracer := stats.NewRingBufTracer(statsFetcher.StatsEventsMap(), &cfg.EBPF, cfg.ShutdownTimeout)
+	ioTotals := stats.NewTCPIoTotals()
+	rbTracer := stats.NewRingBufTracer(statsFetcher.StatsEventsMap(), &cfg.EBPF, cfg.ShutdownTimeout, ioTotals)
+
+	var ioAccum *ciliumebpf.Map
+	if cfg.Metrics.Features.StatsTCPIo() {
+		ioAccum = statsFetcher.TCPIoAccumMap()
+	}
 
 	return &Stats{
-		ctxInfo:  ctxInfo,
-		cfg:      cfg,
-		rbTracer: rbTracer,
-		agentIP:  agentIP,
-		fetcher:  statsFetcher,
+		ctxInfo:   ctxInfo,
+		cfg:       cfg,
+		rbTracer:  rbTracer,
+		ioSweeper: stats.NewTCPIoSweeper(ioTotals, ioAccum, cfg.ShutdownTimeout),
+		agentIP:   agentIP,
+		fetcher:   statsFetcher,
 	}, nil
 }
 
