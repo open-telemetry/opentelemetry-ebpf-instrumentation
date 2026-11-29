@@ -169,3 +169,48 @@ func TestNewNodeMetaECSDetectionDisabled(t *testing.T) {
 	assert.Zero(t, requests.Load())
 	assert.Equal(t, "host-override", got.HostID)
 }
+
+func TestNewNodeMetaECSDetectorSelection(t *testing.T) {
+	requests := atomic.Int32{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.URL.Path == "/task" {
+			fmt.Fprint(w, `{"Cluster":"test","TaskARN":"arn:aws:ecs:us-east-1:123456789012:task/test/task-1"}`)
+			return
+		}
+		fmt.Fprint(w, "{}")
+	}))
+	defer server.Close()
+
+	t.Setenv("ECS_CONTAINER_METADATA_URI_V4", server.URL)
+	t.Setenv("ECS_CONTAINER_METADATA_URI", "")
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+
+	for _, tc := range []struct {
+		name     string
+		config   CloudMetadataConfig
+		wantsECS bool
+	}{
+		{"ECS only", CloudMetadataConfig{DetectionEnabled: true, Detectors: []CloudDetector{CloudDetectorECS}}, true},
+		{"EC2 and ECS", CloudMetadataConfig{DetectionEnabled: true, Detectors: []CloudDetector{CloudDetectorEC2, CloudDetectorECS}}, true},
+		{"EC2 only", CloudMetadataConfig{DetectionEnabled: true, Detectors: []CloudDetector{CloudDetectorEC2}}, false},
+		{"empty detector list", CloudMetadataConfig{DetectionEnabled: true, Detectors: []CloudDetector{}}, false},
+		{"detection disabled", CloudMetadataConfig{DetectionEnabled: false, Detectors: []CloudDetector{CloudDetectorECS}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requests.Store(0)
+			got := NewNodeMetaWithMetadataProvider(t.Context(), "host-override", &MetadataProvider{
+				CloudMetadata: tc.config,
+			}, DefaultRetryConfig)
+
+			assert.Equal(t, "host-override", got.HostID)
+			assert.Equal(t, tc.wantsECS, got.Features.Has(ClusterECS))
+			if tc.wantsECS {
+				assert.Positive(t, requests.Load())
+				assert.Equal(t, "arn:aws:ecs:us-east-1:123456789012:cluster/test", got.Cluster)
+			} else {
+				assert.Zero(t, requests.Load())
+			}
+		})
+	}
+}

@@ -6,6 +6,7 @@ package convert // import "go.opentelemetry.io/obi/internal/config/convert"
 import (
 	"go.opentelemetry.io/obi/internal/config/schema"
 	"go.opentelemetry.io/obi/pkg/kube/kubeflags"
+	"go.opentelemetry.io/obi/pkg/metadata"
 )
 
 func v2KubernetesMode(mode kubeflags.EnableFlag) schema.KubernetesMode {
@@ -32,4 +33,16 @@ func runtimeKubernetesMode(mode schema.KubernetesMode) kubeflags.EnableFlag {
 	default:
 		return kubeflags.EnableFlag(mode)
 	}
+}
+
+func cloudDetectors(detectors []metadata.CloudDetector) *[]schema.CloudDetector {
+	if detectors == nil {
+		return nil
+	}
+
+	converted := make([]schema.CloudDetector, len(detectors))
+	for i, detector := range detectors {
+		converted[i] = schema.CloudDetector(detector)
+	}
+	return &converted
 }

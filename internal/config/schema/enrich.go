@@ -111,8 +111,29 @@ type CloudEnricher struct {
 
 // CloudDetection describes cloud metadata detection settings.
 type CloudDetection struct {
-	Enabled              *bool          `yaml:"enabled,omitempty"`
-	AdditionalProperties map[string]any `yaml:",inline"`
+	Enabled              *bool            `yaml:"enabled,omitempty"`
+	Detectors            *[]CloudDetector `yaml:"detectors,omitempty"`
+	AdditionalProperties map[string]any   `yaml:",inline"`
+}
+
+// CloudDetector identifies a cloud metadata detector available in Config v2.
+type CloudDetector string
+
+const (
+	// CloudDetectorAzureVM selects Azure VM metadata detection.
+	CloudDetectorAzureVM CloudDetector = "azure_vm"
+	// CloudDetectorGCP selects Google Cloud metadata detection.
+	CloudDetectorGCP CloudDetector = "gcp"
+	// CloudDetectorEC2 selects EC2 metadata detection.
+	CloudDetectorEC2 CloudDetector = "ec2"
+	// CloudDetectorECS selects ECS metadata detection.
+	CloudDetectorECS CloudDetector = "ecs"
+)
+
+// UnmarshalYAML validates a cloud metadata detector name.
+func (d *CloudDetector) UnmarshalYAML(value *yaml.Node) error {
+	return unmarshalEnum(value, "detector", d,
+		CloudDetectorAzureVM, CloudDetectorGCP, CloudDetectorEC2, CloudDetectorECS)
 }
 
 // Route53 describes the Route53 hosted zones used for service name resolution.

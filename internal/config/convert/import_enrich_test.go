@@ -5,11 +5,13 @@ package convert
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 
 	"go.opentelemetry.io/obi/internal/config/schema"
 	"go.opentelemetry.io/obi/pkg/export/attributes"
@@ -179,6 +181,214 @@ extensions:
 	require.False(t, got.CloudMetadata.DetectionEnabled)
 	require.False(t, got.CloudMetadata.Route53.DiscoverHostedZones)
 	require.Equal(t, []transform.Source{transform.SourceK8s}, got.NameResolver.Sources)
+}
+
+func TestDocumentToRuntimeCloudDetectorSelection(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name          string
+		detection     string
+		wantDetectors []metadata.CloudDetector
+		wantSources   []transform.Source
+		wantEnabled   []metadata.CloudDetector
+	}{
+		{
+			name:        "omitted list",
+			detection:   "{}",
+			wantSources: []transform.Source{transform.SourceK8s, transform.SourceECS, transform.SourceRoute53},
+			wantEnabled: []metadata.CloudDetector{metadata.CloudDetectorAzureVM, metadata.CloudDetectorGCP, metadata.CloudDetectorEC2, metadata.CloudDetectorECS},
+		},
+		{
+			name:          "empty list",
+			detection:     "{detectors: []}",
+			wantDetectors: []metadata.CloudDetector{},
+			wantSources:   []transform.Source{transform.SourceK8s},
+		},
+		{
+			name:          "ECS only",
+			detection:     "{detectors: [ecs]}",
+			wantDetectors: []metadata.CloudDetector{metadata.CloudDetectorECS},
+			wantSources:   []transform.Source{transform.SourceK8s, transform.SourceECS},
+			wantEnabled:   []metadata.CloudDetector{metadata.CloudDetectorECS},
+		},
+		{
+			name:          "EC2 only",
+			detection:     "{detectors: [ec2]}",
+			wantDetectors: []metadata.CloudDetector{metadata.CloudDetectorEC2},
+			wantSources:   []transform.Source{transform.SourceK8s, transform.SourceRoute53},
+			wantEnabled:   []metadata.CloudDetector{metadata.CloudDetectorEC2},
+		},
+		{
+			name:          "EC2 and ECS",
+			detection:     "{detectors: [ec2, ecs]}",
+			wantDetectors: []metadata.CloudDetector{metadata.CloudDetectorEC2, metadata.CloudDetectorECS},
+			wantSources:   []transform.Source{transform.SourceK8s, transform.SourceECS, transform.SourceRoute53},
+			wantEnabled:   []metadata.CloudDetector{metadata.CloudDetectorEC2, metadata.CloudDetectorECS},
+		},
+		{
+			name:          "GCP only",
+			detection:     "{detectors: [gcp]}",
+			wantDetectors: []metadata.CloudDetector{metadata.CloudDetectorGCP},
+			wantSources:   []transform.Source{transform.SourceK8s},
+			wantEnabled:   []metadata.CloudDetector{metadata.CloudDetectorGCP},
+		},
+		{
+			name:          "Azure VM only",
+			detection:     "{detectors: [azure_vm]}",
+			wantDetectors: []metadata.CloudDetector{metadata.CloudDetectorAzureVM},
+			wantSources:   []transform.Source{transform.SourceK8s},
+			wantEnabled:   []metadata.CloudDetector{metadata.CloudDetectorAzureVM},
+		},
+		{
+			name:          "duplicate detector is idempotent",
+			detection:     "{detectors: [ecs, ecs]}",
+			wantDetectors: []metadata.CloudDetector{metadata.CloudDetectorECS, metadata.CloudDetectorECS},
+			wantSources:   []transform.Source{transform.SourceK8s, transform.SourceECS},
+			wantEnabled:   []metadata.CloudDetector{metadata.CloudDetectorECS},
+		},
+		{
+			name:          "disabled overrides list",
+			detection:     "{enabled: false, detectors: [ecs, ec2]}",
+			wantDetectors: []metadata.CloudDetector{metadata.CloudDetectorECS, metadata.CloudDetectorEC2},
+			wantSources:   []transform.Source{transform.SourceK8s},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			doc, _, err := schema.ParseStandaloneYAML([]byte(fmt.Sprintf(`
+file_format: "1.0"
+extensions:
+  obi:
+    version: "2.0"
+    enrich:
+      enrichers:
+        cloud:
+          detection: %s
+`, test.detection)))
+			require.NoError(t, err)
+
+			got, err := DocumentToRuntime(doc)
+			require.NoError(t, err)
+			require.Equal(t, test.wantDetectors, got.CloudMetadata.Detectors)
+			require.Equal(t, test.wantSources, got.NameResolver.Sources)
+			for _, detector := range []metadata.CloudDetector{
+				metadata.CloudDetectorAzureVM, metadata.CloudDetectorGCP,
+				metadata.CloudDetectorEC2, metadata.CloudDetectorECS,
+			} {
+				require.Equal(t, slices.Contains(test.wantEnabled, detector), got.CloudMetadata.Detects(detector), detector)
+			}
+		})
+	}
+}
+
+func TestDocumentToRuntimeRejectsUnsupportedCloudDetector(t *testing.T) {
+	t.Parallel()
+
+	_, _, err := schema.ParseStandaloneYAML([]byte(`
+file_format: "1.0"
+extensions:
+  obi:
+    version: "2.0"
+    enrich:
+      enrichers:
+        cloud:
+          detection:
+            detectors: [ec2, unknown]
+`))
+	require.ErrorContains(t, err, `invalid detector "unknown"`)
+
+	invalid := []schema.CloudDetector{"unknown"}
+	_, err = V2ToRuntime(&schema.Extension{
+		Version: schema.SupportedVersion,
+		Enrich: &schema.Enrich{Enrichers: schema.Enrichers{Cloud: schema.CloudEnricher{
+			Detection: schema.CloudDetection{Detectors: &invalid},
+		}}},
+	})
+	require.ErrorContains(t, err, `enrich.enrichers.cloud.detection.detectors: invalid detector "unknown"`)
+}
+
+func TestDocumentToRuntimeRejectsServiceNameSourceWithoutDetector(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		detectors string
+		source    string
+		required  metadata.CloudDetector
+	}{
+		{detectors: "[ec2]", source: "ecs", required: metadata.CloudDetectorECS},
+		{detectors: "[ecs]", source: "route53", required: metadata.CloudDetectorEC2},
+		{detectors: "[ecs]", source: "gce", required: metadata.CloudDetectorGCP},
+		{detectors: "[ec2]", source: "azure", required: metadata.CloudDetectorAzureVM},
+		{detectors: "[]", source: "ECS", required: metadata.CloudDetectorECS},
+	} {
+		t.Run(test.source, func(t *testing.T) {
+			t.Parallel()
+
+			doc, _, err := schema.ParseStandaloneYAML([]byte(fmt.Sprintf(`
+file_format: "1.0"
+extensions:
+  obi:
+    version: "2.0"
+    enrich:
+      enrichers:
+        cloud:
+          detection:
+            detectors: %s
+      service_name:
+        sources: [%s]
+`, test.detectors, test.source)))
+			require.NoError(t, err)
+
+			_, err = DocumentToRuntime(doc)
+			require.ErrorContains(t, err, fmt.Sprintf(
+				`enrich.service_name.sources: %q requires enrich.enrichers.cloud.detection.detectors to include %q`,
+				test.source, test.required,
+			))
+		})
+	}
+}
+
+func TestCloudDetectorListV2RoundTrip(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name      string
+		detectors []metadata.CloudDetector
+	}{
+		{name: "omitted"},
+		{name: "empty", detectors: []metadata.CloudDetector{}},
+		{name: "selected", detectors: []metadata.CloudDetector{metadata.CloudDetectorEC2}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg := defaultRuntimeConfig()
+			cfg.CloudMetadata.Detectors = test.detectors
+			cfg.NameResolver.Sources = []transform.Source{transform.SourceK8s}
+			doc, ext := RuntimeToV2(&cfg)
+			if test.detectors == nil {
+				require.Nil(t, ext.Enrich.Enrichers.Cloud.Detection.Detectors)
+			} else {
+				require.NotNil(t, ext.Enrich.Enrichers.Cloud.Detection.Detectors)
+			}
+
+			data, err := yaml.Marshal(doc)
+			require.NoError(t, err)
+			if test.detectors == nil {
+				require.NotContains(t, string(data), "detectors:")
+			} else if len(test.detectors) == 0 {
+				require.Contains(t, string(data), "detectors: []")
+			}
+
+			parsed, _, err := schema.ParseStandaloneYAML(data)
+			require.NoError(t, err)
+			got, err := DocumentToRuntime(parsed)
+			require.NoError(t, err)
+			require.Equal(t, test.detectors, got.CloudMetadata.Detectors)
+		})
+	}
 }
 
 func TestDocumentToRuntimeRejectsCloudSourcesWhenDetectionDisabled(t *testing.T) {
