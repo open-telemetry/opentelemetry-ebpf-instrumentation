@@ -641,6 +641,7 @@ func TestV2ToRuntimeHTTPPayloadExtractionGroups(t *testing.T) {
 		payloadExtractorRetrieval,
 		payloadExtractorOllama,
 		payloadExtractorCohere,
+		payloadExtractorJev,
 		payloadExtractorOpenAICompatible,
 	}
 	everyExtractor := append([]string{

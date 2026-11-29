@@ -44,9 +44,14 @@ func looksLikeHTTP1Request(buffer *largebuf.LargeBuffer) bool {
 }
 
 func parseHTTP2Request(buffer *largebuf.LargeBuffer, span *request.Span) (*http.Request, bool) {
-	body, header, ok := extractHTTP2(buffer)
+	body, header, authority, ok := extractHTTP2(buffer)
 	if !ok {
 		return nil, false
+	}
+
+	host := span.Host
+	if authority != "" {
+		host = authority
 	}
 
 	req := &http.Request{
@@ -55,8 +60,8 @@ func parseHTTP2Request(buffer *largebuf.LargeBuffer, span *request.Span) (*http.
 		ProtoMajor:    2,
 		ProtoMinor:    0,
 		Header:        header,
-		Host:          span.Host,
-		URL:           &url.URL{Path: span.Path, Host: span.Host},
+		Host:          host,
+		URL:           &url.URL{Path: span.Path, Host: host},
 		Body:          io.NopCloser(bytes.NewReader(body)),
 		ContentLength: int64(len(body)),
 	}
@@ -81,7 +86,7 @@ func looksLikeHTTP1Response(buffer *largebuf.LargeBuffer) bool {
 }
 
 func parseHTTP2Response(buffer *largebuf.LargeBuffer, req *http.Request, span *request.Span) (*http.Response, bool) {
-	body, header, ok := extractHTTP2(buffer)
+	body, header, _, ok := extractHTTP2(buffer)
 	if !ok {
 		return nil, false
 	}
@@ -117,7 +122,7 @@ func sniffContentEncoding(body []byte) string {
 	}
 }
 
-func extractHTTP2(buffer *largebuf.LargeBuffer) ([]byte, http.Header, bool) {
+func extractHTTP2(buffer *largebuf.LargeBuffer) ([]byte, http.Header, string, bool) {
 	reader := buffer.NewReader()
 
 	// Skip the preface when present
@@ -130,9 +135,17 @@ func extractHTTP2(buffer *largebuf.LargeBuffer) ([]byte, http.Header, bool) {
 	framer.SetMaxReadFrameSize(maxHTTP2ReadFrameSize)
 
 	header := http.Header{}
+	var authority string
 	dec := bhpack.NewDecoder(initialHeaderTableSize, nil)
 	dec.SetEmitFunc(func(hf bhpack.HeaderField) {
-		if hf.Value == "" || strings.HasPrefix(hf.Name, ":") || hf.Name == "<BAD INDEX>" {
+		if hf.Value == "" || hf.Name == "<BAD INDEX>" {
+			return
+		}
+		if hf.Name == ":authority" {
+			authority = hf.Value
+			return
+		}
+		if strings.HasPrefix(hf.Name, ":") {
 			return
 		}
 		header.Set(hf.Name, hf.Value)
@@ -153,12 +166,12 @@ func extractHTTP2(buffer *largebuf.LargeBuffer) ([]byte, http.Header, bool) {
 			// buffer.
 			body = append(body, ff.Data()...)
 			if ff.StreamEnded() {
-				return body, header, len(body) > 0
+				return body, header, authority, len(body) > 0
 			}
 		}
 	}
 
-	return body, header, len(body) > 0
+	return body, header, authority, len(body) > 0
 }
 
 func decodeHTTP2HeaderBlock(dec *bhpack.Decoder, framer *http2.Framer, hf *http2.HeadersFrame) {

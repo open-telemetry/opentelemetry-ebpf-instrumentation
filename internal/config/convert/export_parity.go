@@ -123,6 +123,7 @@ var payloadExtractorGenAIMembers = []string{
 	payloadExtractorRetrieval,
 	payloadExtractorOllama,
 	payloadExtractorCohere,
+	payloadExtractorJev,
 	payloadExtractorOpenAICompatible,
 }
 

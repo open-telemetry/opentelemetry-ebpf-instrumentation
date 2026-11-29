@@ -1211,3 +1211,92 @@ func TestJevSpan_MetadataGate(t *testing.T) {
 		})
 	}
 }
+
+func TestJevSpan_TokenAvailability(t *testing.T) {
+	tests := []struct {
+		name      string
+		usage     string
+		wantIn    int
+		wantInOK  bool
+		wantOut   int
+		wantOutOK bool
+	}{
+		{
+			name:      "missing usage",
+			usage:     ``,
+			wantInOK:  false,
+			wantOutOK: false,
+		},
+		{
+			name:      "explicit zero tokens",
+			usage:     `"usage":{"input_tokens":0,"output_tokens":0}`,
+			wantIn:    0,
+			wantInOK:  true,
+			wantOut:   0,
+			wantOutOK: true,
+		},
+		{
+			name:      "valid token counts",
+			usage:     `"usage":{"input_tokens":100,"output_tokens":50}`,
+			wantIn:    100,
+			wantInOK:  true,
+			wantOut:   50,
+			wantOutOK: true,
+		},
+		{
+			name:      "missing input tokens",
+			usage:     `"usage":{"output_tokens":50}`,
+			wantInOK:  false,
+			wantOut:   50,
+			wantOutOK: true,
+		},
+		{
+			name:      "missing output tokens",
+			usage:     `"usage":{"input_tokens":100}`,
+			wantIn:    100,
+			wantInOK:  true,
+			wantOutOK: false,
+		},
+		{
+			name:      "malformed usage fields",
+			usage:     `"usage":{"input_tokens":"abc","output_tokens":`,
+			wantInOK:  false,
+			wantOutOK: false,
+		},
+		{
+			name:      "malformed input valid output",
+			usage:     `"usage":{"input_tokens":"abc","output_tokens":50}`,
+			wantInOK:  false,
+			wantOut:   50,
+			wantOutOK: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			respBody := `{"id":"dec_1","model":"jev-1.13","answers":{"q":{"type":"noul","noul":0.5}}`
+			if tt.usage != "" {
+				respBody += "," + tt.usage
+			}
+			respBody += `}`
+
+			req := makeJevRequest(t, "https://api.typesafe.ai/api/v1/systemone", jevRequestBody)
+			resp := makeJevResponse(http.Header{
+				"Content-Type": []string{"application/json"},
+			}, respBody)
+
+			base := &request.Span{}
+			base.Path = "/api/v1/systemone"
+			span, ok := JevSpan(base, req, resp)
+			require.True(t, ok)
+			require.NotNil(t, span.GenAI.Jev)
+
+			in, inOK := span.GenAI.Jev.InputTokenCount()
+			out, outOK := span.GenAI.Jev.OutputTokenCount()
+			assert.Equal(t, tt.wantIn, in, "input token count")
+			assert.Equal(t, tt.wantInOK, inOK, "input token reported")
+			assert.Equal(t, tt.wantOut, out, "output token count")
+			assert.Equal(t, tt.wantOutOK, outOK, "output token reported")
+		})
+	}
+}
