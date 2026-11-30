@@ -84,14 +84,33 @@ type xidKey struct {
 	code   uint64
 }
 
+type processKey struct {
+	device uintptr
+	pid    uint32
+}
+
+// usage is the utilization of a process as fractions, or these fractions
+// added up over time, in seconds.
+type usage struct {
+	general, encoder, decoder float64
+}
+
 type collector struct {
 	lib           *library
 	driverVersion string
 	devices       []device
 	eventSet      uintptr
 	// NVML reports Xid errors as events, so the helper counts them.
-	xidErrors  map[xidKey]uint64
-	lastSample time.Time
+	xidErrors map[xidKey]uint64
+
+	// NVML only keeps the utilization of the processes for a few seconds, about
+	// 16 on a Tesla T4, so the helper reads it more often than it samples, and
+	// adds it up over the time between usageStart and usageEnd.
+	usage                map[processKey]usage
+	usageStart, usageEnd time.Time
+	// reportsUtilization is false for the GPUs that do not report the utilization of their processes.
+	reportsUtilization map[uintptr]bool
+	now                func() time.Time
 }
 
 func newCollector(lib *library) (*collector, error) {
@@ -100,11 +119,16 @@ func newCollector(lib *library) (*collector, error) {
 		return nil, err
 	}
 
+	start := time.Now()
 	c := &collector{
-		lib:           lib,
-		driverVersion: readString(driverVersionBufferSize, lib.DriverVersion),
-		xidErrors:     map[xidKey]uint64{},
-		lastSample:    time.Now(),
+		lib:                lib,
+		driverVersion:      readString(driverVersionBufferSize, lib.DriverVersion),
+		xidErrors:          map[xidKey]uint64{},
+		usage:              map[processKey]usage{},
+		usageStart:         start,
+		usageEnd:           start,
+		reportsUtilization: map[uintptr]bool{},
+		now:                time.Now,
 	}
 	for index := range count {
 		var handle uintptr
@@ -134,7 +158,7 @@ func newCollector(lib *library) (*collector, error) {
 }
 
 func (c *collector) sample() sample.Sample {
-	now := time.Now()
+	c.pollUtilization()
 	c.countXidErrors()
 
 	out := sample.Sample{DriverVersion: c.driverVersion}
@@ -142,7 +166,8 @@ func (c *collector) sample() sample.Sample {
 		out.Devices = append(out.Devices, c.sampleDevice(dev))
 	}
 
-	c.lastSample = now
+	clear(c.usage)
+	c.usageStart = c.usageEnd
 
 	return out
 }
@@ -253,7 +278,7 @@ func (c *collector) memoryTemperature(h uintptr) *float64 {
 }
 
 func (c *collector) processes(h uintptr) []sample.Process {
-	utilizations, perProcess := c.processUtilizations(h)
+	elapsed := c.usageEnd.Sub(c.usageStart).Seconds()
 
 	var out []sample.Process
 	for _, info := range c.processInfos(h) {
@@ -264,12 +289,12 @@ func (c *collector) processes(h uintptr) []sample.Process {
 			add("process.gpu.memory.usage", "", new(float64(info.usedGPUMemory)))
 		}
 
-		// A process without a utilization entry did not use the GPU since the previous sample.
-		if perProcess {
-			u := utilizations[info.pid]
-			add("process.gpu.utilization", "general", new(float64(u.smUtil)*fromPercent))
-			add("process.gpu.utilization", "encoder", new(float64(u.encUtil)*fromPercent))
-			add("process.gpu.utilization", "decoder", new(float64(u.decUtil)*fromPercent))
+		// A process without usage did not use the GPU since the previous sample.
+		if c.reportsUtilization[h] && elapsed > 0 {
+			u := c.usage[processKey{device: h, pid: info.pid}]
+			add("process.gpu.utilization", "general", new(u.general/elapsed))
+			add("process.gpu.utilization", "encoder", new(u.encoder/elapsed))
+			add("process.gpu.utilization", "decoder", new(u.decoder/elapsed))
 		}
 
 		out = append(out, process)
@@ -278,27 +303,64 @@ func (c *collector) processes(h uintptr) []sample.Process {
 	return out
 }
 
+// processInfos lists the processes that compute or render on the GPU. NVML
+// lists a process that does both twice, and it is returned once.
 func (c *collector) processInfos(h uintptr) []nvmlProcessInfo {
+	infos := runningProcesses(h, c.lib.ComputeProcesses)
+
+	listed := make(map[uint32]bool, len(infos))
+	for _, info := range infos {
+		listed[info.pid] = true
+	}
+
+	for _, info := range runningProcesses(h, c.lib.GraphicsProcesses) {
+		if !listed[info.pid] {
+			infos = append(infos, info)
+		}
+	}
+
+	return infos
+}
+
+func runningProcesses(h uintptr, list func(device uintptr, count *uint32, infos *nvmlProcessInfo) int32) []nvmlProcessInfo {
 	var count uint32
-	if c.lib.ComputeProcesses(h, &count, nil) != nvmlInsufficientSize {
+	if list(h, &count, nil) != nvmlInsufficientSize {
 		return nil
 	}
 
 	// Leaves room for the processes that start between the two calls.
 	count *= 2
 	infos := make([]nvmlProcessInfo, count)
-	if c.lib.ComputeProcesses(h, &count, &infos[0]) != nvmlSuccess {
+	if list(h, &count, &infos[0]) != nvmlSuccess {
 		return nil
 	}
 
 	return infos[:count]
 }
 
-// processUtilizations returns the utilization of the processes that used the
-// GPU since the previous sample, and false when the GPU does not report it.
-func (c *collector) processUtilizations(h uintptr) (map[uint32]nvmlProcessUtilization, bool) {
-	since := uint64(c.lastSample.UnixMicro())
+// pollUtilization adds up the utilization that the processes had since the previous poll.
+func (c *collector) pollUtilization() {
+	now := c.now()
+	since := uint64(c.usageEnd.UnixMicro())
+	elapsed := now.Sub(c.usageEnd).Seconds()
+	c.usageEnd = now
 
+	for _, dev := range c.devices {
+		for pid, recent := range c.recentUtilization(dev.handle, since) {
+			key := processKey{device: dev.handle, pid: pid}
+			total := c.usage[key]
+			total.general += recent.general * elapsed
+			total.encoder += recent.encoder * elapsed
+			total.decoder += recent.decoder * elapsed
+			c.usage[key] = total
+		}
+	}
+}
+
+// recentUtilization returns the utilization that NVML reports for each
+// process after the since timestamp. A process that NVML reports more than
+// once gets the average of its entries.
+func (c *collector) recentUtilization(h uintptr, since uint64) map[uint32]usage {
 	var count uint32
 	code := c.lib.ProcessUtilization(h, nil, &count, since)
 
@@ -309,20 +371,33 @@ func (c *collector) processUtilizations(h uintptr) (map[uint32]nvmlProcessUtiliz
 		samples = samples[:min(count, uint32(len(samples)))]
 	}
 
+	// No process used the GPU after the since timestamp.
 	if code == nvmlNotFound {
-		samples = nil
-	} else if code != nvmlSuccess {
-		return nil, false
+		samples, code = nil, nvmlSuccess
 	}
 
-	latest := make(map[uint32]nvmlProcessUtilization, len(samples))
+	c.reportsUtilization[h] = code == nvmlSuccess
+	if code != nvmlSuccess {
+		return nil
+	}
+
+	sums := make(map[uint32]usage, len(samples))
+	entries := make(map[uint32]float64, len(samples))
 	for _, s := range samples {
-		if previous, ok := latest[s.pid]; !ok || s.timestamp > previous.timestamp {
-			latest[s.pid] = s
-		}
+		sum := sums[s.pid]
+		sum.general += float64(s.smUtil) * fromPercent
+		sum.encoder += float64(s.encUtil) * fromPercent
+		sum.decoder += float64(s.decUtil) * fromPercent
+		sums[s.pid] = sum
+		entries[s.pid]++
 	}
 
-	return latest, true
+	for pid, sum := range sums {
+		n := entries[pid]
+		sums[pid] = usage{general: sum.general / n, encoder: sum.encoder / n, decoder: sum.decoder / n}
+	}
+
+	return sums
 }
 
 func (c *collector) countXidErrors() {

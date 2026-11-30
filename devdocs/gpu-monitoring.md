@@ -279,7 +279,9 @@ the OBI binary:
    written to the host.
 3. Every `interval`, the helper prints one JSON line with the metric values of
    each GPU and of each process that uses it, already in the units of the
-   metrics. The record is defined in `pkg/internal/nvml/sample`.
+   metrics. The record is defined in `pkg/internal/nvml/sample`. NVML only
+   keeps the utilization of the processes for a few seconds, so the helper
+   reads it every second and sends its average over the `interval`.
 4. OBI keeps the values of the most recent sample and reports them each time
    the metrics are collected. The series of a GPU or a process that went away
    disappear at the next sample.
@@ -300,6 +302,8 @@ and then in the directories where these platforms install the driver:
 |:---------|:------------|
 | NVIDIA GPU Operator | `/run/nvidia/driver` |
 | GKE Container-Optimized OS | `/home/kubernetes/bin/nvidia` |
+| GKE Ubuntu, with the driver installer of Google | `/opt/nvidia` |
+| NVIDIA container runtime | `/usr/local/nvidia` |
 
 When the driver is installed elsewhere, set `driver_root` to its directory on
 the host. OBI then looks only there, in `usr/lib/<multiarch>`, `usr/lib64` and
@@ -404,6 +408,9 @@ Notes on what the values mean:
   GPU, so counting them gives their number.
 - `hw.gpu.clock.throttled` reports `1` for each reason that currently limits
   the clocks of the GPU and `0` for the others.
+- `process.gpu.utilization` is the average utilization of the process since
+  the previous reading. The other utilization metrics are what the GPU
+  reports when it is read.
 
 Every metric carries `hw.id` and `hw.name`. For NVIDIA, `hw.id` is the NVML
 identifier of the GPU, such as `GPU-4dd8a2f9-1c57-6a0b-9d3e-2f5b7c8e9a10`. It
@@ -435,8 +442,7 @@ up-down counters, and keeps the highest value of gauges.
 
 ### Limitations
 
-- The GPU usage of a process is only reported for NVIDIA GPUs, and only for
-  compute processes, not graphics processes.
+- The GPU usage of a process is only reported for NVIDIA GPUs.
 - GPUs split with MIG are reported as whole devices.
 - NVML does not report utilization per process on every GPU. Where it does
   not, `process.gpu.utilization` is omitted.

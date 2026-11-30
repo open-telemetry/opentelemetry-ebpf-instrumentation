@@ -7,6 +7,7 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"time"
 	"unsafe"
 
 	"github.com/stretchr/testify/assert"
@@ -279,6 +280,8 @@ func TestLibraryPaths(t *testing.T) {
 	assert.Equal(t, libraryName, paths[0])
 	assert.Contains(t, paths, "/run/nvidia/driver/usr/lib64/"+libraryName)
 	assert.Contains(t, paths, "/home/kubernetes/bin/nvidia/lib64/"+libraryName)
+	assert.Contains(t, paths, "/opt/nvidia/lib64/"+libraryName)
+	assert.Contains(t, paths, "/usr/local/nvidia/lib64/"+libraryName)
 
 	// A driver root replaces every other location.
 	paths = libraryPaths("/opt/nvidia")
@@ -286,4 +289,77 @@ func TestLibraryPaths(t *testing.T) {
 	for _, path := range paths {
 		assert.True(t, strings.HasPrefix(path, "/opt/nvidia/"), path)
 	}
+}
+
+// The utilization of a process is the average over the time between two
+// samples, not what NVML reports when the sample is taken.
+func TestProcessUtilizationIsAveragedBetweenSamples(t *testing.T) {
+	lib := fakeLibrary()
+
+	// NVML reports the process twice in the first poll and not at all afterwards.
+	polls := 0
+	lib.ProcessUtilization = func(_ uintptr, samples *nvmlProcessUtilization, count *uint32, _ uint64) int32 {
+		if samples == nil {
+			polls++
+			if polls > 1 {
+				return nvmlNotFound
+			}
+			*count = 2
+			return nvmlInsufficientSize
+		}
+
+		entries := unsafe.Slice(samples, *count)
+		entries[0] = nvmlProcessUtilization{pid: 4242, smUtil: 100, encUtil: 20}
+		entries[1] = nvmlProcessUtilization{pid: 4242, smUtil: 60}
+		*count = 2
+		return nvmlSuccess
+	}
+
+	c, err := newCollector(lib)
+	require.NoError(t, err)
+
+	now := c.usageStart
+	c.now = func() time.Time { return now }
+
+	// 80% during the first second, and nothing during the next one.
+	now = now.Add(time.Second)
+	c.pollUtilization()
+	now = now.Add(time.Second)
+	values := valuesOf(c.sample().Devices[0].Processes[0].Values)
+	assert.InDelta(t, 0.4, values["process.gpu.utilization/general"], 1e-9)
+	assert.InDelta(t, 0.05, values["process.gpu.utilization/encoder"], 1e-9)
+	assert.InDelta(t, 0.0, values["process.gpu.utilization/decoder"], 1e-9)
+
+	// The next sample starts over.
+	now = now.Add(time.Second)
+	values = valuesOf(c.sample().Devices[0].Processes[0].Values)
+	assert.InDelta(t, 0.0, values["process.gpu.utilization/general"], 1e-9)
+}
+
+func TestSampleListsGraphicsProcesses(t *testing.T) {
+	lib := fakeLibrary()
+	lib.GraphicsProcesses = func(_ uintptr, count *uint32, infos *nvmlProcessInfo) int32 {
+		if *count < 2 {
+			*count = 2
+			return nvmlInsufficientSize
+		}
+		processes := unsafe.Slice(infos, *count)
+		processes[0] = nvmlProcessInfo{pid: 4242, usedGPUMemory: gib}
+		processes[1] = nvmlProcessInfo{pid: 4244, usedGPUMemory: 2 * gib}
+		*count = 2
+		return nvmlSuccess
+	}
+
+	c, err := newCollector(lib)
+	require.NoError(t, err)
+
+	var pids []uint32
+	processes := c.sample().Devices[0].Processes
+	for _, process := range processes {
+		pids = append(pids, process.PID)
+	}
+
+	// A process that computes and renders is listed once.
+	assert.Equal(t, []uint32{4242, 4243, 4244}, pids)
+	assert.InDelta(t, 2.0*gib, valuesOf(processes[2].Values)["process.gpu.memory.usage/"], 1e-9)
 }

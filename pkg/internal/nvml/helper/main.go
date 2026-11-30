@@ -20,6 +20,9 @@ import (
 	"go.opentelemetry.io/obi/pkg/internal/nvml/sample"
 )
 
+// Time between two readings of the utilization of the processes, when samples are further apart.
+const utilizationPollInterval = time.Second
+
 func main() {
 	interval := flag.Duration("interval", 30*time.Second, "time between two samples")
 	driverRoot := flag.String("driver-root", "", "root directory of the NVIDIA driver files, when they are outside the known locations")
@@ -52,7 +55,14 @@ func run(interval time.Duration, driverRoot string) error {
 	}
 
 	encoder := json.NewEncoder(os.Stdout)
-	for ticker := time.NewTicker(interval); ; <-ticker.C {
+	ticker := time.NewTicker(min(interval, utilizationPollInterval))
+	for nextSample := time.Now(); ; <-ticker.C {
+		if time.Now().Before(nextSample) {
+			c.pollUtilization()
+			continue
+		}
+
+		nextSample = nextSample.Add(interval)
 		if err := encoder.Encode(c.sample()); err != nil {
 			return fmt.Errorf("writing sample: %w", err)
 		}

@@ -22,6 +22,10 @@ var knownDriverRoots = []string{
 	"/run/nvidia/driver",
 	// GKE Container-Optimized OS
 	"/home/kubernetes/bin/nvidia",
+	// GKE Ubuntu, with the driver installer of Google
+	"/opt/nvidia",
+	// NVIDIA container runtime
+	"/usr/local/nvidia",
 }
 
 var errNoLibrary = errors.New("loading " + libraryName)
@@ -62,13 +66,13 @@ type nvmlProcessInfo struct {
 }
 
 type nvmlProcessUtilization struct {
-	pid       uint32
-	_         uint32
-	timestamp uint64
-	smUtil    uint32
-	_         uint32
-	encUtil   uint32
-	decUtil   uint32
+	pid     uint32
+	_       uint32
+	_       uint64
+	smUtil  uint32
+	_       uint32
+	encUtil uint32
+	decUtil uint32
 }
 
 type nvmlFieldValue struct {
@@ -118,6 +122,7 @@ type library struct {
 	FieldValues          func(device uintptr, count int32, values *nvmlFieldValue) int32                          `nvml:"nvmlDeviceGetFieldValues"`
 	RemappedRows         func(device uintptr, corrected, uncorrected, pending, failed *uint32) int32              `nvml:"nvmlDeviceGetRemappedRows"`
 	ComputeProcesses     func(device uintptr, count *uint32, infos *nvmlProcessInfo) int32                        `nvml:"nvmlDeviceGetComputeRunningProcesses_v3,nvmlDeviceGetComputeRunningProcesses_v2"`
+	GraphicsProcesses    func(device uintptr, count *uint32, infos *nvmlProcessInfo) int32                        `nvml:"nvmlDeviceGetGraphicsRunningProcesses_v3,nvmlDeviceGetGraphicsRunningProcesses_v2"`
 	ProcessUtilization   func(device uintptr, samples *nvmlProcessUtilization, count *uint32, since uint64) int32 `nvml:"nvmlDeviceGetProcessUtilization"`
 	EventSetCreate       func(set *uintptr) int32                                                                 `nvml:"nvmlEventSetCreate"`
 	RegisterEvents       func(device uintptr, eventTypes uint64, set uintptr) int32                               `nvml:"nvmlDeviceRegisterEvents"`
