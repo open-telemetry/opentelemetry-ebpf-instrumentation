@@ -52,33 +52,102 @@ func addTestLivepatch(t *testing.T, root, module, symbol string) string {
 	return dir
 }
 
-func TestActiveLivepatch(t *testing.T) {
+func TestActiveLivepatches(t *testing.T) {
 	root := t.TempDir()
 	// A patch to a different kernel object can name the same function.
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "unrelated", "other_object", "listener,1"), 0o755))
 	first := addTestLivepatch(t, root, "z_first", "listener")
-	module, err := activeLivepatch(root, "listener")
+	modules, err := activeLivepatches(root, "listener")
 	require.NoError(t, err)
-	require.Equal(t, "z_first", module)
+	require.Equal(t, []string{"z_first"}, modules)
 
 	second := addTestLivepatch(t, root, "a_second", "listener")
-	_, err = activeLivepatch(root, "listener")
+	modules, err = activeLivepatches(root, "listener")
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"z_first", "a_second"}, modules)
+	writePatchAttribute(t, second, "stack_order", "invalid")
+	_, err = activeLivepatches(root, "listener")
 	require.ErrorContains(t, err, "cannot order livepatches")
 	writePatchAttribute(t, first, "stack_order", "9")
 	writePatchAttribute(t, second, "stack_order", "10")
-	module, err = activeLivepatch(root, "listener")
+	modules, err = activeLivepatches(root, "listener")
 	require.NoError(t, err)
-	require.Equal(t, "a_second", module)
+	require.Equal(t, []string{"a_second"}, modules)
 
 	writePatchAttribute(t, second, "enabled", "0")
 	writePatchAttribute(t, second, "transition", "1")
-	module, err = activeLivepatch(root, "listener")
+	modules, err = activeLivepatches(root, "listener")
 	require.NoError(t, err)
-	require.Empty(t, module)
+	require.Equal(t, []string{"z_first"}, modules)
 	writePatchAttribute(t, second, "transition", "0")
-	module, err = activeLivepatch(root, "listener")
+	modules, err = activeLivepatches(root, "listener")
 	require.NoError(t, err)
-	require.Equal(t, "z_first", module)
+	require.Equal(t, []string{"z_first"}, modules)
+}
+
+func TestUnorderedLivepatchStack(t *testing.T) {
+	restoreAttachments(t)
+	m := useTestMonitor(t)
+	addTestLivepatch(t, m.patchDir, "first", "listener")
+	second := addTestLivepatch(t, m.patchDir, "second", "listener")
+	const symbols = "0 T listener\n0 t listener [first]\n0 t listener [second]\n0 t listener [unrelated]\n"
+	require.NoError(t, os.WriteFile(m.kallsyms, []byte(symbols), 0o600))
+	attachPMU = func(string, *ebpf.Program, bool) (io.Closer, error) { return nil, unix.EADDRNOTAVAIL }
+	links := map[string]*countedLink{}
+	attachExactPMU = func(target string, _ *ebpf.Program, _ bool) (io.Closer, error) {
+		require.NotContains(t, links, target, "each target must be armed only once")
+		links[target] = &countedLink{}
+		return links[target], nil
+	}
+
+	probe, err := Attach("listener", nil, false)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, probe.Close()) })
+	require.Len(t, links, 2)
+	require.Contains(t, links, "first:listener")
+	require.Contains(t, links, "second:listener")
+	require.NoError(t, m.scan())
+
+	writePatchAttribute(t, second, "enabled", "0")
+	writePatchAttribute(t, second, "transition", "1")
+	require.NoError(t, m.scan())
+	require.Zero(t, links["first:listener"].closes)
+	writePatchAttribute(t, second, "transition", "0")
+	require.NoError(t, m.scan())
+	require.Equal(t, 1, links["second:listener"].closes)
+
+	addTestLivepatch(t, m.patchDir, "third", "listener")
+	require.NoError(t, os.WriteFile(m.kallsyms, []byte(symbols+"0 t listener [third]\n"), 0o600))
+	require.NoError(t, m.scan())
+	require.Len(t, links, 3)
+	require.Contains(t, links, "third:listener")
+	require.NoError(t, probe.Close())
+	require.NoError(t, probe.Close())
+	for _, link := range links {
+		require.Equal(t, 1, link.closes)
+	}
+}
+
+func TestAttachCleansUpPartialLivepatchStack(t *testing.T) {
+	restoreAttachments(t)
+	m := useTestMonitor(t)
+	addTestLivepatch(t, m.patchDir, "first", "listener")
+	addTestLivepatch(t, m.patchDir, "second", "listener")
+	require.NoError(t, os.WriteFile(m.kallsyms, []byte("0 T listener\n0 t listener [first]\n0 t listener [second]\n"), 0o600))
+	attachPMU = func(string, *ebpf.Program, bool) (io.Closer, error) { return nil, unix.EADDRNOTAVAIL }
+	first := &countedLink{}
+	attachExactPMU = func(target string, _ *ebpf.Program, _ bool) (io.Closer, error) {
+		if target == "first:listener" {
+			return first, nil
+		}
+		require.Equal(t, "second:listener", target)
+		return nil, unix.EBUSY
+	}
+	probe, err := Attach("listener", nil, true)
+	require.ErrorIs(t, err, unix.EBUSY)
+	require.Nil(t, probe)
+	require.Equal(t, 1, first.closes)
+	require.Empty(t, m.probes)
 }
 
 func TestReplacementHandoff(t *testing.T) {

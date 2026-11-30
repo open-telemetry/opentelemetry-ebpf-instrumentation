@@ -99,25 +99,32 @@ func (symbols kallsyms) ambiguousFunction(name string) bool {
 	return false
 }
 
-// An empty target means the original name is ambiguous and the scan must try again.
-func (symbols kallsyms) target(symbol, patchDir string) (string, error) {
+// An empty list means the original name is ambiguous and the scan must try again.
+func (symbols kallsyms) targets(symbol, patchDir string) ([]string, error) {
 	owners := symbols[symbol]
 	base := owners[""]
 	if base.count != 1 || !base.function {
-		return "", fmt.Errorf("cannot identify a single vmlinux function for %q", symbol)
+		return nil, fmt.Errorf("cannot identify a single vmlinux function for %q", symbol)
 	}
 	if len(owners) == 1 {
-		return symbol, nil
+		return []string{symbol}, nil
 	}
 
-	module, err := activeLivepatch(patchDir, symbol)
-	if err != nil || module == "" {
-		return "", err
+	modules, err := activeLivepatches(patchDir, symbol)
+	if err != nil {
+		return nil, err
 	}
+
 	// Sysfs names the original function. Use a qualified name only if the patch defines that symbol.
-	replacement := owners[module]
-	if replacement.count != 1 || !replacement.function {
-		return "", fmt.Errorf("cannot identify function %q in livepatch %s", symbol, module)
+	targets := make([]string, 0, len(modules))
+	for _, module := range modules {
+		replacement := owners[module]
+		if replacement.count != 1 || !replacement.function {
+			return nil, fmt.Errorf("cannot identify function %q in livepatch %s", symbol, module)
+		}
+
+		targets = append(targets, module+":"+symbol)
 	}
-	return module + ":" + symbol, nil
+
+	return targets, nil
 }

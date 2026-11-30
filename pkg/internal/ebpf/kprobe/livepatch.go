@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,8 +40,7 @@ type watchedProbe struct {
 	symbol  string
 	ret     bool
 	program *ebpf.Program
-	target  string
-	link    io.Closer
+	links   map[string]io.Closer
 
 	updateFailed bool
 	once         sync.Once
@@ -51,13 +51,13 @@ func (m *probeMonitor) attachResolved(
 	symbol string, prog *ebpf.Program, ret bool, symbols kallsyms,
 	attach func(string, *ebpf.Program, bool) (io.Closer, error),
 ) (io.Closer, error) {
-	target, err := symbols.target(symbol, m.patchDir)
+	targets, err := symbols.targets(symbol, m.patchDir)
 	if err != nil {
 		return nil, err
 	}
 
-	if target == symbol {
-		return attach(target, prog, ret)
+	if len(targets) == 1 && targets[0] == symbol {
+		return attach(symbol, prog, ret)
 	}
 
 	// The caller can close its program while the monitor still needs to move the probe.
@@ -65,12 +65,9 @@ func (m *probeMonitor) attachResolved(
 	if err != nil {
 		return nil, err
 	}
-	p := &watchedProbe{monitor: m, symbol: symbol, ret: ret, program: clone, target: target}
-	if target != "" {
-		p.link, err = attach(target, prog, ret)
-		if err != nil {
-			return nil, errors.Join(err, clone.Close())
-		}
+	p := &watchedProbe{monitor: m, symbol: symbol, ret: ret, program: clone, links: map[string]io.Closer{}}
+	if err := p.attachMissing(targets, attach); err != nil {
+		return nil, errors.Join(err, p.closeExcept(nil), clone.Close())
 	}
 
 	m.mu.Lock()
@@ -108,11 +105,7 @@ func (p *watchedProbe) Close() error {
 		m.mu.Lock()
 		defer m.mu.Unlock()
 
-		p.closeErr = m.unwatch(p)
-
-		if p.link != nil {
-			p.closeErr = errors.Join(p.closeErr, p.link.Close())
-		}
+		p.closeErr = errors.Join(m.unwatch(p), p.closeExcept(nil))
 	})
 
 	return p.closeErr
@@ -151,47 +144,67 @@ func (m *probeMonitor) scan() error {
 
 	var discoveryErr error
 	for p := range m.probes {
-		target, err := symbols.target(p.symbol, m.patchDir)
+		targets, err := symbols.targets(p.symbol, m.patchDir)
 		if err != nil {
 			p.report(err)
 			discoveryErr = errors.Join(discoveryErr, err)
 			continue
 		}
-		p.report(p.update(target))
+		p.report(p.update(targets))
 	}
 	return discoveryErr
 }
 
-func (p *watchedProbe) update(target string) error {
-	if target == p.target {
-		return nil
-	}
-
-	name := target
-	if name == "" {
-		// Try the original once on rollback, even while the retired module is loaded.
-		name = p.symbol
-	}
-
-	next, attachErr := attachTarget(name, p.program, p.ret)
-	if attachErr != nil && target != "" {
-		return attachErr
-	}
-
-	// Release the retired module even if its name still prevents attaching the original.
+func (p *watchedProbe) update(targets []string) error {
 	var err error
-
-	if p.link != nil {
-		err = p.link.Close()
+	if len(targets) == 0 {
+		if len(p.links) == 0 {
+			return nil
+		}
+		// Release the retired modules so they can unload, then try the original name once.
+		err = p.closeExcept(nil)
+		targets = []string{p.symbol}
 	}
 
-	p.link, p.target = next, target
-	if attachErr == nil && name == p.symbol {
-		p.target = name
+	if attachErr := p.attachMissing(targets, attachTarget); attachErr != nil {
+		return errors.Join(attachErr, err)
+	}
+
+	err = errors.Join(err, p.closeExcept(targets))
+	if p.links[p.symbol] != nil {
 		err = errors.Join(err, p.monitor.unwatch(p))
 	}
 
-	return errors.Join(attachErr, err)
+	return err
+}
+
+func (p *watchedProbe) attachMissing(targets []string, attach func(string, *ebpf.Program, bool) (io.Closer, error)) error {
+	for _, target := range targets {
+		if p.links[target] != nil {
+			continue
+		}
+
+		link, err := attach(target, p.program, p.ret)
+		if err != nil {
+			return err
+		}
+
+		p.links[target] = link
+	}
+
+	return nil
+}
+
+func (p *watchedProbe) closeExcept(keep []string) error {
+	var err error
+	for target, link := range p.links {
+		if !slices.Contains(keep, target) {
+			err = errors.Join(err, link.Close())
+			delete(p.links, target)
+		}
+	}
+
+	return err
 }
 
 func (p *watchedProbe) report(err error) {
@@ -201,10 +214,10 @@ func (p *watchedProbe) report(err error) {
 	p.updateFailed = err != nil
 }
 
-func activeLivepatch(root, symbol string) (string, error) {
+func activeLivepatches(root, symbol string) ([]string, error) {
 	patches, err := os.ReadDir(root)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 
 	var active []string
@@ -222,21 +235,21 @@ func activeLivepatch(root, symbol string) (string, error) {
 		}
 
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 
 		transition, err := patchAttribute(dir, "transition")
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 
 		if transition != 0 {
-			return "", nil
+			continue
 		}
 
 		enabled, err := patchAttribute(dir, "enabled")
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 
 		if enabled == 1 {
@@ -244,28 +257,29 @@ func activeLivepatch(root, symbol string) (string, error) {
 		}
 	}
 
-	switch len(active) {
-	case 0:
-		return "", nil
-	case 1:
-		return active[0], nil
+	if len(active) <= 1 {
+		return active, nil
 	}
 
-	// Linux 6.14 added stack_order. Older kernels cannot identify the top of a stack.
-	var latest string
+	var top []string
 	var highest int
 	for _, module := range active {
 		order, err := patchAttribute(filepath.Join(root, module), "stack_order")
+		if errors.Is(err, os.ErrNotExist) {
+			// Older kernels still dispatch each call to just one replacement.
+			return active, nil
+		}
 		if err != nil {
-			return "", fmt.Errorf("cannot order livepatches for %q: %w", symbol, err)
+			return nil, fmt.Errorf("cannot order livepatches for %q: %w", symbol, err)
 		}
 
 		if order > highest {
-			latest, highest = module, order
+			highest = order
+			top = []string{module}
 		}
 	}
 
-	return latest, nil
+	return top, nil
 }
 
 func patchAttribute(dir, name string) (int, error) {
