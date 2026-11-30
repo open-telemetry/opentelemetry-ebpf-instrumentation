@@ -1,0 +1,297 @@
+// Copyright The OpenTelemetry Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package harvest
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func writeJSApp(t *testing.T, files map[string]string) string {
+	t.Helper()
+
+	dir := t.TempDir()
+	for name, source := range files {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(source), 0o644))
+	}
+
+	return dir
+}
+
+func harvestJSApp(t *testing.T, files map[string]string) []string {
+	t.Helper()
+
+	extractor := NewRouteExtractor()
+	require.NoError(t, extractor.ScanDirectory(t.Context(), writeJSApp(t, files)))
+
+	routes, err := extractor.GetHarvestedRoutes(t.Context())
+	require.NoError(t, err)
+
+	return routes
+}
+
+func TestMountsAcrossFiles(t *testing.T) {
+	bookRoutes := []string{"/health", "/book", "/book/:id", "/book/:id/duplicate"}
+
+	tests := []struct {
+		name   string
+		files  map[string]string
+		routes []string
+	}{
+		{
+			name: "hono default import",
+			files: map[string]string{
+				"index.mjs": `
+import { Hono } from 'hono'
+import book from './routes/book.mjs'
+const app = new Hono()
+app.get('/health', (c) => c.text('ok'))
+app.route('/book', book)
+`,
+				"routes/book.mjs": `
+import { Hono } from 'hono'
+const book = new Hono()
+book.get('/', (c) => c.text('List Books'))
+book.get('/:id', (c) => c.text('Get Book'))
+book.post('/:id/duplicate', (c) => c.text('Duplicate'))
+export default book
+`,
+			},
+			routes: bookRoutes,
+		},
+		{
+			name: "express inline require",
+			files: map[string]string{
+				"index.js": `
+const app = express()
+app.get('/health', handler)
+app.use('/book', require('./routes/book'))
+`,
+				"routes/book.js": `
+const router = express.Router()
+router.get('/', handler)
+router.get('/:id', handler)
+router.post('/:id/duplicate', handler)
+module.exports = router
+`,
+			},
+			routes: bookRoutes,
+		},
+		{
+			name: "express destructured require",
+			files: map[string]string{
+				"index.js": `
+const { bookRouter } = require('./book')
+app.get('/health', handler)
+app.use('/book', bookRouter)
+`,
+				"book.js": `
+const bookRouter = express.Router()
+bookRouter.get('/', handler)
+bookRouter.get('/:id', handler)
+bookRouter.post('/:id/duplicate', handler)
+module.exports = { bookRouter }
+`,
+			},
+			routes: bookRoutes,
+		},
+		{
+			name: "named import over several lines with an alias",
+			files: map[string]string{
+				"index.ts": `
+import {
+  bookRouter as books,
+  unrelated,
+} from './book'
+app.get('/health', handler)
+app.use('/book', books)
+`,
+				"book.ts": `
+export const bookRouter = new Hono()
+bookRouter.get('/', handler)
+bookRouter.get('/:id', handler)
+bookRouter.post('/:id/duplicate', handler)
+`,
+			},
+			routes: bookRoutes,
+		},
+		{
+			name: "typescript import with a js extension",
+			files: map[string]string{
+				"index.ts": `
+import book from './book.js'
+app.get('/health', handler)
+app.route('/book', book)
+`,
+				"book.ts": `
+const book = new Hono()
+book.get('/', handler)
+book.get('/:id', handler)
+book.post('/:id/duplicate', handler)
+export default book
+`,
+			},
+			routes: bookRoutes,
+		},
+		{
+			name: "directory index",
+			files: map[string]string{
+				"index.js": `
+const book = require('./book')
+app.get('/health', handler)
+app.use('/book', book)
+`,
+				"book/index.js": `
+const router = express.Router()
+router.get('/', handler)
+router.get('/:id', handler)
+router.post('/:id/duplicate', handler)
+module.exports = router
+`,
+			},
+			routes: bookRoutes,
+		},
+		{
+			name: "mounts nested across files",
+			files: map[string]string{
+				"index.js": `
+import v1 from './v1'
+app.use('/api', v1)
+`,
+				"v1.js": `
+const v1 = Router()
+v1.use('/book', require('./book'))
+export default v1
+`,
+				"book.js": `
+const router = Router()
+router.get('/:id', handler)
+module.exports = router
+`,
+			},
+			routes: []string{"/api/book/:id"},
+		},
+		{
+			name: "prefix held by a constant of the file",
+			files: map[string]string{
+				"index.js": `
+const API = '/api'
+app.use(API, require('./book'))
+`,
+				"book.js": `
+const router = Router()
+router.get('/:id', handler)
+module.exports = router
+`,
+			},
+			routes: []string{"/api/:id"},
+		},
+		{
+			name: "middleware call before the router mounts at the root",
+			files: map[string]string{
+				"index.js": `
+app.use(express.json(), require('./book'))
+`,
+				"book.js": `
+const router = Router()
+router.get('/:id', handler)
+module.exports = router
+`,
+			},
+			routes: []string{"/:id"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.ElementsMatch(t, tt.routes, harvestJSApp(t, tt.files))
+		})
+	}
+}
+
+// A router mounted under a prefix that cannot be resolved has no better route
+// than the unmatched one: any template would be wrong.
+func TestUnresolvedMountsDropTheRoutes(t *testing.T) {
+	router := "const router = Router()\nrouter.get('/:id', handler)\nmodule.exports = router\n"
+
+	tests := []struct {
+		name  string
+		index string
+		book  string
+	}{
+		{
+			name:  "template literal prefix",
+			index: "app.use(`${base}/book`, require('./book'))",
+			book:  router,
+		},
+		{
+			name:  "concatenated prefix",
+			index: "app.use('/api' + version, require('./book'))",
+			book:  router,
+		},
+		{
+			name:  "prefix imported from another module",
+			index: "const { API } = require('./config')\napp.use(API, require('./book'))",
+			book:  router,
+		},
+		{
+			// a path variable and a middleware cannot be told apart
+			name:  "identifier that is not a constant of the file",
+			index: "app.use(auth, require('./book'))",
+			book:  router,
+		},
+		{
+			name:  "prefix read from a member",
+			index: "app.use(config.prefix, require('./book'))",
+			book:  router,
+		},
+		{
+			name:  "regular expression prefix",
+			index: "app.use(/^\\/v[0-9]+/, require('./book'))",
+			book:  router,
+		},
+		{
+			name:  "hono route with a variable path",
+			index: "app.route(path, require('./book'))",
+			book:  router,
+		},
+		{
+			name:  "export that is not a variable",
+			index: "app.use('/book', require('./book'))",
+			book:  "const router = Router()\nrouter.get('/:id', handler)\nmodule.exports = buildRouter(router)\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			routes := harvestJSApp(t, map[string]string{
+				"index.js": "app.get('/health', handler)\n" + tt.index + "\n",
+				"book.js":  tt.book,
+			})
+
+			assert.Equal(t, []string{"/health"}, routes)
+		})
+	}
+}
+
+func TestMountsOfModulesThatAreNotScanned(t *testing.T) {
+	routes := harvestJSApp(t, map[string]string{
+		"index.js": `
+const { router } = require('some-package')
+const local = require('./missing')
+app.use('/package', router)
+app.use('/missing', local)
+app.get('/health', handler)
+`,
+		"orphan.js": "orphan.get('/:id', handler)\n",
+	})
+
+	assert.ElementsMatch(t, []string{"/health", "/:id"}, routes)
+}
