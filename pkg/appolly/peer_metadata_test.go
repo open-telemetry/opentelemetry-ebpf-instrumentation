@@ -24,16 +24,22 @@ import (
 )
 
 func TestPeerMetadataServiceGraphEligibility(t *testing.T) {
-	for _, exporter := range []string{"otel", "prometheus"} {
+	for _, exporter := range []string{"otel", "prometheus", "both"} {
 		for _, test := range []struct {
-			name      string
-			features  export.Features
-			ruleGraph bool
-			wantGraph bool
+			name             string
+			features         export.Features
+			ruleGraph        bool
+			wantGraph        bool
+			otelISO, promISO bool
+			v2               bool
+			wantISO          bool
 		}{
 			{name: "application metrics only", features: export.FeatureApplicationRED},
 			{name: "global service graph", features: export.FeatureApplicationRED | export.FeatureGraph, wantGraph: true},
 			{name: "per-service graph", features: export.FeatureApplicationRED, ruleGraph: true, wantGraph: true},
+			{name: "ISO selected by OTLP", features: export.FeatureGraph, wantGraph: true, otelISO: true, wantISO: exporter != "prometheus"},
+			{name: "ISO selected by Prometheus", features: export.FeatureGraph, wantGraph: true, promISO: true, wantISO: exporter != "otel"},
+			{name: "v2 gRPC only", features: export.FeatureGraph, wantGraph: true, otelISO: true, promISO: true, v2: true},
 		} {
 			t.Run(exporter+"/"+test.name, func(t *testing.T) {
 				cfg := obi.DefaultConfig
@@ -51,10 +57,19 @@ func TestPeerMetadataServiceGraphEligibility(t *testing.T) {
 						Metrics: perapp.SvcMetricsConfig{Features: export.FeatureGraph},
 					}}
 				}
+				iso := []instrumentations.Instrumentation{instrumentations.InstrumentationISO8583}
+				cfg.Traces.Instrumentations = iso
+				if test.otelISO {
+					cfg.OTELMetrics.Instrumentations = iso
+				}
+				if test.promISO {
+					cfg.Prometheus.Instrumentations = iso
+				}
 				info := gctx(0, &cfg.OTELMetrics)
-				if exporter == "otel" {
+				if exporter != "prometheus" {
 					cfg.OTELMetrics.MetricsExport = func(context.Context, pmetric.Metrics) error { return nil }
-				} else {
+				}
+				if exporter != "otel" {
 					server := testutil.NewPrometheusServer(t)
 					cfg.Prometheus.Port = server.Port
 					info.Prometheus = server.Manager
@@ -63,7 +78,14 @@ func TestPeerMetadataServiceGraphEligibility(t *testing.T) {
 				defer cancel()
 				input := msg.NewQueue[[]request.Span]()
 				events := msg.NewQueue[exec.ProcessEvent]()
-				pipeline, err := Build(ctx, &cfg, info, input, events, nil)
+				var pipeline *Instrumenter
+				var err error
+				if test.v2 {
+					selection := instrumentations.NewMetricInstrumentationSelection([]instrumentations.Instrumentation{instrumentations.InstrumentationGRPC})
+					pipeline, err = BuildWithProtocolMetricSelection(ctx, &cfg, info, input, events, nil, &selection)
+				} else {
+					pipeline, err = Build(ctx, &cfg, info, input, events, nil)
+				}
 				require.NoError(t, err)
 				done := pipeline.Start(ctx)
 				defer func() { cancel(); require.NoError(t, <-done) }()
@@ -75,7 +97,9 @@ func TestPeerMetadataServiceGraphEligibility(t *testing.T) {
 				if test.wantGraph {
 					require.NotNil(t, snapshot.MetricProtocols)
 					protocols := instrumentations.InstrumentationSelection(snapshot.GetMetricProtocols())
-					require.True(t, protocols.HTTPEnabled())
+					require.Equal(t, !test.v2, protocols.HTTPEnabled())
+					require.True(t, protocols.GRPCEnabled())
+					require.Equal(t, test.wantISO, protocols.ISO8583Enabled())
 				} else {
 					require.Nil(t, snapshot.MetricProtocols, "application metrics alone must not suppress remote client graph counts")
 				}
