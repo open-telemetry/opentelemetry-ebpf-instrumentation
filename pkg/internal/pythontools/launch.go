@@ -66,7 +66,7 @@ func parseInterpreterLaunch(args []string, env map[string]string) frameworks.Pyt
 			if i+1 < len(args) {
 				return pathConfig.Apply(launchForScript(args[i+1], args[i+2:], env))
 			}
-			return frameworks.PythonLaunch{}
+			return frameworks.PythonLaunch{PathConfig: pathConfig}
 		case arg == "-":
 			return frameworks.PythonLaunch{PathConfig: pathConfig}
 		case arg == "--check-hash-based-pycs":

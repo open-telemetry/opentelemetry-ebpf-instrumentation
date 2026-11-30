@@ -14,7 +14,15 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.opentelemetry.io/obi/pkg/internal/pythontools"
 )
+
+// extractPythonRoutes harvests a process whose import path adds no directory to
+// its application directory, dir.
+func extractPythonRoutes(ctx context.Context, root, dir string) (*RouteHarvesterResult, error) {
+	return extractPythonProcessRoutes(ctx, root, pythontools.AppDirs{App: dir}, maxPythonFiles)
+}
 
 func TestParenDelta(t *testing.T) {
 	for _, tc := range []struct {

@@ -399,7 +399,7 @@ func indexDjangoModules(root string, files map[string][]djangoRoute) map[string]
 // import for them from the import roots, which are in import order. Files left
 // out of the scan, such as installed packages, still take part in that
 // precedence.
-func importRootDjangoModules(procRoot string, roots []string, files map[string][]djangoRoute) map[string]string {
+func importRootDjangoModules(ctx context.Context, procRoot string, roots []string, files map[string][]djangoRoute) (map[string]string, error) {
 	dirs := map[string]struct{}{}
 	for file := range files {
 		for dir := filepath.Dir(file); ; dir = filepath.Dir(dir) {
@@ -430,6 +430,9 @@ func importRootDjangoModules(procRoot string, roots []string, files map[string][
 	modules := make(map[string]string, len(files))
 	unresolved := map[string]struct{}{}
 	for file := range files {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		for _, module := range djangoModuleNames(roots, file) {
 			if _, done := modules[module]; done {
 				continue
@@ -445,7 +448,7 @@ func importRootDjangoModules(procRoot string, roots []string, files map[string][
 			modules[module] = path
 		}
 	}
-	return modules
+	return modules, nil
 }
 
 func djangoModuleNames(roots []string, file string) []string {
@@ -548,7 +551,10 @@ func resolveImportRootDjangoRoutes(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	modules := importRootDjangoModules(procRoot, importRoots, files)
+	modules, err := importRootDjangoModules(ctx, procRoot, importRoots, files)
+	if err != nil {
+		return nil, err
+	}
 	live := make(map[string][]djangoRoute, len(files))
 	for file, declarations := range files {
 		if len(declarations) > 0 && !shadowedDjangoFile(scanDirs, importRoots, file, modules) {
