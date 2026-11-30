@@ -174,13 +174,14 @@ func TestSample(t *testing.T) {
 		assert.InDelta(t, expected, values[metric], 1e-3, metric)
 	}
 
+	// The utilization is weighted by the time since the collector started, so it is not exact.
 	require.Len(t, dev.Processes, 2)
-	assert.Equal(t, map[string]float64{
+	assert.InDeltaMapValues(t, map[string]float64{
 		"process.gpu.memory.usage/":       gib,
 		"process.gpu.utilization/general": 0.5,
 		"process.gpu.utilization/encoder": 0.07,
 		"process.gpu.utilization/decoder": 0.09,
-	}, valuesOf(dev.Processes[0].Values))
+	}, valuesOf(dev.Processes[0].Values), 1e-9)
 
 	// A process without memory usage or utilization samples did not use the GPU since the previous sample.
 	assert.Equal(t, map[string]float64{
