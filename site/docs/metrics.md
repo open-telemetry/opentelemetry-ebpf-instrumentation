@@ -670,7 +670,7 @@ OBI-emitted http.client.request.duration
 | `network.protocol.version` | string | `opt_in` | stable | The actual version of the protocol used for network communication. | 1.1; 2 |
 | `server.address` | string | `conditionally_required`: if the peer address was resolved from the connection | stable | Server domain name if available without reverse DNS lookup; otherwise, IP address or Unix domain socket name. | example.com; 10.1.2.80; /tmp/my.sock |
 | `server.port` | int | `conditionally_required`: if the port was observed on the connection | stable | Server port number. | 80; 8080; 443 |
-| `url.path` | string | `opt_in` | stable | The [URI path](https://www.rfc-editor.org/rfc/rfc3986#section-3.3) component | /search |
+| `url.path` | string | `opt_in` | stable | The [URI path](https://www.rfc-editor.org/rfc/rfc3986#section-3.3) component. Deprecated on this metric: this high-cardinality OBI extension is outside the HTTP metric semantic conventions. It remains opt-in and supported throughout OBI v1, with removal planned for OBI v2. Use `url.template` for route aggregation instead. | /search |
 | `url.scheme` | string | `recommended` | stable | The [URI scheme](https://www.rfc-editor.org/rfc/rfc3986#section-3.1) component identifying the used protocol. | https; ftp; telnet |
 | `url.template` | string | `opt_in` | development | The low-cardinality template of an [absolute path reference](https://www.rfc-editor.org/rfc/rfc3986#section-4.2). | /users/{id}; /users/:id; /users?id={id} |
 
@@ -722,7 +722,7 @@ OBI-emitted http.server.request.duration
 
 | Attribute | Type | Requirement level | Stability | Description | Examples |
 | --- | --- | --- | --- | --- | --- |
-| `client.address` | string | `opt_in` | stable | Client address - domain name if available without reverse DNS lookup; otherwise, IP address or Unix domain socket name. | client.example.com; 10.1.2.80; /tmp/my.sock |
+| `client.address` | string | `opt_in` | stable | Client address - domain name if available without reverse DNS lookup; otherwise, IP address or Unix domain socket name. Deprecated on this metric: this high-cardinality OBI extension is outside the HTTP metric semantic conventions. It remains opt-in and supported throughout OBI v1, with removal planned for OBI v2. Use spans for per-client analysis. | client.example.com; 10.1.2.80; /tmp/my.sock |
 | `error.type` | string | `conditionally_required`: if the request ended in an error | stable | Describes a class of error the operation ended with. | timeout; java.net.UnknownHostException; server_certificate_invalid; 500 |
 | `http.request.method` | enum | `required` | stable | HTTP request method. | GET; POST; HEAD |
 | `http.response.status_code` | int | `conditionally_required`: if a response was observed | stable | [HTTP response status code](https://tools.ietf.org/html/rfc7231#section-6). | 200 |
@@ -730,7 +730,7 @@ OBI-emitted http.server.request.duration
 | `network.protocol.version` | string | `opt_in` | stable | The actual version of the protocol used for network communication. | 1.1; 2 |
 | `server.address` | string | `recommended` | stable | Server domain name if available without reverse DNS lookup; otherwise, IP address or Unix domain socket name. | example.com; 10.1.2.80; /tmp/my.sock |
 | `server.port` | int | `recommended` | stable | Server port number. | 80; 8080; 443 |
-| `url.path` | string | `opt_in` | stable | The [URI path](https://www.rfc-editor.org/rfc/rfc3986#section-3.3) component | /search |
+| `url.path` | string | `opt_in` | stable | The [URI path](https://www.rfc-editor.org/rfc/rfc3986#section-3.3) component. Deprecated on this metric: this high-cardinality OBI extension is outside the HTTP metric semantic conventions. It remains opt-in and supported throughout OBI v1, with removal planned for OBI v2. Use `http.route` for route aggregation instead. | /search |
 | `url.scheme` | string | `conditionally_required`: if the front end reported a scheme, and the params frame carrying it was captured whole | stable | The [URI scheme](https://www.rfc-editor.org/rfc/rfc3986#section-3.1) component identifying the used protocol. | https; ftp; telnet |
 
 ## `http.server.response.body.size`
@@ -1379,6 +1379,7 @@ Count of TCP connections that failed to establish, broken down by `reason`.
 | Attribute | Type | Requirement level | Stability | Description | Examples |
 | --- | --- | --- | --- | --- | --- |
 | `dst.address` | string | `recommended` | development | Destination IP address of the flow. | 10.0.0.6 |
+| `dst.cidr` | string | `conditionally_required`: if stats.cidrs is configured | development | CIDR block matched against the destination IP. | 10.0.0.0/8 |
 | `dst.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the destination endpoint. | users-api |
 | `dst.port` | int | `opt_in` | development | Destination TCP/UDP port. |  |
 | `dst.zone` | string | `opt_in` | development | Zone label attached to the destination side. | us-east-1b |
@@ -1405,6 +1406,7 @@ Count of TCP connections that failed to establish, broken down by `reason`.
 | `service.peer.name` | string | `opt_in` | development | Logical name of the service on the other side of the connection. SHOULD be equal to the actual [`service.name`](/docs/resource/README.md#service) resource attribute of the remote service if any. | shoppingcart |
 | `service.peer.namespace` | string | `opt_in` | development | Logical namespace of the service on the other side of the connection. SHOULD be equal to the actual [`service.namespace`](/docs/resource/README.md#service) resource attribute of the remote service if any. | Shop |
 | `src.address` | string | `recommended` | development | Source IP address of the flow. | 10.0.0.5 |
+| `src.cidr` | string | `conditionally_required`: if stats.cidrs is configured | development | CIDR block matched against the source IP. | 10.0.0.0/8 |
 | `src.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the source endpoint. | frontend |
 | `src.port` | int | `opt_in` | development | Source TCP/UDP port. |  |
 | `src.zone` | string | `opt_in` | development | Zone label attached to the source side (e.g. cloud availability zone). | us-east-1a |
@@ -1420,6 +1422,7 @@ Count of bytes transferred at the socket layer per TCP connection, broken down b
 | Attribute | Type | Requirement level | Stability | Description | Examples |
 | --- | --- | --- | --- | --- | --- |
 | `dst.address` | string | `recommended` | development | Destination IP address of the flow. | 10.0.0.6 |
+| `dst.cidr` | string | `conditionally_required`: if stats.cidrs is configured | development | CIDR block matched against the destination IP. | 10.0.0.0/8 |
 | `dst.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the destination endpoint. | users-api |
 | `dst.port` | int | `opt_in` | development | Destination TCP/UDP port. |  |
 | `dst.zone` | string | `opt_in` | development | Zone label attached to the destination side. | us-east-1b |
@@ -1439,12 +1442,14 @@ Count of bytes transferred at the socket layer per TCP connection, broken down b
 | `k8s.src.owner.type` | string | `conditionally_required`: if Kubernetes decoration is enabled | development | Kind of the top-level Kubernetes owner of the source workload. | Deployment |
 | `k8s.src.type` | string | `opt_in` | development | Type of the source Kubernetes object. | Pod |
 | `network.io.direction` | enum | `recommended` | development | The network IO operation direction. | transmit |
+| `network.tcp.handshake.role` | enum | `opt_in` | development | Role of the local endpoint in the TCP three-way handshake (`client` initiated the SYN, `server` was awaiting it). | client; server; unknown |
 | `obi.ip` | string | `opt_in` | development | IP address of the host running OBI. | 10.0.0.5 |
 | `service.name` | string | `opt_in` | stable | Logical name of the service. | shoppingcart |
 | `service.namespace` | string | `opt_in` | stable | A namespace for `service.name`. | Shop |
 | `service.peer.name` | string | `opt_in` | development | Logical name of the service on the other side of the connection. SHOULD be equal to the actual [`service.name`](/docs/resource/README.md#service) resource attribute of the remote service if any. | shoppingcart |
 | `service.peer.namespace` | string | `opt_in` | development | Logical namespace of the service on the other side of the connection. SHOULD be equal to the actual [`service.namespace`](/docs/resource/README.md#service) resource attribute of the remote service if any. | Shop |
 | `src.address` | string | `recommended` | development | Source IP address of the flow. | 10.0.0.5 |
+| `src.cidr` | string | `conditionally_required`: if stats.cidrs is configured | development | CIDR block matched against the source IP. | 10.0.0.0/8 |
 | `src.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the source endpoint. | frontend |
 | `src.port` | int | `opt_in` | development | Source TCP/UDP port. |  |
 | `src.zone` | string | `opt_in` | development | Zone label attached to the source side (e.g. cloud availability zone). | us-east-1a |
@@ -1460,6 +1465,7 @@ Count of TCP RST segments sent or received after the connection handshake. Reset
 | Attribute | Type | Requirement level | Stability | Description | Examples |
 | --- | --- | --- | --- | --- | --- |
 | `dst.address` | string | `recommended` | development | Destination IP address of the flow. | 10.0.0.6 |
+| `dst.cidr` | string | `conditionally_required`: if stats.cidrs is configured | development | CIDR block matched against the destination IP. | 10.0.0.0/8 |
 | `dst.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the destination endpoint. | users-api |
 | `dst.port` | int | `opt_in` | development | Destination TCP/UDP port. |  |
 | `dst.zone` | string | `opt_in` | development | Zone label attached to the destination side. | us-east-1b |
@@ -1486,6 +1492,7 @@ Count of TCP RST segments sent or received after the connection handshake. Reset
 | `service.peer.name` | string | `opt_in` | development | Logical name of the service on the other side of the connection. SHOULD be equal to the actual [`service.name`](/docs/resource/README.md#service) resource attribute of the remote service if any. | shoppingcart |
 | `service.peer.namespace` | string | `opt_in` | development | Logical namespace of the service on the other side of the connection. SHOULD be equal to the actual [`service.namespace`](/docs/resource/README.md#service) resource attribute of the remote service if any. | Shop |
 | `src.address` | string | `recommended` | development | Source IP address of the flow. | 10.0.0.5 |
+| `src.cidr` | string | `conditionally_required`: if stats.cidrs is configured | development | CIDR block matched against the source IP. | 10.0.0.0/8 |
 | `src.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the source endpoint. | frontend |
 | `src.port` | int | `opt_in` | development | Source TCP/UDP port. |  |
 | `src.zone` | string | `opt_in` | development | Zone label attached to the source side (e.g. cloud availability zone). | us-east-1a |
@@ -1501,6 +1508,7 @@ Count of TCP retransmissions observed per connection.
 | Attribute | Type | Requirement level | Stability | Description | Examples |
 | --- | --- | --- | --- | --- | --- |
 | `dst.address` | string | `recommended` | development | Destination IP address of the flow. | 10.0.0.6 |
+| `dst.cidr` | string | `conditionally_required`: if stats.cidrs is configured | development | CIDR block matched against the destination IP. | 10.0.0.0/8 |
 | `dst.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the destination endpoint. | users-api |
 | `dst.port` | int | `opt_in` | development | Destination TCP/UDP port. |  |
 | `dst.zone` | string | `opt_in` | development | Zone label attached to the destination side. | us-east-1b |
@@ -1525,6 +1533,7 @@ Count of TCP retransmissions observed per connection.
 | `service.peer.name` | string | `opt_in` | development | Logical name of the service on the other side of the connection. SHOULD be equal to the actual [`service.name`](/docs/resource/README.md#service) resource attribute of the remote service if any. | shoppingcart |
 | `service.peer.namespace` | string | `opt_in` | development | Logical namespace of the service on the other side of the connection. SHOULD be equal to the actual [`service.namespace`](/docs/resource/README.md#service) resource attribute of the remote service if any. | Shop |
 | `src.address` | string | `recommended` | development | Source IP address of the flow. | 10.0.0.5 |
+| `src.cidr` | string | `conditionally_required`: if stats.cidrs is configured | development | CIDR block matched against the source IP. | 10.0.0.0/8 |
 | `src.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the source endpoint. | frontend |
 | `src.port` | int | `opt_in` | development | Source TCP/UDP port. |  |
 | `src.zone` | string | `opt_in` | development | Zone label attached to the source side (e.g. cloud availability zone). | us-east-1a |
@@ -1540,6 +1549,7 @@ Smoothed round-trip time observed per TCP connection.
 | Attribute | Type | Requirement level | Stability | Description | Examples |
 | --- | --- | --- | --- | --- | --- |
 | `dst.address` | string | `recommended` | development | Destination IP address of the flow. | 10.0.0.6 |
+| `dst.cidr` | string | `conditionally_required`: if stats.cidrs is configured | development | CIDR block matched against the destination IP. | 10.0.0.0/8 |
 | `dst.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the destination endpoint. | users-api |
 | `dst.port` | int | `opt_in` | development | Destination TCP/UDP port. |  |
 | `dst.zone` | string | `opt_in` | development | Zone label attached to the destination side. | us-east-1b |
@@ -1565,6 +1575,7 @@ Smoothed round-trip time observed per TCP connection.
 | `service.peer.name` | string | `opt_in` | development | Logical name of the service on the other side of the connection. SHOULD be equal to the actual [`service.name`](/docs/resource/README.md#service) resource attribute of the remote service if any. | shoppingcart |
 | `service.peer.namespace` | string | `opt_in` | development | Logical namespace of the service on the other side of the connection. SHOULD be equal to the actual [`service.namespace`](/docs/resource/README.md#service) resource attribute of the remote service if any. | Shop |
 | `src.address` | string | `recommended` | development | Source IP address of the flow. | 10.0.0.5 |
+| `src.cidr` | string | `conditionally_required`: if stats.cidrs is configured | development | CIDR block matched against the source IP. | 10.0.0.0/8 |
 | `src.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the source endpoint. | frontend |
 | `src.port` | int | `opt_in` | development | Source TCP/UDP port. |  |
 | `src.zone` | string | `opt_in` | development | Zone label attached to the source side (e.g. cloud availability zone). | us-east-1a |
@@ -1580,6 +1591,7 @@ Count of TCP connections that completed the three-way handshake, broken down by 
 | Attribute | Type | Requirement level | Stability | Description | Examples |
 | --- | --- | --- | --- | --- | --- |
 | `dst.address` | string | `recommended` | development | Destination IP address of the flow. | 10.0.0.6 |
+| `dst.cidr` | string | `conditionally_required`: if stats.cidrs is configured | development | CIDR block matched against the destination IP. | 10.0.0.0/8 |
 | `dst.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the destination endpoint. | users-api |
 | `dst.port` | int | `opt_in` | development | Destination TCP/UDP port. |  |
 | `dst.zone` | string | `opt_in` | development | Zone label attached to the destination side. | us-east-1b |
@@ -1605,6 +1617,7 @@ Count of TCP connections that completed the three-way handshake, broken down by 
 | `service.peer.name` | string | `opt_in` | development | Logical name of the service on the other side of the connection. SHOULD be equal to the actual [`service.name`](/docs/resource/README.md#service) resource attribute of the remote service if any. | shoppingcart |
 | `service.peer.namespace` | string | `opt_in` | development | Logical namespace of the service on the other side of the connection. SHOULD be equal to the actual [`service.namespace`](/docs/resource/README.md#service) resource attribute of the remote service if any. | Shop |
 | `src.address` | string | `recommended` | development | Source IP address of the flow. | 10.0.0.5 |
+| `src.cidr` | string | `conditionally_required`: if stats.cidrs is configured | development | CIDR block matched against the source IP. | 10.0.0.0/8 |
 | `src.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the source endpoint. | frontend |
 | `src.port` | int | `opt_in` | development | Source TCP/UDP port. |  |
 | `src.zone` | string | `opt_in` | development | Zone label attached to the source side (e.g. cloud availability zone). | us-east-1a |

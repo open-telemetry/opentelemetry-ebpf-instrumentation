@@ -64,6 +64,7 @@ func TestSuite_Go(t *testing.T) {
 			t.Run("RED JSON RPC metrics", testREDMetricsJSONRPCHTTP)
 			t.Run("JSON RPC traces", testGoJSONRPCTraces)
 			t.Run("HTTP traces", testHTTPTraces)
+			t.Run("HTTP traces (go-restful routes)", testHTTPTracesRestfulRoutes)
 			t.Run("HTTP traces (no traceID)", testHTTPTracesNoTraceID)
 			t.Run("HTTP traces (url.query redaction)", testHTTPTracesURLQuery)
 			t.Run("HTTP traces (manual spans)", testHTTPTracesNestedManualSpans)
@@ -218,6 +219,7 @@ func TestSuite_NoDebugInfo(t *testing.T) {
 
 	t.Run("RED metrics", testREDMetricsHTTP)
 	t.Run("HTTP traces", testHTTPTraces)
+	t.Run("HTTP traces (go-restful routes)", testHTTPTracesRestfulRoutes)
 	t.Run("HTTP traces (url.query redaction)", testHTTPTracesURLQuery)
 	t.Run("HTTP traces (unknown method clamped to _OTHER)", testHTTPTracesUnknownMethod)
 	t.Run("GRPC traces", testGRPCTraces)
@@ -912,6 +914,17 @@ func TestSuite_PythonRedis(t *testing.T) {
 	compose.Env = append(compose.Env, `OTEL_EBPF_OPEN_PORT=8080`, `OTEL_EBPF_EXECUTABLE_PATH=`, `TEST_SERVICE_PORTS=8381:8080`)
 	require.NoError(t, compose.Up())
 	t.Run("Python Redis metrics", testREDMetricsPythonRedisOnly)
+	t.Run("Redis jobs run on the fetching thread", testTracesRedisJobsInline)
+	t.Run("Redis jobs run on a thread of their own", testTracesRedisJobsThreadPerJob)
+	t.Run("Redis jobs run on a process of their own", testTracesRedisJobsProcessPerJob)
+	t.Run("Redis jobs run on a reused pool thread", testTracesRedisJobsPool)
+	t.Run("Redis jobs waited for on a reused pool thread", testTracesRedisJobsPoolWaited)
+	t.Run("Redis jobs on a reused pool thread while each job starts a thread", testTracesRedisJobsPoolWithHelper)
+	t.Run("Redis jobs taken by polling", testTracesRedisJobsPolled)
+	t.Run("Redis jobs taken off a stream", testTracesRedisJobsStream)
+	t.Run("Redis fetch that takes no job", testTracesRedisEmptyFetch)
+	t.Run("Redis jobs on a thread serving other connections", testTracesRedisJobsBusyThread)
+	t.Run("Redis jobs over a request an ancestor thread serves", testTracesRedisJobOverAncestorRequest)
 	runWeaverValidation(t)
 	require.NoError(t, compose.Close())
 }
@@ -924,6 +937,7 @@ func TestSuite_PythonRedisPipeline(t *testing.T) {
 	require.NoError(t, compose.Up())
 	t.Run("Redis pipeline traces", testTracesRedisPipeline)
 	t.Run("Redis pipeline traces without a parent", testTracesRedisPipelineNoParent)
+	t.Run("Redis fetch in a request", testTracesRedisFetchInRequest)
 	runWeaverValidation(t)
 	require.NoError(t, compose.Close())
 }
@@ -1133,36 +1147,16 @@ func TestSuite_PythonElasticsearch(t *testing.T) {
 	require.NoError(t, compose.Close())
 }
 
-func TestSuite_PythonAWSS3(t *testing.T) {
-	compose, err := docker.ComposeSuite("docker-compose-python-aws.yml", path.Join(pathOutput, "test-suite-python-aws-s3.log"))
-	require.NoError(t, err)
-
-	compose.Env = append(compose.Env, `OTEL_EBPF_OPEN_PORT=8080`, `OTEL_EBPF_EXECUTABLE_PATH=`, `TEST_SERVICE_PORTS=8381:8080`)
-	require.NoError(t, compose.Up())
-	t.Run("Python AWS S3", testPythonAWSS3)
-	runWeaverValidation(t)
-	require.NoError(t, compose.Close())
-}
-
-func TestSuite_PythonAWSSQS(t *testing.T) {
-	compose, err := docker.ComposeSuite("docker-compose-python-aws.yml", path.Join(pathOutput, "test-suite-python-aws-sqs.log"))
-	require.NoError(t, err)
-
-	compose.Env = append(compose.Env, `OTEL_EBPF_OPEN_PORT=8080`, `OTEL_EBPF_EXECUTABLE_PATH=`, `TEST_SERVICE_PORTS=8381:8080`)
-	require.NoError(t, compose.Up())
-	t.Run("Python AWS SQS", testPythonAWSSQS)
-	runWeaverValidation(t)
-	require.NoError(t, compose.Close())
-}
-
-func TestSuite_PythonAWSSNS(t *testing.T) {
-	compose, err := docker.ComposeSuite("docker-compose-python-aws.yml", path.Join(pathOutput, "test-suite-python-aws-sns.log"))
+func TestSuite_PythonAWS(t *testing.T) {
+	compose, err := docker.ComposeSuite("docker-compose-python-aws.yml", path.Join(pathOutput, "test-suite-python-aws.log"))
 	require.NoError(t, err)
 
 	compose.Env = append(compose.Env, `OTEL_EBPF_OPEN_PORT=8080`, `OTEL_EBPF_EXECUTABLE_PATH=`, `TEST_SERVICE_PORTS=8381:8080`)
 	require.NoError(t, compose.Up())
 	t.Cleanup(func() { require.NoError(t, compose.Close()) })
 	t.Cleanup(func() { runWeaverValidation(t) })
+	t.Run("Python AWS S3", testPythonAWSS3)
+	t.Run("Python AWS SQS", testPythonAWSSQS)
 	t.Run("Python AWS SNS", testPythonAWSSNS)
 }
 

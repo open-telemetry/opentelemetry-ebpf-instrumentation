@@ -95,6 +95,7 @@ func TestRuntimeToV2DefaultConfig(t *testing.T) {
 	require.ElementsMatch(t, []string{
 		string(protocolHTTP),
 		string(protocolGRPC),
+		"db",
 		string(protocolSQL),
 		string(protocolRedis),
 		string(protocolKafka),
@@ -108,6 +109,7 @@ func TestRuntimeToV2DefaultConfig(t *testing.T) {
 	require.Equal(t, true, value(t, ext.Capture.Runtimes, "go", "enabled"))
 	require.Equal(t, true, value(t, ext.Capture.Runtimes, "nodejs", "enabled"))
 	require.Equal(t, true, value(t, ext.Capture.Runtimes, "java", "enabled"))
+	require.Equal(t, false, value(t, ext.Capture.Runtimes, "rust", "enabled"))
 
 	require.Equal(t, 256, value(t, ext.Capture.Telemetry, "traces", "reporters_cache_len"))
 	require.Equal(t, 256, value(t, ext.Capture.Telemetry, "metrics", "reporters_cache_len"))
@@ -229,6 +231,7 @@ func TestRuntimeToV2CustomConfig(t *testing.T) {
 	cfg.Java.Debug = true
 	cfg.Java.DebugInstrumentation = true
 	cfg.Java.Timeout = 7 * time.Second
+	cfg.Rust.Enabled = true
 
 	cfg.EBPF.BpfDebug = true
 	cfg.EBPF.ProtocolDebug = true
@@ -239,6 +242,7 @@ func TestRuntimeToV2CustomConfig(t *testing.T) {
 	cfg.EBPF.ContextPropagation = config.ContextPropagationAll
 	cfg.EBPF.OverrideBPFLoopEnabled = true
 	cfg.EBPF.DisableBlackBoxCP = true
+	cfg.EBPF.DisableGoChannelLinks = true
 	cfg.EBPF.PopulateTraceContext = true
 	cfg.EBPF.TCBackend = config.TCBackendTCX
 	cfg.EBPF.HighRequestVolume = true
@@ -255,7 +259,7 @@ func TestRuntimeToV2CustomConfig(t *testing.T) {
 	cfg.EBPF.BufferSizes.TCP = 105
 	cfg.EBPF.BufferSizes.Aerospike = 106
 	cfg.EBPF.HeuristicSQLDetect = true
-	cfg.Attributes.SanitizeSQLQueryText = true
+	cfg.EBPF.SanitizeDBQueryText = true
 	cfg.EBPF.MySQLPreparedStatementsCacheSize = 200
 	cfg.EBPF.PostgresPreparedStatementsCacheSize = 201
 	cfg.EBPF.MSSQLPreparedStatementsCacheSize = 202
@@ -307,7 +311,6 @@ func TestRuntimeToV2CustomConfig(t *testing.T) {
 	cfg.OTELMetrics.ReportersCacheLen = 915
 	cfg.OTELMetrics.TTL = 916 * time.Second
 	cfg.OTELMetrics.InsecureSkipVerify = true
-	cfg.OTELMetrics.ExtraSpanResourceLabels = []string{"deployment.environment", "service.version"}
 	cfg.OTELMetrics.Instrumentations = []instrumentations.Instrumentation{
 		instrumentations.InstrumentationHTTP,
 	}
@@ -315,7 +318,6 @@ func TestRuntimeToV2CustomConfig(t *testing.T) {
 	cfg.Prometheus.AllowServiceGraphSelfReferences = true
 	cfg.Prometheus.SpanMetricsServiceCacheSize = 918
 	cfg.Prometheus.ExtraResourceLabels = []string{"cloud.region"}
-	cfg.Prometheus.ExtraSpanResourceLabels = []string{"service.version", "k8s.cluster.name"}
 	cfg.Prometheus.Instrumentations = []instrumentations.Instrumentation{
 		instrumentations.InstrumentationRedis,
 		instrumentations.InstrumentationDNS,
@@ -391,15 +393,17 @@ func TestRuntimeToV2CustomConfig(t *testing.T) {
 	require.Equal(t, uint32(101), value(t, ext.Capture.Instrumentation, "sql", "mysql", "buffer_size"))
 	require.Equal(t, uint32(103), value(t, ext.Capture.Instrumentation, "sql", "mssql", "buffer_size"))
 	require.Equal(t, 202, value(t, ext.Capture.Instrumentation, "sql", "mssql", "prepared_statements_cache_size"))
-	require.Equal(t, true, value(t, ext.Capture.Instrumentation, "sql", "sanitize_query_text"))
+	require.Equal(t, true, value(t, ext.Capture.Instrumentation, "db", "sanitize_query_text"))
 	require.Equal(t, true, value(t, ext.Capture.Instrumentation, "redis", "db_cache", "enabled"))
 	require.Equal(t, 204, value(t, ext.Capture.Instrumentation, "kafka", "topic_uuid_cache_size"))
 	require.Equal(t, uint32(106), value(t, ext.Capture.Instrumentation, "aerospike", "buffer_size"))
 	require.Equal(t, config.CudaModeOn, value(t, ext.Capture.Instrumentation, "gpu", "enabled_mode"))
 
 	require.Equal(t, false, value(t, ext.Capture.Runtimes, "go", "enabled"))
+	require.Equal(t, false, value(t, ext.Capture.Runtimes, "go", "channel_links"))
 	require.Equal(t, false, value(t, ext.Capture.Runtimes, "nodejs", "enabled"))
 	require.Equal(t, false, value(t, ext.Capture.Runtimes, "java", "enabled"))
+	require.Equal(t, true, value(t, ext.Capture.Runtimes, "rust", "enabled"))
 	require.Equal(t, true, value(t, ext.Capture.Runtimes, "java", "debug", "bytecode_instrumentation"))
 	require.Equal(t, schema.Duration(7*time.Second), value(t, ext.Capture.Runtimes, "java", "attach_timeout"))
 	require.Equal(t, 913, value(t, ext.Capture.Telemetry, "traces", "reporters_cache_len"))
@@ -471,7 +475,6 @@ func TestRuntimeToV2CustomConfig(t *testing.T) {
 	require.Equal(t, true, value(t, ext.Daemon, "telemetry", "metrics", "prometheus", "allow_service_graph_self_references"))
 	require.Equal(t, 918, value(t, ext.Daemon, "telemetry", "metrics", "prometheus", "span_metrics_service_cache_size"))
 	require.Equal(t, []string{"cloud.region"}, value(t, ext.Daemon, "telemetry", "metrics", "prometheus", "extra_resource_attributes"))
-	require.Equal(t, []string{"service.version", "k8s.cluster.name", "deployment.environment"}, value(t, ext.Daemon, "telemetry", "metrics", "prometheus", "extra_span_resource_attributes"))
 }
 
 func TestRuntimeToV2NormalizesLogFormat(t *testing.T) {
@@ -690,7 +693,7 @@ func TestRuntimeToV2AdvancedCaptureParity(t *testing.T) {
 	require.Equal(t, schema.AttributeFilter{GreaterThan: &srtt}, value(t, ext.Capture.Network, "stats", "filters", "metrics", "srtt"))
 
 	require.ElementsMatch(t, []string{
-		"graphql", "elasticsearch", "aws", "sqlpp", "openai", "anthropic", "gemini",
+		"graphql", "elasticsearch", "aws_s3", "aws_sqs", "aws_sns", "sqlpp", "openai", "anthropic", "gemini",
 		"qwen", "bedrock", "mcp", "embedding", "rerank", "retrieval", "ollama", "cohere", "jsonrpc", "enrichment",
 	}, value(t, ext.Capture.Instrumentation, "http", "payload_extraction", "enabled"))
 	require.Equal(t, []string{"/query", "/analytics"}, value(t, ext.Capture.Instrumentation, "http", "payload_extraction", "sqlpp", "endpoint_patterns"))

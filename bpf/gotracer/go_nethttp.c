@@ -290,6 +290,34 @@ int GUARDED_PROG(obi_uprobe_ginGetValueRet, struct pt_regs *, ctx) {
     return 0;
 }
 
+SEC("uprobe/restfulRouteWrapRequestResponse")
+int GUARDED_PROG(obi_uprobe_restfulRouteWrapRequestResponse, struct pt_regs *, ctx) {
+    bpf_dbg_printk("=== uprobe/restfulRouteWrapRequestResponse ===");
+
+    void *goroutine_addr = GOROUTINE_PTR(ctx);
+    go_addr_key_t g_key = {};
+    go_addr_key_from_id(&g_key, goroutine_addr);
+
+    server_http_func_invocation_t *invocation =
+        bpf_map_lookup_elem(&ongoing_http_server_requests, &g_key);
+    if (!invocation) {
+        return 0;
+    }
+
+    off_table_t *ot = get_offsets_table();
+    const u64 path_off = go_offset_of(ot, (go_offset){.v = _restful_route_path_pos});
+
+    void *route = GO_PARAM1(ctx);
+    if (!route || path_off == 0 || path_off == (u64)-1) {
+        return 0;
+    }
+
+    // The selected route is more specific than the outer ServeMux pattern.
+    read_go_str("pattern", route, path_off, invocation->pattern, k_pattern_max_len);
+
+    return 0;
+}
+
 static __always_inline void track_server_connection(go_addr_key_t *g_key, void *c_ptr) {
     off_table_t *ot = get_offsets_table();
     http_server_connection_t server = {0};
@@ -527,7 +555,7 @@ int GUARDED_PROG(obi_uprobe_readMimeHeader, struct pt_regs *, ctx) {
         return 0;
     }
 
-    bpf_dbg_printk("=== uprobe/readMimeHeader === ");
+    bpf_dbg_printk("=== uprobe/readMimeHeader ===");
 
     void *goroutine_addr = GOROUTINE_PTR(ctx);
     bpf_dbg_printk("goroutine_addr=%lx", goroutine_addr);
@@ -1317,7 +1345,7 @@ static __always_inline int on_writeSubset_returns(struct pt_regs *ctx,
             //dbg_print_http_connection_info(info);
             bpf_map_delete_elem(&outgoing_trace_map, &e_key);
             bpf_dbg_printk(
-                "wrote traceparent using bpf_probe_write_user, removing outgoing trace map,"
+                "wrote traceparent using bpf_probe_write_user, removing outgoing trace map, "
                 "s_port=%d, d_port=%d",
                 e_key.s_port,
                 e_key.d_port);
@@ -1387,10 +1415,8 @@ int GUARDED_PROG(obi_uprobe_http2ResponseWriterStateWriteHeader, struct pt_regs 
 }
 
 // HTTP 2.0 server support
-SEC("uprobe/http2serverConn_runHandler")
-int GUARDED_PROG(obi_uprobe_http2serverConn_runHandler, struct pt_regs *, ctx) {
-    bpf_dbg_printk("=== uprobe/http2serverConn_runHandler ===");
-
+static __always_inline void http2_server_conn_run_handler(struct pt_regs *ctx,
+                                                          go_offset_const off_sc_conn_pos) {
     void *goroutine_addr = GOROUTINE_PTR(ctx);
     bpf_dbg_printk("goroutine_addr=%lx", goroutine_addr);
 
@@ -1403,7 +1429,8 @@ int GUARDED_PROG(obi_uprobe_http2serverConn_runHandler, struct pt_regs *, ctx) {
 
     if (sc) {
         http_server_connection_t server = {0};
-        read_server_conn_info(sc + go_offset_of(ot, (go_offset){.v = _sc_conn_pos}), &server.conn);
+        read_server_conn_info(sc + go_offset_of(ot, (go_offset){.v = off_sc_conn_pos}),
+                              &server.conn);
         bpf_map_update_elem(&ongoing_server_connections, &g_key, &server, BPF_ANY);
 
         go_addr_key_t rw_key = {};
@@ -1425,7 +1452,23 @@ int GUARDED_PROG(obi_uprobe_http2serverConn_runHandler, struct pt_regs *, ctx) {
             }
         }
     }
+}
 
+// x/net's server and the one vendored in net/http before Go 1.27
+SEC("uprobe/http2serverConn_runHandler")
+int GUARDED_PROG(obi_uprobe_http2serverConn_runHandler, struct pt_regs *, ctx) {
+    bpf_dbg_printk("=== uprobe/http2serverConn_runHandler ===");
+
+    http2_server_conn_run_handler(ctx, _sc_conn_pos);
+    return 0;
+}
+
+// Go 1.27's net/http/internal/http2 server, whose connection field has its own offset
+SEC("uprobe/http2serverConn_runHandlerInternal")
+int GUARDED_PROG(obi_uprobe_http2serverConn_runHandler_internal, struct pt_regs *, ctx) {
+    bpf_dbg_printk("=== uprobe/http2serverConn_runHandlerInternal ===");
+
+    http2_server_conn_run_handler(ctx, _sc_conn_internal_pos);
     return 0;
 }
 
