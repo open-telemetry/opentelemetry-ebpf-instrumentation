@@ -32,6 +32,7 @@ const MaxJSFileScanBytes int64 = 10 * 1024 * 1024
 const (
 	maxNestDecoratorValues = 64
 	maxNestRouteVariants   = 256
+	maxMountPrefixVariants = 256
 	maxJSStatementBytes    = 4 * 1024
 )
 
@@ -86,6 +87,19 @@ type RoutePattern struct {
 	// Version is the NestJS URI version of the route ('2' in /v2/...): from
 	// @Version() on the method, or the version of its @Controller().
 	Version string
+
+	// Receiver is the variable the route was declared on ('book' in
+	// book.get('/')), used to apply the prefixes it is mounted under.
+	Receiver string
+}
+
+// routeMount is a sub-app mounted under a path prefix in the same file:
+// parent.use('/prefix', child) or parent.route('/prefix', child).
+type routeMount struct {
+	file   string
+	parent string
+	child  string
+	prefix string
 }
 
 // FrameworkPatterns holds regex patterns for different Node.js frameworks
@@ -94,6 +108,8 @@ type FrameworkPatterns struct {
 	Typical *regexp.Regexp
 	// Express route chaining: .route('/path').get(handler).post(handler)
 	ExpressRoute *regexp.Regexp
+	// Sub-app mounting: app.use('/prefix', router), app.route('/prefix', subApp)
+	Mount *regexp.Regexp
 	// Fastify: fastify.get('/path', handler), fastify.route({ method: 'GET', url: '/path' })
 	FastifyShort *regexp.Regexp
 	FastifyRoute *regexp.Regexp
@@ -169,10 +185,13 @@ type nextRoutesManifest struct {
 func newFrameworkPatterns() *FrameworkPatterns {
 	return &FrameworkPatterns{
 		// Matches: app.get('/users/:id', ...), router.post("/items", ...)
-		Typical: regexp.MustCompile(`\.(get|post|put|patch|delete|head|options|all)\s*\(\s*['"\x60]([^'"\x60]+)['"\x60]`),
+		Typical: regexp.MustCompile(`(?:([\w$]+)\s*)?\.(get|post|put|patch|delete|head|options|all)\s*\(\s*['"\x60]([^'"\x60]+)['"\x60]`),
 
 		// Matches: .route('/path')
-		ExpressRoute: regexp.MustCompile(`\.route\s*\(\s*['"\x60]([^'"\x60]+)['"\x60]\s*\)`),
+		ExpressRoute: regexp.MustCompile(`(?:([\w$]+)\s*)?\.route\s*\(\s*['"\x60]([^'"\x60]+)['"\x60]\s*\)`),
+
+		// Matches: app.use('/book', book), app.use('/admin', auth, admin), app.route('/book', book)
+		Mount: regexp.MustCompile(`([\w$]+)\s*\.(?:use|route)\s*\(\s*['"\x60]([^'"\x60]+)['"\x60]\s*,\s*(?:[\w$.]+\s*,\s*)*([\w$]+)\s*\)`),
 
 		// Matches: fastify.route({ method: 'GET', url: '/path' })
 		FastifyRoute: regexp.MustCompile(`\.route\s*\(\s*\{[^}]*method:\s*['"\x60](\w+)['"\x60][^}]*url:\s*['"\x60]([^'"\x60]+)['"\x60]`),
@@ -262,6 +281,7 @@ type RouteExtractor struct {
 	log      *slog.Logger
 	patterns *FrameworkPatterns
 	routes   []RoutePattern
+	mounts   []routeMount
 
 	// nestPrefixes holds the path prefix(es) of the NestJS @Controller()
 	// decorator most recently seen in the file being scanned (plural for the
@@ -329,12 +349,13 @@ func NewCompiledRouteExtractor() *RouteExtractor {
 }
 
 func (e *RouteExtractor) expressPendingRoute(filePath, line string, lineNum int) bool {
-	if matches := e.patterns.ExpressRoute.FindStringSubmatch(line); len(matches) > 1 {
+	if matches := e.patterns.ExpressRoute.FindStringSubmatch(line); len(matches) > 2 {
 		e.routes = append(e.routes, RoutePattern{
-			Method: "ALL",
-			Path:   matches[1],
-			File:   filePath,
-			Line:   lineNum,
+			Method:   "ALL",
+			Path:     matches[2],
+			File:     filePath,
+			Line:     lineNum,
+			Receiver: matches[1],
 		})
 		return true
 	}
@@ -342,16 +363,77 @@ func (e *RouteExtractor) expressPendingRoute(filePath, line string, lineNum int)
 }
 
 func (e *RouteExtractor) handleTypicalRoute(filePath, line string, lineNum int) bool {
-	if matches := e.patterns.Typical.FindStringSubmatch(line); len(matches) > 2 {
+	if matches := e.patterns.Typical.FindStringSubmatch(line); len(matches) > 3 {
 		e.routes = append(e.routes, RoutePattern{
-			Method: strings.ToUpper(matches[1]),
-			Path:   matches[2],
-			File:   filePath,
-			Line:   lineNum,
+			Method:   strings.ToUpper(matches[2]),
+			Path:     matches[3],
+			File:     filePath,
+			Line:     lineNum,
+			Receiver: matches[1],
 		})
 		return true
 	}
 	return false
+}
+
+func (e *RouteExtractor) recordMount(filePath, line string) {
+	matches := e.patterns.Mount.FindStringSubmatch(line)
+	if len(matches) <= 3 {
+		return
+	}
+
+	e.mounts = append(e.mounts, routeMount{
+		file:   filePath,
+		parent: matches[1],
+		prefix: matches[2],
+		child:  matches[3],
+	})
+}
+
+// mountPrefixes returns the prefixes a route declared on receiver is served
+// under, following nested mounts up to the app that is not mounted anywhere
+// (which yields the empty prefix). Mount cycles resolve to no prefix at all.
+func (e *RouteExtractor) mountPrefixes(file, receiver string, visiting map[string]struct{}) []string {
+	if _, ok := visiting[receiver]; ok {
+		return nil
+	}
+	visiting[receiver] = struct{}{}
+	defer delete(visiting, receiver)
+
+	var prefixes []string
+	mounted := false
+	for _, m := range e.mounts {
+		if m.file != file || m.child != receiver {
+			continue
+		}
+		mounted = true
+		for _, parentPrefix := range e.mountPrefixes(file, m.parent, visiting) {
+			if len(prefixes) >= maxMountPrefixVariants {
+				return prefixes
+			}
+			prefixes = append(prefixes, joinNestPaths(parentPrefix, m.prefix))
+		}
+	}
+	if !mounted {
+		return []string{""}
+	}
+	return prefixes
+}
+
+// mountedRoutes returns the full paths of a route once the prefixes of the
+// sub-apps it is mounted under are applied. Routes whose mounts form a cycle
+// are dropped rather than reported without their prefix.
+func (e *RouteExtractor) mountedRoutes(r RoutePattern, route string) []string {
+	if r.Receiver == "" {
+		return []string{route}
+	}
+
+	prefixes := e.mountPrefixes(r.File, r.Receiver, map[string]struct{}{})
+	routes := make([]string, 0, len(prefixes))
+	for _, prefix := range prefixes {
+		routes = append(routes, joinNestPaths(prefix, route))
+	}
+	return routes
 }
 
 func (e *RouteExtractor) handleFastifyRoute(filePath, line string, lineNum int) bool {
@@ -1356,6 +1438,10 @@ func (e *RouteExtractor) scanFile(ctx context.Context, filePath string) error {
 			e.flushNestMethod()
 		}
 
+		// Sub-apps mounted under a prefix: app.use('/book', router). The line
+		// still goes through the handlers below, as before.
+		e.recordMount(filePath, line)
+
 		// Check for .route() pattern for chained handlers
 		if e.expressPendingRoute(filePath, line, lineNum) {
 			continue
@@ -1604,8 +1690,10 @@ func (e *RouteExtractor) GetHarvestedRoutes(ctx context.Context) ([]string, erro
 				route = joinNestPaths(e.globalPrefix, route)
 			}
 		}
-		if route != "/" {
-			dedup[route] = struct{}{}
+		for _, mounted := range e.mountedRoutes(r, route) {
+			if mounted != "/" {
+				dedup[mounted] = struct{}{}
+			}
 		}
 	}
 
