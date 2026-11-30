@@ -26,9 +26,9 @@ func (nopCloser) Close() error { return nil }
 
 func restoreAttachments(t *testing.T) {
 	t.Helper()
-	pmu, trace := attachPMU, attachTraceFSEvent
+	pmu, exactPMU, trace := attachPMU, attachExactPMU, attachTraceFSEvent
 	t.Cleanup(func() {
-		attachPMU, attachTraceFSEvent = pmu, trace
+		attachPMU, attachExactPMU, attachTraceFSEvent = pmu, exactPMU, trace
 	})
 }
 
@@ -95,6 +95,96 @@ func TestAttach(t *testing.T) {
 	}
 }
 
+func TestAttachAmbiguousPMUName(t *testing.T) {
+	m := useTestMonitor(t)
+	addTestLivepatch(t, m.patchDir, "patch", "listener")
+	const symbols = "0020 t listener [patch]\n0010 T listener\n0030 t listener [unrelated]\n"
+	require.NoError(t, os.WriteFile(m.kallsyms, []byte(symbols), 0o600))
+	for _, ret := range []bool{false, true} {
+		for _, tc := range []struct {
+			name      string
+			targetErr error
+			traceFS   bool
+		}{
+			{name: "PMU by qualified name"},
+			{name: "PMU access denied", targetErr: unix.EACCES, traceFS: true},
+			{name: "PMU rejects qualified name", targetErr: unix.EINVAL},
+		} {
+			t.Run(fmt.Sprintf("%s/return=%t", tc.name, ret), func(t *testing.T) {
+				restoreAttachments(t)
+				attachPMU = func(string, *ebpf.Program, bool) (io.Closer, error) { return nil, unix.EADDRNOTAVAIL }
+				want := &countedLink{}
+				var targets []string
+				attachExactPMU = func(target string, _ *ebpf.Program, gotRet bool) (io.Closer, error) {
+					targets = append(targets, target)
+					assert.Equal(t, ret, gotRet)
+					if tc.targetErr != nil {
+						return nil, tc.targetErr
+					}
+					return want, nil
+				}
+				var usedTraceFS bool
+				attachTraceFSEvent = func(_ *ebpf.Program, opts tracefs.Options) (io.Closer, error) {
+					usedTraceFS = true
+					assert.Equal(t, tracefs.Options{Type: tracefs.Kprobe, Targets: []string{"patch:listener"}, Return: ret}, opts)
+					return want, nil
+				}
+
+				link, err := Attach("listener", nil, ret)
+				if tc.targetErr != nil && !tc.traceFS {
+					require.ErrorIs(t, err, tc.targetErr)
+					require.ErrorIs(t, err, unix.EADDRNOTAVAIL)
+					assert.Nil(t, link)
+				} else {
+					require.NoError(t, err)
+					require.Len(t, m.probes, 1)
+					require.NoError(t, link.Close())
+					assert.Equal(t, 1, want.closes)
+				}
+				assert.Equal(t, []string{"patch:listener"}, targets)
+				assert.Equal(t, tc.traceFS, usedTraceFS)
+				assert.Empty(t, m.probes)
+			})
+		}
+	}
+}
+
+func TestAttachResolvesSyscallName(t *testing.T) {
+	m := useTestMonitor(t)
+	prefixed := syscallPrefix() + "sys_connect"
+	addTestLivepatch(t, m.patchDir, "patch", prefixed)
+	symbols := "0010 T sys_connect\n0020 T " + prefixed + "\n0030 t " + prefixed + " [patch]\n"
+	require.NoError(t, os.WriteFile(m.kallsyms, []byte(symbols), 0o600))
+	t.Run("PMU retried the prefixed name", func(t *testing.T) {
+		restoreAttachments(t)
+		attachPMU = func(string, *ebpf.Program, bool) (io.Closer, error) { return nil, unix.EADDRNOTAVAIL }
+		attachExactPMU = func(target string, _ *ebpf.Program, _ bool) (io.Closer, error) {
+			require.Equal(t, "patch:"+prefixed, target)
+			return nopCloser{}, nil
+		}
+		probe, err := Attach("sys_connect", nil, false)
+		require.NoError(t, err)
+		require.NoError(t, probe.Close())
+	})
+	t.Run("tracefs duplicate unloaded before lookup", func(t *testing.T) {
+		restoreAttachments(t)
+		attachPMU = func(string, *ebpf.Program, bool) (io.Closer, error) { return nil, unix.EACCES }
+		var attempts int
+		attachTraceFSEvent = func(_ *ebpf.Program, opts tracefs.Options) (io.Closer, error) {
+			require.Equal(t, []string{"sys_connect"}, opts.Targets)
+			attempts++
+			if attempts == 1 {
+				return nil, unix.EADDRNOTAVAIL
+			}
+			return nopCloser{}, nil
+		}
+		probe, err := Attach("sys_connect", nil, false)
+		require.NoError(t, err)
+		require.NoError(t, probe.Close())
+		require.Equal(t, 2, attempts)
+	})
+}
+
 func TestAttachResolvesAmbiguousTraceFSName(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -107,6 +197,7 @@ func TestAttachResolvesAmbiguousTraceFSName(t *testing.T) {
 		t.Run(fmt.Sprintf("%s/%v", tc.name, tc.err), func(t *testing.T) {
 			restoreAttachments(t)
 			m := useTestMonitor(t)
+			addTestLivepatch(t, m.patchDir, "patch", tc.name)
 			base := "0010 T " + tc.name + "\n"
 			require.NoError(t, os.WriteFile(m.kallsyms, []byte(base), 0o600))
 			attachPMU = func(string, *ebpf.Program, bool) (io.Closer, error) { return nil, unix.EACCES }
@@ -128,8 +219,8 @@ func TestAttachResolvesAmbiguousTraceFSName(t *testing.T) {
 			probe, err := Attach("listener", nil, false)
 			require.NoError(t, err)
 			t.Cleanup(func() { assert.NoError(t, probe.Close()) })
-			assert.Equal(t, []string{"0x10"}, attached)
-			assert.Empty(t, m.probes)
+			assert.Equal(t, []string{"patch:" + tc.name}, attached)
+			assert.Len(t, m.probes, 1)
 		})
 	}
 }

@@ -10,22 +10,16 @@ import (
 	"bytes"
 	"fmt"
 	"os"
-	"strconv"
 )
 
-type probeTarget struct {
-	module string
-	token  string
-}
-
 // The kernel counts data symbols too when it decides whether a name is ambiguous.
-type symbolLocations struct {
-	count     int
-	functions []uint64
+type symbolInfo struct {
+	count    int
+	function bool
 }
 
 // The empty module in /proc/kallsyms denotes vmlinux.
-type kallsyms map[string]map[string]symbolLocations
+type kallsyms map[string]map[string]symbolInfo
 
 func readSymbols(path string, wanted map[string]bool) (kallsyms, error) {
 	file, err := os.Open(path)
@@ -37,7 +31,7 @@ func readSymbols(path string, wanted map[string]bool) (kallsyms, error) {
 	result := kallsyms{}
 	lines := bufio.NewScanner(file)
 	for lines.Scan() {
-		address, rest := cutField(lines.Bytes())
+		_, rest := cutField(lines.Bytes())
 		kind, rest := cutField(rest)
 		name, owner := cutField(rest)
 
@@ -47,23 +41,15 @@ func readSymbols(path string, wanted map[string]bool) (kallsyms, error) {
 
 		sym := string(name)
 		if result[sym] == nil {
-			result[sym] = map[string]symbolLocations{}
+			result[sym] = map[string]symbolInfo{}
 		}
 
 		module := string(bytes.Trim(owner, "[] \t"))
-		locations := result[sym][module]
-		locations.count++
-
-		// t, T covers code, w and W cover weak symbols
-		if bytes.ContainsAny(kind, "tTwW") {
-			addr, err := strconv.ParseUint(string(address), 16, 64)
-			if err != nil {
-				return nil, fmt.Errorf("reading address for %s: %w", name, err)
-			}
-			locations.functions = append(locations.functions, addr)
-		}
-
-		result[sym][module] = locations
+		info := result[sym][module]
+		info.count++
+		// kallsyms marks text with t/T and weak functions with w/W.
+		info.function = info.function || bytes.ContainsAny(kind, "tTwW")
+		result[sym][module] = info
 	}
 
 	return result, lines.Err()
@@ -79,10 +65,19 @@ func cutField(line []byte) (field, rest []byte) {
 	return line, nil
 }
 
-func (symbols kallsyms) resolveName(symbol string) string {
-	for _, name := range [2]string{symbol, syscallPrefix() + symbol} {
-		for _, locations := range symbols[name] {
-			if len(locations.functions) > 0 {
+func (symbols kallsyms) resolvePMUSymbol(symbol string) string {
+	names := [2]string{symbol, syscallPrefix() + symbol}
+	// The named PMU API may have retried with the architecture prefix.
+	for _, name := range names {
+		if symbols.ambiguousFunction(name) {
+			return name
+		}
+	}
+
+	// The duplicate may have disappeared since the failed attachment.
+	for _, name := range names {
+		for _, info := range symbols[name] {
+			if info.function {
 				return name
 			}
 		}
@@ -94,9 +89,9 @@ func (symbols kallsyms) resolveName(symbol string) string {
 func (symbols kallsyms) ambiguousFunction(name string) bool {
 	count := 0
 	hasFunction := false
-	for _, locations := range symbols[name] {
-		count += locations.count
-		hasFunction = hasFunction || len(locations.functions) > 0
+	for _, info := range symbols[name] {
+		count += info.count
+		hasFunction = hasFunction || info.function
 		if count > 1 && hasFunction {
 			return true
 		}
@@ -104,31 +99,25 @@ func (symbols kallsyms) ambiguousFunction(name string) bool {
 	return false
 }
 
-func (symbols kallsyms) target(symbol, patchDir string) (probeTarget, error) {
+// An empty target means the original name is ambiguous and the scan must try again.
+func (symbols kallsyms) target(symbol, patchDir string) (string, error) {
 	owners := symbols[symbol]
 	base := owners[""]
-	if len(base.functions) != 1 {
-		return probeTarget{}, fmt.Errorf("cannot identify a single vmlinux function for %q", symbol)
-	}
-	// The original entry can fire before livepatch redirects the call to its replacement.
-	if addr := base.functions[0]; addr != 0 {
-		return probeTarget{token: fmt.Sprintf("0x%x", addr)}, nil
-	}
-	if base.count != 1 {
-		return probeTarget{}, fmt.Errorf("cannot disambiguate %q in vmlinux with hidden addresses", symbol)
+	if base.count != 1 || !base.function {
+		return "", fmt.Errorf("cannot identify a single vmlinux function for %q", symbol)
 	}
 	if len(owners) == 1 {
-		return probeTarget{token: symbol}, nil
+		return symbol, nil
 	}
 
 	module, err := activeLivepatch(patchDir, symbol)
 	if err != nil || module == "" {
-		return probeTarget{}, err
+		return "", err
 	}
 	// Sysfs names the original function. Use a qualified name only if the patch defines that symbol.
 	replacement := owners[module]
-	if replacement.count != 1 || len(replacement.functions) != 1 {
-		return probeTarget{}, fmt.Errorf("cannot identify function %q in livepatch %s", symbol, module)
+	if replacement.count != 1 || !replacement.function {
+		return "", fmt.Errorf("cannot identify function %q in livepatch %s", symbol, module)
 	}
-	return probeTarget{module: module, token: module + ":" + symbol}, nil
+	return module + ":" + symbol, nil
 }

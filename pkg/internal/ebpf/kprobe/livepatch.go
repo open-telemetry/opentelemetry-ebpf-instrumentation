@@ -39,35 +39,39 @@ type watchedProbe struct {
 	symbol  string
 	ret     bool
 	program *ebpf.Program
-	target  probeTarget
+	target  string
 	link    io.Closer
 
-	lastError string
-	once      sync.Once
-	closeErr  error
+	updateFailed bool
+	once         sync.Once
+	closeErr     error
 }
 
-func (m *probeMonitor) attachResolved(symbol string, prog *ebpf.Program, ret bool, symbols kallsyms) (io.Closer, error) {
+func (m *probeMonitor) attachResolved(
+	symbol string, prog *ebpf.Program, ret bool, symbols kallsyms,
+	attach func(string, *ebpf.Program, bool) (io.Closer, error),
+) (io.Closer, error) {
 	target, err := symbols.target(symbol, m.patchDir)
 	if err != nil {
 		return nil, err
 	}
 
-	if target.token == "" {
-		return nil, fmt.Errorf("kernel address for %q is hidden and no active livepatch targets it", symbol)
-	}
-
-	link, err := attachTraceFS(target.token, prog, ret)
-	if err != nil || target.module == "" {
-		return link, err
+	if target == symbol {
+		return attach(target, prog, ret)
 	}
 
 	// The caller can close its program while the monitor still needs to move the probe.
 	clone, err := prog.Clone()
 	if err != nil {
-		return nil, errors.Join(err, link.Close())
+		return nil, err
 	}
-	p := &watchedProbe{monitor: m, symbol: symbol, ret: ret, program: clone, target: target, link: link}
+	p := &watchedProbe{monitor: m, symbol: symbol, ret: ret, program: clone, target: target}
+	if target != "" {
+		p.link, err = attach(target, prog, ret)
+		if err != nil {
+			return nil, errors.Join(err, clone.Close())
+		}
+	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -158,46 +162,43 @@ func (m *probeMonitor) scan() error {
 	return discoveryErr
 }
 
-func (p *watchedProbe) update(target probeTarget) error {
+func (p *watchedProbe) update(target string) error {
 	if target == p.target {
 		return nil
 	}
 
-	var (
-		next io.Closer
-		err  error
-	)
-	if target.token != "" {
-		next, err = attachTraceFS(target.token, p.program, p.ret)
-		if err != nil {
-			return err
-		}
-	} else {
-		slog.Warn("waiting for original kprobe after livepatch rollback", "symbol", p.symbol, "return", p.ret)
+	name := target
+	if name == "" {
+		// Try the original once on rollback, even while the retired module is loaded.
+		name = p.symbol
 	}
+
+	next, attachErr := attachTarget(name, p.program, p.ret)
+	if attachErr != nil && target != "" {
+		return attachErr
+	}
+
+	// Release the retired module even if its name still prevents attaching the original.
+	var err error
 
 	if p.link != nil {
 		err = p.link.Close()
 	}
 
-	p.target, p.link = target, next
-	if next != nil && target.module == "" {
+	p.link, p.target = next, target
+	if attachErr == nil && name == p.symbol {
+		p.target = name
 		err = errors.Join(err, p.monitor.unwatch(p))
 	}
 
-	return err
+	return errors.Join(attachErr, err)
 }
 
 func (p *watchedProbe) report(err error) {
-	if err == nil {
-		p.lastError = ""
-		return
-	}
-
-	if msg := err.Error(); msg != p.lastError {
+	if err != nil && !p.updateFailed {
 		slog.Warn("updating livepatch kprobe", "symbol", p.symbol, "return", p.ret, "error", err)
-		p.lastError = msg
 	}
+	p.updateFailed = err != nil
 }
 
 func activeLivepatch(root, symbol string) (string, error) {
@@ -230,7 +231,7 @@ func activeLivepatch(root, symbol string) (string, error) {
 		}
 
 		if transition != 0 {
-			return "", fmt.Errorf("livepatch %s is in transition", patch.Name())
+			return "", nil
 		}
 
 		enabled, err := patchAttribute(dir, "enabled")

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -118,6 +119,10 @@ func attach(prog *ebpf.Program, opts Options, attachEvent func(*ebpf.Program, Op
 	}
 
 	fallbackUsed.Store(true)
+	fallbackLogs[opts.Type].success.Do(func() {
+		slog.Info("attached probe through tracefs", "probe_type", opts.Type)
+	})
+
 	return &traceFSLinks{links: links, group: group}, nil
 }
 
