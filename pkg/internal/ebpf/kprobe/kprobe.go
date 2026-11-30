@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"runtime"
+	"sync"
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/link"
@@ -54,10 +55,13 @@ func attachTraceFS(target string, prog *ebpf.Program, ret bool) (io.Closer, erro
 	})
 }
 
-func attachNamedTraceFS(name string, prog *ebpf.Program, ret bool) (io.Closer, error) {
-	prefixed := syscallPrefix() + name
+func attachNamedTraceFS(symbol string, prog *ebpf.Program, ret bool) (io.Closer, error) {
+	prefixed := syscallPrefix() + symbol
+	lookupSyms := sync.OnceValues(func() (kallsyms, error) {
+		return readSymbols(kernelProbes.kallsyms, map[string]bool{symbol: true, prefixed: true})
+	})
 	var errs error
-	for {
+	for name := symbol; ; name = prefixed {
 		link, err := attachTraceFS(name, prog, ret)
 		if err == nil {
 			return link, nil
@@ -67,7 +71,7 @@ func attachNamedTraceFS(name string, prog *ebpf.Program, ret bool) (io.Closer, e
 		invalid := errors.Is(err, unix.EINVAL)
 		tryPrefix := invalid || errors.Is(err, unix.ENOENT)
 		if ambiguous := errors.Is(err, unix.EADDRNOTAVAIL); ambiguous || invalid {
-			symbols, err := readSymbols(kernelProbes.kallsyms, map[string]bool{name: true})
+			symbols, err := lookupSyms()
 			switch {
 			case err != nil:
 				errs = errors.Join(errs, err)
@@ -86,7 +90,6 @@ func attachNamedTraceFS(name string, prog *ebpf.Program, ret bool) (io.Closer, e
 		if name == prefixed || !tryPrefix {
 			return nil, errs
 		}
-		name = prefixed
 	}
 }
 

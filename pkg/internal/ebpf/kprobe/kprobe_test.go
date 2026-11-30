@@ -249,6 +249,47 @@ func TestAttachPreservesUnambiguousTraceFSError(t *testing.T) {
 	require.ErrorIs(t, err, missing)
 }
 
+func TestTraceFSReusesKallsymsForPrefix(t *testing.T) {
+	patched := syscallPrefix() + "sys_connect"
+	for _, name := range []string{"missing", "sys_connect"} {
+		t.Run(name, func(t *testing.T) {
+			restoreAttachments(t)
+			m := useTestMonitor(t)
+			addTestLivepatch(t, m.patchDir, "patch", patched)
+			symbols := "0 T " + patched + "\n0 t " + patched + " [patch]\n"
+			require.NoError(t, os.WriteFile(m.kallsyms, []byte(symbols), 0o600))
+			attachPMU = func(string, *ebpf.Program, bool) (io.Closer, error) { return nil, unix.EACCES }
+			prefixed := syscallPrefix() + name
+			var attempts []string
+			attachTraceFSEvent = func(_ *ebpf.Program, opts tracefs.Options) (io.Closer, error) {
+				target := opts.Targets[0]
+				attempts = append(attempts, target)
+				if target == prefixed {
+					// A second lookup would now report ENOENT.
+					require.NoError(t, os.Remove(m.kallsyms))
+				}
+				if target == "patch:"+patched {
+					return nopCloser{}, nil
+				}
+				return nil, unix.EINVAL
+			}
+
+			probe, err := Attach(name, nil, false)
+			if name == "missing" {
+				require.ErrorIs(t, err, unix.EACCES)
+				require.ErrorIs(t, err, unix.EINVAL)
+				require.NotErrorIs(t, err, os.ErrNotExist)
+				require.Nil(t, probe)
+				require.Equal(t, []string{name, prefixed}, attempts)
+			} else {
+				require.NoError(t, err)
+				require.NoError(t, probe.Close())
+				require.Equal(t, []string{name, prefixed, "patch:" + patched}, attempts)
+			}
+		})
+	}
+}
+
 func TestTraceFSRetrySyscallPrefix(t *testing.T) {
 	require.NotEmpty(t, syscallPrefix(), "OBI supports amd64 and arm64")
 	m := useTestMonitor(t)
