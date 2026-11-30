@@ -13,6 +13,8 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path"
+	"runtime"
 	"syscall"
 	"time"
 
@@ -31,6 +33,9 @@ const (
 	restartDelay = time.Minute
 )
 
+// Empty when OBI was compiled before make nvml-helper-build built the helper.
+var embeddedHelper, _ = embeddedFiles.ReadFile(path.Join("embedded", runtime.GOARCH, helperName))
+
 // Run executes the embedded NVML helper and passes each sample it reports to
 // handle, until ctx is done. The helper is started again when it exits, after
 // handle receives an empty sample.
@@ -38,7 +43,7 @@ func Run(ctx context.Context, cfg RunnerConfig, handle func(sample.Sample)) {
 	log := slog.With("component", "nvml.Runner")
 
 	if len(embeddedHelper) == 0 {
-		log.Error("this OBI build does not embed the NVML helper, GPU device metrics are disabled")
+		log.Error("this OBI build does not embed the NVML helper, the metrics of the NVIDIA GPUs are unavailable")
 		return
 	}
 
@@ -57,7 +62,7 @@ func Run(ctx context.Context, cfg RunnerConfig, handle func(sample.Sample)) {
 			log.Warn("NVML helper stopped, it will be restarted", "error", err, "delay", restartDelay)
 		case !reportedNoLibrary:
 			// Expected on the hosts of a cluster that have no NVIDIA GPU.
-			log.Info("no NVIDIA driver found, GPU device metrics wait for one", "error", err)
+			log.Info("no NVIDIA driver found, the metrics of the NVIDIA GPUs wait for one", "error", err)
 			reportedNoLibrary = true
 		default:
 			log.Debug("still no NVIDIA driver", "error", err)
@@ -78,7 +83,7 @@ func runOnce(ctx context.Context, cfg RunnerConfig, handle func(sample.Sample)) 
 	}
 	defer helper.Close()
 
-	cmd := exec.CommandContext(ctx, helperPath, "-interval", cfg.Interval.String())
+	cmd := exec.CommandContext(ctx, helperPath, "-interval", cfg.Interval.String(), "-driver-root", cfg.DriverRoot)
 	cmd.Args[0] = helperName
 	cmd.Dir = "/"
 	cmd.ExtraFiles = []*os.File{helper}

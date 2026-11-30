@@ -37,6 +37,11 @@ func TestGPUDeviceMetricsYAML(t *testing.T) {
 			expected: config.GPUDeviceMetrics{Enabled: true, Interval: 10 * time.Second},
 		},
 		{
+			name:     "driver root",
+			gpu:      "{device_metrics: {enabled: true, driver_root: /run/nvidia/driver}}",
+			expected: config.GPUDeviceMetrics{Enabled: true, Interval: defaults.Interval, DriverRoot: "/run/nvidia/driver"},
+		},
+		{
 			name:     "disabled",
 			gpu:      "{device_metrics: {enabled: false, interval: 1m}}",
 			expected: config.GPUDeviceMetrics{Interval: time.Minute},
@@ -70,7 +75,10 @@ extensions:
 func TestGPUDeviceMetricsProgrammaticConfig(t *testing.T) {
 	t.Parallel()
 
-	const interval = 5 * time.Second
+	const (
+		interval   = 5 * time.Second
+		driverRoot = "/home/kubernetes/bin/nvidia"
+	)
 
 	for _, enabled := range []bool{false, true} {
 		for _, complete := range []bool{false, true} {
@@ -80,18 +88,20 @@ func TestGPUDeviceMetricsProgrammaticConfig(t *testing.T) {
 			}
 
 			ext.Capture.Instrumentation.GPU.DeviceMetrics = schema.GPUDeviceMetrics{
-				Enabled:  &enabled,
-				Interval: schema.Duration(interval),
+				Enabled:    &enabled,
+				Interval:   schema.Duration(interval),
+				DriverRoot: driverRoot,
 			}
 
 			got, err := V2ToRuntime(ext)
 			require.NoError(t, err)
-			require.Equal(t, config.GPUDeviceMetrics{Enabled: enabled, Interval: interval}, got.GPUDevices)
+			require.Equal(t, config.GPUDeviceMetrics{Enabled: enabled, Interval: interval, DriverRoot: driverRoot}, got.GPUDevices)
 
 			_, exported := RuntimeToV2(got)
 			require.NotNil(t, exported.Capture.Instrumentation.GPU.DeviceMetrics.Enabled)
 			require.Equal(t, enabled, *exported.Capture.Instrumentation.GPU.DeviceMetrics.Enabled)
 			require.Equal(t, schema.Duration(interval), exported.Capture.Instrumentation.GPU.DeviceMetrics.Interval)
+			require.Equal(t, driverRoot, exported.Capture.Instrumentation.GPU.DeviceMetrics.DriverRoot)
 		}
 	}
 

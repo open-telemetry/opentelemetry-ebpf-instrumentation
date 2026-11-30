@@ -433,7 +433,7 @@ all: docker-generate notices-update build
 .PHONY: compile compile-cache
 compile: nvml-helper-build
 	@echo "### Compiling OpenTelemetry eBPF Instrumentation"
-	CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) go build -tags $(NVML_HELPER_TAG) -ldflags="-X '$(BUILDINFO_PKG).Version=$(RELEASE_VERSION)' -X '$(BUILDINFO_PKG).Revision=$(RELEASE_REVISION)'" -o bin/$(CMD) $(MAIN_GO_FILE)
+	CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) go build -ldflags="-X '$(BUILDINFO_PKG).Version=$(RELEASE_VERSION)' -X '$(BUILDINFO_PKG).Revision=$(RELEASE_REVISION)'" -o bin/$(CMD) $(MAIN_GO_FILE)
 compile-cache:
 	@echo "### Compiling OpenTelemetry eBPF Instrumentation K8s cache"
 	CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) go build -ldflags="-X '$(BUILDINFO_PKG).Version=$(RELEASE_VERSION)' -X '$(BUILDINFO_PKG).Revision=$(RELEASE_REVISION)'" -o bin/$(CACHE_CMD) $(CACHE_MAIN_GO_FILE)
@@ -449,7 +449,7 @@ dev: prereqs generate compile-for-coverage
 .PHONY: compile-for-coverage compile-cache-for-coverage
 compile-for-coverage: nvml-helper-build
 	@echo "### Compiling project to generate coverage profiles"
-	CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) go build -tags $(NVML_HELPER_TAG) -cover -o bin/$(CMD) $(MAIN_GO_FILE)
+	CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) go build -cover -o bin/$(CMD) $(MAIN_GO_FILE)
 compile-cache-for-coverage:
 	@echo "### Compiling K8s cache service to generate coverage profiles"
 	CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) go build -cover -o bin/$(CACHE_CMD) $(CACHE_MAIN_GO_FILE)
@@ -505,19 +505,18 @@ JAVA_AGENT_JAVA_HOME ?= $(or $(shell for d in $(JAVA_AGENT_JAVA_HOME_CANDIDATES)
 JAVA_AGENT_GRADLE_ENV := $(if $(JAVA_AGENT_JAVA_HOME),JAVA_HOME=$(JAVA_AGENT_JAVA_HOME) PATH=$(JAVA_AGENT_JAVA_HOME)/bin:$$PATH,)
 
 # NVML helper targets
+NVML_HELPER := obi-nvml-helper
 NVML_HELPER_DIR := pkg/internal/nvml
 NVML_HELPER_EMBED_DIR := $(NVML_HELPER_DIR)/embedded
 NVML_HELPER_ARCHES := amd64 arm64
-NVML_HELPER_TAG := obi_nvml_helper
 
-# OBI embeds the helper when built with NVML_HELPER_TAG, and runs it against the host filesystem to load the NVIDIA library.
+# OBI embeds the helper that it finds here when it is compiled, and runs it against the host filesystem to load the NVIDIA library.
 .PHONY: nvml-helper-build
 nvml-helper-build:
 	@echo "### Building NVML helper"
-	mkdir -p $(NVML_HELPER_EMBED_DIR)
 	for arch in $(NVML_HELPER_ARCHES); do \
 		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath -buildvcs=false -ldflags="-s -w" \
-			-o $(NVML_HELPER_EMBED_DIR)/obi-nvml-helper-$$arch ./$(NVML_HELPER_DIR)/helper || exit 1; \
+			-o $(NVML_HELPER_EMBED_DIR)/$$arch/$(NVML_HELPER) ./$(NVML_HELPER_DIR)/helper || exit 1; \
 	done
 
 .PHONY: java-build
@@ -828,7 +827,7 @@ release: artifact
 
 .PHONY: release-source
 RELEASE_SOURCE_VERSION ?= $(shell git describe --tags --exact-match 2>/dev/null || git symbolic-ref --short -q HEAD || echo main)
-release-source: docker-generate java-docker-build
+release-source: docker-generate java-docker-build nvml-helper-build
 	@./scripts/release-source.sh --release-version "$(RELEASE_SOURCE_VERSION)" --release-dir "$(RELEASE_DIR)"
 	@$(MAKE) release-checksums RELEASE_VERSION=$(RELEASE_SOURCE_VERSION)
 

@@ -288,13 +288,14 @@ Since the CUDA runtime implements the driver API, launches in a process that map
 
 ### GPU device metrics
 
-The opt-in GPU device metrics are `development` stability and read the NVIDIA Management Library (NVML):
+The opt-in GPU device metrics are `development` stability:
 
 | Requirement | Supported |
 |:------------|:----------|
-| GPU vendor | NVIDIA, through the `libnvidia-ml.so.1` that the driver installs on the host |
-| Host C library | GNU C library |
-| Deployment | OBI runs as root, shares the PID namespace of the host, and has the `SYS_CHROOT` and `SYS_PTRACE` capabilities; on hosts that use AppArmor, it runs with the `unconfined` profile |
+| GPU vendor | NVIDIA, through the `libnvidia-ml.so.1` (NVML) that the driver installs on the host; AMD, through the sysfs files of the `amdgpu` driver; Intel, through the sysfs files of the `i915` and `xe` drivers |
+| Host C library (NVIDIA only) | GNU C library |
+| Deployment (NVIDIA only) | OBI runs as root, shares the PID namespace of the host, and has the `SYS_CHROOT` and `SYS_PTRACE` capabilities; on hosts that use AppArmor, it runs with the `unconfined` profile |
+| Deployment (AMD and Intel) | Read access to `/sys` |
 | Configuration | Config v2 only, `capture.instrumentation.gpu.device_metrics` |
 
 See [devdocs/gpu-monitoring.md](devdocs/gpu-monitoring.md#device-metrics) for the metrics and their limitations.

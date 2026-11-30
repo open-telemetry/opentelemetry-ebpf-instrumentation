@@ -22,9 +22,10 @@ import (
 
 func main() {
 	interval := flag.Duration("interval", 30*time.Second, "time between two samples")
+	driverRoot := flag.String("driver-root", "", "root directory of the NVIDIA driver files, when they are outside the known locations")
 	flag.Parse()
 
-	if err := run(*interval); err != nil {
+	if err := run(*interval, *driverRoot); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 
 		if errors.Is(err, errNoLibrary) {
@@ -34,8 +35,8 @@ func main() {
 	}
 }
 
-func run(interval time.Duration) error {
-	lib, err := openLibrary()
+func run(interval time.Duration, driverRoot string) error {
+	lib, err := openLibrary(driverRoot)
 	if err != nil {
 		return err
 	}

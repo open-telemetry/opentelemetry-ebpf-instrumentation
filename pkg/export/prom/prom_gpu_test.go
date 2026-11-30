@@ -11,17 +11,19 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.opentelemetry.io/obi/pkg/appolly/app/svc"
 	"go.opentelemetry.io/obi/pkg/export/attributes"
 	attr "go.opentelemetry.io/obi/pkg/export/attributes/names"
 	"go.opentelemetry.io/obi/pkg/internal/gpuolly"
 )
 
 func gpuTestReadings() []gpuolly.Reading {
-	first := &gpuolly.Device{ID: "GPU-aaaa", Model: "Tesla T4", DriverVersion: "570.86.15"}
-	second := &gpuolly.Device{ID: "GPU-bbbb", Model: "Tesla T4", DriverVersion: "570.86.15"}
+	first := &gpuolly.Device{ID: "GPU-aaaa", Name: "Tesla T4", Vendor: gpuolly.VendorNVIDIA, DriverVersion: "570.86.15"}
+	second := &gpuolly.Device{ID: "GPU-bbbb", Name: "Tesla T4", Vendor: gpuolly.VendorNVIDIA, DriverVersion: "570.86.15"}
 	process := &gpuolly.Process{
 		PID:            4242,
 		ExecutableName: "trainer",
+		Service:        svc.UID{Name: "training", Namespace: "ml"},
 		Metadata:       map[attr.Name]string{attr.K8sPodName: "trainer-0", attr.K8sNamespaceName: "ml"},
 	}
 
@@ -30,7 +32,7 @@ func gpuTestReadings() []gpuolly.Reading {
 		{Metric: attributes.HWGPUUtilization, Kind: "general", Value: 0.25, Device: second},
 		{Metric: attributes.HWEnergy, Value: 100, Device: first},
 		{Metric: attributes.HWEnergy, Value: 50, Device: second},
-		{Metric: attributes.GPUProcessMemoryUsage, Value: 1024, Device: first, Process: process},
+		{Metric: attributes.ProcessGPUMemoryUsage, Value: 1024, Device: first, Process: process},
 	}
 }
 
@@ -38,7 +40,7 @@ func gatherGPUMetrics(t *testing.T, groups attributes.AttrGroups, selection attr
 	t.Helper()
 
 	snapshot := &gpuolly.Snapshot{}
-	snapshot.Store(gpuTestReadings())
+	snapshot.Store(gpuolly.SourceNVML, gpuTestReadings())
 
 	collector, err := newGPUCollector(groups, &attributes.SelectorConfig{SelectionCfg: selection}, snapshot)
 	require.NoError(t, err)
@@ -78,7 +80,8 @@ func TestGPUCollectorReportsReadings(t *testing.T) {
 	require.Len(t, utilization.GetMetric(), 2)
 	for _, m := range utilization.GetMetric() {
 		labels := gpuLabels(m)
-		assert.Equal(t, "Tesla T4", labels["hw_model"])
+		assert.Equal(t, "Tesla T4", labels["hw_name"])
+		assert.Equal(t, "nvidia", labels["hw_vendor"])
 		assert.Equal(t, "general", labels["hw_gpu_task"])
 		assert.Contains(t, []string{"GPU-aaaa", "GPU-bbbb"}, labels["hw_id"])
 	}
@@ -92,12 +95,14 @@ func TestGPUCollectorReportsReadings(t *testing.T) {
 		assert.Equal(t, "gpu", gpuLabels(m)["hw_type"])
 	}
 
-	memory := families["gpu_process_memory_usage_bytes"]
+	memory := families["process_gpu_memory_usage_bytes"]
 	require.NotNil(t, memory)
 	require.Len(t, memory.GetMetric(), 1)
 	labels := gpuLabels(memory.GetMetric()[0])
 	assert.Equal(t, "4242", labels["process_pid"])
 	assert.Equal(t, "trainer", labels["process_executable_name"])
+	assert.Equal(t, "training", labels["service_name"])
+	assert.Equal(t, "ml", labels["service_namespace"])
 	assert.Equal(t, "trainer-0", labels["k8s_pod_name"])
 	assert.Equal(t, "ml", labels["k8s_namespace_name"])
 	assert.InDelta(t, 1024.0, memory.GetMetric()[0].GetGauge().GetValue(), 1e-9)
@@ -106,7 +111,7 @@ func TestGPUCollectorReportsReadings(t *testing.T) {
 func TestGPUCollectorOmitsKubernetesLabelsOutsideKubernetes(t *testing.T) {
 	families := gatherGPUMetrics(t, attributes.AttrGroups(0), attributes.Selection{})
 
-	memory := families["gpu_process_memory_usage_bytes"]
+	memory := families["process_gpu_memory_usage_bytes"]
 	require.NotNil(t, memory)
 	require.Len(t, memory.GetMetric(), 1)
 	assert.NotContains(t, gpuLabels(memory.GetMetric()[0]), "k8s_pod_name")

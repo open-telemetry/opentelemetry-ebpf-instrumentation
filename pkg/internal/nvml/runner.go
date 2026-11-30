@@ -24,6 +24,9 @@ type RunnerConfig struct {
 	Interval time.Duration
 	// HostRoot is the path where OBI sees the root filesystem of the host.
 	HostRoot string
+	// DriverRoot is the host directory where the NVIDIA driver files are
+	// installed. When empty, the helper looks in the known locations.
+	DriverRoot string
 }
 
 // readSamples passes to handle each sample that the helper wrote to r, one per line.

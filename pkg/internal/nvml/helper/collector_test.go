@@ -5,12 +5,14 @@ package main
 
 import (
 	"math"
+	"strings"
 	"testing"
 	"unsafe"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.opentelemetry.io/obi/pkg/export/attributes"
 	"go.opentelemetry.io/obi/pkg/internal/gpuolly"
 	"go.opentelemetry.io/obi/pkg/internal/nvml/sample"
 )
@@ -58,6 +60,8 @@ func fakeLibrary() *library {
 		return nvmlSuccess
 	}
 	lib.PowerUsage = func(_ uintptr, mw *uint32) int32 { *mw = 68500; return nvmlSuccess }
+	lib.EnforcedPowerLimit = func(_ uintptr, mw *uint32) int32 { *mw = 70000; return nvmlSuccess }
+	lib.FanSpeed = func(_ uintptr, percent *uint32) int32 { *percent = 35; return nvmlSuccess }
 	lib.TotalEnergy = func(_ uintptr, mj *uint64) int32 { *mj = 1234500; return nvmlSuccess }
 	lib.Temperature = func(_ uintptr, _ int32, c *uint32) int32 { *c = 61; return nvmlSuccess }
 	lib.TemperatureThreshold = func(_ uintptr, threshold int32, c *uint32) int32 {
@@ -65,7 +69,7 @@ func fakeLibrary() *library {
 		return nvmlSuccess
 	}
 	lib.ClockInfo = func(_ uintptr, clock int32, mhz *uint32) int32 {
-		*mhz = map[int32]uint32{clockProcessor: 1590, clockMemory: 5001}[clock]
+		*mhz = map[int32]uint32{clockGraphics: 1500, clockSM: 1590, clockMemory: 5001}[clock]
 		return nvmlSuccess
 	}
 	lib.ThrottleReasons = func(_ uintptr, reasons *uint64) int32 { *reasons = 0x20; return nvmlSuccess }
@@ -135,57 +139,62 @@ func TestSample(t *testing.T) {
 
 	values := valuesOf(dev.Values)
 	for metric, expected := range map[string]float64{
-		"hw.gpu.utilization/general":              0.75,
-		"hw.gpu.utilization/encoder":              0.10,
-		"hw.gpu.utilization/decoder":              0.05,
-		"hw.gpu.memory.usage/":                    4 * gib,
-		"hw.gpu.memory.limit/":                    16 * gib,
-		"hw.gpu.memory.utilization/":              0.25,
-		"gpu.memory.activity/":                    0.33,
-		"gpu.memory.reserved/":                    gib,
-		"gpu.pcie.replays/":                       4,
-		"hw.temperature/memory":                   70,
-		"hw.power/":                               68.5,
-		"hw.energy/":                              1234.5,
-		"hw.temperature/gpu":                      61,
-		"hw.temperature.limit/high.degraded":      85,
-		"hw.temperature.limit/high.critical":      96,
-		"gpu.clock.frequency/processor":           1.59e9,
-		"gpu.clock.frequency/memory":              5.001e9,
-		"gpu.clock.throttled/sw_thermal_slowdown": 1,
-		"gpu.clock.throttled/hw_slowdown":         0,
-		"hw.errors/corrected":                     3,
-		"hw.errors/uncorrected":                   1,
-		"gpu.memory.remapped_rows/corrected":      2,
-		"gpu.memory.remapped_rows/uncorrected":    1,
-		"hw.status/ok":                            0,
-		"hw.status/predicted_failure":             1,
-		"hw.status/failed":                        0,
-		"gpu.xid.errors/79":                       2,
+		"hw.gpu.utilization/general":                 0.75,
+		"hw.gpu.utilization/encoder":                 0.10,
+		"hw.gpu.utilization/decoder":                 0.05,
+		"hw.gpu.memory.usage/":                       4 * gib,
+		"hw.gpu.memory.limit/":                       16 * gib,
+		"hw.gpu.memory.utilization/":                 0.25,
+		"hw.gpu.memory.controller.utilization/":      0.33,
+		"hw.gpu.memory.reserved/":                    gib,
+		"hw.power/":                                  68.5,
+		"hw.power.limit/max":                         70,
+		"hw.energy/":                                 1234.5,
+		"hw.fan.speed_ratio/":                        0.35,
+		"hw.temperature/die":                         61,
+		"hw.temperature/mem":                         70,
+		"hw.temperature.limit/high.degraded":         85,
+		"hw.temperature.limit/high.critical":         96,
+		"hw.gpu.speed/graphics":                      1.5e9,
+		"hw.gpu.speed/sm":                            1.59e9,
+		"hw.gpu.speed/memory":                        5.001e9,
+		"hw.gpu.clock.throttled/sw_thermal_slowdown": 1,
+		"hw.gpu.clock.throttled/hw_slowdown":         0,
+		"hw.errors/corrected":                        3,
+		"hw.errors/uncorrected":                      1,
+		"hw.errors/pcie_replay":                      4,
+		"hw.gpu.memory.remapped_rows/corrected":      2,
+		"hw.gpu.memory.remapped_rows/uncorrected":    1,
+		"hw.status/ok":                               0,
+		"hw.status/predicted_failure":                1,
+		"hw.status/failed":                           0,
+		"hw.gpu.xid.errors/79":                       2,
 	} {
 		assert.InDelta(t, expected, values[metric], 1e-3, metric)
 	}
 
 	require.Len(t, dev.Processes, 2)
 	assert.Equal(t, map[string]float64{
-		"gpu.process.memory.usage/":       gib,
-		"gpu.process.utilization/general": 0.5,
-		"gpu.process.utilization/encoder": 0.07,
-		"gpu.process.utilization/decoder": 0.09,
+		"process.gpu.memory.usage/":       gib,
+		"process.gpu.utilization/general": 0.5,
+		"process.gpu.utilization/encoder": 0.07,
+		"process.gpu.utilization/decoder": 0.09,
 	}, valuesOf(dev.Processes[0].Values))
 
 	// A process without memory usage or utilization samples did not use the GPU since the previous sample.
 	assert.Equal(t, map[string]float64{
-		"gpu.process.utilization/general": 0,
-		"gpu.process.utilization/encoder": 0,
-		"gpu.process.utilization/decoder": 0,
+		"process.gpu.utilization/general": 0,
+		"process.gpu.utilization/encoder": 0,
+		"process.gpu.utilization/decoder": 0,
 	}, valuesOf(dev.Processes[1].Values))
 
 	// The Xid errors are counted since the helper started.
-	assert.InDelta(t, 2.0, valuesOf(c.sample().Devices[0].Values)["gpu.xid.errors/79"], 1e-9)
+	assert.InDelta(t, 2.0, valuesOf(c.sample().Devices[0].Values)["hw.gpu.xid.errors/79"], 1e-9)
 }
 
-// Every metric that the helper writes is one that OBI reports, and the other way around.
+// Every metric that the helper writes is one that OBI reports. The other way
+// around, OBI reports a metric that NVML lacks: the fan speed in revolutions
+// per minute, which the AMD and Intel drivers report.
 func TestSampleWritesEveryMetric(t *testing.T) {
 	c, err := newCollector(fakeLibrary())
 	require.NoError(t, err)
@@ -203,6 +212,7 @@ func TestSampleWritesEveryMetric(t *testing.T) {
 	for _, m := range gpuolly.Metrics {
 		reported[m.Name.OTEL] = true
 	}
+	delete(reported, attributes.HWFanSpeed.OTEL)
 	assert.Equal(t, reported, written)
 }
 
@@ -260,5 +270,20 @@ func TestMemoryTemperatureValueTypes(t *testing.T) {
 
 		c := &collector{lib: lib}
 		assert.Equal(t, test.expected, c.memoryTemperature(1))
+	}
+}
+
+func TestLibraryPaths(t *testing.T) {
+	// Without a driver root, the loader search path comes first, then the known roots.
+	paths := libraryPaths("")
+	assert.Equal(t, libraryName, paths[0])
+	assert.Contains(t, paths, "/run/nvidia/driver/usr/lib64/"+libraryName)
+	assert.Contains(t, paths, "/home/kubernetes/bin/nvidia/lib64/"+libraryName)
+
+	// A driver root replaces every other location.
+	paths = libraryPaths("/opt/nvidia")
+	assert.Len(t, paths, 3)
+	for _, path := range paths {
+		assert.True(t, strings.HasPrefix(path, "/opt/nvidia/"), path)
 	}
 }

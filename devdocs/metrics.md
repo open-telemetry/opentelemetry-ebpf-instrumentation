@@ -220,17 +220,20 @@ The user can then filter the metrics in userspace using appropriate filters or e
 
 ## GPU device metrics
 
-The GPU device metrics are read through NVML by a helper process instead of
-eBPF; [gpu-monitoring.md](gpu-monitoring.md#device-metrics) describes how. To
-add one:
+The GPU device metrics do not come from eBPF: a helper process reads the
+NVIDIA GPUs through NVML, and OBI reads the AMD and Intel GPUs from sysfs.
+[gpu-monitoring.md](gpu-monitoring.md#device-metrics) describes how. To add
+one:
 
-1. Write its value in `sampleDevice` or `processes` in
-   `pkg/internal/nvml/helper/collector.go`, in the unit of the metric. Add any
-   NVML function it needs to the `library` struct in `library.go`.
-2. Define its `Name` in `pkg/export/attributes/metric.go`, add it to the table
+1. Define its `Name` in `pkg/export/attributes/metric.go`, add it to the table
    in `addGPUDefinitions` in `attr_defs.go`, and to `gpuolly.Metrics`. Both
    exporters report every metric in that list.
-3. Declare it in `schemas/obi/groups/gpu/`.
+2. For NVIDIA, write its value in `sampleDevice` or `processes` in
+   `pkg/internal/nvml/helper/collector.go`, in the unit of the metric. Add any
+   NVML function it needs to the `library` struct in `library.go`.
+3. For AMD and Intel, add its value in the `Sample` method of the device in
+   `pkg/internal/gpuolly/sysfs/`, in the unit of the metric.
+4. Declare it in `schemas/obi/groups/gpu/`.
 
 ## General notes
 

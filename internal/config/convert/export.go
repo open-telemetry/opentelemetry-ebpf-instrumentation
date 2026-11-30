@@ -185,8 +185,9 @@ func captureInstrumentation(cfg *obi.Config) schema.Instrumentation {
 		Filters:     gpu.Filters,
 		EnabledMode: cfg.EBPF.InstrumentCuda,
 		DeviceMetrics: schema.GPUDeviceMetrics{
-			Enabled:  &gpuDeviceMetrics,
-			Interval: schema.Duration(cfg.GPUDevices.Interval),
+			Enabled:    &gpuDeviceMetrics,
+			Interval:   schema.Duration(cfg.GPUDevices.Interval),
+			DriverRoot: cfg.GPUDevices.DriverRoot,
 		},
 	}
 

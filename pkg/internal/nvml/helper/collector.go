@@ -44,7 +44,8 @@ const (
 	temperatureSensorGPU         = 0
 	temperatureThresholdShutdown = 0
 	temperatureThresholdSlowdown = 1
-	clockProcessor               = 1
+	clockGraphics                = 0
+	clockSM                      = 1
 	clockMemory                  = 2
 	memoryErrorCorrected         = 0
 	memoryErrorUncorrected       = 1
@@ -154,56 +155,61 @@ func (c *collector) sampleDevice(dev device) sample.Device {
 	var (
 		utilization                         nvmlUtilization
 		encoder, decoder, period            uint32
-		power, temperature, slowdown, limit uint32
+		power, powerLimit, fan              uint32
+		temperature, slowdown, shutdown     uint32
 		replays                             uint32
-		processorClock, memoryClock         uint32
+		graphicsClock, smClock, memoryClock uint32
 		energy, reasons, corrected, uncorr  uint64
 	)
 	rates := lib.UtilizationRates(h, &utilization)
 	add("hw.gpu.utilization", "general", scaled(rates, &utilization.gpu, fromPercent))
-	add("gpu.memory.activity", "", scaled(rates, &utilization.memory, fromPercent))
+	add("hw.gpu.memory.controller.utilization", "", scaled(rates, &utilization.memory, fromPercent))
 	add("hw.gpu.utilization", "encoder", scaled(lib.EncoderUtilization(h, &encoder, &period), &encoder, fromPercent))
 	add("hw.gpu.utilization", "decoder", scaled(lib.DecoderUtilization(h, &decoder, &period), &decoder, fromPercent))
 
 	used, reserved, total := c.memory(h)
 	add("hw.gpu.memory.usage", "", used)
-	add("gpu.memory.reserved", "", reserved)
+	add("hw.gpu.memory.reserved", "", reserved)
 	add("hw.gpu.memory.limit", "", total)
 	if used != nil && *total > 0 {
 		add("hw.gpu.memory.utilization", "", new(*used / *total))
 	}
 
 	add("hw.power", "", scaled(lib.PowerUsage(h, &power), &power, fromMilli))
+	add("hw.power.limit", "max", scaled(lib.EnforcedPowerLimit(h, &powerLimit), &powerLimit, fromMilli))
 	add("hw.energy", "", scaled(lib.TotalEnergy(h, &energy), &energy, fromMilli))
-	add("hw.temperature", "gpu", scaled(lib.Temperature(h, temperatureSensorGPU, &temperature), &temperature, unchanged))
-	add("hw.temperature", "memory", c.memoryTemperature(h))
+	// NVML reports the fan speed as a fraction of its maximum, not in revolutions per minute.
+	add("hw.fan.speed_ratio", "", scaled(lib.FanSpeed(h, &fan), &fan, fromPercent))
+	add("hw.temperature", "die", scaled(lib.Temperature(h, temperatureSensorGPU, &temperature), &temperature, unchanged))
+	add("hw.temperature", "mem", c.memoryTemperature(h))
 	add("hw.temperature.limit", "high.degraded", scaled(lib.TemperatureThreshold(h, temperatureThresholdSlowdown, &slowdown), &slowdown, unchanged))
-	add("hw.temperature.limit", "high.critical", scaled(lib.TemperatureThreshold(h, temperatureThresholdShutdown, &limit), &limit, unchanged))
-	add("gpu.clock.frequency", "processor", scaled(lib.ClockInfo(h, clockProcessor, &processorClock), &processorClock, fromMHz))
-	add("gpu.clock.frequency", "memory", scaled(lib.ClockInfo(h, clockMemory, &memoryClock), &memoryClock, fromMHz))
+	add("hw.temperature.limit", "high.critical", scaled(lib.TemperatureThreshold(h, temperatureThresholdShutdown, &shutdown), &shutdown, unchanged))
+	add("hw.gpu.speed", "graphics", scaled(lib.ClockInfo(h, clockGraphics, &graphicsClock), &graphicsClock, fromMHz))
+	add("hw.gpu.speed", "sm", scaled(lib.ClockInfo(h, clockSM, &smClock), &smClock, fromMHz))
+	add("hw.gpu.speed", "memory", scaled(lib.ClockInfo(h, clockMemory, &memoryClock), &memoryClock, fromMHz))
 
 	if lib.ThrottleReasons(h, &reasons) == nvmlSuccess {
 		for _, reason := range throttleReasons {
-			add("gpu.clock.throttled", reason.name, state(reasons&reason.mask != 0))
+			add("hw.gpu.clock.throttled", reason.name, state(reasons&reason.mask != 0))
 		}
 	}
 
 	add("hw.errors", "corrected", scaled(lib.ECCErrors(h, memoryErrorCorrected, eccCounterAggregate, &corrected), &corrected, unchanged))
 	add("hw.errors", "uncorrected", scaled(lib.ECCErrors(h, memoryErrorUncorrected, eccCounterAggregate, &uncorr), &uncorr, unchanged))
-	add("gpu.pcie.replays", "", scaled(lib.PCIeReplays(h, &replays), &replays, unchanged))
+	add("hw.errors", "pcie_replay", scaled(lib.PCIeReplays(h, &replays), &replays, unchanged))
 
 	// A GPU that does not remap rows has no known memory fault, so it is reported as healthy.
 	var rowsCorrected, rowsUncorrected, pending, failed uint32
 	rows := lib.RemappedRows(h, &rowsCorrected, &rowsUncorrected, &pending, &failed)
-	add("gpu.memory.remapped_rows", "corrected", scaled(rows, &rowsCorrected, unchanged))
-	add("gpu.memory.remapped_rows", "uncorrected", scaled(rows, &rowsUncorrected, unchanged))
+	add("hw.gpu.memory.remapped_rows", "corrected", scaled(rows, &rowsCorrected, unchanged))
+	add("hw.gpu.memory.remapped_rows", "uncorrected", scaled(rows, &rowsUncorrected, unchanged))
 	add("hw.status", "failed", state(failed != 0))
 	add("hw.status", "predicted_failure", state(pending != 0 && failed == 0))
 	add("hw.status", "ok", state(pending == 0 && failed == 0))
 
 	for key, count := range c.xidErrors {
 		if key.device == h {
-			add("gpu.xid.errors", strconv.FormatUint(key.code, 10), new(float64(count)))
+			add("hw.gpu.xid.errors", strconv.FormatUint(key.code, 10), new(float64(count)))
 		}
 	}
 
@@ -255,15 +261,15 @@ func (c *collector) processes(h uintptr) []sample.Process {
 		add := appender(&process.Values)
 
 		if info.usedGPUMemory != valueNotAvailable {
-			add("gpu.process.memory.usage", "", new(float64(info.usedGPUMemory)))
+			add("process.gpu.memory.usage", "", new(float64(info.usedGPUMemory)))
 		}
 
 		// A process without a utilization entry did not use the GPU since the previous sample.
 		if perProcess {
 			u := utilizations[info.pid]
-			add("gpu.process.utilization", "general", new(float64(u.smUtil)*fromPercent))
-			add("gpu.process.utilization", "encoder", new(float64(u.encUtil)*fromPercent))
-			add("gpu.process.utilization", "decoder", new(float64(u.decUtil)*fromPercent))
+			add("process.gpu.utilization", "general", new(float64(u.smUtil)*fromPercent))
+			add("process.gpu.utilization", "encoder", new(float64(u.encUtil)*fromPercent))
+			add("process.gpu.utilization", "decoder", new(float64(u.decUtil)*fromPercent))
 		}
 
 		out = append(out, process)

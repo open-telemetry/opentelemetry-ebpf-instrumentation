@@ -241,10 +241,11 @@ type GPUInstrumentation struct {
 	DeviceMetrics GPUDeviceMetrics `yaml:"device_metrics"`
 }
 
-// GPUDeviceMetrics describes the metrics read from the NVIDIA GPUs of the host.
+// GPUDeviceMetrics describes the metrics read from the GPUs of the host.
 type GPUDeviceMetrics struct {
-	Enabled  *bool    `yaml:"enabled,omitempty"`
-	Interval Duration `yaml:"interval"`
+	Enabled    *bool    `yaml:"enabled,omitempty"`
+	Interval   Duration `yaml:"interval"`
+	DriverRoot string   `yaml:"driver_root,omitempty"`
 }
 
 // SignalFilters groups attribute filters by telemetry signal.

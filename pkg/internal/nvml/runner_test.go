@@ -14,7 +14,7 @@ import (
 )
 
 func TestReadSamples(t *testing.T) {
-	output := `{"driver_version":"570.86.15","devices":[{"uuid":"GPU-aaaa","name":"Tesla T4","values":[{"metric":"hw.power","value":68.5}],"processes":[{"pid":4242,"values":[{"metric":"gpu.process.utilization","kind":"general","value":0.5}]}]}]}
+	output := `{"driver_version":"570.86.15","devices":[{"uuid":"GPU-aaaa","name":"Tesla T4","values":[{"metric":"hw.power","value":68.5}],"processes":[{"pid":4242,"values":[{"metric":"process.gpu.utilization","kind":"general","value":0.5}]}]}]}
 {"devices":[{"uuid":"GPU-aaaa"}]}
 `
 
@@ -32,7 +32,7 @@ func TestReadSamples(t *testing.T) {
 			Values: []sample.Value{{Metric: "hw.power", Value: 68.5}},
 			Processes: []sample.Process{{
 				PID:    4242,
-				Values: []sample.Value{{Metric: "gpu.process.utilization", Kind: "general", Value: 0.5}},
+				Values: []sample.Value{{Metric: "process.gpu.utilization", Kind: "general", Value: 0.5}},
 			}},
 		}},
 	}, samples[0])

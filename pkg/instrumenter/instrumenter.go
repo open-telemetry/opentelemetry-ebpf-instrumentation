@@ -25,6 +25,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/health"
 	"go.opentelemetry.io/obi/pkg/internal/appolly"
 	"go.opentelemetry.io/obi/pkg/internal/ebpf/tracefs"
+	"go.opentelemetry.io/obi/pkg/internal/gpuolly"
 	gpuagent "go.opentelemetry.io/obi/pkg/internal/gpuolly/agent"
 	"go.opentelemetry.io/obi/pkg/internal/pipe/rdns"
 	"go.opentelemetry.io/obi/pkg/internal/shutdown"
@@ -118,6 +119,10 @@ func runWithContextInfo(
 	}
 
 	startHealthCheck(ctx, g, cfg.HealthCheck)
+
+	if cfg.GPUDevices.Enabled {
+		ctxInfo.GPUProcesses = gpuolly.NewProcesses()
+	}
 
 	if app {
 		g.Go(func() error {

@@ -357,17 +357,18 @@ const (
 const (
 	HWID             = Name("hw.id")
 	HWType           = Name("hw.type")
+	HWName           = Name("hw.name")
 	HWModel          = Name("hw.model")
 	HWVendor         = Name("hw.vendor")
 	HWDriverVersion  = Name("hw.driver_version")
 	HWState          = Name("hw.state")
 	HWLimitType      = Name("hw.limit_type")
 	HWGPUTask        = Name("hw.gpu.task")
+	HWGPUClockDomain = Name("hw.gpu.clock_domain")
 	HWSensorLocation = Name("hw.sensor_location")
 
-	GPUClockType           = Name("gpu.clock.type")
-	GPUClockThrottleReason = Name("gpu.clock.throttle.reason")
-	GPUXidCode             = Name("gpu.xid.code")
+	HWGPUClockThrottleReason = Name("hw.gpu.clock.throttle.reason")
+	HWGPUXidCode             = Name("hw.gpu.xid.code")
 
 	ProcessPID = Name("process.pid")
 )

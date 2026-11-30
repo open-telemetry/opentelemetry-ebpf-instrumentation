@@ -11,6 +11,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
+	"go.opentelemetry.io/obi/pkg/appolly/app/svc"
 	"go.opentelemetry.io/obi/pkg/export/attributes"
 	attr "go.opentelemetry.io/obi/pkg/export/attributes/names"
 	"go.opentelemetry.io/obi/pkg/export/otel/metric"
@@ -18,11 +19,12 @@ import (
 )
 
 func gpuTestReadings() []gpuolly.Reading {
-	first := &gpuolly.Device{ID: "GPU-aaaa", Model: "Tesla T4", DriverVersion: "570.86.15"}
-	second := &gpuolly.Device{ID: "GPU-bbbb", Model: "Tesla T4", DriverVersion: "570.86.15"}
+	first := &gpuolly.Device{ID: "GPU-aaaa", Name: "Tesla T4", Vendor: gpuolly.VendorNVIDIA, DriverVersion: "570.86.15"}
+	second := &gpuolly.Device{ID: "GPU-bbbb", Name: "Tesla T4", Vendor: gpuolly.VendorNVIDIA, DriverVersion: "570.86.15"}
 	process := &gpuolly.Process{
 		PID:            4242,
 		ExecutableName: "trainer",
+		Service:        svc.UID{Name: "training", Namespace: "ml"},
 		Metadata:       map[attr.Name]string{attr.K8sPodName: "trainer-0"},
 	}
 
@@ -32,7 +34,7 @@ func gpuTestReadings() []gpuolly.Reading {
 		{Metric: attributes.HWEnergy, Value: 100, Device: first},
 		{Metric: attributes.HWEnergy, Value: 50, Device: second},
 		{Metric: attributes.HWGPUMemoryUsage, Value: 2048, Device: first},
-		{Metric: attributes.GPUProcessMemoryUsage, Value: 1024, Device: first, Process: process},
+		{Metric: attributes.ProcessGPUMemoryUsage, Value: 1024, Device: first, Process: process},
 	}
 }
 
@@ -76,7 +78,7 @@ func TestGPUMetricsReportReadings(t *testing.T) {
 	groups.Add(attributes.GroupKubernetes)
 
 	snapshot := &gpuolly.Snapshot{}
-	snapshot.Store(gpuTestReadings())
+	snapshot.Store(gpuolly.SourceNVML, gpuTestReadings())
 
 	metrics := collectGPUMetrics(t, groups, attributes.Selection{}, snapshot)
 
@@ -86,7 +88,7 @@ func TestGPUMetricsReportReadings(t *testing.T) {
 	assert.Equal(t, "1", metrics["hw.gpu.utilization"].Unit)
 	for _, point := range utilization.DataPoints {
 		assert.Equal(t, "general", gpuAttr(t, point, "hw.gpu.task").AsString())
-		assert.Equal(t, "Tesla T4", gpuAttr(t, point, "hw.model").AsString())
+		assert.Equal(t, "Tesla T4", gpuAttr(t, point, "hw.name").AsString())
 	}
 
 	// The metrics that exist for any hardware component say that theirs is a GPU.
@@ -96,6 +98,7 @@ func TestGPUMetricsReportReadings(t *testing.T) {
 	require.Len(t, energy.DataPoints, 2)
 	for _, point := range energy.DataPoints {
 		assert.Equal(t, "gpu", gpuAttr(t, point, "hw.type").AsString())
+		assert.Equal(t, "Tesla T4", gpuAttr(t, point, "hw.name").AsString())
 	}
 
 	memory, ok := metrics["hw.gpu.memory.usage"].Data.(metricdata.Sum[float64])
@@ -104,11 +107,13 @@ func TestGPUMetricsReportReadings(t *testing.T) {
 	require.Len(t, memory.DataPoints, 1)
 	assert.InDelta(t, 2048.0, memory.DataPoints[0].Value, 1e-9)
 
-	processMemory, ok := metrics["gpu.process.memory.usage"].Data.(metricdata.Sum[float64])
+	processMemory, ok := metrics["process.gpu.memory.usage"].Data.(metricdata.Sum[float64])
 	require.True(t, ok)
 	require.Len(t, processMemory.DataPoints, 1)
 	assert.Equal(t, int64(4242), gpuAttr(t, processMemory.DataPoints[0], "process.pid").AsInt64())
 	assert.Equal(t, "trainer", gpuAttr(t, processMemory.DataPoints[0], "process.executable.name").AsString())
+	assert.Equal(t, "training", gpuAttr(t, processMemory.DataPoints[0], "service.name").AsString())
+	assert.Equal(t, "ml", gpuAttr(t, processMemory.DataPoints[0], "service.namespace").AsString())
 	assert.Equal(t, "trainer-0", gpuAttr(t, processMemory.DataPoints[0], "k8s.pod.name").AsString())
 }
 
@@ -116,7 +121,7 @@ func TestGPUMetricsReportReadings(t *testing.T) {
 // same attributes, which must be reported as a single data point.
 func TestGPUMetricsMergeIndistinguishableReadings(t *testing.T) {
 	snapshot := &gpuolly.Snapshot{}
-	snapshot.Store(gpuTestReadings())
+	snapshot.Store(gpuolly.SourceNVML, gpuTestReadings())
 
 	metrics := collectGPUMetrics(t, attributes.AttrGroups(0), attributes.Selection{
 		attributes.HWGPUUtilization.Section: attributes.InclusionLists{Exclude: []string{"hw.id"}},
@@ -144,7 +149,7 @@ func TestGPUMetricsDropReadingsThatDisappear(t *testing.T) {
 	require.NoError(t, err)
 
 	snapshot := &gpuolly.Snapshot{}
-	snapshot.Store(gpuTestReadings())
+	snapshot.Store(gpuolly.SourceNVML, gpuTestReadings())
 	require.NoError(t, observeGPUMetrics(provider.Meter(gpuScopeName), attrProv, snapshot))
 
 	points := func() int {
@@ -165,9 +170,9 @@ func TestGPUMetricsDropReadingsThatDisappear(t *testing.T) {
 
 	assert.Equal(t, 2, points())
 
-	snapshot.Store(gpuTestReadings()[:1])
+	snapshot.Store(gpuolly.SourceNVML, gpuTestReadings()[:1])
 	assert.Equal(t, 1, points())
 
-	snapshot.Store(nil)
+	snapshot.Store(gpuolly.SourceNVML, nil)
 	assert.Equal(t, 0, points())
 }

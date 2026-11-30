@@ -12,34 +12,44 @@ import (
 	attr "go.opentelemetry.io/obi/pkg/export/attributes/names"
 )
 
-const (
-	hardwareTypeGPU = "gpu"
-	vendorNVIDIA    = "nvidia"
-)
+const hardwareTypeGPU = "gpu"
 
 // StringGetters returns the function that reads the given attribute of a
 // Reading as a string, for the Prometheus exporter.
 func StringGetters(name attr.Name) (attributes.Getter[*Reading, string], bool) {
+	get := stringGetter(name)
+
+	// A driver can report text that is not valid UTF-8, which the exporters reject.
+	return func(r *Reading) string { return attributes.SanitizeUTF8(get(r)) }, true
+}
+
+func stringGetter(name attr.Name) attributes.Getter[*Reading, string] {
 	switch name {
 	case attr.HWID:
-		return func(r *Reading) string { return r.Device.ID }, true
+		return func(r *Reading) string { return r.Device.ID }
 	case attr.HWType:
-		return func(*Reading) string { return hardwareTypeGPU }, true
-	case attr.HWModel:
-		return func(r *Reading) string { return r.Device.Model }, true
+		return func(*Reading) string { return hardwareTypeGPU }
+	case attr.HWName, attr.HWModel:
+		return func(r *Reading) string { return r.Device.Name }
 	case attr.HWVendor:
-		return func(*Reading) string { return vendorNVIDIA }, true
+		return func(r *Reading) string { return r.Device.Vendor }
 	case attr.HWDriverVersion:
-		return func(r *Reading) string { return r.Device.DriverVersion }, true
-	case attr.HWGPUTask, attr.HWState, attr.HWLimitType, attr.HWSensorLocation, attr.ErrorType,
-		attr.GPUClockType, attr.GPUClockThrottleReason, attr.GPUXidCode:
-		return func(r *Reading) string { return r.Kind }, true
+		return func(r *Reading) string { return r.Device.DriverVersion }
+	case attr.HWGPUTask, attr.HWGPUClockDomain, attr.HWState, attr.HWLimitType, attr.HWSensorLocation, attr.ErrorType,
+		attr.HWGPUClockThrottleReason, attr.HWGPUXidCode:
+		return func(r *Reading) string { return r.Kind }
 	case attr.ProcessPID:
-		return func(r *Reading) string { return strconv.FormatUint(uint64(r.process().PID), 10) }, true
+		return func(r *Reading) string { return strconv.FormatUint(uint64(r.process().PID), 10) }
 	case attr.ProcessExecutableName:
-		return func(r *Reading) string { return r.process().ExecutableName }, true
+		return func(r *Reading) string { return r.process().ExecutableName }
+	case attr.ServiceName:
+		return func(r *Reading) string { return r.process().Service.Name }
+	case attr.ServiceNamespace:
+		return func(r *Reading) string { return r.process().Service.Namespace }
+	case attr.ServiceInstanceID:
+		return func(r *Reading) string { return r.process().Service.Instance }
 	default:
-		return func(r *Reading) string { return r.process().Metadata[name] }, true
+		return func(r *Reading) string { return r.process().Metadata[name] }
 	}
 }
 

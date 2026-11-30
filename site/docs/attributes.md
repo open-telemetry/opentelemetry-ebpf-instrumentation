@@ -56,9 +56,9 @@ Attributes carried on OBI's GPU device metrics.
 
 | Attribute | Type | Stability | Description | Examples |
 | --- | --- | --- | --- | --- |
-| `gpu.clock.throttle.reason` | enum | development | A reason for which the NVIDIA driver can limit the clocks of a GPU. | sw_power_cap; hw_slowdown; sync_boost; sw_thermal_slowdown; hw_thermal_slowdown; hw_power_brake_slowdown |
-| `gpu.clock.type` | enum | development | Which clock of the GPU a frequency belongs to. | processor; memory |
-| `gpu.xid.code` | string | development | Code of an Xid error, the error report of the NVIDIA GPU driver. | 48; 79 |
+| `hw.gpu.clock.throttle.reason` | enum | development | A reason for which the NVIDIA driver can limit the clocks of a GPU. | sw_power_cap; hw_slowdown; sync_boost; sw_thermal_slowdown; hw_thermal_slowdown; hw_power_brake_slowdown |
+| `hw.gpu.clock_domain` | enum | development | Which clock of the GPU a frequency belongs to. | graphics; sm; memory |
+| `hw.gpu.xid.code` | string | development | Code of an Xid error, the error report of the NVIDIA GPU driver. | 48; 79 |
 
 ## `registry.obi.http`
 

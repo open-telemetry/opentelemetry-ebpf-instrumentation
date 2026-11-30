@@ -1,13 +1,15 @@
 // Copyright The OpenTelemetry Authors
 // SPDX-License-Identifier: Apache-2.0
 
-// Package agent reports the metrics of the NVIDIA GPUs of the host, which it
-// reads through the embedded NVML helper.
+// Package agent reports the metrics of the GPUs of the host: the NVIDIA ones,
+// which it reads through the embedded NVML helper, and the AMD and Intel ones,
+// which it reads from sysfs.
 package agent // import "go.opentelemetry.io/obi/pkg/internal/gpuolly/agent"
 
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"golang.org/x/sync/errgroup"
 
@@ -15,15 +17,21 @@ import (
 	"go.opentelemetry.io/obi/pkg/export/otel"
 	"go.opentelemetry.io/obi/pkg/export/prom"
 	"go.opentelemetry.io/obi/pkg/internal/gpuolly"
+	"go.opentelemetry.io/obi/pkg/internal/gpuolly/sysfs"
 	"go.opentelemetry.io/obi/pkg/internal/nvml"
 	"go.opentelemetry.io/obi/pkg/internal/nvml/sample"
 	"go.opentelemetry.io/obi/pkg/obi"
 	"go.opentelemetry.io/obi/pkg/pipe/global"
 )
 
-// OBI sees the filesystem of the host through its init process, which
-// requires OBI to share the PID namespace of the host.
-const hostRoot = "/proc/1/root"
+const (
+	// OBI sees the filesystem of the host through its init process, which
+	// requires OBI to share the PID namespace of the host.
+	hostRoot = "/proc/1/root"
+
+	// The sysfs of a container shows the devices of the host.
+	sysRoot = "/sys"
+)
 
 func alog() *slog.Logger {
 	return slog.With("component", "gpuolly.Agent")
@@ -53,12 +61,34 @@ func Run(ctx context.Context, ctxInfo *global.ContextInfo, cfg *obi.Config) erro
 	}
 
 	g.Go(func() error {
-		resolve := newProcessResolver(ctx, ctxInfo, cfg).resolve
-		nvml.Run(ctx, nvml.RunnerConfig{Interval: cfg.GPUDevices.Interval, HostRoot: hostRoot}, func(s sample.Sample) {
-			snapshot.Store(gpuolly.Convert(&s, resolve))
+		runner := nvml.RunnerConfig{Interval: cfg.GPUDevices.Interval, HostRoot: hostRoot, DriverRoot: cfg.GPUDevices.DriverRoot}
+		nvml.Run(ctx, runner, func(s sample.Sample) {
+			snapshot.Store(gpuolly.SourceNVML, gpuolly.Convert(&s, ctxInfo.GPUProcesses.Get))
 		})
 		return nil
 	})
 
+	g.Go(func() error {
+		sampleSysfs(ctx, cfg.GPUDevices.Interval, snapshot)
+		return nil
+	})
+
 	return g.Wait()
+}
+
+// sampleSysfs keeps the readings of the AMD and Intel GPUs up to date until ctx is done.
+func sampleSysfs(ctx context.Context, interval time.Duration, snapshot *gpuolly.Snapshot) {
+	sampler := sysfs.NewSampler(sysRoot)
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		snapshot.Store(gpuolly.SourceSysfs, sampler.Sample())
+
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }

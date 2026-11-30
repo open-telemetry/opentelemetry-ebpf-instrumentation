@@ -1,7 +1,7 @@
-# OBI emits the upstream hardware metrics for NVIDIA GPUs unchanged — same
-# names, units, instruments and data-point attributes — so they are imported
-# rather than redeclared. hw.errors is declared in metrics.yaml instead, so that
-# its error.type resolves to OBI's definition.
+# OBI emits the upstream hardware metrics for the GPUs of the host unchanged —
+# same names, units, instruments and data-point attributes — so they are
+# imported rather than redeclared. hw.errors is declared in metrics.yaml
+# instead, so that its error.type resolves to OBI's definition.
 file_format: definition/2
 
 imports:
@@ -12,6 +12,8 @@ imports:
     - hw.gpu.memory.utilization
     - hw.power
     - hw.energy
+    - hw.fan.speed
+    - hw.fan.speed_ratio
     - hw.temperature
     - hw.temperature.limit
     - hw.status

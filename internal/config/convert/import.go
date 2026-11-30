@@ -1428,6 +1428,9 @@ func applyV2GPUDeviceMetrics(cfg *obi.Config, deviceMetrics schema.GPUDeviceMetr
 	if !zeroValue(deviceMetrics.Interval) {
 		cfg.GPUDevices.Interval = deviceMetrics.Interval.TimeDuration()
 	}
+	if deviceMetrics.DriverRoot != "" {
+		cfg.GPUDevices.DriverRoot = deviceMetrics.DriverRoot
+	}
 }
 
 func applyV2HTTPQueryParameters(cfg *obi.Config, params schema.HTTPQueryParameters) {

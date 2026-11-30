@@ -1066,15 +1066,16 @@ func getDefinitions(
 // addGPUDefinitions adds the GPU device metrics. Their process metrics carry
 // the same Kubernetes attributes as the application metrics.
 func addGPUDefinitions(defs map[Section]AttrReportGroup, kubeAttributes *AttrReportGroup) {
-	// the attributes that the semantic conventions define for any hardware component,
-	// except temperatures, which they report for a sensor of the component
-	hwComponent := NewAttrReportGroup(false, nil, map[attr.Name]Default{attr.HWID: true, attr.HWType: true}, nil)
-	sensor := NewAttrReportGroup(false, nil, map[attr.Name]Default{attr.HWID: true}, nil)
+	// the attributes that the semantic conventions define for any hardware
+	// component, and for a sensor or a fan of one
+	hwComponent := NewAttrReportGroup(false, nil, map[attr.Name]Default{attr.HWID: true, attr.HWName: true, attr.HWType: true}, nil)
+	sensor := NewAttrReportGroup(false, nil, map[attr.Name]Default{attr.HWID: true, attr.HWName: true}, nil)
 	device := NewAttrReportGroup(false, nil, map[attr.Name]Default{
-		attr.HWID: true, attr.HWModel: true, attr.HWVendor: false, attr.HWDriverVersion: false,
+		attr.HWID: true, attr.HWName: true, attr.HWVendor: true, attr.HWModel: false, attr.HWDriverVersion: false,
 	}, nil)
 	process := NewAttrReportGroup(false, []*AttrReportGroup{&device, kubeAttributes}, map[attr.Name]Default{
 		attr.ProcessPID: true, attr.ProcessExecutableName: true,
+		attr.ServiceName: true, attr.ServiceNamespace: true, attr.ServiceInstanceID: false,
 	}, nil)
 
 	// kind is the attribute that tells apart the readings of one metric
@@ -1082,25 +1083,27 @@ func addGPUDefinitions(defs map[Section]AttrReportGroup, kubeAttributes *AttrRep
 		group *AttrReportGroup
 		kind  attr.Name
 	}{
-		HWGPUUtilization.Section:       {&device, attr.HWGPUTask},
-		HWGPUMemoryUsage.Section:       {&device, ""},
-		HWGPUMemoryLimit.Section:       {&device, ""},
-		HWGPUMemoryUtilization.Section: {&device, ""},
-		HWPower.Section:                {&hwComponent, ""},
-		HWEnergy.Section:               {&hwComponent, ""},
-		HWTemperature.Section:          {&sensor, attr.HWSensorLocation},
-		HWTemperatureLimit.Section:     {&sensor, attr.HWLimitType},
-		HWErrors.Section:               {&hwComponent, attr.ErrorType},
-		HWStatus.Section:               {&hwComponent, attr.HWState},
-		GPUClockFrequency.Section:      {&device, attr.GPUClockType},
-		GPUClockThrottled.Section:      {&device, attr.GPUClockThrottleReason},
-		GPUMemoryRemappedRows.Section:  {&device, attr.ErrorType},
-		GPUMemoryActivity.Section:      {&device, ""},
-		GPUMemoryReserved.Section:      {&device, ""},
-		GPUPCIeReplays.Section:         {&device, ""},
-		GPUXidErrors.Section:           {&device, attr.GPUXidCode},
-		GPUProcessMemoryUsage.Section:  {&process, ""},
-		GPUProcessUtilization.Section:  {&process, attr.HWGPUTask},
+		HWGPUUtilization.Section:                 {&device, attr.HWGPUTask},
+		HWGPUMemoryUsage.Section:                 {&device, ""},
+		HWGPUMemoryLimit.Section:                 {&device, ""},
+		HWGPUMemoryUtilization.Section:           {&device, ""},
+		HWGPUMemoryControllerUtilization.Section: {&device, ""},
+		HWGPUSpeed.Section:                       {&device, attr.HWGPUClockDomain},
+		HWPower.Section:                          {&hwComponent, ""},
+		HWPowerLimit.Section:                     {&hwComponent, attr.HWLimitType},
+		HWEnergy.Section:                         {&hwComponent, ""},
+		HWFanSpeed.Section:                       {&sensor, ""},
+		HWFanSpeedRatio.Section:                  {&sensor, ""},
+		HWTemperature.Section:                    {&sensor, attr.HWSensorLocation},
+		HWTemperatureLimit.Section:               {&sensor, attr.HWLimitType},
+		HWErrors.Section:                         {&hwComponent, attr.ErrorType},
+		HWStatus.Section:                         {&hwComponent, attr.HWState},
+		HWGPUClockThrottled.Section:              {&device, attr.HWGPUClockThrottleReason},
+		HWGPUMemoryRemappedRows.Section:          {&device, attr.ErrorType},
+		HWGPUMemoryReserved.Section:              {&device, ""},
+		HWGPUXidErrors.Section:                   {&device, attr.HWGPUXidCode},
+		ProcessGPUMemoryUsage.Section:            {&process, ""},
+		ProcessGPUUtilization.Section:            {&process, attr.HWGPUTask},
 	} {
 		attrs := map[attr.Name]Default{}
 		if m.kind != "" {

@@ -437,10 +437,12 @@ extensions:
             traces: {}
             metrics: {}
           enabled_mode: auto
-          # Metrics of the NVIDIA GPUs of the host, read through NVML. Config v2 only.
+          # Metrics of the GPUs of the host: NVIDIA through NVML, AMD and Intel through sysfs. Config v2 only.
           device_metrics:
             enabled: false
             interval: 30s
+            # Host directory of the NVIDIA driver files. When empty, OBI looks in the locations it knows.
+            driver_root: ""
         iso8583:
           transmission_timezone: UTC
           enabled:

@@ -1897,7 +1897,7 @@
         },
         "device_metrics": {
           "type": "object",
-          "description": "Metrics that describe the NVIDIA GPUs of the host, read through the NVIDIA Management Library (NVML).",
+          "description": "Metrics that describe the GPUs of the host: the NVIDIA ones, read through the NVIDIA Management Library (NVML), and the AMD and Intel ones, read from sysfs.",
           "additionalProperties": false,
           "properties": {
             "enabled": {
@@ -1909,6 +1909,11 @@
               "type": "string",
               "default": "30s",
               "description": "Time between two readings of the GPUs.\nIf omitted, `30s` is used.\n"
+            },
+            "driver_root": {
+              "type": "string",
+              "default": "",
+              "description": "Host directory where the NVIDIA driver files are installed, such as `/run/nvidia/driver`.\nIf omitted, OBI looks in the loader search path of the host and in the locations it knows.\n"
             }
           }
         }

@@ -6,6 +6,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"runtime"
 	"strings"
@@ -13,12 +14,15 @@ import (
 	"github.com/ebitengine/purego"
 )
 
-const (
-	libraryName = "libnvidia-ml.so.1"
+const libraryName = "libnvidia-ml.so.1"
 
-	// Host path where the NVIDIA GPU Operator exposes the driver files, which the loader does not search.
-	operatorDriverRoot = "/run/nvidia/driver"
-)
+// Host paths where the driver files are installed outside the loader search path.
+var knownDriverRoots = []string{
+	// NVIDIA GPU Operator
+	"/run/nvidia/driver",
+	// GKE Container-Optimized OS
+	"/home/kubernetes/bin/nvidia",
+}
 
 var errNoLibrary = errors.New("loading " + libraryName)
 
@@ -102,6 +106,8 @@ type library struct {
 	MemoryInfo           func(device uintptr, memory *nvmlMemory) int32                                           `nvml:"nvmlDeviceGetMemoryInfo"`
 	MemoryInfoV2         func(device uintptr, memory *nvmlMemoryV2) int32                                         `nvml:"nvmlDeviceGetMemoryInfo_v2"`
 	PowerUsage           func(device uintptr, milliwatts *uint32) int32                                           `nvml:"nvmlDeviceGetPowerUsage"`
+	EnforcedPowerLimit   func(device uintptr, milliwatts *uint32) int32                                           `nvml:"nvmlDeviceGetEnforcedPowerLimit"`
+	FanSpeed             func(device uintptr, percent *uint32) int32                                              `nvml:"nvmlDeviceGetFanSpeed"`
 	TotalEnergy          func(device uintptr, millijoules *uint64) int32                                          `nvml:"nvmlDeviceGetTotalEnergyConsumption"`
 	Temperature          func(device uintptr, sensor int32, celsius *uint32) int32                                `nvml:"nvmlDeviceGetTemperature"`
 	TemperatureThreshold func(device uintptr, threshold int32, celsius *uint32) int32                             `nvml:"nvmlDeviceGetTemperatureThreshold"`
@@ -118,19 +124,10 @@ type library struct {
 	EventSetWait         func(set uintptr, data *nvmlEventData, timeoutMillis uint32) int32                       `nvml:"nvmlEventSetWait_v2"`
 }
 
-// openLibrary looks in the loader search path first, then in the driver files of the NVIDIA GPU Operator.
-func openLibrary() (*library, error) {
-	multiarch := "x86_64-linux-gnu"
-	if runtime.GOARCH == "arm64" {
-		multiarch = "aarch64-linux-gnu"
-	}
-
+// openLibrary loads the library from the first of the paths that has it.
+func openLibrary(driverRoot string) (*library, error) {
 	var errs []error
-	for _, path := range []string{
-		libraryName,
-		operatorDriverRoot + "/usr/lib/" + multiarch + "/" + libraryName,
-		operatorDriverRoot + "/usr/lib64/" + libraryName,
-	} {
+	for _, path := range libraryPaths(driverRoot) {
 		handle, err := purego.Dlopen(path, purego.RTLD_NOW|purego.RTLD_GLOBAL)
 		if err == nil {
 			return bindLibrary(func(symbol string) uintptr {
@@ -142,6 +139,28 @@ func openLibrary() (*library, error) {
 	}
 
 	return nil, fmt.Errorf("%w: %w", errNoLibrary, errors.Join(errs...))
+}
+
+// libraryPaths lists where the library can be: under driverRoot when it is
+// set, otherwise in the loader search path and then under the known driver roots.
+func libraryPaths(driverRoot string) []string {
+	multiarch := "x86_64-linux-gnu"
+	if runtime.GOARCH == "arm64" {
+		multiarch = "aarch64-linux-gnu"
+	}
+
+	roots, paths := knownDriverRoots, []string{libraryName}
+	if driverRoot != "" {
+		roots, paths = []string{driverRoot}, nil
+	}
+
+	for _, root := range roots {
+		for _, dir := range []string{"usr/lib/" + multiarch, "usr/lib64", "lib64"} {
+			paths = append(paths, filepath.Join(root, dir, libraryName))
+		}
+	}
+
+	return paths
 }
 
 // bindLibrary points each function to the first of its symbols that lookup finds.
