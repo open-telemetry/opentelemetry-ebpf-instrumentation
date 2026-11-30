@@ -208,16 +208,26 @@ type TCPIoSweeper struct {
 	totals          *TCPIoTotals
 	reader          *tcpIoMapReader
 	shutdownTimeout time.Duration
+	probesDetached  <-chan struct{}
 
 	readErrorLogged bool
 }
 
 // NewTCPIoSweeper returns nil when accum is nil, which is when the tcp io metric is disabled.
-func NewTCPIoSweeper(totals *TCPIoTotals, accum *ciliumebpf.Map, shutdownTimeout time.Duration) *TCPIoSweeper {
+// probesDetached must be closed once the probes that write accum are detached: the last sweep
+// waits for it, so it reads every byte they added.
+func NewTCPIoSweeper(
+	totals *TCPIoTotals, accum *ciliumebpf.Map, shutdownTimeout time.Duration, probesDetached <-chan struct{},
+) *TCPIoSweeper {
 	if accum == nil {
 		return nil
 	}
-	return &TCPIoSweeper{totals: totals, reader: newTCPIoMapReader(accum), shutdownTimeout: shutdownTimeout}
+	return &TCPIoSweeper{
+		totals:          totals,
+		reader:          newTCPIoMapReader(accum),
+		shutdownTimeout: shutdownTimeout,
+		probesDetached:  probesDetached,
+	}
 }
 
 // Loop marks out as closeable at once when the sweeper is nil, so a queue shared with the
@@ -239,7 +249,12 @@ func (s *TCPIoSweeper) Loop(out *msg.Queue[[]*ebpf.Stat]) swarm.RunFunc {
 		for {
 			select {
 			case <-ctx.Done():
-				// the map is still readable: StatsFetcher.Close detaches the probes only
+				// the same signal detaches the probes: wait until they stop adding, the map stays
+				// readable because StatsFetcher.Close detaches the probes only
+				select {
+				case <-s.probesDetached:
+				case <-sendCtx.Done():
+				}
 				s.sweepAndSend(sendCtx, out)
 				return
 			case <-ticker.C:

@@ -34,10 +34,11 @@ func TestRunForwardsRecordsDrainedAfterTheSignal(t *testing.T) {
 	exportedStats := exported.Subscribe()
 
 	stats := Stats{
-		agentIP: net.ParseIP("1.2.3.4"),
-		ctxInfo: &global.ContextInfo{OverrideStatsExportQueue: exported},
-		cfg:     &obi.Config{ChannelBufferLen: 10, ChannelSendTimeout: time.Minute, ShutdownTimeout: 10 * time.Second},
-		fetcher: noopFetcher{},
+		agentIP:        net.ParseIP("1.2.3.4"),
+		ctxInfo:        &global.ContextInfo{OverrideStatsExportQueue: exported},
+		cfg:            &obi.Config{ChannelBufferLen: 10, ChannelSendTimeout: time.Minute, ShutdownTimeout: 10 * time.Second},
+		fetcher:        noopFetcher{},
+		probesDetached: make(chan struct{}),
 	}
 
 	originalTracer := newRingBufTracer

@@ -142,7 +142,7 @@ The kernel keeps a running transmit and receive total per socket in the `tcp_io_
 #### `obi_stat_tcp_io_bytes_total` bytes that are never exported
 
 - Bytes a socket sent or received since the last read of `tcp_io_accum` are lost when its entry is evicted. The map is an LRU of 16,384 sockets by default, scaled by `ebpf.maps_config.global_scale_factor`, and holds every open socket that sent or received data. Eviction can start before the map is full, because each CPU keeps up to 128 free entries of its own: on a 64-CPU node, from about 8,192 sockets. The least recently used entries go first, so the sockets that lose bytes are mostly idle ones.
-- The same bytes are lost when the `stats_events` ring buffer is full at close. When OBI stops, user space reads the map a last time, so the bytes of sockets still open are exported.
+- The same bytes are lost when the `stats_events` ring buffer is full at close. When OBI stops, user space reads the map a last time once the probes are detached, so the bytes of sockets still open are exported.
 - User space remembers a socket that left the map for six reads, 50 to 60 seconds, so its close event can still arrive. A close event delivered later than that is exported in full, counting again the bytes earlier reads exported.
 
 #### `obi_stat_tcp_io_bytes_total` of a socket reused with `connect(AF_UNSPEC)`

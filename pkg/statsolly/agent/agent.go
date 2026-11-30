@@ -77,6 +77,8 @@ type Stats struct {
 
 	// focuses on TCP/UDP stack internals (kprobes/tracepoints)
 	fetcher ebpFetcher
+	// closed once fetcher.Close returns, so the io sweeper's last sweep sees no more writes
+	probesDetached chan struct{}
 
 	status Status
 }
@@ -137,13 +139,16 @@ func statsAgent(
 		ioAccum = statsFetcher.TCPIoAccumMap()
 	}
 
+	probesDetached := make(chan struct{})
+
 	return &Stats{
-		ctxInfo:   ctxInfo,
-		cfg:       cfg,
-		rbTracer:  rbTracer,
-		ioSweeper: stats.NewTCPIoSweeper(ioTotals, ioAccum, cfg.ShutdownTimeout),
-		agentIP:   agentIP,
-		fetcher:   statsFetcher,
+		ctxInfo:        ctxInfo,
+		cfg:            cfg,
+		rbTracer:       rbTracer,
+		ioSweeper:      stats.NewTCPIoSweeper(ioTotals, ioAccum, cfg.ShutdownTimeout, probesDetached),
+		agentIP:        agentIP,
+		fetcher:        statsFetcher,
+		probesDetached: probesDetached,
 	}, nil
 }
 
@@ -196,6 +201,7 @@ func (s *Stats) stop() error {
 		if err := s.fetcher.Close(); err != nil {
 			alog.Warn("eBPF resources not correctly closed", "error", err)
 		}
+		close(s.probesDetached)
 
 		alog.Debug("waiting for all nodes to finish their pending work")
 

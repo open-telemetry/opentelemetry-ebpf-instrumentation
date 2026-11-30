@@ -69,10 +69,13 @@ func TestSweeperExportsTheLastSweepWhenShutdownStarts(t *testing.T) {
 	ctx, signal := context.WithCancel(t.Context())
 	signal()
 
+	probesDetached := make(chan struct{})
+	close(probesDetached)
+
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		NewTCPIoSweeper(NewTCPIoTotals(), accum, time.Minute).Loop(out)(ctx)
+		NewTCPIoSweeper(NewTCPIoTotals(), accum, time.Minute, probesDetached).Loop(out)(ctx)
 	}()
 	// lets the last send find the queue full
 	time.Sleep(100 * time.Millisecond)
@@ -84,6 +87,31 @@ func TestSweeperExportsTheLastSweepWhenShutdownStarts(t *testing.T) {
 	<-done
 	_, ok := <-output
 	assert.False(t, ok)
+}
+
+func TestSweeperWaitsForTheProbesToDetachBeforeTheLastSweep(t *testing.T) {
+	accum := newTCPIoAccumMap(t)
+	require.NoError(t, accum.Put(uint64(testSockPtr), ebpf.TCPIoAccum{TransmitBytes: 300, StartNs: testStartNs}))
+	out := msg.NewQueue[[]*ebpf.Stat](msg.ChannelBufferLen(1))
+	output := out.Subscribe()
+	ctx, signal := context.WithCancel(t.Context())
+	signal()
+
+	probesDetached := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		NewTCPIoSweeper(NewTCPIoTotals(), accum, time.Minute, probesDetached).Loop(out)(ctx)
+	}()
+	// a probe still adds after the signal: a sweep that does not wait reads 300 by now
+	time.Sleep(100 * time.Millisecond)
+	require.NoError(t, accum.Put(uint64(testSockPtr), ebpf.TCPIoAccum{TransmitBytes: 450, StartNs: testStartNs}))
+	close(probesDetached)
+
+	got := <-output
+	require.Len(t, got, 1)
+	assert.Equal(t, uint64(450), got[0].TCPIo.Bytes)
+	<-done
 }
 
 // newTCPIoAccumMap creates a map like tcp_io_accum: an LRU hash keyed by struct sock *, far from
