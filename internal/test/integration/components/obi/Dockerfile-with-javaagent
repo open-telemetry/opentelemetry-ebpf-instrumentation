@@ -1,7 +1,8 @@
 # Build JNI native library using Go image (has gcc, no apt install needed)
+FROM docker.io/library/eclipse-temurin:21-jdk-noble@sha256:dc333cdac241f073941f043792f2a2f9b790bfe7cd98ef2843c08880986708de AS java21
 FROM golang:1.27.0@sha256:0ecdc2a9f6156af6451080bfe3d8382a662fcc4e209608c6f919e643453514c1 AS jni-builder
 ARG BUILDARCH=amd64
-COPY --from=gradle:9.8.0-jdk21-noble@sha256:0076fefe482103cf751a047aae94ba3b1db84e3893865125ecf8f14b6a02ec60 /opt/java/openjdk/include /opt/java/include
+COPY --from=java21 /opt/java/openjdk/include /opt/java/include
 WORKDIR /build
 COPY pkg/internal/java/agent/src/main/c/ src/main/c/
 COPY pkg/internal/java/agent/Makefile.jni Makefile.jni
@@ -34,18 +35,21 @@ RUN case "$BUILDARCH" in \
     make -f Makefile.jni CC=$CC JAVA_HOME=/opt/java JNI_HEADERS_DIR=src/main/c BUILD_DIR=build/jni/$SLUG TARGET_DIR=target/classes/native/$SLUG
 
 # Build the Java OBI agent
-FROM gradle:9.8.0-jdk21-noble@sha256:0076fefe482103cf751a047aae94ba3b1db84e3893865125ecf8f14b6a02ec60 AS javaagent-builder
+FROM java21 AS javaagent-builder
+COPY --from=ghcr.io/jdx/mise:2026.11.13@sha256:06a4e5b507ac24d0279d6d2fc1f0849cb54fd0c1eb305a93db028398364b45f9 /usr/local/bin/mise /usr/local/bin/mise
+ENV MISE_DATA_DIR=/mise/data MISE_CACHE_DIR=/mise/cache MISE_ENABLE_TOOLS=gradle PATH=/mise/data/shims:$PATH
 
 WORKDIR /build
 
 # Copy build files
 COPY pkg/internal/java .
+RUN mise install --locked gradle
 # Pre-built native library from jni-builder stage
 COPY --from=jni-builder /build/target/classes/native/linux-amd64/libobijni.so agent/target/classes/native/linux-amd64/libobijni.so
 COPY --from=jni-builder /build/target/classes/native/linux-aarch64/libobijni.so agent/target/classes/native/linux-aarch64/libobijni.so
 
 # Build the project (skip native lib compilation, already done above)
-RUN gradle build -x buildNativeLib-amd64 -x buildNativeLib-aarch64 --no-daemon
+RUN mise exec -- gradle build -x buildNativeLib-amd64 -x buildNativeLib-aarch64 --no-daemon
 
 # Development version of the beyla Dockerfile that compiles for coverage
 # and allows retrieving coverage files.

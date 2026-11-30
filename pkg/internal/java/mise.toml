@@ -1,0 +1,5 @@
+min_version = "2026.11.13"
+
+[tools]
+java = "temurin-17"
+gradle = "9.8.2"

@@ -357,8 +357,16 @@ jobs:
       - name: Build source-generated release artifacts
         run: make release-source
 
+      - name: Set up Java and Gradle with mise
+        uses: $/.github/actions/setup-mise
+        env:
+          MISE_ENABLE_TOOLS: java,gradle
+        with:
+          cache-downloads: "false"
+          working-directory: pkg/internal/java
+
       - name: Generate Java agent SBOM
-        run: make java-docker-sbom
+        run: make java-sbom
 
       - name: Install Syft
         id: syft
