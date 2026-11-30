@@ -202,6 +202,86 @@ func TestParseHTTP2Request(t *testing.T) {
 	assert.Equal(t, []byte("hello world"), body)
 }
 
+func TestParseHTTP2RequestAuthority(t *testing.T) {
+	tests := []struct {
+		name      string
+		authority string
+		spanHost  string
+		continued bool
+	}{
+		{
+			name:      "authority overrides span host",
+			authority: "api.typesafe.ai",
+			spanHost:  "10.0.0.1",
+		},
+		{
+			name:      "authority with port",
+			authority: "api.example.com:8443",
+			spanHost:  "10.0.0.1",
+		},
+		{
+			name:     "missing authority falls back to span host",
+			spanHost: "api.example.com",
+		},
+		{
+			name:      "authority across continued header blocks",
+			authority: "api.typesafe.ai",
+			spanHost:  "10.0.0.1",
+			continued: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fields := []hpack.HeaderField{
+				hpack.HeaderField{Name: ":method", Value: http.MethodPost},
+				hpack.HeaderField{Name: ":path", Value: "/v1/systemone"},
+				hpack.HeaderField{Name: "content-type", Value: "application/json"},
+			}
+			if tt.authority != "" {
+				fields = append(fields, hpack.HeaderField{Name: ":authority", Value: tt.authority})
+			}
+			headerBlock := encodeHTTP2HeaderBlock(t, fields...)
+
+			payload := makeHTTP2Payload(t, true, func(framer *http2.Framer) {
+				if !tt.continued {
+					require.NoError(t, framer.WriteHeaders(http2.HeadersFrameParam{
+						StreamID:      1,
+						BlockFragment: headerBlock,
+						EndHeaders:    true,
+					}))
+				} else {
+					split := len(headerBlock) / 2
+					require.NoError(t, framer.WriteHeaders(http2.HeadersFrameParam{
+						StreamID:      1,
+						BlockFragment: headerBlock[:split],
+						EndHeaders:    false,
+					}))
+					require.NoError(t, framer.WriteContinuation(1, true, headerBlock[split:]))
+				}
+				require.NoError(t, framer.WriteData(1, true, []byte("body")))
+			})
+			buffer := largeBufferFromChunks(payload, 3, len(payload)-2)
+			span := &request.Span{
+				Method: http.MethodPost,
+				Host:   tt.spanHost,
+				Path:   "/v1/systemone",
+			}
+
+			req, ok := parseHTTP2Request(buffer, span)
+			require.True(t, ok)
+			require.NotNil(t, req)
+
+			wantHost := tt.authority
+			if wantHost == "" {
+				wantHost = tt.spanHost
+			}
+			assert.Equal(t, wantHost, req.Host)
+			assert.Equal(t, wantHost, req.URL.Host)
+		})
+	}
+}
+
 func TestParseHTTP2RequestRejectsPayloadWithoutBody(t *testing.T) {
 	headerBlock := encodeHTTP2HeaderBlock(t,
 		hpack.HeaderField{Name: ":method", Value: http.MethodGet},
