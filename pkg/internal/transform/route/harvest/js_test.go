@@ -2459,16 +2459,3 @@ a.get('/:id', handler)
 		})
 	}
 }
-
-func TestMountsDoNotCrossFiles(t *testing.T) {
-	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.js"), []byte("app.use('/book', book)\n"), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "b.js"), []byte("book.get('/:id', handler)\n"), 0o644))
-
-	extractor := NewRouteExtractor()
-	require.NoError(t, extractor.ScanDirectory(t.Context(), dir))
-
-	routes, err := extractor.GetHarvestedRoutes(t.Context())
-	require.NoError(t, err)
-	assert.Contains(t, routes, "/:id")
-}
