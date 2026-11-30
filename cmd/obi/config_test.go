@@ -317,6 +317,7 @@ func TestLoadConfigFallsBackOnExplicitNotV2(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, configVersionV1, version)
 	require.Equal(t, obi.DefaultConfig.ChannelBufferLen, cfg.ChannelBufferLen)
+	require.False(t, cfg.Discovery.InferGoServiceNamespace)
 }
 
 func TestLoadConfigDoesNotFallbackForMalformedV2(t *testing.T) {
