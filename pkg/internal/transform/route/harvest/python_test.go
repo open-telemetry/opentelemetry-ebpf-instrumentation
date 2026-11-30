@@ -14,7 +14,15 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.opentelemetry.io/obi/pkg/internal/pythontools"
 )
+
+// extractPythonRoutes harvests a process whose import path adds no directory to
+// its application directory, dir.
+func extractPythonRoutes(ctx context.Context, root, dir string) (*RouteHarvesterResult, error) {
+	return extractPythonProcessRoutes(ctx, root, pythontools.AppDirs{App: dir}, maxPythonFiles)
+}
 
 func TestParenDelta(t *testing.T) {
 	for _, tc := range []struct {
@@ -207,13 +215,14 @@ func TestWalkPythonFilesStopsAtLimit(t *testing.T) {
 	}
 
 	count := 0
-	err := walkPythonFilesN(t.Context(), dir, 2, func(string) error {
+	scanned, err := walkPythonFiles(t.Context(), dir, 2, nil, func(string) error {
 		count++
 		return nil
 	})
 
 	require.NoError(t, err)
 	assert.Equal(t, 2, count)
+	assert.Equal(t, 2, scanned)
 }
 
 func TestWalkPythonFilesCancellation(t *testing.T) {
@@ -226,7 +235,7 @@ func TestWalkPythonFilesCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	visited := 0
-	err := walkPythonFiles(ctx, dir, func(string) error {
+	_, err := walkPythonFiles(ctx, dir, maxPythonFiles, nil, func(string) error {
 		visited++
 		cancel()
 		return nil
