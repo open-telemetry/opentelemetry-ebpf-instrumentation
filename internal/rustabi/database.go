@@ -51,7 +51,7 @@ func Inspect(path string) (Profile, error) {
 		return Profile{}, err
 	}
 
-	if build.Rustc == "" || config.HTTP1 == 0 {
+	if build.Rustc == "" {
 		return Profile{}, fmt.Errorf("incomplete Rust offset fixture: %+v", build)
 	}
 
