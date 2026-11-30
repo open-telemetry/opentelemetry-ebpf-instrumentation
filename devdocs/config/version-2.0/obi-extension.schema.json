@@ -1939,7 +1939,7 @@
         },
         "infer_service_namespace": {
           "type": "boolean",
-          "default": true,
+          "default": false,
           "description": "Infer a missing service namespace from the executable's main Go module."
         },
         "channel_links": {
@@ -1998,7 +1998,7 @@
             "enabled": true,
             "filter": {},
             "channel_links": true,
-            "infer_service_namespace": true
+            "infer_service_namespace": false
           }
         },
         "nodejs": {

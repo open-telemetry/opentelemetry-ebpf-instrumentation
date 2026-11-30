@@ -1988,7 +1988,7 @@ func applyV2Runtimes(cfg *obi.Config, runtimes schema.CaptureRuntimes, complete 
 	}
 
 	if infer := runtimes.Go.InferServiceNamespace; infer != nil {
-		cfg.Discovery.DisableGoServiceNamespaceInference = !*infer
+		cfg.Discovery.InferGoServiceNamespace = *infer
 	}
 
 	if enabled := runtimes.Go.ChannelLinks; enabled != nil {

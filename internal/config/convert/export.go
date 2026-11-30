@@ -282,7 +282,7 @@ func protocolSelected(list []instrumentations.Instrumentation, mapping protocolM
 }
 
 func captureRuntimes(cfg *obi.Config) schema.CaptureRuntimes {
-	inferServiceNamespace := !cfg.Discovery.DisableGoServiceNamespaceInference
+	inferServiceNamespace := cfg.Discovery.InferGoServiceNamespace
 	goChannelLinks := !cfg.EBPF.DisableGoChannelLinks
 
 	return schema.CaptureRuntimes{

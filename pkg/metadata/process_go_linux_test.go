@@ -35,10 +35,10 @@ func TestResolveGoServiceMetadata(t *testing.T) {
 		var stat syscall.Stat_t
 		require.NoError(t, syscall.Stat(bin, &stat))
 		fi := exec.New(exec.Init{ProExeLinkPath: bin, Dev: stat.Dev, Ino: stat.Ino, Service: svc.Attrs{UID: svc.UID{Name: "my-checkout"}}})
-		disabled := NewProcessResourceDetectorWithConfig(&services.DiscoveryConfig{DisableGoServiceNamespaceInference: true})
-		disabled.ResolveMetadata(svc.InstrumentableGolang, fi)
-		require.Empty(t, fi.ServiceAttrs().UID.Namespace)
 		detector := NewProcessResourceDetectorWithConfig(nil)
+		detector.ResolveMetadata(svc.InstrumentableGolang, fi)
+		require.Empty(t, fi.ServiceAttrs().UID.Namespace)
+		detector = NewProcessResourceDetectorWithConfig(&services.DiscoveryConfig{InferGoServiceNamespace: true})
 		detector.ResolveMetadata(svc.InstrumentableGolang, fi)
 		got := fi.ServiceAttrs()
 		require.Equal(t, tc.want, got.UID.Namespace)
