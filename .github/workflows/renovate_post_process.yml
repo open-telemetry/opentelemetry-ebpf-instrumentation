@@ -109,7 +109,7 @@ jobs:
             echo "run_go=true" >> "$GITHUB_OUTPUT"
           fi
 
-          if printf '%s\n' "$changed_files" | grep -Eq '(^|/)(pom\.xml|build\.gradle(\.kts)?|settings\.gradle(\.kts)?|gradle\.properties)$'; then
+          if printf '%s\n' "$changed_files" | grep -Eq '(^|/)(pom\.xml|build\.gradle(\.kts)?|settings\.gradle(\.kts)?|gradle\.properties)$|^pkg/internal/java/mise\.(toml|lock)$'; then
             echo "run_java=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -152,15 +152,24 @@ jobs:
         if: steps.guard.outputs.should_run == 'true' && steps.detect.outputs.run_go == 'true'
         run: make go-mod-tidy go-notices-update
 
-      - name: Update Java dependency notices
-        if: steps.guard.outputs.should_run == 'true' && steps.detect.outputs.run_java == 'true'
-        run: make java-notices-update
-
       - name: Update Python requirements locks
         if: steps.guard.outputs.should_run == 'true' && steps.detect.outputs.run_python == 'true'
         env:
           PYTHON_REQUIREMENTS_INS: ${{ steps.detect.outputs.python_requirements_in }}
         run: make python-requirements-update
+
+      - name: Set up Java and Gradle with mise
+        if: steps.guard.outputs.should_run == 'true' && steps.detect.outputs.run_java == 'true'
+        uses: $/.github/actions/setup-mise
+        env:
+          MISE_ENABLE_TOOLS: java,gradle
+        with:
+          cache-downloads: 'true'
+          working-directory: pkg/internal/java
+
+      - name: Update Java dependency notices
+        if: steps.guard.outputs.should_run == 'true' && steps.detect.outputs.run_java == 'true'
+        run: make java-notices-update
 
       - id: create-patch
         if: steps.guard.outputs.should_run == 'true'

@@ -92,10 +92,14 @@ CI formats and lints the C code with the `clang-format` and `clang-tidy` from th
 
 #### Mise-managed tools
 
-Local Go formatting and linting, and Markdown linting, use versions pinned in
-this repository's Mise configuration. Install [Mise](https://mise.jdx.dev/installing-mise.html),
+Local Go formatting and linting, Markdown linting, and the Java agent's JDK and
+Gradle use versions pinned in this repository's Mise configurations. Install
+[Mise](https://mise.jdx.dev/installing-mise.html),
 [activate it in your shell](https://mise.jdx.dev/shell-setup.html), then run
-`mise install` from the repository root.
+`mise install` from the repository root. For Java agent tasks, run
+`mise install -C pkg/internal/java` to install its Java and Gradle tools, then
+run `mise exec -C pkg/internal/java -- make -C "$PWD" java-verify` from the
+repository root to validate the agent.
 
 #### Linting Markdown
 

@@ -4,10 +4,13 @@ on:
   push:
     branches: ["main", "release-*"]
   pull_request:
-    branches: ["main", "release-*"]
+    # Temporary for the migration branch; remove `mise` before merging to main.
+    branches: ["main", zeitlinger/mise, "release-*"]
     paths:
       - "pkg/internal/java/**"
+      - "Makefile"
       - "dependencies.Dockerfile"
+      - ".github/actions/setup-mise/**"
       - ".github/workflows/java-agent.yml"
   workflow_dispatch:
   workflow_call:
@@ -32,6 +35,8 @@ jobs:
   build:
     name: Build and test (Java ${{ matrix.test-java }})
     runs-on: ubuntu-26.04
+    env:
+      MISE_ENABLE_TOOLS: java,gradle
 
     strategy:
       matrix:
@@ -45,45 +50,22 @@ jobs:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
 
-      - name: Resolve Gradle source of truth
-        id: gradle-source
-        working-directory: .
-        run: |
-          set -euo pipefail
-
-          gradle_image="$(awk '$1=="FROM" && $4=="gradle-java" {print $2}' dependencies.Dockerfile)"
-          if [[ -z "$gradle_image" ]]; then
-            echo "Unable to find gradle-java image in dependencies.Dockerfile" >&2
-            exit 1
-          fi
-
-          gradle_version="$(printf '%s' "$gradle_image" | sed -E 's#^gradle:([0-9.]+)-.*#\1#')"
-          if [[ -z "$gradle_version" || "$gradle_version" == "$gradle_image" ]]; then
-            echo "Unable to parse Gradle version from image: $gradle_image" >&2
-            exit 1
-          fi
-
-          echo "image=$gradle_image" >> "$GITHUB_OUTPUT"
-          echo "version=$gradle_version" >> "$GITHUB_OUTPUT"
-
-      - name: Set up JDK for running Gradle
-        id: gradle-jdk
-        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+      - name: Set up Java and Gradle with mise
+        uses: $/.github/actions/setup-mise
         with:
-          distribution: temurin
-          java-version-file: pkg/internal/java/.java-version
+          cache-downloads: "false"
+          working-directory: pkg/internal/java
+
+      - name: Resolve Gradle JDK
+        id: gradle-jdk
+        run: echo "path=$(mise where java)" >> "$GITHUB_OUTPUT"
 
       - name: Set up JDK ${{ matrix.test-java }} for testing
+        id: test-jdk
         uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
           distribution: temurin
           java-version: ${{ matrix.test-java }}
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
-        with:
-          gradle-version: ${{ steps.gradle-source.outputs.version }}
-          cache-disabled: true
 
       - name: Install cross compiler
         run: |
@@ -93,12 +75,12 @@ jobs:
       - name: Check code formatting (Spotless)
         env:
           GRADLE_OPTS: -Dorg.gradle.java.home=${{ steps.gradle-jdk.outputs.path }}
-        run: gradle spotlessCheck --no-daemon --stacktrace
+        run: mise exec -- gradle spotlessCheck --no-daemon --stacktrace
 
       - name: Build agent
         env:
           GRADLE_OPTS: -Dorg.gradle.java.home=${{ steps.gradle-jdk.outputs.path }}
-        run: gradle build -x test --no-daemon --stacktrace
+        run: mise exec -- gradle build -x test --no-daemon --stacktrace
 
       - name: Verify native libraries
         run: |
@@ -120,16 +102,17 @@ jobs:
       - name: Run tests on JDK ${{ matrix.test-java }}
         env:
           GRADLE_OPTS: -Dorg.gradle.java.home=${{ steps.gradle-jdk.outputs.path }}
+          OBI_TEST_JAVA_HOME: ${{ steps.test-jdk.outputs.path }}
         run: |
           cat > /tmp/obi-test-jvm.init.gradle <<'EOF'
           allprojects {
             tasks.withType(Test).configureEach {
-              executable = System.getenv("JAVA_HOME") + "/bin/java"
+              executable = System.getenv("OBI_TEST_JAVA_HOME") + "/bin/java"
             }
           }
           EOF
 
-          gradle test -I /tmp/obi-test-jvm.init.gradle --no-daemon --stacktrace
+          mise exec -- gradle test -I /tmp/obi-test-jvm.init.gradle --no-daemon --stacktrace
 
       - name: Upload build artifacts
         if: matrix.test-java == 21

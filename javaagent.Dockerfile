@@ -1,7 +1,9 @@
+FROM docker.io/library/eclipse-temurin:21-jdk-noble@sha256:dc333cdac241f073941f043792f2a2f9b790bfe7cd98ef2843c08880986708de AS java21
+
 # Build JNI native library using Go image (has gcc, no apt install needed)
 FROM golang:1.27.3@sha256:2920bb124f1a2e12a1d39f0cab756ae0068441ee1da7655dec7f5e374944095b AS jni-builder
 ARG BUILDARCH=amd64
-COPY --from=gradle:9.8.2-jdk21-noble@sha256:accd9bab093a3331697ede5aa9cecbb57d43217327e93d3cae989f1d28b49c0c /opt/java/openjdk/include /opt/java/include
+COPY --from=java21 /opt/java/openjdk/include /opt/java/include
 WORKDIR /build
 COPY pkg/internal/java/agent/src/main/c/ src/main/c/
 COPY pkg/internal/java/agent/Makefile.jni Makefile.jni
@@ -33,18 +35,21 @@ RUN case "$BUILDARCH" in \
     esac && \
     make -f Makefile.jni CC=$CC JAVA_HOME=/opt/java JNI_HEADERS_DIR=src/main/c BUILD_DIR=build/jni/$SLUG TARGET_DIR=target/classes/native/$SLUG
 
-FROM gradle:9.8.2-jdk21-noble@sha256:accd9bab093a3331697ede5aa9cecbb57d43217327e93d3cae989f1d28b49c0c AS builder
+FROM java21 AS builder
+COPY --from=ghcr.io/jdx/mise:2026.11.13@sha256:06a4e5b507ac24d0279d6d2fc1f0849cb54fd0c1eb305a93db028398364b45f9 /usr/local/bin/mise /usr/local/bin/mise
+ENV MISE_DATA_DIR=/mise/data MISE_CACHE_DIR=/mise/cache MISE_ENABLE_TOOLS=gradle PATH=/mise/data/shims:$PATH
 
 WORKDIR /build
 
 # Copy build files
 COPY pkg/internal/java .
+RUN mise install --locked gradle
 # Pre-built native library from jni-builder stage
 COPY --from=jni-builder /build/target/classes/native/linux-amd64/libobijni.so agent/target/classes/native/linux-amd64/libobijni.so
 COPY --from=jni-builder /build/target/classes/native/linux-aarch64/libobijni.so agent/target/classes/native/linux-aarch64/libobijni.so
 
 # Build the project (skip native lib compilation, already done above)
-RUN gradle build -x buildNativeLib-amd64 -x buildNativeLib-aarch64 --no-daemon
+RUN mise exec -- gradle build -x buildNativeLib-amd64 -x buildNativeLib-aarch64 --no-daemon
 
 FROM scratch AS export
 COPY --from=builder /build/build/obi-java-agent.jar /obi-java-agent.jar
