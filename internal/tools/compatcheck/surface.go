@@ -28,15 +28,18 @@ type apiSurface struct {
 	ifaces    []*types.Interface
 	owner     types.Object
 	anonymous map[*types.Interface]types.Object
+
+	preserveDependencyIdentity bool
 }
 
-func newAPISurface(api *apiSnapshot) (*apiSurface, error) {
+func newAPISurface(api *apiSnapshot, preserveDependencyIdentity bool) (*apiSurface, error) {
 	roots := api.Packages
 	s := &apiSurface{
 		pkg: types.NewPackage(coreModule, "obi"), roots: roots, source: api,
 		named: map[string]*types.Named{}, types: map[types.Type]types.Type{},
 		originals: map[string]types.Object{}, context: types.NewContext(),
-		anonymous: map[*types.Interface]types.Object{},
+		anonymous:                  map[*types.Interface]types.Object{},
+		preserveDependencyIdentity: preserveDependencyIdentity,
 	}
 	// Generated C layouts are outside this comparison, including through aliases
 	// and handwritten types defined from those layouts. Erase them before apidiff
@@ -137,7 +140,7 @@ func (s *apiSurface) variable(v *types.Var) (*types.Var, error) {
 	return types.NewVar(token.NoPos, v.Pkg(), v.Name(), t), nil
 }
 
-func (s *apiSurface) method(f *types.Func) (*types.Func, error) {
+func (s *apiSurface) method(f *types.Func, pkg *types.Package) (*types.Func, error) {
 	name := f.Name()
 	if !f.Exported() {
 		name = s.name(f)
@@ -146,7 +149,7 @@ func (s *apiSurface) method(f *types.Func) (*types.Func, error) {
 	if err != nil {
 		return nil, err
 	}
-	return types.NewFunc(token.NoPos, s.pkg, name, t.(*types.Signature)), nil
+	return types.NewFunc(token.NoPos, pkg, name, t.(*types.Signature)), nil
 }
 
 func (s *apiSurface) typ(t types.Type) (types.Type, error) {
@@ -190,7 +193,11 @@ func (s *apiSurface) typ(t types.Type) (types.Type, error) {
 			s.types[t] = named
 			return named, nil
 		}
-		obj := types.NewTypeName(token.NoPos, s.pkg, id, nil)
+		pkg := s.pkg
+		if s.preserveDependencyIdentity && s.roots[t.Obj().Pkg().Path()] == nil && t.Obj().Exported() && !internalPackage(t.Obj().Pkg().Path()) {
+			pkg = t.Obj().Pkg()
+		}
+		obj := types.NewTypeName(token.NoPos, pkg, id, nil)
 		named := types.NewNamed(obj, nil, nil)
 		s.named[id] = named
 		s.types[t] = named
@@ -218,7 +225,7 @@ func (s *apiSurface) typ(t types.Type) (types.Type, error) {
 		}
 		named.SetUnderlying(underlying)
 		for method := range t.Methods() {
-			projected, err := s.method(method)
+			projected, err := s.method(method, pkg)
 			if err != nil {
 				return nil, err
 			}
@@ -373,6 +380,27 @@ func (s *apiSurface) typ(t types.Type) (types.Type, error) {
 
 var surfaceName = regexp.MustCompile(`[Pp][0-9a-f]{16}_[\pL_][\pL\pN_]*`)
 
+// apidiff qualifies declarations outside the projected package, using relative
+// paths for child packages. Strip these qualifiers before resolving selectors;
+// synthetic names already include the original package identity.
+func (s *apiSurface) unqualify(text string) string {
+	for _, named := range s.named {
+		pkg, name := named.Obj().Pkg(), named.Obj().Name()
+		if pkg == s.pkg {
+			continue
+		}
+		paths := []string{pkg.Path()}
+		if relative, ok := strings.CutPrefix(pkg.Path(), s.pkg.Path()+"/"); ok {
+			paths = append(paths, "./"+relative)
+		}
+		for _, path := range paths {
+			text = strings.ReplaceAll(text, path+"."+name, name)
+			text = strings.ReplaceAll(text, path+".(*"+name, "(*"+name)
+		}
+	}
+	return text
+}
+
 func (s *apiSurface) describe(text string) string {
 	return surfaceName.ReplaceAllStringFunc(text, func(name string) string {
 		if obj := s.originals[name]; obj != nil {
@@ -391,7 +419,7 @@ func (s *apiSurface) object(identifier string) types.Object {
 	}
 	var owner types.Object
 	for iface, obj := range s.anonymous {
-		if obj != nil && strings.HasPrefix(identifier, types.TypeString(iface, types.RelativeTo(s.pkg))+".") {
+		if obj != nil && strings.HasPrefix(identifier, s.unqualify(types.TypeString(iface, types.RelativeTo(s.pkg)))+".") {
 			if owner == nil || obj.Pkg().Path()+"."+obj.Name() < owner.Pkg().Path()+"."+owner.Name() {
 				owner = obj
 			}

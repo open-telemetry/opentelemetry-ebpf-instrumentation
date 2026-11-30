@@ -411,3 +411,55 @@ func TestAliasReplacedByDefinedType(t *testing.T) {
 	compileConsumer(t, before, "public.Consume(public.Config{})", true)
 	compileConsumer(t, after, "public.Consume(public.Config{})", false)
 }
+
+func TestNamedDependencyIdentityConsumers(t *testing.T) {
+	const dependency = "example.com/dependency"
+	for _, tc := range []struct {
+		name, before, after, declarations, consumer string
+		want                                        releaseClass
+	}{
+		{name: "parameter", before: "func F(dependency.A) {}", after: "func F(dependency.B) {}", consumer: "public.F(dependency.A(1))", want: releaseMajor},
+		{name: "alias", before: "type T = dependency.A", after: "type T = dependency.B", consumer: "var value public.T = dependency.A(1);_ = value", want: releaseMajor},
+		{name: "field", before: "type T struct{Value dependency.A}", after: "type T struct{Value dependency.B}", consumer: "_ = public.T{Value:dependency.A(1)}", want: releaseMajor},
+		{name: "dependency alias", before: "func F(dependency.A) {}", after: "func F(dependency.B) {}", declarations: "type A int;type B = A", consumer: "public.F(dependency.A(1))", want: releasePatch},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.declarations == "" {
+				tc.declarations = "type A int;type B int"
+			}
+			var snapshots []*apiSnapshot
+			var roots []string
+			for _, declaration := range []string{tc.before, tc.after} {
+				root := publicAPIFixture(t, `package public;import "`+dependency+`";`+declaration, "")
+				writeFile(t, filepath.Join(root, "go.mod"), "module "+coreModule+"\n\ngo 1.26.0\nrequire "+dependency+" v0.1.0\nreplace "+dependency+" => ./dependency\n")
+				writeFile(t, filepath.Join(root, "dependency/go.mod"), "module "+dependency+"\n\ngo 1.26.0\n")
+				writeFile(t, filepath.Join(root, "dependency/api.go"), "package dependency;"+tc.declarations)
+				snapshot, err := loadAPI(t.Context(), root, "amd64")
+				if err != nil {
+					t.Fatal(err)
+				}
+				snapshots = append(snapshots, snapshot)
+				roots = append(roots, root)
+			}
+			for i, root := range roots {
+				consumer := t.TempDir()
+				writeFile(t, filepath.Join(consumer, "go.mod"), "module example.com/consumer\n\ngo 1.26.0\nrequire (\n"+coreModule+" v1.0.0\n"+dependency+" v0.1.0\n)\nreplace "+coreModule+" => "+root+"\nreplace "+dependency+" => "+filepath.Join(root, "dependency")+"\n")
+				writeFile(t, filepath.Join(consumer, "main.go"), `package main;import("go.opentelemetry.io/obi/pkg/public";"example.com/dependency");func main(){`+tc.consumer+`}`)
+				cmd := exec.CommandContext(t.Context(), "go", "build", ".")
+				cmd.Dir, cmd.Env = consumer, goEnvironment("amd64")
+				out, err := cmd.CombinedOutput()
+				wantSuccess := i == 0 || tc.want != releaseMajor
+				if (err == nil) != wantSuccess {
+					t.Fatalf("consumer success=%t, want %t: %s", err == nil, wantSuccess, out)
+				}
+			}
+			changes, err := compareAPI(snapshots[0], snapshots[1], "v1.0.0", "linux/amd64")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := minimumRelease(changes, "v1.0.0"); got != tc.want {
+				t.Fatalf("release=%s, want %s: %+v", got, tc.want, changes)
+			}
+		})
+	}
+}

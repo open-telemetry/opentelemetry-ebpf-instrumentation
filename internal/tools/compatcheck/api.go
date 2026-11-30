@@ -165,6 +165,30 @@ func goEnvironment(arch string) []string {
 // compareAPI retains compatible additions for release classification. Reporting
 // filters them out later; an apidiff change is not necessarily a policy finding.
 func compareAPI(oldAPI, candidateAPI *apiSnapshot, version, platform string) ([]apiChange, error) {
+	changes, err := compareAPIProjection(oldAPI, candidateAPI, version, platform, false)
+	if err != nil {
+		return nil, err
+	}
+	// Structural comparison follows exposed dependency members. A second pass
+	// preserves nameable dependency identities to reject substitutions of types
+	// whose members happen to match.
+	identityChanges, err := compareAPIProjection(oldAPI, candidateAPI, version, platform, true)
+	if err != nil {
+		return nil, err
+	}
+	known := map[string]bool{}
+	for _, change := range changes {
+		known[changeKey(change)] = true
+	}
+	for _, change := range identityChanges {
+		if !change.Compatible && !known[changeKey(change)] {
+			changes = append(changes, change)
+		}
+	}
+	return changes, nil
+}
+
+func compareAPIProjection(oldAPI, candidateAPI *apiSnapshot, version, platform string, preserveDependencyIdentity bool) ([]apiChange, error) {
 	var changes []apiChange
 	old, candidate := oldAPI.Packages, candidateAPI.Packages
 	for path, before := range old {
@@ -191,11 +215,11 @@ func compareAPI(oldAPI, candidateAPI *apiSnapshot, version, platform string) ([]
 			})
 		}
 	}
-	beforeSurface, err := newAPISurface(oldAPI)
+	beforeSurface, err := newAPISurface(oldAPI, preserveDependencyIdentity)
 	if err != nil {
 		return nil, fmt.Errorf("released API: %w", err)
 	}
-	afterSurface, err := newAPISurface(candidateAPI)
+	afterSurface, err := newAPISurface(candidateAPI, preserveDependencyIdentity)
 	if err != nil {
 		return nil, fmt.Errorf("candidate API: %w", err)
 	}
@@ -209,6 +233,12 @@ func compareAPI(oldAPI, candidateAPI *apiSnapshot, version, platform string) ([]
 	// maps those selectors to the owner recorded during projection. Review these
 	// format assumptions when updating apidiff.
 	for _, change := range apidiff.Changes(beforeSurface.pkg, afterSurface.pkg).Changes {
+		if preserveDependencyIdentity {
+			if change.Compatible {
+				continue
+			}
+			change.Message = beforeSurface.unqualify(afterSurface.unqualify(change.Message))
+		}
 		identifier, _, _ := strings.Cut(change.Message, ":")
 		beforeObj, afterObj := beforeSurface.object(identifier), afterSurface.object(identifier)
 		obj := beforeObj
@@ -477,7 +507,7 @@ func (s *apiSurface) constraint(t types.Type) (*types.Interface, error) {
 	iface := t.Underlying().(*types.Interface)
 	var methods []*types.Func
 	for method := range iface.ExplicitMethods() {
-		projected, err := s.method(method)
+		projected, err := s.method(method, s.pkg)
 		if err != nil {
 			return nil, err
 		}
