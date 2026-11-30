@@ -21,6 +21,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/config"
 	"go.opentelemetry.io/obi/pkg/ebpf/ringbuf"
 	"go.opentelemetry.io/obi/pkg/ebpf/timing"
+	"go.opentelemetry.io/obi/pkg/export/instrumentations"
 	"go.opentelemetry.io/obi/pkg/internal/ebpf/couchbasekv"
 	"go.opentelemetry.io/obi/pkg/internal/largebuf"
 	"go.opentelemetry.io/obi/pkg/internal/sunrpcparser"
@@ -287,8 +288,9 @@ func TestISO8583EncodedTimingFields(t *testing.T) {
 }
 
 func decodeTestTCP(event *TCPRequestInfo, req, resp, large *largebuf.LargeBuffer, trailer []byte) []request.Span {
-	var mux tcpMultiplex
-	return mux.decode(&config.EBPFTracer{}, newTCPExchange(event, req, resp, large, trailer))
+	cfg := &config.EBPFTracer{}
+	mux := tcpMultiplex{protocols: []tcpMultiplexProtocol{iso8583Protocol}}
+	return mux.decode(cfg, newTCPExchange(event, req, resp, large, trailer))
 }
 
 func TestISO8583AsynchronousResponse(t *testing.T) {
@@ -630,6 +632,28 @@ func iso8583TestDispatch(t *testing.T) func([]byte) []request.Span {
 			return extras
 		}
 		return append([]request.Span{span}, extras...)
+	}
+}
+
+func TestISO8583DecodingRequiresOptIn(t *testing.T) {
+	event := newTCPTestRecord(directionSend, 100, 300, iso8583AuthCall("000001"), iso8583AuthReply("000002", "00"))
+	event.appendOperation(200, iso8583AuthCall("000002"))
+	for _, enabled := range []bool{false, true} {
+		cfg := &config.EBPFTracer{}
+		events := NewEBPFEventContext()
+		if enabled {
+			events.Instrumentations = instrumentations.NewInstrumentationSelection([]instrumentations.Instrumentation{instrumentations.InstrumentationISO8583})
+		}
+		ctx := events.NewParseContext(cfg, nil, nil)
+		t.Cleanup(ctx.Close)
+		for _, raw := range [][]byte{event.raw(), event.continuation(400, iso8583AuthReply("000001", "00"))} {
+			span, ignored, err := ReadBPFTraceAsSpan(ctx, cfg, &ringbuf.Record{RawSample: raw}, &IdentityPidsFilter{})
+			require.NoError(t, err)
+			require.Equal(t, !enabled, ignored)
+			if enabled {
+				require.Equal(t, request.EventTypeISO8583Client, span.Type)
+			}
+		}
 	}
 }
 
@@ -1056,8 +1080,8 @@ func BenchmarkISO8583PrefixReject(b *testing.B) {
 			req := largebuf.NewLargeBufferFrom(tt.data)
 			resp := largebuf.NewLargeBufferFrom(tt.data)
 			var event TCPRequestInfo
-			var mux tcpMultiplex
 			cfg := &config.EBPFTracer{}
+			mux := tcpMultiplex{protocols: []tcpMultiplexProtocol{iso8583Protocol}}
 			x := newTCPExchange(&event, req, resp, nil, nil)
 			b.ReportAllocs()
 			for b.Loop() {

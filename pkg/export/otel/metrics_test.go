@@ -311,8 +311,6 @@ func TestAppMetrics_ByInstrumentation(t *testing.T) {
 			instr:     []instrumentations.Instrumentation{instrumentations.InstrumentationALL},
 			extraColl: 4,
 			expected: []string{
-				"iso8583.request.duration", // client
-				"iso8583.request.duration", // server
 				"http.server.request.duration",
 				"http.client.request.duration",
 				"rpc.server.call.duration",

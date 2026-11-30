@@ -201,7 +201,7 @@ instrumentation:
 	require.NoError(t, err)
 	require.True(t, got.Metrics.Features.SpanMetrics())
 	require.True(t, got.Metrics.Features.ServiceGraph())
-	selection := instrumentations.NewInstrumentationSelection(got.OTELMetrics.Instrumentations)
+	selection := instrumentations.NewMetricInstrumentationSelection(got.OTELMetrics.Instrumentations)
 	require.False(t, selection.HTTPEnabled())
 	require.True(t, selection.GRPCEnabled())
 	require.Equal(t, got.OTELMetrics.Instrumentations, got.Prometheus.Instrumentations)
@@ -210,7 +210,7 @@ instrumentation:
 	_, docExt := RuntimeToV2(got)
 	got, err = V2ToRuntime(docExt)
 	require.NoError(t, err)
-	require.False(t, instrumentations.NewInstrumentationSelection(got.OTELMetrics.Instrumentations).HTTPEnabled())
+	require.False(t, instrumentations.NewMetricInstrumentationSelection(got.OTELMetrics.Instrumentations).HTTPEnabled())
 }
 
 func TestV2TargetInfo(t *testing.T) {

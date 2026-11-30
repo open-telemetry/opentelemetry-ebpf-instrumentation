@@ -34,6 +34,7 @@ import (
 	ebpfhttp "go.opentelemetry.io/obi/pkg/ebpf/common/http"
 	"go.opentelemetry.io/obi/pkg/ebpf/ringbuf"
 	"go.opentelemetry.io/obi/pkg/exceptions"
+	"go.opentelemetry.io/obi/pkg/export/instrumentations"
 	"go.opentelemetry.io/obi/pkg/export/otel/idgen"
 	"go.opentelemetry.io/obi/pkg/internal/ebpf/kafkaparser"
 	"go.opentelemetry.io/obi/pkg/internal/largebuf"
@@ -373,6 +374,7 @@ type sharedForwarder interface {
 }
 
 type EBPFEventContext struct {
+	Instrumentations instrumentations.InstrumentationSelection
 	ExceptionInput   *msg.Queue[[]exceptions.Event]
 	CommonPIDsFilter ServiceFilter
 	SharedRingBuffer sharedForwarder
@@ -433,6 +435,15 @@ func isASCIIDecimal(field []byte) bool {
 	}
 
 	return true
+}
+
+// NewParseContext registers the userspace decoders selected for traces or metrics.
+func (ctx *EBPFEventContext) NewParseContext(cfg *config.EBPFTracer, spansChan *msg.Queue[[]request.Span], filter ServiceFilter) *EBPFParseContext {
+	parseCtx := NewEBPFParseContext(cfg, spansChan, filter)
+	if ctx.Instrumentations.ISO8583Enabled() {
+		parseCtx.tcpMultiplex.protocols = []tcpMultiplexProtocol{iso8583Protocol}
+	}
+	return parseCtx
 }
 
 func NewEBPFParseContext(cfg *config.EBPFTracer, spansChan *msg.Queue[[]request.Span], filter ServiceFilter) *EBPFParseContext {

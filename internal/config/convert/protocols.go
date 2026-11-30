@@ -59,5 +59,5 @@ var protocolMappings = []protocolMapping{
 	{name: protocolDNS, instr: instrumentations.InstrumentationDNS, appMetrics: false},
 	{name: protocolGPU, instr: instrumentations.InstrumentationGPU, appMetrics: true, metricWildcard: true},
 	{name: protocolAerospike, instr: instrumentations.InstrumentationAerospike, appMetrics: true, metricWildcard: true},
-	{name: protocolISO8583, instr: instrumentations.InstrumentationISO8583, appMetrics: true, metricWildcard: true},
+	{name: protocolISO8583, instr: instrumentations.InstrumentationISO8583, appMetrics: true},
 }

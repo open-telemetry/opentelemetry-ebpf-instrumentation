@@ -368,6 +368,8 @@ The generated document contains defaults represented by the current v2 model.
 There is no promise that a hand-minimized document will have the same behavior,
 even when both documents validate.
 
+In v1, the default trace list and metrics wildcard exclude ISO 8583. Selecting `iso8583` by name enables it for that exporter. An explicit trace wildcard also includes ISO 8583 spans. In v2, select each signal with `capture.instrumentation.iso8583.enabled.traces` or `capture.instrumentation.iso8583.enabled.metrics`.
+
 ### Native v2 defaults differ from migrated v1 defaults
 
 The

@@ -2063,9 +2063,16 @@
         "iso8583": {
           "type": "object",
           "additionalProperties": false,
-          "description": "ISO 8583 request and response instrumentation controls.",
+          "description": "Userspace ISO 8583 decoding is enabled when either signal is explicitly selected.",
           "properties": {
-            "enabled": {"$ref": "#/$defs/SignalEnabled"},
+            "enabled": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "traces": {"type": "boolean", "default": false},
+                "metrics": {"type": "boolean", "default": false}
+              }
+            },
             "filters": {"$ref": "#/$defs/SignalFilters"},
             "transmission_timezone": {
               "type": "string",
@@ -2149,8 +2156,8 @@
         },
         "iso8583": {
           "enabled": {
-            "traces": true,
-            "metrics": true
+            "traces": false,
+            "metrics": false
           },
           "filters": {},
           "transmission_timezone": "UTC"

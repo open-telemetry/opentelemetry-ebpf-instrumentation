@@ -793,7 +793,6 @@ func TestAppMetrics_ByInstrumentation(t *testing.T) {
 			name:  "all instrumentations",
 			instr: []instrumentations.Instrumentation{instrumentations.InstrumentationALL},
 			expected: []string{
-				"iso8583_request_duration_seconds",
 				"http_server_request_duration_seconds",
 				"http_client_request_duration_seconds",
 				"rpc_server_call_duration_seconds",
@@ -812,6 +811,7 @@ func TestAppMetrics_ByInstrumentation(t *testing.T) {
 				"gpu_cuda_memory_copies_bytes_count",
 			},
 			unexpected: []string{
+				"iso8583_request_duration_seconds",
 				"gpu_cuda_kernel_grid_size_total",
 				"gpu_cuda_kernel_block_size_total",
 				"gpu_cuda_memory_copies_bytes_total",

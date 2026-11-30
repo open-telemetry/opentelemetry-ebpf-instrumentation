@@ -375,7 +375,7 @@ func detectTCPFallback(parseCtx *EBPFParseContext, cfg *config.EBPFTracer, event
 	span, ignore, matched, err := detectHeuristicProtocol(parseCtx, event, requestBuffer, responseBuffer)
 	if matched {
 		span.ParentConditional = event.ParentStatus == parentStatusConditional
-	} else if event.ProtocolType == ProtocolTypeUnknown {
+	} else if event.ProtocolType == ProtocolTypeUnknown && len(parseCtx.tcpMultiplex.protocols) != 0 {
 		spans := parseCtx.tcpMultiplex.decode(cfg, newTCPExchange(event, requestBuffer, responseBuffer, firstLarge, trailer))
 		if len(spans) != 0 {
 			parseCtx.emitExtraSpans(spans[1:]...)

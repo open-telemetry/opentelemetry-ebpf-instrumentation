@@ -479,20 +479,28 @@ func TestV2ISO8583Enablement(t *testing.T) {
 		section         string
 		traces, metrics bool
 	}{
-		{"{}", true, true},
-		{"{enabled: {traces: false}}", false, true},
-		{"{enabled: {metrics: false}}", true, false},
+		{"", false, false},
+		{"{}", false, false},
+		{"{transmission_timezone: UTC}", false, false},
+		{"{enabled: {traces: true}}", true, false},
+		{"{enabled: {metrics: true}}", false, true},
+		{"{enabled: {traces: true, metrics: true}}", true, true},
 		{"{enabled: {traces: false, metrics: false}}", false, false},
 	} {
 		t.Run(tc.section, func(t *testing.T) {
-			ext, err := schema.ParseReceiverYAML([]byte("version: \"2.0\"\ninstrumentation:\n  iso8583: " + tc.section + "\n"))
+			doc := "version: \"2.0\"\n"
+			if tc.section != "" {
+				doc += "instrumentation:\n  iso8583: " + tc.section + "\n"
+			}
+			ext, err := schema.ParseReceiverYAML([]byte(doc))
 			require.NoError(t, err)
 			cfg, err := V2ToRuntime(ext)
 			require.NoError(t, err)
+			require.Equal(t, tc.traces || tc.metrics, cfg.InstrumentationSelection().ISO8583Enabled())
 			const iso = instrumentations.InstrumentationISO8583
 			require.Equal(t, tc.traces, instrumentations.NewInstrumentationSelection(cfg.Traces.Instrumentations).Enabled(iso))
-			require.Equal(t, tc.metrics, instrumentations.NewInstrumentationSelection(cfg.OTELMetrics.Instrumentations).Enabled(iso))
-			require.Equal(t, tc.metrics, instrumentations.NewInstrumentationSelection(cfg.Prometheus.Instrumentations).Enabled(iso))
+			require.Equal(t, tc.metrics, instrumentations.NewMetricInstrumentationSelection(cfg.OTELMetrics.Instrumentations).Enabled(iso))
+			require.Equal(t, tc.metrics, instrumentations.NewMetricInstrumentationSelection(cfg.Prometheus.Instrumentations).Enabled(iso))
 		})
 	}
 }
@@ -572,9 +580,9 @@ func TestV2ToRuntimePartialAerospikeDefaultsOmittedSignals(t *testing.T) {
 			require.Equal(t, test.tracesEnabled,
 				instrumentations.NewInstrumentationSelection(got.Traces.Instrumentations).AerospikeEnabled())
 			require.Equal(t, test.metricsEnabled,
-				instrumentations.NewInstrumentationSelection(got.OTELMetrics.Instrumentations).AerospikeEnabled())
+				instrumentations.NewMetricInstrumentationSelection(got.OTELMetrics.Instrumentations).AerospikeEnabled())
 			require.Equal(t, test.metricsEnabled,
-				instrumentations.NewInstrumentationSelection(got.Prometheus.Instrumentations).AerospikeEnabled())
+				instrumentations.NewMetricInstrumentationSelection(got.Prometheus.Instrumentations).AerospikeEnabled())
 		})
 	}
 }

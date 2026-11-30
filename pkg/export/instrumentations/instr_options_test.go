@@ -97,6 +97,16 @@ func TestInstrumentationSelection_All(t *testing.T) {
 	assert.True(t, is.ISO8583Enabled())
 }
 
+func TestMetricInstrumentationSelection(t *testing.T) {
+	metrics := NewMetricInstrumentationSelection([]Instrumentation{InstrumentationALL})
+	assert.True(t, metrics.HTTPEnabled())
+	assert.False(t, metrics.ISO8583Enabled())
+
+	metrics = NewMetricInstrumentationSelection([]Instrumentation{InstrumentationALL, InstrumentationISO8583})
+	assert.True(t, metrics.HTTPEnabled())
+	assert.True(t, metrics.ISO8583Enabled())
+}
+
 func TestInstrumentationSelection_None(t *testing.T) {
 	is := NewInstrumentationSelection(nil)
 	assert.False(t, is.HTTPEnabled())

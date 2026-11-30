@@ -370,7 +370,7 @@ func newReporter(
 		return nil, fmt.Errorf("selecting metrics attributes: %w", err)
 	}
 
-	is := instrumentations.NewInstrumentationSelection(cfg.Instrumentations)
+	is := instrumentations.NewMetricInstrumentationSelection(cfg.Instrumentations)
 
 	var attrHTTPDuration, attrHTTPClientDuration, attrHTTPRequestSize, attrHTTPResponseSize, attrHTTPClientRequestSize, attrHTTPClientResponseSize, attrSvcGraph []attributes.Field[*request.Span, string]
 

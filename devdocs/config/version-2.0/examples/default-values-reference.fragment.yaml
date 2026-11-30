@@ -440,8 +440,8 @@ extensions:
         iso8583:
           transmission_timezone: UTC
           enabled:
-            traces: true
-            metrics: true
+            traces: false
+            metrics: false
           filters:
             traces: {}
             metrics: {}

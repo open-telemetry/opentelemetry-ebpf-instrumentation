@@ -547,7 +547,7 @@ Aerospike, ISO 8583) have a consistent base structure for trace and metric enabl
 Each protocol can also have specific subsections; for example, SQL has `mysql`
 and `postgres`, while HTTP has `routes.discovery`.
 
-For ISO 8583, `iso8583.transmission_timezone` sets the IANA timezone used to interpret field 7 when estimating response time. It defaults to UTC. See [ISO 8583 over TCP](../../protocols/tcp/iso8583.md).
+ISO 8583 decoding is opt-in. Set `iso8583.enabled.traces` or `iso8583.enabled.metrics` to `true` to enable the corresponding signal. Both default to `false`. `iso8583.transmission_timezone` sets the IANA timezone used to interpret field 7 when estimating response time. It defaults to UTC. See [ISO 8583 over TCP](../../protocols/tcp/iso8583.md).
 
 Filter fields are schema-modelled but only a compatibility subset is imported.
 The target adapter compares every application protocol's trace and metric maps

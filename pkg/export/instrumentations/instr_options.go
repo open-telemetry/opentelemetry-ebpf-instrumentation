@@ -3,6 +3,8 @@
 
 package instrumentations // import "go.opentelemetry.io/obi/pkg/export/instrumentations"
 
+import "slices"
+
 type Instrumentation string
 
 const (
@@ -101,6 +103,15 @@ func NewInstrumentationSelection(instrumentations []Instrumentation) Instrumenta
 	}
 
 	return selection
+}
+
+// NewMetricInstrumentationSelection keeps ISO 8583 opt-in for the default metrics wildcard.
+func NewMetricInstrumentationSelection(protocols []Instrumentation) InstrumentationSelection {
+	selected := NewInstrumentationSelection(protocols)
+	if !slices.Contains(protocols, InstrumentationISO8583) {
+		selected &^= flagISO8583
+	}
+	return selected
 }
 
 // Enabled reports whether the instrumentation is part of the selection. For

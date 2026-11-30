@@ -150,14 +150,7 @@ type tcpMultiplex struct {
 	sessions  *simplelru.LRU[tcpMultiplexKey, tcpMultiplexSession]
 }
 
-var tcpMultiplexProtocols = [...]tcpMultiplexProtocol{iso8583Protocol}
-
 func (m *tcpMultiplex) decode(cfg *config.EBPFTracer, x tcpExchange) []request.Span {
-	protocols := m.protocols
-	if protocols == nil {
-		protocols = tcpMultiplexProtocols[:]
-	}
-
 	var standalone []request.Span
 	prior := -1
 	if x.header != nil && x.header.PreviousRecord != 0 && m.sessions != nil {
@@ -173,7 +166,7 @@ func (m *tcpMultiplex) decode(cfg *config.EBPFTracer, x tcpExchange) []request.S
 		}
 	}
 
-	for i, protocol := range protocols {
+	for i, protocol := range m.protocols {
 		if i == prior || !protocol.match(x) {
 			continue
 		}

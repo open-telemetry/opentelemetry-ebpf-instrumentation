@@ -403,11 +403,11 @@ func receiverExporterPaths(data []byte) []string {
 
 func preserveV1DNSMetrics(cfg *obi.Config, ext *schema.Extension) {
 	otelDNS := cfg.OTELMetrics.EndpointEnabled() &&
-		instrumentations.NewInstrumentationSelection(
+		instrumentations.NewMetricInstrumentationSelection(
 			cfg.OTELMetrics.Instrumentations,
 		).DNSEnabled()
 	prometheusDNS := cfg.Prometheus.EndpointEnabled() &&
-		instrumentations.NewInstrumentationSelection(
+		instrumentations.NewMetricInstrumentationSelection(
 			cfg.Prometheus.Instrumentations,
 		).DNSEnabled()
 	if otelDNS || prometheusDNS {
@@ -878,7 +878,7 @@ func effectivePrometheusExemplarFilter(cfg *obi.Config) string {
 }
 
 func preservesV1DerivedMetricProtocols(protocols []instrumentations.Instrumentation) bool {
-	selection := instrumentations.NewInstrumentationSelection(protocols)
+	selection := instrumentations.NewMetricInstrumentationSelection(protocols)
 	// These legacy protocols emit v1 derived metrics even when unselected.
 	// DNS has no derived metrics. ISO 8583 honors selection for all metrics.
 	for _, protocol := range []instrumentations.Instrumentation{

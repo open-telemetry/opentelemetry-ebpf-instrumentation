@@ -3205,8 +3205,7 @@
             "couchbase",
             "memcached",
             "sunrpc",
-            "aerospike",
-            "iso8583"
+            "aerospike"
           ],
           "x-env-var": "OTEL_EBPF_TRACES_INSTRUMENTATIONS"
         },

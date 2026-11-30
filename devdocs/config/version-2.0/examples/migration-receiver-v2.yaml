@@ -281,8 +281,8 @@ instrumentation:
         buffer_size: 0
     iso8583:
         enabled:
-            traces: true
-            metrics: true
+            traces: false
+            metrics: false
         filters:
             traces:
                 http.request.method:

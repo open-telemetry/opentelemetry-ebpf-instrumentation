@@ -123,7 +123,7 @@ func newSvcGraphMetricsReporter(
 ) (*SvcGraphMetricsReporter, error) {
 	log := sglog()
 
-	is := instrumentations.NewInstrumentationSelection(cfg.Instrumentations)
+	is := instrumentations.NewMetricInstrumentationSelection(cfg.Instrumentations)
 
 	mr := SvcGraphMetricsReporter{
 		ctx:                   ctx,

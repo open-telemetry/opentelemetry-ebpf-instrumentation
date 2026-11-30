@@ -244,7 +244,7 @@ func newMetricsReporter(
 		return nil, fmt.Errorf("attributes select: %w", err)
 	}
 
-	is := instrumentations.NewInstrumentationSelection(cfg.Instrumentations)
+	is := instrumentations.NewMetricInstrumentationSelection(cfg.Instrumentations)
 
 	mr := MetricsReporter{
 		ctx:                 ctx,
