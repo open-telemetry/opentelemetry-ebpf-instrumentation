@@ -29,6 +29,8 @@ const tcpIoReadBatchLen = 1024
 // Dropping it earlier would make a late close event export the whole total again.
 const tcpIoMissedSweepsBeforeDrop = 6
 
+var errTCPIoBatchNoProgress = errors.New("batch lookup returned no entries and no error")
+
 func swlog() *slog.Logger {
 	return slog.With("component", "stat.TCPIoSweeper")
 }
@@ -192,6 +194,11 @@ func (r *tcpIoMapReader) readBatches(ctx context.Context) error {
 		}
 		if err != nil {
 			return err
+		}
+		// the kernel copies at least one bucket per successful call: without this check a lookup
+		// that breaks that rule would spin here forever
+		if n == 0 {
+			return errTCPIoBatchNoProgress
 		}
 	}
 }
