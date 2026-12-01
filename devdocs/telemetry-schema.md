@@ -154,6 +154,14 @@ section empty once drained.
 - HTTP server spans and metrics now derive `server.address` from the captured HTTP request
   host, without its port, instead of the resolved service name. When the request host is
   unavailable, the OTLP attribute is omitted and the Prometheus label is empty.
+- With a GenAI provider enabled (`ebpf.payload_extraction.http.genai.<provider>.enabled` for
+  OpenAI, Anthropic, Gemini or Bedrock), HTTP/1.1 client requests to that provider's API paths
+  whose payload matches are now classified as GenAI. They move from
+  `http.client.request.duration` and the HTTP client body-size metrics to
+  `gen_ai.client.operation.duration` and `gen_ai.client.token.usage`, and their spans use GenAI
+  names and attributes instead of `url.full`, `http.request.method` and
+  `http.response.status_code`. Update dashboards that counted these calls as HTTP. Deployments
+  with no GenAI provider enabled are unchanged.
 - The Prometheus `bpf_probe_latency_seconds` histogram (`ebpf` metrics feature) exposes
   cumulative `le` bucket counts for every bound, including empty buckets, instead of
   per-bucket counts for the bounds that received executions only. Bucket values grow and new
