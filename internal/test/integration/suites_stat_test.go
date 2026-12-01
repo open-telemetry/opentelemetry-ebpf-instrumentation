@@ -26,9 +26,11 @@ func TestStat_GoStatMetrics(t *testing.T) {
 	t.Run("Go Stat Metrics TCP Retransmits tests", testStatMetricsTCPRetransmitsGo)
 	t.Run("Go Stat Metrics TCP IO tests", testStatMetricsTCPIoGo)
 	t.Run("Go Stat Metrics TCP IO role tests", testStatMetricsTCPIoRoleGo)
+	// Before the subtests that wait for a sweep: the client opens connections meanwhile, and weaver
+	// gets every series again each second, too many to check in time. They add no new signal.
+	runWeaverValidation(t)
 	t.Run("Go Stat Metrics TCP IO idle connection tests", testStatMetricsTCPIoIdleGo)
 	t.Run("Go Stat Metrics TCP IO socket reuse tests", testStatMetricsTCPIoSocketReuseGo)
-	runWeaverValidation(t)
 	require.NoError(t, compose.Close())
 }
 
