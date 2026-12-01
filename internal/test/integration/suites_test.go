@@ -1326,6 +1326,7 @@ func TestSuite_Elixir(t *testing.T) {
 	compose, err := docker.ComposeSuite("docker-compose-elixir.yml", path.Join(pathOutput, "test-suite-elixir.log"))
 	require.NoError(t, err)
 	require.NoError(t, compose.Up())
+	requireOBIConfigV2(t, compose, "beam.smp")
 	t.Run("Elixir RED metrics", testREDMetricsElixirHTTP)
 	runWeaverValidation(t)
 	require.NoError(t, compose.Close())
