@@ -12,6 +12,7 @@ import (
 
 	ciliumebpf "github.com/cilium/ebpf"
 
+	"go.opentelemetry.io/obi/pkg/internal/ebpf/tracefs"
 	"go.opentelemetry.io/obi/pkg/internal/shutdown"
 	"go.opentelemetry.io/obi/pkg/internal/statsolly/ebpf"
 	"go.opentelemetry.io/obi/pkg/pipe/msg"
@@ -302,6 +303,7 @@ func (r *tcpIoMapReader) readIterate(ctx context.Context) (tcpIoSnapshot, error)
 type TCPIoSweeper struct {
 	totals          *TCPIoTotals
 	reader          *tcpIoMapReader
+	interval        time.Duration
 	shutdownTimeout time.Duration
 	probesDetached  <-chan struct{}
 
@@ -320,6 +322,7 @@ func NewTCPIoSweeper(
 	return &TCPIoSweeper{
 		totals:          totals,
 		reader:          newTCPIoMapReader(accum),
+		interval:        tcpIoSweepInterval,
 		shutdownTimeout: shutdownTimeout,
 		probesDetached:  probesDetached,
 	}
@@ -334,29 +337,68 @@ func (s *TCPIoSweeper) Loop(out *msg.Queue[[]*ebpf.Stat]) swarm.RunFunc {
 			return
 		}
 
-		// A sweep records its totals before sending them, so its batch must outlive the shutdown
-		// signal by the drain budget, the final sweep's included.
-		sendCtx, cancel := shutdown.DrainContext(ctx, shutdown.DrainTimeout(s.shutdownTimeout))
-		defer cancel()
+		// Both deadlines count from the shutdown signal, so a sweep whose send is blocked when the
+		// signal arrives spends the same budget as the last sweep.
+		drainTimeout := shutdown.DrainTimeout(s.shutdownTimeout)
+		detachWait := s.detachWait(drainTimeout)
+		detachCtx, cancelDetach := shutdown.DrainContext(ctx, detachWait)
+		defer cancelDetach()
 
-		ticker := time.NewTicker(tcpIoSweepInterval)
+		// A sweep records its totals before sending them, so its batch can wait for the queue
+		// until the last sweep has to be over.
+		sendCtx, cancelSend := shutdown.DrainContext(ctx, detachWait+drainTimeout)
+		defer cancelSend()
+
+		ticker := time.NewTicker(s.interval)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-ctx.Done():
-				// the same signal detaches the probes: wait until they stop adding, the map stays
-				// readable because StatsFetcher.Close detaches the probes only
-				select {
-				case <-s.probesDetached:
-				case <-sendCtx.Done():
-				}
-				s.sweepAndSend(sendCtx, out)
+				s.lastSweep(detachCtx, sendCtx, out)
 				return
 			case <-ticker.C:
 				s.sweepAndSend(sendCtx, out)
 			}
 		}
 	}
+}
+
+// lastSweep waits until the probes stop adding: the shutdown signal detaches them, and the map
+// stays readable because StatsFetcher.Close detaches the probes only. Each detach waits for an
+// RCU grace period, which can take longer than a drain budget, so the wait has its own deadline.
+func (s *TCPIoSweeper) lastSweep(detachCtx, sendCtx context.Context, out *msg.Queue[[]*ebpf.Stat]) {
+	// no budget to read the map or to send
+	if shutdown.DrainTimeout(s.shutdownTimeout) <= 0 {
+		return
+	}
+
+	if !s.waitForDetach(detachCtx) {
+		swlog().Warn("the probes are still attached: the last sweep of tcp_io_accum misses the bytes they add after it")
+	}
+	s.sweepAndSend(sendCtx, out)
+}
+
+func (s *TCPIoSweeper) waitForDetach(deadline context.Context) bool {
+	select {
+	case <-s.probesDetached:
+		return true
+	case <-deadline.Done():
+	}
+
+	// both are ready when a blocked send kept the sweeper past the deadline
+	select {
+	case <-s.probesDetached:
+		return true
+	default:
+		return false
+	}
+}
+
+// detachWait ends two drain budgets before the export budget does: one for the last sweep, one
+// for the exporters, which make their final flush on the export budget once the sweep has sent.
+func (s *TCPIoSweeper) detachWait(drainTimeout time.Duration) time.Duration {
+	exportBudget := shutdown.ExportBudget(tracefs.EffectiveShutdownTimeout(s.shutdownTimeout))
+	return exportBudget - 2*drainTimeout
 }
 
 func (s *TCPIoSweeper) sweepAndSend(ctx context.Context, out *msg.Queue[[]*ebpf.Stat]) {
