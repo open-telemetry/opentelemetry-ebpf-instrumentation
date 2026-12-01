@@ -234,9 +234,9 @@ func TestParseHTTP2RequestAuthority(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			fields := []hpack.HeaderField{
-				hpack.HeaderField{Name: ":method", Value: http.MethodPost},
-				hpack.HeaderField{Name: ":path", Value: "/v1/systemone"},
-				hpack.HeaderField{Name: "content-type", Value: "application/json"},
+				{Name: ":method", Value: http.MethodPost},
+				{Name: ":path", Value: "/v1/systemone"},
+				{Name: "content-type", Value: "application/json"},
 			}
 			if tt.authority != "" {
 				fields = append(fields, hpack.HeaderField{Name: ":authority", Value: tt.authority})
