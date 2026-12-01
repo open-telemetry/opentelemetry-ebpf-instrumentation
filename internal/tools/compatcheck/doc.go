@@ -34,6 +34,16 @@
 // includes inherited changes.
 // Unresolved comparisons make the corresponding assessment incomplete.
 //
+// make generate-api-report writes docs/apidiffs/current_vs_latest/linux-<arch>.txt
+// with the full candidate delta from the latest applicable release, including
+// compatible additions and inherited changes. Commit these files for API review.
+// Direct invocation uses -api-report-dir docs/apidiffs. CI regenerates the files
+// and rejects differences. These reports omit commit IDs, source locations, and
+// PR attribution, so commits and unrelated edits do not change their content.
+// When the latest applicable release advances, generation also archives the
+// signed release-to-release comparison under <release>_vs_<previous>.
+// Committing a report does not waive incompatibilities or unresolved comparisons.
+//
 // Use -release-version vX.Y.Z to check the candidate's Go API release classification
 // against a proposed version, including inherited changes. Use -release-metadata
 // to supply prefetched GitHub API responses instead of making live metadata requests.

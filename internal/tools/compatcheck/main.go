@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -49,6 +50,7 @@ type options struct {
 	releaseVersion  string
 	releaseMetadata string
 	reportPath      string
+	apiReportDir    string
 	cacheDir        string
 }
 
@@ -115,6 +117,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	flags.StringVar(&opts.architectures, "arch", "amd64,arm64", "Linux architectures to compare")
 	flags.StringVar(&opts.releaseVersion, "release-version", "", "optional proposed core release version")
 	flags.StringVar(&opts.reportPath, "report", "", "JSON report destination")
+	flags.StringVar(&opts.apiReportDir, "api-report-dir", "", "directory for checked-in API change reports, including compatible additions")
 	flags.StringVar(&opts.releaseMetadata, "release-metadata", "", "prefetched GitHub API responses; disables live metadata requests")
 	flags.StringVar(&opts.cacheDir, "cache-dir", "", "verified release asset cache (default: testoutput/compatibility-cache)")
 	if err := flags.Parse(args); err != nil {
@@ -231,6 +234,7 @@ func check(ctx context.Context, opts options, r *report, progress io.Writer) (er
 	r.ReleaseBase = releases[len(releases)-1].Tag
 
 	var introducedChanges, existingChanges []apiChange
+	apiReports := map[string][]byte{}
 	for _, arch := range archs {
 		platform := "linux/" + arch
 		r.Platforms = append(r.Platforms, platform)
@@ -261,6 +265,13 @@ func check(ctx context.Context, opts options, r *report, progress io.Writer) (er
 			if err != nil {
 				return err
 			}
+			if opts.apiReportDir != "" && release.Tag == r.ReleaseBase {
+				files, err := client.apiReportFiles(ctx, opts.apiReportDir, release.Tag, arch, old, headChanges)
+				if err != nil {
+					return err
+				}
+				maps.Copy(apiReports, files)
+			}
 			baseChanges, err := compareAPI(old, target, release.Tag, platform)
 			if err != nil {
 				return err
@@ -268,6 +279,14 @@ func check(ctx context.Context, opts options, r *report, progress io.Writer) (er
 			introduced, existing := attributeChanges(headChanges, baseChanges)
 			introducedChanges = append(introducedChanges, introduced...)
 			existingChanges = append(existingChanges, existing...)
+		}
+	}
+	for path, data := range apiReports {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			return err
 		}
 	}
 	r.RequiredRelease = minimumRelease(introducedChanges, r.ReleaseBase)

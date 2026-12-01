@@ -137,7 +137,17 @@ jobs:
           COMPAT_TARGET: ${{ needs.generate-bpf.outputs.target_sha }}
           COMPAT_TARGET_BPF: ${{ runner.temp }}/compatibility-target-bpf
           COMPAT_ARCH: ${{ matrix.arch }}
+          COMPAT_API_REPORT_DIR: ${{ github.workspace }}/docs/apidiffs
         run: make check-compat
+
+      - name: Check API reports are up to date
+        run: |
+          changes=$(git status --porcelain -- docs/apidiffs)
+          if [[ -n "$changes" ]]; then
+            git --no-pager diff -- docs/apidiffs
+            echo "::error::API reports are stale. Run 'make generate-api-report' and commit docs/apidiffs."
+            exit 1
+          fi
 
       - name: Summarize advisory result
         id: summary

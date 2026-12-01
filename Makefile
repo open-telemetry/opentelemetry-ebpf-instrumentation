@@ -112,6 +112,7 @@ COMPAT_TARGET ?= HEAD
 COMPAT_TARGET_BPF ?=
 COMPAT_ARCH ?= amd64,arm64
 COMPAT_REPORT ?= testoutput/compatibility.json
+COMPAT_API_REPORT_DIR ?=
 COMPAT_CACHE_DIR ?= testoutput/compatibility-cache
 COMPAT_RELEASE_VERSION ?=
 COMPAT_RELEASE_METADATA ?=
@@ -121,6 +122,7 @@ override export COMPAT_TARGET := $(value COMPAT_TARGET)
 override export COMPAT_TARGET_BPF := $(value COMPAT_TARGET_BPF)
 override export COMPAT_ARCH := $(value COMPAT_ARCH)
 override export COMPAT_REPORT := $(value COMPAT_REPORT)
+override export COMPAT_API_REPORT_DIR := $(value COMPAT_API_REPORT_DIR)
 override export COMPAT_CACHE_DIR := $(value COMPAT_CACHE_DIR)
 override export COMPAT_RELEASE_VERSION := $(value COMPAT_RELEASE_VERSION)
 override export COMPAT_RELEASE_METADATA := $(value COMPAT_RELEASE_METADATA)
@@ -137,7 +139,12 @@ check-compat: $(COMPAT_CHECKER)
 	"$(COMPAT_CHECKER)" --repo "$(CURDIR)" --target "$${COMPAT_TARGET}" \
 		--target-bpf "$${COMPAT_TARGET_BPF}" --arch "$${COMPAT_ARCH}" \
 		--report "$${COMPAT_REPORT}" --cache-dir "$${COMPAT_CACHE_DIR}" \
-		--release-version "$${COMPAT_RELEASE_VERSION}" --release-metadata "$${COMPAT_RELEASE_METADATA}"
+		--release-version "$${COMPAT_RELEASE_VERSION}" --release-metadata "$${COMPAT_RELEASE_METADATA}" \
+		--api-report-dir "$${COMPAT_API_REPORT_DIR}"
+
+.PHONY: generate-api-report
+generate-api-report:
+	$(MAKE) check-compat COMPAT_API_REPORT_DIR="$(CURDIR)/docs/apidiffs"
 
 # Setting SHELL to bash allows bash commands to be executed by recipes.
 # This is a requirement for 'setup-envtest.sh' in the test target.
