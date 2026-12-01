@@ -106,26 +106,33 @@ fi
 # --- Take action ---
 if [ "$VERDICT" = "rerun" ]; then
   RUN_CONTEXT=$(gh api "repos/${REPO}/actions/runs/${RUN_ID}")
-  if ! RUN_REF=$(jq -ser '
-    if length == 1
-      and (.[0].event | type) == "string"
-      and (.[0].head_sha | type) == "string"
-      and (.[0].head_sha | test("^[0-9a-fA-F]{40}$"))
-      and (.[0].head_repository.full_name | type) == "string"
-      and (.[0].head_repository.full_name | test("^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$"))
-      and (.[0].head_repository.full_name | split("/")[1] | . != "." and . != "..")
-      and (.[0].head_branch | type) == "string"
-      and (.[0].head_branch | length) > 0
-      and (.[0].head_branch | explode | all(. > 32 and . != 127))
-    then .[0] | [.event, .head_sha, .head_repository.full_name, .head_branch] | @tsv
-    else error("invalid run ref")
+  if ! RUN_EVENT=$(jq -ser '
+    if length == 1 and (.[0].event | type) == "string" and (.[0].event | length) > 0
+    then .[0].event
+    else error("invalid run event")
     end
   ' <<<"$RUN_CONTEXT"); then
-    echo "Invalid GitHub run ref response." >&2
+    echo "Invalid GitHub run event response." >&2
     exit 1
   fi
-  IFS=$'\t' read -r RUN_EVENT RUN_SHA HEAD_REPO HEAD_BRANCH <<<"$RUN_REF"
   if [ "$RUN_EVENT" = "pull_request" ] || [ "$RUN_EVENT" = "push" ]; then
+    if ! RUN_REF=$(jq -ser '
+      if (.[0].head_sha | type) == "string"
+        and (.[0].head_sha | test("^[0-9a-fA-F]{40}$"))
+        and (.[0].head_repository.full_name | type) == "string"
+        and (.[0].head_repository.full_name | test("^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$"))
+        and (.[0].head_repository.full_name | split("/")[1] | . != "." and . != "..")
+        and (.[0].head_branch | type) == "string"
+        and (.[0].head_branch | length) > 0
+        and (.[0].head_branch | explode | all(. > 32 and . != 127))
+      then .[0] | [.head_sha, .head_repository.full_name, .head_branch] | @tsv
+      else error("invalid run ref")
+      end
+    ' <<<"$RUN_CONTEXT"); then
+      echo "Invalid GitHub run ref response." >&2
+      exit 1
+    fi
+    IFS=$'\t' read -r RUN_SHA HEAD_REPO HEAD_BRANCH <<<"$RUN_REF"
     if ! git check-ref-format "refs/heads/${HEAD_BRANCH}"; then
       echo "Invalid GitHub head branch." >&2
       exit 1

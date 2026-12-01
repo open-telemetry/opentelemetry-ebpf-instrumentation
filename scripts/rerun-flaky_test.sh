@@ -281,6 +281,15 @@ RUN_METADATA_FIXTURE="$(jq --arg sha "$old_sha" '.head_sha = $sha' <<<"$push_met
 RUN_METADATA_FIXTURE="$(jq '.event = "workflow_dispatch"' <<<"$default_metadata")" \
   run_case "manual workflow keeps retry behavior" "Integration tests" "$failed_run" \
   0 "$view_call"$'\n'"$metadata_call"$'\n'"$rerun_command" "Re-running failed jobs"
+RUN_METADATA_FIXTURE='{"event":"workflow_dispatch","head_branch":null,"head_repository":null,"head_sha":null}' \
+  run_case "manual workflow without branch metadata" "Integration tests" "$failed_run" \
+  0 "$view_call"$'\n'"$metadata_call"$'\n'"$rerun_command" "Re-running failed jobs"
+for invalid_event in '{}' '{"event":null}' '{"event":1}' '{"event":""}' \
+  "$default_metadata"$'\n'"$default_metadata"; do
+  RUN_METADATA_FIXTURE="$invalid_event" \
+    run_case "malformed event" "Integration tests" "$failed_run" \
+    1 "$view_call"$'\n'"$metadata_call" "Invalid GitHub run event response"
+done
 RUN_METADATA_FIXTURE="$(jq '.head_branch = "feature/retry"' <<<"$default_metadata")" \
   REF_ENDPOINT=repos/fork/obi/git/ref/heads/feature%2Fretry \
   run_case "branch containing a slash" "Integration tests" "$failed_run" \
@@ -289,13 +298,15 @@ METADATA_STATUS=22 run_case "metadata API failure" "Integration tests" "$failed_
   22 "$view_call"$'\n'"$metadata_call" ""
 REF_STATUS=22 run_case "head API failure or deleted branch" "Integration tests" "$failed_run" \
   22 "$view_call"$'\n'"$head_calls" ""
-for invalid_metadata in '{}' '{"event":"pull_request"}' \
+for invalid_metadata in '{"event":"pull_request"}' \
   "$(jq '.head_repository = null' <<<"$default_metadata")" \
   "$(jq '.head_repository.full_name = "../outside/repo"' <<<"$default_metadata")" \
   "$(jq '.head_repository.full_name = "../repo"' <<<"$default_metadata")" \
   "$(jq '.head_repository.full_name = "owner/.."' <<<"$default_metadata")" \
   "$(jq '.head_sha = "not-a-sha"' <<<"$default_metadata")" \
-  "$(jq '.head_branch = "bad\nbranch"' <<<"$default_metadata")"; do
+  "$(jq '.head_branch = "bad\nbranch"' <<<"$default_metadata")" \
+  "$(jq '.head_branch = null' <<<"$default_metadata")" \
+  "$(jq '.event = "push" | .head_branch = null' <<<"$default_metadata")"; do
   RUN_METADATA_FIXTURE="$invalid_metadata" \
     run_case "malformed metadata" "Integration tests" "$failed_run" \
     1 "$view_call"$'\n'"$metadata_call" "Invalid GitHub run ref response"
