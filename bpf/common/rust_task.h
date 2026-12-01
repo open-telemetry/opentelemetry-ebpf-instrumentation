@@ -135,9 +135,7 @@ static __always_inline void rust_end_server_span(const tp_info_t *tp) {
     bpf_map_delete_elem(&rust_live_spans, &key);
 }
 
-// An HTTP/2 response started without ending its stream. hyper runs the handler in a
-// task spawned per stream, which streams the body after the headers: keep the span
-// live until the stream ends (rust_end_h2_stream).
+// hyper streams an HTTP/2 body from a task spawned per stream: keep the span until the stream ends
 static __always_inline void rust_keep_h2_span_live(const http2_conn_stream_t *stream,
                                                    const tp_info_t *tp) {
     const u64 id = bpf_get_current_pid_tgid();
@@ -149,14 +147,15 @@ static __always_inline void rust_keep_h2_span_live(const http2_conn_stream_t *st
     bpf_map_update_elem(&rust_h2_streams, stream, &key, BPF_ANY);
 }
 
-static __always_inline void rust_end_h2_stream(const http2_conn_stream_t *stream) {
+static __always_inline u8 rust_end_h2_stream(const http2_conn_stream_t *stream) {
     const rust_server_span_key_t *key = bpf_map_lookup_elem(&rust_h2_streams, stream);
     if (!key) {
-        return;
+        return 0;
     }
 
     bpf_map_delete_elem(&rust_live_spans, key);
     bpf_map_delete_elem(&rust_h2_streams, stream);
+    return 1;
 }
 
 // A copy made at spawn can outlive its request, as a pooled connection task does.

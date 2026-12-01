@@ -61,16 +61,17 @@ request's calls in the first request's trace. Known limits:
 - With HTTP/1.1, an interim response whose headers come in a later write ends
   the request. OBI already takes it as the response there for every runtime.
   hyper does not send it that way.
-- A request that ends without a response (the client closes the connection or
-  resets the HTTP/2 stream before the response), or that a newer request
-  replaces on its connection, is never seen to end. Its inherited tasks keep
+- A request that ends without a response (the client closes the connection
+  before the response), or that a newer request replaces on its connection, is
+  never seen to end. Its inherited tasks keep
   it as the parent of their calls for
   `capture.engine.transactions.max_duration` (5 minutes by default), and their
   logs can carry it longer.
 - An HTTP/2 response stream whose end OBI misses (the connection closes
   without ending it, or the end comes after the frames OBI scans in one write)
-  stays open. Its tasks put later calls in its trace, without a parent, until
-  the stream is evicted from OBI's map.
+  stays open. Its tasks put later calls in its trace, without a parent, for
+  `capture.engine.transactions.max_duration`, and their logs carry it until OBI
+  evicts the request from its live-request map.
 - Only HTTP requests are followed this way. A task spawned while serving a
   request that OBI captured as generic TCP keeps that request for the same
   5 minutes.

@@ -605,7 +605,15 @@ static __always_inline void h2_end_rust_stream(grpc_frames_ctx_t *g_ctx,
 
     const http2_conn_stream_t stream = {.pid_conn = g_ctx->args.pid_conn,
                                         .stream_id = frame->stream_id};
-    rust_end_h2_stream(&stream);
+    if (rust_end_h2_stream(&stream) || !reset) {
+        return;
+    }
+
+    // only the stream saved at the end of a scan is registered: end the others from their request
+    const http2_grpc_request_t *info = bpf_map_lookup_elem(&ongoing_http2_grpc, &stream);
+    if (info && info->type == k_event_type_http_request) {
+        rust_end_server_span(&info->tp);
+    }
 }
 
 // frames we did not read may have changed the HPACK tables, so later lookups can be wrong
