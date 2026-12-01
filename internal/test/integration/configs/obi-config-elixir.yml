@@ -34,24 +34,6 @@ extensions:
                 - '{*/obi,obi,*otelcol,*otelcol-contrib,*otelcol-contrib[!/]*}'
         - action: exclude
           match:
-            kubernetes:
-              namespace_glob:
-                - kube-system
-                - kube-node-lease
-                - local-path-storage
-                - cert-manager
-                - monitoring
-                - gke-connect
-                - gke-gmp-system
-                - gke-managed-cim
-                - gke-managed-filestorecsi
-                - gke-managed-metrics-server
-                - gke-managed-system
-                - gke-system
-                - gke-managed-volumepopulator
-                - gatekeeper-system
-        - action: exclude
-          match:
             process:
               exports_otlp:
                 port: 4317
@@ -75,9 +57,6 @@ extensions:
             outgoing:
               patterns: [/test/:test_id]
               unmatched: path
-    enrich:
-      service_name:
-        sources: [k8s, ecs]
     daemon:
       logging:
         debug_trace_output: text
