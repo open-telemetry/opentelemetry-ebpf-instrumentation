@@ -38,11 +38,11 @@ at load, and traces a Rust service like any other native binary.
 
 A spawned task keeps the request it inherited until OBI sees that request start
 its response. With HTTP/2 this is the end of the stream, or the response
-headers when the stream does not end in the same write. An interim response
-(`100 Continue`, `103 Early Hints`) does not count. After that, its client
-calls and logs have no parent, so a long-lived task, such as the connection
-task behind a shared `reqwest::Client`, never puts a later request's calls in
-the first request's trace. Known limits:
+headers when the stream does not end in the same write. With HTTP/1.1, an
+interim response (`100 Continue`, `103 Early Hints`) sent in one write does not
+count. After that, its client calls and logs have no parent, so a long-lived
+task, such as the connection task behind a shared `reqwest::Client`, never puts
+a later request's calls in the first request's trace. Known limits:
 
 - A pooled connection reused while the request that spawned it is still running
   still parents the new call with that request.
@@ -54,6 +54,9 @@ the first request's trace. Known limits:
   X's context while X is running.
 - With HTTP/2, several request HEADERS read at once give every stream the last
   request.
+- An interim response ends the request when it is sent with HTTP/2, or with
+  HTTP/1.1 when its headers come in a later write. OBI already takes it as the
+  response there for every runtime. hyper sends neither.
 - A request that ends without a response (the client closes the connection or
   resets the HTTP/2 stream), or that a newer request replaces on its
   connection, is never seen to end. Its inherited tasks keep it as the parent
