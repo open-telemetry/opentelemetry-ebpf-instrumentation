@@ -587,7 +587,7 @@ static __always_inline void h2_forget_stream(grpc_frames_ctx_t *g_ctx) {
 
 // a stream whose response started in an earlier frame ends with the server's
 // END_STREAM or with a reset from either side
-static __always_inline void h2_end_rust_stream(const grpc_frames_ctx_t *g_ctx,
+static __always_inline void h2_end_rust_stream(grpc_frames_ctx_t *g_ctx,
                                                const frame_header_t *frame) {
     const u8 reset = frame->type == FrameRSTStream;
     const u8 ended = (frame->type == FrameData || frame->type == FrameHeaders) &&
@@ -596,6 +596,11 @@ static __always_inline void h2_end_rust_stream(const grpc_frames_ctx_t *g_ctx,
         ended && h2_response_direction(k_event_type_http_request, g_ctx->args.direction);
     if (!frame->stream_id || !(reset || response_ended)) {
         return;
+    }
+
+    // a response started in this write is ended at the end of the scan, after this frame
+    if (reset && g_ctx->has_prev_info && g_ctx->saved_stream_id == frame->stream_id) {
+        g_ctx->stream_ended = 1;
     }
 
     const http2_conn_stream_t stream = {.pid_conn = g_ctx->args.pid_conn,
@@ -641,6 +646,7 @@ handle_headers_frame(void *ctx, grpc_frames_ctx_t *g_ctx, const frame_header_t *
     if (g_ctx->has_prev_info) {
         g_ctx->saved_stream_id = g_ctx->stream.stream_id;
         g_ctx->saved_buf_pos = g_ctx->pos;
+        g_ctx->stream_ended = 0;
 
         const u8 response_type =
             request_type_by_direction(g_ctx->args.direction, PACKET_TYPE_RESPONSE);
