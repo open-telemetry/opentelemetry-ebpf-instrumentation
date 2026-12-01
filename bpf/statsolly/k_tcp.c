@@ -41,7 +41,7 @@ typedef struct tcp_io {
     u8 _pad0[5];
     u64 sock_ptr;
     u64 start_ns;
-    u64 bytes; // running total of the direction when the socket is destroyed
+    u64 bytes; // running total of the direction when the entry is flushed
     connection_info_t conn;
     u8 _pad1[4];
 } tcp_io_t;
@@ -77,6 +77,10 @@ static __always_inline tcp_io_accum_t *create_tcp_io_accum(struct sock *sk) {
     if (!parse_full_sock_info(sk, &new_accum.conn)) {
         return NULL;
     }
+    // disconnected: a send that blocked before tcp_disconnect returns its bytes after it
+    if (new_accum.conn.d_port == 0) {
+        return NULL;
+    }
     const u8 *role_ptr = bpf_map_lookup_elem(&sock_role, &sk);
     new_accum.role = role_ptr ? *role_ptr : role_unknown;
 
@@ -99,14 +103,10 @@ accumulate_tcp_io(struct sock *sk, enum network_io_direction direction, u32 byte
     __sync_fetch_and_add(total, bytes);
 }
 
-// Not tcp_close: no send can follow the destroy and recreate the entry, and MPTCP subflows
-// skip tcp_close. Sweeps export the bytes meanwhile, so a late destroy only delays the rest.
-SEC("raw_tracepoint/tcp_destroy_sock")
-int obi_stats_raw_tp_tcp_destroy_sock_io_flush(struct bpf_raw_tracepoint_args *ctx) {
-    struct sock *sk = (struct sock *)ctx->args[0];
+static __always_inline void flush_tcp_io_accum(struct sock *sk) {
     const tcp_io_accum_t *accum_ptr = bpf_map_lookup_elem(&tcp_io_accum, &sk);
     if (!accum_ptr) {
-        return 0;
+        return;
     }
     const tcp_io_accum_t accum = *accum_ptr;
 
@@ -116,6 +116,21 @@ int obi_stats_raw_tp_tcp_destroy_sock_io_flush(struct bpf_raw_tracepoint_args *c
     const u64 sock_ptr = (u64)(uintptr_t)sk;
     submit_tcp_io(sock_ptr, &accum, direction_transmit, accum.transmit_bytes);
     submit_tcp_io(sock_ptr, &accum, direction_receive, accum.receive_bytes);
+}
+
+// Not tcp_close: no send can follow the destroy and recreate the entry, and MPTCP subflows
+// skip tcp_close. Sweeps export the bytes meanwhile, so a late destroy only delays the rest.
+SEC("raw_tracepoint/tcp_destroy_sock")
+int obi_stats_raw_tp_tcp_destroy_sock_io_flush(struct bpf_raw_tracepoint_args *ctx) {
+    flush_tcp_io_accum((struct sock *)ctx->args[0]);
+    return 0;
+}
+
+// connect(AF_UNSPEC) keeps the socket for another peer: its next bytes get a new entry
+SEC("kprobe/tcp_disconnect")
+int BPF_KPROBE(obi_stats_kprobe_tcp_disconnect, struct sock *sk) {
+    (void)ctx;
+    flush_tcp_io_accum(sk);
     return 0;
 }
 

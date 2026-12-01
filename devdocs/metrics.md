@@ -135,7 +135,7 @@ Transmit counts the bytes handed to TCP for sending, at `tcp_sendmsg_locked` and
 
 ### `obi_stat_tcp_io_bytes_total` export timing
 
-The kernel keeps a running transmit and receive total per socket in the `tcp_io_accum` map, together with the connection and the role read at the first send or receive. User space reads the map every 10 seconds and exports what each total grew since the previous read. When the kernel destroys the socket, the `tcp_destroy_sock` raw tracepoint deletes the entry and sends the final totals through the `stats_events` ring buffer, and user space exports the bytes that no read covered yet. The bytes of a connection therefore appear at most about 10 seconds after they were sent or received, whether or not the connection is still open.
+The kernel keeps a running transmit and receive total per socket in the `tcp_io_accum` map, together with the connection and the role read at the first send or receive. User space reads the map every 10 seconds and exports what each total grew since the previous read. When the kernel destroys the socket, the `tcp_destroy_sock` raw tracepoint deletes the entry and sends the final totals through the `stats_events` ring buffer, and user space exports the bytes that no read covered yet. A `tcp_disconnect` kprobe does the same for a socket that is disconnected and kept, for example with `connect(AF_UNSPEC)`: when it connects again, its bytes go to a new entry with the addresses and ports of the new connection. The bytes of a connection therefore appear at most about 10 seconds after they were sent or received, whether or not the connection is still open.
 
 ### Known limitations
 
@@ -145,10 +145,7 @@ The kernel keeps a running transmit and receive total per socket in the `tcp_io_
 - The same bytes are lost when the `stats_events` ring buffer is full at close. When OBI stops, user space reads the map a last time once the probes are detached, so the bytes of sockets still open are exported. Detaching can take longer than the send budget of the other stats, a quarter of `shutdown_timeout` and at most 2 seconds. The last read waits for it only as long as the read and the final flush of the exporters still fit afterwards: three quarters of `shutdown_timeout` minus two send budgets, 3.5 seconds by default and one send budget when `shutdown_timeout` is 8 seconds or less. When the probes are attached through tracefs, `shutdown_timeout` counts three times in the three quarters and the two send budgets stay the same: 18.5 seconds by default. Then it runs even if the probes are still attached, without the bytes they add after it. The probes that delete entries detach first: a socket destroyed or disconnected after the ring buffer reader stopped and before they detach loses the bytes since the previous read.
 - User space records the totals of a read before it sends them. When OBI stops while the stats pipeline is blocked, a read that cannot send before the last read has to be over, one send budget after the wait for the probes, is dropped with the bytes it covered. That is 5.5 seconds after the shutdown signal by default.
 - User space remembers a socket that left the map for six reads, 50 to 60 seconds, so its close event can still arrive. A close event delivered later than that is exported in full, counting again the bytes earlier reads exported.
-
-#### `obi_stat_tcp_io_bytes_total` of a socket reused with `connect(AF_UNSPEC)`
-
-A socket disconnected with `connect(AF_UNSPEC)` and connected again is not destroyed in between, so it keeps its `tcp_io_accum` entry. The bytes of the new connection are reported with the addresses and ports of the first one, until the socket is destroyed. The role is updated when the new connection is established.
+- A send that blocked in the kernel returns the bytes it had queued when another thread disconnects the socket, for example with `connect(AF_UNSPEC)`. Those bytes are not counted: the socket has no destination port at that moment, and an entry created then would report the next connection of the socket without one.
 
 #### `src.port` of sockets that are already closed
 
@@ -167,7 +164,7 @@ Probes that can run at or after this transition read the port with `parse_full_s
 
 #### `network.tcp.handshake.role` of connections OBI did not see open
 
-The `inet_sock_set_state` tracepoint writes the role to the `sock_role` map when a socket reaches `ESTABLISHED`: `client` from `SYN_SENT`, `server` from `SYN_RECV`. A `tcp_destroy_sock` tracepoint deletes it. `obi_stat_tcp_rtt_seconds` reads it at close, and `obi_stat_tcp_io_bytes_total` at the first send or receive of the socket. A TCP Fast Open socket can read data before it is established; the tracepoint then also writes the role into its io entry, and bytes a read of the map exported before that keep `unknown`. The role is `unknown` when the socket has no entry:
+The `inet_sock_set_state` tracepoint writes the role to the `sock_role` map when a socket reaches `ESTABLISHED`: `client` from `SYN_SENT`, `server` from `SYN_RECV`. A `tcp_destroy_sock` tracepoint deletes it. `obi_stat_tcp_rtt_seconds` reads it at close, and `obi_stat_tcp_io_bytes_total` at the first send or receive of the connection. A TCP Fast Open socket can read data before it is established; the tracepoint then also writes the role into its io entry, and bytes a read of the map exported before that keep `unknown`. The role is `unknown` when the socket has no entry:
 
 - The connection was established before OBI started, for example a long-lived connection pool after an OBI restart. The handshake is over, so the role cannot be recovered.
 - The entry was evicted. `sock_role` is an LRU map of 65,536 sockets by default, scaled by `ebpf.maps_config.global_scale_factor`, and shared by all these metrics.

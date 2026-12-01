@@ -46,6 +46,7 @@ const (
 	progObiStatsRawTpTCPReceiveReset                      = "obi_stats_raw_tp_tcp_receive_reset"
 	progObiStatsRawTpTCPDestroySockSegRst                 = "obi_stats_raw_tp_tcp_destroy_sock_seg_rst"
 	progObiStatsRawTpTCPDestroySockIoFlush                = "obi_stats_raw_tp_tcp_destroy_sock_io_flush"
+	progObiStatsKprobeTCPDisconnect                       = "obi_stats_kprobe_tcp_disconnect"
 	progObiStatsKprobeTCPSend                             = "obi_stats_kprobe_tcp_send"
 	progObiStatsKretprobeTCPSendmsgLocked                 = "obi_stats_kretprobe_tcp_sendmsg_locked"
 	progObiStatsKretprobeDoTCPSendpages                   = "obi_stats_kretprobe_do_tcp_sendpages"
@@ -57,6 +58,7 @@ const (
 const (
 	// Kprobes: kernel function names.
 	KprobeTCPClose           = "tcp_close"
+	KprobeTCPDisconnect      = "tcp_disconnect"
 	KprobeTCPSendMsgLocked   = "tcp_sendmsg_locked"
 	KprobeDoTCPSendPages     = "do_tcp_sendpages"
 	KprobeTCPCleanupRbuf     = "tcp_cleanup_rbuf"
@@ -139,7 +141,7 @@ func NewStatsFetcher(cfg *config.EBPFTracer, features *export.Features, selector
 		toDisable = append(toDisable, progObiStatsRawTpTCPSendReset, progObiStatsRawTpTCPReceiveReset, progObiStatsKprobeTCPRcvStateProcess, progObiStatsRawTpTCPDestroySockSegRst)
 	}
 	if !features.StatsTCPIo() {
-		toDisable = append(toDisable, progObiStatsKprobeTCPSend, progObiStatsKretprobeTCPSendmsgLocked, progObiStatsKretprobeDoTCPSendpages, progObiStatsKprobeTCPCleanupRbuf, progObiStatsRawTpTCPDestroySockIoFlush)
+		toDisable = append(toDisable, progObiStatsKprobeTCPSend, progObiStatsKretprobeTCPSendmsgLocked, progObiStatsKretprobeDoTCPSendpages, progObiStatsKprobeTCPCleanupRbuf, progObiStatsRawTpTCPDestroySockIoFlush, progObiStatsKprobeTCPDisconnect)
 	}
 
 	if err := fixupSpec(spec, toDisable); err != nil {
@@ -177,6 +179,12 @@ func NewStatsFetcher(cfg *config.EBPFTracer, features *export.Features, selector
 			name:    KprobeTCPClose,
 			program: objects.ObiStatsKprobeTcpCloseSrtt,
 			enabled: features.StatsTCPRtt(),
+		},
+		// attached before the io probes, like the tcp_destroy_sock flush
+		{
+			name:    KprobeTCPDisconnect,
+			program: objects.ObiStatsKprobeTcpDisconnect,
+			enabled: features.StatsTCPIo(),
 		},
 		{
 			name:    KprobeTCPSendMsgLocked,

@@ -27,6 +27,7 @@ func TestStat_GoStatMetrics(t *testing.T) {
 	t.Run("Go Stat Metrics TCP IO tests", testStatMetricsTCPIoGo)
 	t.Run("Go Stat Metrics TCP IO role tests", testStatMetricsTCPIoRoleGo)
 	t.Run("Go Stat Metrics TCP IO idle connection tests", testStatMetricsTCPIoIdleGo)
+	t.Run("Go Stat Metrics TCP IO socket reuse tests", testStatMetricsTCPIoSocketReuseGo)
 	runWeaverValidation(t)
 	require.NoError(t, compose.Close())
 }

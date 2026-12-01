@@ -9,7 +9,8 @@
 
 #include <statsolly/types.h>
 
-// Running totals, read by userspace every sweep interval and flushed when the socket is destroyed.
+// Running totals, read by userspace every sweep interval and flushed when the socket is destroyed
+// or disconnected.
 typedef struct tcp_io_accum {
     u64 transmit_bytes;
     u64 receive_bytes;

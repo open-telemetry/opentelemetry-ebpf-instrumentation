@@ -91,7 +91,7 @@ func (t *TCPIoTotals) closeDelta(key tcpIoKey, total uint64) uint64 {
 	if t.reading {
 		t.closedWhileReading[key] = struct{}{}
 	}
-	// only the destroy probe deletes, so no send can follow its copy; the check keeps a bad event
+	// only the flush probes delete, and no send can follow their copy; the check keeps a bad event
 	// from wrapping the subtraction
 	if total <= last {
 		return 0
@@ -185,8 +185,8 @@ func (t *TCPIoTotals) sweepDirection(
 	})
 }
 
-// tcpIoMapReader reads tcp_io_accum without deleting from it: only the tcp_destroy_sock probe
-// does, so no probe can write into an entry that userspace just freed.
+// tcpIoMapReader reads tcp_io_accum without deleting from it: only the kernel flush probes
+// do, so no probe can write into an entry that userspace just freed.
 type tcpIoMapReader struct {
 	accum *ciliumebpf.Map
 

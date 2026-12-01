@@ -9,7 +9,16 @@ import (
 	"io"
 	"net"
 	"os"
+	"strings"
+	"syscall"
 	"time"
+	"unsafe"
+)
+
+// Message sizes of the reuse socket, unlike those of every other connection of this client
+const (
+	reuseFirstMessageLen  = 211
+	reuseSecondMessageLen = 223
 )
 
 func main() {
@@ -148,6 +157,23 @@ func main() {
 		}()
 	}
 
+	// Use one socket for two connections, so a test can see the bytes of each with its own
+	// destination. The second connection stays open.
+	reuseFirstAddress := os.Getenv("REUSE_FIRST_TARGET_ADDRESS")
+	reuseSecondAddress := os.Getenv("REUSE_SECOND_TARGET_ADDRESS")
+	if reuseFirstAddress != "" && reuseSecondAddress != "" {
+		go func() {
+			// lets OBI instrument the client before the reuse socket sends
+			if delay, err := time.ParseDuration(os.Getenv("HOLD_START_DELAY")); err == nil {
+				time.Sleep(delay)
+			}
+			if err := reuseSocket(reuseFirstAddress, reuseSecondAddress); err != nil {
+				fmt.Printf("Socket reuse failed: %v\n", err)
+			}
+			select {}
+		}()
+	}
+
 	for {
 		fmt.Printf("[%d] Connecting to %s...\n", counter, address)
 
@@ -171,4 +197,51 @@ func main() {
 		counter++
 		time.Sleep(3 * time.Second)
 	}
+}
+
+// reuseSocket sends to first, disconnects the socket with connect(AF_UNSPEC), which does not
+// close it, then connects it to second and sends again. The socket is never closed.
+func reuseSocket(first, second string) error {
+	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, 0)
+	if err != nil {
+		return fmt.Errorf("socket: %w", err)
+	}
+
+	if err := connectAndSend(fd, first, reuseFirstMessageLen); err != nil {
+		return err
+	}
+	// the server's reply, so the disconnect finds nothing unread
+	if _, err := syscall.Read(fd, make([]byte, 16)); err != nil {
+		return fmt.Errorf("read from %s: %w", first, err)
+	}
+
+	unspec := syscall.RawSockaddr{Family: syscall.AF_UNSPEC}
+	if _, _, errno := syscall.Syscall(syscall.SYS_CONNECT, uintptr(fd),
+		uintptr(unsafe.Pointer(&unspec)), unsafe.Sizeof(unspec)); errno != 0 {
+		return fmt.Errorf("connect(AF_UNSPEC): %w", errno)
+	}
+
+	if err := connectAndSend(fd, second, reuseSecondMessageLen); err != nil {
+		return err
+	}
+	fmt.Printf("Reused one socket for %s and %s\n", first, second)
+	return nil
+}
+
+func connectAndSend(fd int, address string, messageLen int) error {
+	tcpAddr, err := net.ResolveTCPAddr("tcp4", address)
+	if err != nil {
+		return fmt.Errorf("resolve %s: %w", address, err)
+	}
+	sockaddr := &syscall.SockaddrInet4{Port: tcpAddr.Port}
+	copy(sockaddr.Addr[:], tcpAddr.IP.To4())
+	if err := syscall.Connect(fd, sockaddr); err != nil {
+		return fmt.Errorf("connect to %s: %w", address, err)
+	}
+
+	message := strings.Repeat("r", messageLen-1) + "\n"
+	if _, err := syscall.Write(fd, []byte(message)); err != nil {
+		return fmt.Errorf("write to %s: %w", address, err)
+	}
+	return nil
 }

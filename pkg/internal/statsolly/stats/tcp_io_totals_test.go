@@ -44,7 +44,7 @@ func TestCloseBelowTheSweptTotalExportsNothing(t *testing.T) {
 	totals := NewTCPIoTotals()
 	sweepEntries(t, totals, ioEntry(testStartNs, 300, 0))
 
-	// cannot happen while only the destroy probe deletes; a bad event must not wrap the subtraction
+	// cannot happen while only the flush probes delete; a bad event must not wrap the subtraction
 	assert.Equal(t, uint64(0), totals.closeDelta(ioKey(testTransmit), 280))
 }
 
