@@ -323,7 +323,7 @@ Any [Maintainer] can merge the PR once the above criteria have been met.
 * [Mike Dame](https://github.com/damemi), Odigos
 * [Nikola Grcevski](https://github.com/grcevski), Grafana
 * [Nimrod Avni](https://github.com/NimrodAvni78), Coralogix
-* [Rafael Roquetto](https://github.com/rafaelroquetto), Isovalent
+* [Rafael Roquetto](https://github.com/rafaelroquetto), Grafana
 * [Tyler Yahn](https://github.com/MrAlias), Splunk
 
 For more information about the maintainer role, see the [community repository](https://github.com/open-telemetry/community/blob/main/guides/contributor/membership.md#maintainer).
