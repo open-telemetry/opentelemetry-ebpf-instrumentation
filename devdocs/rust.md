@@ -36,32 +36,41 @@ at load, and traces a Rust service like any other native binary.
 
 ## Tasks that outlive their request
 
-A spawned task keeps the request it inherited until OBI sees that request start
-its response. With HTTP/2 this is the end of the stream, or the response
-headers when the stream does not end in the same write. With HTTP/1.1, an
-interim response (`100 Continue`, `103 Early Hints`) sent in one write does not
-count. After that, its client calls and logs have no parent, so a long-lived
-task, such as the connection task behind a shared `reqwest::Client`, never puts
-a later request's calls in the first request's trace. Known limits:
+A spawned task keeps the request it inherited until OBI sees that request
+answered. With HTTP/1.1 this is the start of the response; an interim response
+(`100 Continue`, `103 Early Hints`) sent in one write does not count. With
+HTTP/2 this is the end of the response stream, or a reset of the stream, so the
+calls of a streaming handler, which hyper runs in a task spawned per stream,
+stay in the request's trace while it sends the body. After that, the task's
+client calls and logs have no parent, so a long-lived task, such as the
+connection task behind a shared `reqwest::Client`, never puts a later
+request's calls in the first request's trace. Known limits:
 
 - A pooled connection reused while the request that spawned it is still running
-  still parents the new call with that request.
-- A task that calls after the response has started gets no parent, also while
-  the response body is still being sent.
+  still parents the new call with that request. With HTTP/2 the new call stays
+  in that request's trace until its response stream ends.
+- With HTTP/1.1, a task that calls after the response has started gets no
+  parent, also while the response body is still being sent, as a task that
+  produces a streamed body does.
 - A task that is spawned and not awaited, and calls after the response, starts
   a new trace.
 - A connection that hyper-util opens in the background for request X carries
   X's context while X is running.
 - With HTTP/2, several request HEADERS read at once give every stream the last
   request.
-- An interim response ends the request when it is sent with HTTP/2, or with
-  HTTP/1.1 when its headers come in a later write. OBI already takes it as the
-  response there for every runtime. hyper sends neither.
+- With HTTP/1.1, an interim response whose headers come in a later write ends
+  the request. OBI already takes it as the response there for every runtime.
+  hyper does not send it that way.
 - A request that ends without a response (the client closes the connection or
-  resets the HTTP/2 stream), or that a newer request replaces on its
-  connection, is never seen to end. Its inherited tasks keep it as the parent
-  of their calls for `capture.engine.transactions.max_duration` (5 minutes by
-  default), and their logs can carry it longer.
+  resets the HTTP/2 stream before the response), or that a newer request
+  replaces on its connection, is never seen to end. Its inherited tasks keep
+  it as the parent of their calls for
+  `capture.engine.transactions.max_duration` (5 minutes by default), and their
+  logs can carry it longer.
+- An HTTP/2 response stream whose end OBI misses (the connection closes
+  without ending it, or the end comes after the frames OBI scans in one write)
+  stays open. Its tasks put later calls in its trace, without a parent, until
+  the stream is evicted from OBI's map.
 - Only HTTP requests are followed this way. A task spawned while serving a
   request that OBI captured as generic TCP keeps that request for the same
   5 minutes.

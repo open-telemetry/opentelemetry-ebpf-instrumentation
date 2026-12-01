@@ -28,6 +28,10 @@ static bool serving = false;
 static tp_info_pid_t server_span = {.tp = {.trace_id = {7}}, .valid = 1};
 static rust_server_span_key_t live_spans[k_entries];
 static bool live_used[k_entries];
+// One HTTP/2 stream slot is enough: rust_h2_streams has its own key and value types.
+static http2_conn_stream_t h2_stream;
+static rust_server_span_key_t h2_stream_span;
+static bool h2_stream_used = false;
 
 static rust_server_span_key_t *live_span(const void *key) {
     for (u32 i = 0; i < k_entries; i++) {
@@ -41,6 +45,12 @@ static rust_server_span_key_t *live_span(const void *key) {
 static void *lookup(void *map, const void *key) {
     if (map == &rust_live_spans) {
         return live_span(key);
+    }
+    if (map == &rust_h2_streams) {
+        if (h2_stream_used && memcmp(&h2_stream, key, sizeof(h2_stream)) == 0) {
+            return &h2_stream_span;
+        }
+        return NULL;
     }
     if (map == &rust_capabilities) {
         return enabled ? &capabilities : NULL;
@@ -80,6 +90,12 @@ static long store(void *map, const void *key, const void *value, unsigned long l
         assert(false);
         return -1;
     }
+    if (map == &rust_h2_streams) {
+        h2_stream_used = true;
+        memcpy(&h2_stream, key, sizeof(h2_stream));
+        memcpy(&h2_stream_span, value, sizeof(h2_stream_span));
+        return 0;
+    }
     void *existing = lookup(map, key);
     const u32 size = sizeof(tp_info_pid_t);
     if (existing) {
@@ -103,6 +119,12 @@ static long erase(void *map, const void *key) {
         rust_server_span_key_t *live = live_span(key);
         if (live) {
             live_used[live - live_spans] = false;
+        }
+        return 0;
+    }
+    if (map == &rust_h2_streams) {
+        if (lookup(map, key)) {
+            h2_stream_used = false;
         }
         return 0;
     }
@@ -272,6 +294,36 @@ int main(void) {
     bpf_current_pid_tgid_value = ids[3];
     rust_end_server_span(&plain_request.tp);
     assert(live_span(&plain_live));
+    enabled = true;
+
+    // An HTTP/2 response that leaves its stream open keeps the span live for the
+    // handler task hyper spawns per stream, until the stream ends.
+    const tp_info_pid_t h2_request = {.tp = {.trace_id = {80}, .span_id = {10}},
+                                      .valid = 1,
+                                      .req_type = k_event_type_http_request};
+    const rust_server_span_key_t h2_live = rust_server_span_key(pid, &h2_request.tp);
+    const http2_conn_stream_t stream = {.pid_conn = {.pid = pid}, .stream_id = 3};
+    run_task(0, 800);
+    rust_set_context(ids[0], &h2_request);
+    const rust_task_key_t h2_handler = {.pid = pid, .addr = 900};
+    rust_inherit_task_context(ids[0], &h2_handler);
+    run_task(1, h2_handler.addr);
+
+    bpf_current_pid_tgid_value = ids[0];
+    rust_keep_h2_span_live(&stream, &h2_request.tp);
+    rust_expire_copied_context(ids[1], rust_thread_context(ids[1], &threads[1]));
+    expect_context(1, 80);
+
+    rust_end_h2_stream(&stream);
+    assert(!live_span(&h2_live));
+    assert(!lookup(&rust_h2_streams, &stream) && "an ended stream is forgotten");
+    rust_expire_copied_context(ids[1], rust_thread_context(ids[1], &threads[1]));
+    expect_context(1, 0);
+
+    // Processes without task tracking record no stream.
+    enabled = false;
+    rust_keep_h2_span_live(&stream, &h2_request.tp);
+    assert(!lookup(&rust_h2_streams, &stream));
     enabled = true;
     printf("OK: %s\n", __FILE__);
     return 0;

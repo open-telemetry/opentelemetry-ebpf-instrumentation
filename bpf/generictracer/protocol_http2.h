@@ -369,8 +369,10 @@ static __always_inline void http2_grpc_start(void *ctx,
     bpf_map_update_elem(&ongoing_http2_grpc, s_key, h2g_info, BPF_ANY);
 }
 
-static __always_inline void
-http2_grpc_end(http2_conn_stream_t *stream, http2_grpc_request_t *prev_info, void *u_buf) {
+static __always_inline void http2_grpc_end(http2_conn_stream_t *stream,
+                                           http2_grpc_request_t *prev_info,
+                                           void *u_buf,
+                                           const u8 stream_ended) {
     bpf_dbg_printk("http2/grpc end prev_info=%llx", prev_info);
     if (prev_info) {
         prev_info->end_monotime_ns = bpf_ktime_get_ns();
@@ -395,7 +397,11 @@ http2_grpc_end(http2_conn_stream_t *stream, http2_grpc_request_t *prev_info, voi
         if (prev_info->type == k_event_type_http_client) {
             obi_ctx__restore_server(&prev_info->tp);
         } else if (prev_info->type == k_event_type_http_request) {
-            rust_end_server_span(&prev_info->tp);
+            if (stream_ended) {
+                rust_end_server_span(&prev_info->tp);
+            } else {
+                rust_keep_h2_span_live(stream, &prev_info->tp);
+            }
             if (http_server_index_enabled()) {
                 unindex_http_server_trace(stream->pid_conn.pid, &prev_info->tp);
             }
@@ -579,6 +585,24 @@ static __always_inline void h2_forget_stream(grpc_frames_ctx_t *g_ctx) {
     g_ctx->saved_stream_id = 0;
 }
 
+// a stream whose response started in an earlier frame ends with the server's
+// END_STREAM or with a reset from either side
+static __always_inline void h2_end_rust_stream(const grpc_frames_ctx_t *g_ctx,
+                                               const frame_header_t *frame) {
+    const u8 reset = frame->type == FrameRSTStream;
+    const u8 ended = (frame->type == FrameData || frame->type == FrameHeaders) &&
+                     (frame->flags & k_flag_data_end_stream);
+    const u8 response_ended =
+        ended && h2_response_direction(k_event_type_http_request, g_ctx->args.direction);
+    if (!frame->stream_id || !(reset || response_ended)) {
+        return;
+    }
+
+    const http2_conn_stream_t stream = {.pid_conn = g_ctx->args.pid_conn,
+                                        .stream_id = frame->stream_id};
+    rust_end_h2_stream(&stream);
+}
+
 // frames we did not read may have changed the HPACK tables, so later lookups can be wrong
 static __always_inline void h2_poison_unscanned(grpc_frames_ctx_t *g_ctx) {
     http2_poison_hpack(&g_ctx->stream,
@@ -633,6 +657,7 @@ handle_headers_frame(void *ctx, grpc_frames_ctx_t *g_ctx, const frame_header_t *
         }
 
         if (http_grpc_stream_ended(frame)) {
+            g_ctx->stream_ended = 1;
             h2_tail_call(ctx, g_ctx, k_tail_protocol_http2_grpc_handle_end_frame);
             return 0; // normally unreachable
         }
@@ -672,6 +697,7 @@ handle_data_stream_end(void *ctx, grpc_frames_ctx_t *g_ctx, const frame_header_t
 
     g_ctx->stream.stream_id = frame->stream_id;
     update_prev_info(g_ctx);
+    g_ctx->stream_ended = 1;
     h2_tail_call(ctx, g_ctx, k_tail_protocol_http2_grpc_handle_end_frame);
     return 0;
 }
@@ -971,6 +997,8 @@ int GUARDED_PROG(obi_protocol_http2_grpc_handle_end_frame, void *, ctx) {
     }
 
     const u8 req_type = request_type_by_direction(g_ctx->args.direction, PACKET_TYPE_RESPONSE);
+    const u8 stream_ended = g_ctx->stream_ended;
+    g_ctx->stream_ended = 0;
 
     if (req_type == g_ctx->prev_info.type) {
         u32 buf_pos = g_ctx->saved_buf_pos;
@@ -978,7 +1006,7 @@ int GUARDED_PROG(obi_protocol_http2_grpc_handle_end_frame, void *, ctx) {
         bpf_clamp_umax(buf_pos, k_iovec_max_len);
 
         void *offset = (unsigned char *)g_ctx->args.u_buf + buf_pos;
-        http2_grpc_end(&g_ctx->stream, &g_ctx->prev_info, offset);
+        http2_grpc_end(&g_ctx->stream, &g_ctx->prev_info, offset, stream_ended);
 
         bpf_map_delete_elem(&active_ssl_connections, &g_ctx->args.pid_conn);
 
@@ -1033,6 +1061,9 @@ int GUARDED_PROG(obi_protocol_http2_grpc_frames, void *, ctx) {
             g_ctx->terminate_search = 1;
             break;
         }
+
+        // before the handlers below: they may tail call away from this frame
+        h2_end_rust_stream(g_ctx, &frame);
 
         if (frame.type == FramePushPromise) {
             g_ctx->stream.stream_id = frame.stream_id;

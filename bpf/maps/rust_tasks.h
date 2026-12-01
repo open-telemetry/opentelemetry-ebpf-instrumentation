@@ -6,6 +6,7 @@
 #include <bpfcore/vmlinux.h>
 #include <bpfcore/bpf_helpers.h>
 
+#include <common/http_types.h>
 #include <common/map_sizing.h>
 #include <common/pin_internal.h>
 #include <common/tp_info.h>
@@ -68,7 +69,8 @@ typedef struct rust_server_span_key {
     u32 _pad;
 } rust_server_span_key_t;
 
-// Server spans of task-tracked processes whose response has not started yet.
+// Server spans of task-tracked processes whose response has not started yet, or
+// whose HTTP/2 stream has not ended.
 struct {
     __uint(type, BPF_MAP_TYPE_LRU_HASH);
     __type(key, rust_server_span_key_t);
@@ -76,3 +78,13 @@ struct {
     __uint(max_entries, MAX_CONCURRENT_SHARED_REQUESTS);
     __uint(pinning, OBI_PIN_INTERNAL);
 } rust_live_spans SEC(".maps");
+
+// HTTP/2 streams whose response started before the stream ended, with their live
+// server span.
+struct {
+    __uint(type, BPF_MAP_TYPE_LRU_HASH);
+    __type(key, http2_conn_stream_t);
+    __type(value, rust_server_span_key_t);
+    __uint(max_entries, MAX_CONCURRENT_SHARED_REQUESTS);
+    __uint(pinning, OBI_PIN_INTERNAL);
+} rust_h2_streams SEC(".maps");
