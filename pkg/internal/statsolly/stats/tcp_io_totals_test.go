@@ -159,6 +159,39 @@ func TestSweepReadErrorKeepsTheTotals(t *testing.T) {
 	assert.Equal(t, uint64(50), totals.closeDelta(ioKey(testTransmit), 350))
 }
 
+func TestCloseDuringTheMapReadIsNotExportedAgain(t *testing.T) {
+	totals := NewTCPIoTotals()
+	key := ioKey(testTransmit)
+	sweepEntries(t, totals, ioEntry(testStartNs, 50, 0))
+
+	var closed uint64
+	got, err := totals.sweep(func() (tcpIoSnapshot, error) {
+		// the read copied the entry at 100, then the socket sent 20 more bytes and closed
+		closed = totals.closeDelta(key, 120)
+		return tcpIoSnapshot{entries: []tcpIoEntry{ioEntry(testStartNs, 100, 0)}}, nil
+	})
+
+	require.NoError(t, err)
+	assert.Equal(t, uint64(70), closed)
+	assert.Empty(t, got)
+	assert.Empty(t, totals.exported)
+}
+
+func TestCloseDuringAFailedMapReadDoesNotHideTheNextSweep(t *testing.T) {
+	totals := NewTCPIoTotals()
+	key := ioKey(testTransmit)
+
+	_, err := totals.sweep(func() (tcpIoSnapshot, error) {
+		totals.closeDelta(key, 120)
+		return tcpIoSnapshot{}, errors.New("read failed")
+	})
+	require.Error(t, err)
+
+	got := sweepEntries(t, totals, ioEntry(testStartNs, 300, 0))
+	require.Len(t, got, 1)
+	assert.Equal(t, uint64(300), got[0].TCPIo.Bytes)
+}
+
 func TestPartialSweepExportsWhatItReadAndKeepsTheRest(t *testing.T) {
 	totals := NewTCPIoTotals()
 	notReached := ioEntry(testStartNs, 100, 0)

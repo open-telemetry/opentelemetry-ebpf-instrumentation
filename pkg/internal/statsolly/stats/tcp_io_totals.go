@@ -66,10 +66,18 @@ type tcpIoExported struct {
 type TCPIoTotals struct {
 	mu       sync.Mutex
 	exported map[tcpIoKey]tcpIoExported
+
+	// A sweep reads the map without the lock. A socket that closes meanwhile is recorded here:
+	// the read may hold an older total for it, which its close event already covered.
+	reading            bool
+	closedWhileReading map[tcpIoKey]struct{}
 }
 
 func NewTCPIoTotals() *TCPIoTotals {
-	return &TCPIoTotals{exported: map[tcpIoKey]tcpIoExported{}}
+	return &TCPIoTotals{
+		exported:           map[tcpIoKey]tcpIoExported{},
+		closedWhileReading: map[tcpIoKey]struct{}{},
+	}
 }
 
 // closeDelta returns the bytes of a closed socket that no sweep exported yet, and forgets it.
@@ -79,6 +87,9 @@ func (t *TCPIoTotals) closeDelta(key tcpIoKey, total uint64) uint64 {
 
 	last := t.exported[key].total
 	delete(t.exported, key)
+	if t.reading {
+		t.closedWhileReading[key] = struct{}{}
+	}
 	// only the destroy probe deletes, so no send can follow its copy; the check keeps a bad event
 	// from wrapping the subtraction
 	if total <= last {
@@ -88,13 +99,16 @@ func (t *TCPIoTotals) closeDelta(key tcpIoKey, total uint64) uint64 {
 }
 
 // sweep reads every socket's running totals and returns a stat for each direction that grew.
-// It holds the lock while reading, so a close event of a socket is applied either before this
-// sweep records its total or after.
+// The read takes many syscalls and runs without the lock, so close events are parsed meanwhile.
+// Only one sweep may run at a time.
 func (t *TCPIoTotals) sweep(read func() (tcpIoSnapshot, error)) ([]*ebpf.Stat, error) {
+	t.beginRead()
+	snapshot, err := read()
+
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	defer t.endRead()
 
-	snapshot, err := read()
 	if err != nil {
 		return nil, err
 	}
@@ -128,6 +142,18 @@ func (t *TCPIoTotals) sweep(read func() (tcpIoSnapshot, error)) ([]*ebpf.Stat, e
 	return stats, nil
 }
 
+func (t *TCPIoTotals) beginRead() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	t.reading = true
+}
+
+func (t *TCPIoTotals) endRead() {
+	t.reading = false
+	clear(t.closedWhileReading)
+}
+
 func (t *TCPIoTotals) sweepDirection(
 	current map[tcpIoKey]tcpIoExported, stats []*ebpf.Stat, entry *tcpIoEntry, direction uint8, total uint64,
 ) []*ebpf.Stat {
@@ -135,6 +161,9 @@ func (t *TCPIoTotals) sweepDirection(
 		return stats
 	}
 	key := tcpIoKey{sockPtr: entry.sockPtr, startNs: entry.accum.StartNs, direction: direction}
+	if _, closed := t.closedWhileReading[key]; closed {
+		return stats
+	}
 	// Iterate restarts from the first key when the current one is deleted, so it can return a key twice
 	last, seen := current[key]
 	if !seen {
