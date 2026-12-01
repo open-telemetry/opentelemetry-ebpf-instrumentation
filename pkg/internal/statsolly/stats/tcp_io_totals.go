@@ -158,25 +158,31 @@ func newTCPIoMapReader(accum *ciliumebpf.Map) *tcpIoMapReader {
 	}
 }
 
-func (r *tcpIoMapReader) read() ([]tcpIoEntry, error) {
+// read stops with the context's error when ctx is done: a large map takes many calls, and the
+// last sweep must not outlive the shutdown budget.
+func (r *tcpIoMapReader) read(ctx context.Context) ([]tcpIoEntry, error) {
 	r.entries = r.entries[:0]
 	if r.iterate {
-		return r.entries, r.readIterate()
+		return r.entries, r.readIterate(ctx)
 	}
 
-	err := r.readBatches()
+	err := r.readBatches(ctx)
 	if errors.Is(err, ciliumebpf.ErrNotSupported) {
 		swlog().Info("batch map lookup is not supported, falling back to map iteration", "error", err)
 		r.iterate = true
 		r.entries = r.entries[:0]
-		return r.entries, r.readIterate()
+		return r.entries, r.readIterate(ctx)
 	}
 	return r.entries, err
 }
 
-func (r *tcpIoMapReader) readBatches() error {
+func (r *tcpIoMapReader) readBatches(ctx context.Context) error {
 	var cursor ciliumebpf.MapBatchCursor
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+
 		n, err := r.accum.BatchLookup(&cursor, r.keys, r.values, nil)
 		for i := range n {
 			r.entries = append(r.entries, tcpIoEntry{sockPtr: r.keys[i], accum: r.values[i]})
@@ -190,16 +196,24 @@ func (r *tcpIoMapReader) readBatches() error {
 	}
 }
 
-func (r *tcpIoMapReader) readIterate() error {
+func (r *tcpIoMapReader) readIterate(ctx context.Context) error {
 	var (
 		sockPtr uint64
 		accum   ebpf.TCPIoAccum
 	)
 	iterator := r.accum.Iterate()
-	for iterator.Next(&sockPtr, &accum) {
+	for {
+		if len(r.entries)%tcpIoReadBatchLen == 0 {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+		}
+
+		if !iterator.Next(&sockPtr, &accum) {
+			return iterator.Err()
+		}
 		r.entries = append(r.entries, tcpIoEntry{sockPtr: sockPtr, accum: accum})
 	}
-	return iterator.Err()
 }
 
 // TCPIoSweeper periodically exports the bytes that sockets accumulated since the last sweep,
@@ -265,8 +279,12 @@ func (s *TCPIoSweeper) Loop(out *msg.Queue[[]*ebpf.Stat]) swarm.RunFunc {
 }
 
 func (s *TCPIoSweeper) sweepAndSend(ctx context.Context, out *msg.Queue[[]*ebpf.Stat]) {
-	stats, err := s.totals.sweep(s.reader.read)
+	stats, err := s.totals.sweep(func() ([]tcpIoEntry, error) { return s.reader.read(ctx) })
 	if err != nil {
+		if ctx.Err() != nil {
+			swlog().Debug("shutdown stopped the read of tcp_io_accum", "error", err)
+			return
+		}
 		s.logReadError(err)
 		return
 	}

@@ -46,7 +46,7 @@ func TestTCPIoMapReaderReadsEveryEntry(t *testing.T) {
 			reader := newTCPIoMapReader(accum)
 			reader.iterate = iterate
 
-			got, err := reader.read()
+			got, err := reader.read(t.Context())
 
 			require.NoError(t, err)
 			gotByKey := map[uint64]ebpf.TCPIoAccum{}
@@ -54,6 +54,25 @@ func TestTCPIoMapReaderReadsEveryEntry(t *testing.T) {
 				gotByKey[entry.sockPtr] = entry.accum
 			}
 			assert.Equal(t, want, gotByKey)
+		})
+	}
+}
+
+func TestTCPIoMapReaderStopsWhenItsContextIsDone(t *testing.T) {
+	accum := newTCPIoAccumMap(t)
+	require.NoError(t, accum.Put(uint64(testSockPtr), ebpf.TCPIoAccum{TransmitBytes: 300, StartNs: testStartNs}))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	for _, iterate := range []bool{false, true} {
+		t.Run(fmt.Sprintf("iterate=%t", iterate), func(t *testing.T) {
+			reader := newTCPIoMapReader(accum)
+			reader.iterate = iterate
+
+			got, err := reader.read(ctx)
+
+			require.ErrorIs(t, err, context.Canceled)
+			assert.Empty(t, got)
 		})
 	}
 }
