@@ -62,17 +62,25 @@ func TestConfigDynamicSpansReload(t *testing.T) {
 	require.NotEmpty(t, obiID)
 	obiBefore, err := cl.ContainerInspect(t.Context(), obiID, client.ContainerInspectOptions{})
 	require.NoError(t, err)
-	workloadIDs := map[string]uint64{
-		"java": reloadServerPID(t, compose, "java"),
-		"node": reloadServerPID(t, compose, "node"),
+	type workloadContainerState struct {
+		id        string
+		pid       int
+		startedAt string
 	}
-	workloadStarts := map[string]string{}
+	workloadStates := map[string]workloadContainerState{}
 	for _, service := range []string{"java", "node"} {
 		id := testContainerID(t, cl, "hatest-"+service+"-dynamic-spans")
 		require.NotEmpty(t, id)
 		info, inspectErr := cl.ContainerInspect(t.Context(), id, client.ContainerInspectOptions{})
 		require.NoError(t, inspectErr)
-		workloadStarts[service] = info.Container.State.StartedAt
+		require.Positive(t, info.Container.State.Pid, "%s container host PID", service)
+		require.True(t, info.Container.State.Running, "%s container is not running", service)
+		require.Zero(t, info.Container.RestartCount)
+		workloadStates[service] = workloadContainerState{
+			id:        id,
+			pid:       info.Container.State.Pid,
+			startedAt: info.Container.State.StartedAt,
+		}
 	}
 
 	for _, workload := range dynamicSpanWorkloads {
@@ -113,12 +121,13 @@ func TestConfigDynamicSpansReload(t *testing.T) {
 		})
 	}
 
-	for service, pid := range workloadIDs {
-		assert.Equal(t, pid, reloadServerPID(t, compose, service), "%s process PID changed", service)
+	for service, before := range workloadStates {
 		id := testContainerID(t, cl, "hatest-"+service+"-dynamic-spans")
-		info, inspectErr := cl.ContainerInspect(t.Context(), id, client.ContainerInspectOptions{})
+		assert.Equal(t, before.id, id, "%s container ID changed", service)
+		info, inspectErr := cl.ContainerInspect(t.Context(), before.id, client.ContainerInspectOptions{})
 		require.NoError(t, inspectErr)
-		assert.Equal(t, workloadStarts[service], info.Container.State.StartedAt, "%s process container restarted", service)
+		assert.Equal(t, before.pid, info.Container.State.Pid, "%s process PID changed", service)
+		assert.Equal(t, before.startedAt, info.Container.State.StartedAt, "%s process container restarted", service)
 		assert.True(t, info.Container.State.Running)
 		assert.Zero(t, info.Container.RestartCount)
 	}
