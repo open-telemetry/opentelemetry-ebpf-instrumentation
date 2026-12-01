@@ -48,6 +48,13 @@ type tcpIoEntry struct {
 	accum   ebpf.TCPIoAccum
 }
 
+// tcpIoSnapshot is one read of tcp_io_accum.
+type tcpIoSnapshot struct {
+	entries []tcpIoEntry
+	// set when the read stopped early: the sockets it did not reach may still be in the map
+	partial bool
+}
+
 type tcpIoExported struct {
 	total uint64
 	// consecutive sweeps that did not find the socket in the map
@@ -83,19 +90,19 @@ func (t *TCPIoTotals) closeDelta(key tcpIoKey, total uint64) uint64 {
 // sweep reads every socket's running totals and returns a stat for each direction that grew.
 // It holds the lock while reading, so a close event of a socket is applied either before this
 // sweep records its total or after.
-func (t *TCPIoTotals) sweep(read func() ([]tcpIoEntry, error)) ([]*ebpf.Stat, error) {
+func (t *TCPIoTotals) sweep(read func() (tcpIoSnapshot, error)) ([]*ebpf.Stat, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	entries, err := read()
+	snapshot, err := read()
 	if err != nil {
 		return nil, err
 	}
 
 	current := make(map[tcpIoKey]tcpIoExported, len(t.exported))
 	var stats []*ebpf.Stat
-	for i := range entries {
-		entry := &entries[i]
+	for i := range snapshot.entries {
+		entry := &snapshot.entries[i]
 		stats = t.sweepDirection(current, stats, entry, uint8(ebpf.CodeDirectionTransmit), entry.accum.TransmitBytes)
 		stats = t.sweepDirection(current, stats, entry, uint8(ebpf.CodeDirectionReceive), entry.accum.ReceiveBytes)
 	}
@@ -103,10 +110,19 @@ func (t *TCPIoTotals) sweep(read func() ([]tcpIoEntry, error)) ([]*ebpf.Stat, er
 	// a socket missing from the map was closed, with its event maybe still in the ring buffer,
 	// or evicted
 	for key, last := range t.exported {
-		if _, found := current[key]; found || last.missed+1 >= tcpIoMissedSweepsBeforeDrop {
+		if _, found := current[key]; found {
 			continue
 		}
-		current[key] = tcpIoExported{total: last.total, missed: last.missed + 1}
+		// A partial read says nothing about the sockets it did not reach, so it ages none. A read
+		// is partial only when the map changes under the iterator: the complete ones age the
+		// sockets that are gone.
+		if !snapshot.partial {
+			last.missed++
+		}
+		if last.missed >= tcpIoMissedSweepsBeforeDrop {
+			continue
+		}
+		current[key] = last
 	}
 	t.exported = current
 	return stats, nil
@@ -164,22 +180,22 @@ func newTCPIoMapReader(accum *ciliumebpf.Map) *tcpIoMapReader {
 
 // read stops with the context's error when ctx is done: a large map takes many calls, and the
 // last sweep must not outlive the shutdown budget.
-func (r *tcpIoMapReader) read(ctx context.Context) ([]tcpIoEntry, error) {
+func (r *tcpIoMapReader) read(ctx context.Context) (tcpIoSnapshot, error) {
 	r.entries = r.entries[:0]
 	if r.iterate {
-		return r.entries, r.readIterate(ctx)
+		return r.readIterate(ctx)
 	}
 
 	err := r.readBatches(ctx)
 	if err == nil || ctx.Err() != nil {
-		return r.entries, err
+		return tcpIoSnapshot{entries: r.entries}, err
 	}
 
 	// only a missing batch API is permanent: any other error can be gone at the next sweep
 	r.iterate = errors.Is(err, ciliumebpf.ErrNotSupported)
 	r.logBatchError(err)
 	r.entries = r.entries[:0]
-	return r.entries, r.readIterate(ctx)
+	return r.readIterate(ctx)
 }
 
 func (r *tcpIoMapReader) logBatchError(err error) {
@@ -220,7 +236,7 @@ func (r *tcpIoMapReader) readBatches(ctx context.Context) error {
 	}
 }
 
-func (r *tcpIoMapReader) readIterate(ctx context.Context) error {
+func (r *tcpIoMapReader) readIterate(ctx context.Context) (tcpIoSnapshot, error) {
 	var (
 		sockPtr uint64
 		accum   ebpf.TCPIoAccum
@@ -229,15 +245,27 @@ func (r *tcpIoMapReader) readIterate(ctx context.Context) error {
 	for {
 		if len(r.entries)%tcpIoReadBatchLen == 0 {
 			if err := ctx.Err(); err != nil {
-				return err
+				return tcpIoSnapshot{}, err
 			}
 		}
 
 		if !iterator.Next(&sockPtr, &accum) {
-			return iterator.Err()
+			break
 		}
 		r.entries = append(r.entries, tcpIoEntry{sockPtr: sockPtr, accum: accum})
 	}
+
+	err := iterator.Err()
+	// sockets closing during the walk restart it, and the iterator gives up after too many
+	// restarts: the entries it returned before that are valid
+	if errors.Is(err, ciliumebpf.ErrIterationAborted) {
+		swlog().Debug("iteration of tcp_io_accum aborted, exporting the entries read so far", "entries", len(r.entries))
+		return tcpIoSnapshot{entries: r.entries, partial: true}, nil
+	}
+	if err != nil {
+		return tcpIoSnapshot{}, err
+	}
+	return tcpIoSnapshot{entries: r.entries}, nil
 }
 
 // TCPIoSweeper periodically exports the bytes that sockets accumulated since the last sweep,
@@ -303,7 +331,7 @@ func (s *TCPIoSweeper) Loop(out *msg.Queue[[]*ebpf.Stat]) swarm.RunFunc {
 }
 
 func (s *TCPIoSweeper) sweepAndSend(ctx context.Context, out *msg.Queue[[]*ebpf.Stat]) {
-	stats, err := s.totals.sweep(func() ([]tcpIoEntry, error) { return s.reader.read(ctx) })
+	stats, err := s.totals.sweep(func() (tcpIoSnapshot, error) { return s.reader.read(ctx) })
 	if err != nil {
 		if ctx.Err() != nil {
 			swlog().Debug("shutdown stopped the read of tcp_io_accum", "error", err)

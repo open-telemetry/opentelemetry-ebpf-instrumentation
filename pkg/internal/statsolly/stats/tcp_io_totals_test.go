@@ -152,11 +152,32 @@ func TestSweepReadErrorKeepsTheTotals(t *testing.T) {
 	totals := NewTCPIoTotals()
 	sweepEntries(t, totals, ioEntry(testStartNs, 300, 0))
 
-	got, err := totals.sweep(func() ([]tcpIoEntry, error) { return nil, errors.New("read failed") })
+	got, err := totals.sweep(func() (tcpIoSnapshot, error) { return tcpIoSnapshot{}, errors.New("read failed") })
 
 	require.Error(t, err)
 	assert.Nil(t, got)
 	assert.Equal(t, uint64(50), totals.closeDelta(ioKey(testTransmit), 350))
+}
+
+func TestPartialSweepExportsWhatItReadAndKeepsTheRest(t *testing.T) {
+	totals := NewTCPIoTotals()
+	notReached := ioEntry(testStartNs, 100, 0)
+	notReached.sockPtr = testSockPtr + 64
+	notReachedKey := tcpIoKey{sockPtr: notReached.sockPtr, startNs: testStartNs, direction: testTransmit}
+	sweepEntries(t, totals, ioEntry(testStartNs, 300, 0), notReached)
+
+	// more partial reads than the grace period: the socket they do not reach is still open
+	for i := range uint64(tcpIoMissedSweepsBeforeDrop + 1) {
+		got := sweepSnapshot(t, totals, tcpIoSnapshot{
+			entries: []tcpIoEntry{ioEntry(testStartNs, 310+10*i, 0)},
+			partial: true,
+		})
+
+		require.Len(t, got, 1)
+		assert.Equal(t, uint64(10), got[0].TCPIo.Bytes)
+	}
+
+	assert.Equal(t, uint64(30), totals.closeDelta(notReachedKey, 130))
 }
 
 func TestParseStatIgnoresACloseAlreadyExportedBySweeps(t *testing.T) {
@@ -200,7 +221,12 @@ func ioEntry(startNs, transmit, receive uint64) tcpIoEntry {
 
 func sweepEntries(t *testing.T, totals *TCPIoTotals, entries ...tcpIoEntry) []*ebpf.Stat {
 	t.Helper()
-	got, err := totals.sweep(func() ([]tcpIoEntry, error) { return entries, nil })
+	return sweepSnapshot(t, totals, tcpIoSnapshot{entries: entries})
+}
+
+func sweepSnapshot(t *testing.T, totals *TCPIoTotals, snapshot tcpIoSnapshot) []*ebpf.Stat {
+	t.Helper()
+	got, err := totals.sweep(func() (tcpIoSnapshot, error) { return snapshot, nil })
 	require.NoError(t, err)
 	return got
 }

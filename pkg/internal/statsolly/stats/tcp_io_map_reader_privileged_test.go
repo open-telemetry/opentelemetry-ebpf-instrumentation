@@ -36,7 +36,8 @@ func TestTCPIoMapReaderReadsEveryEntry(t *testing.T) {
 			got, err := reader.read(t.Context())
 
 			require.NoError(t, err)
-			assert.Equal(t, want, tcpIoEntriesByKey(got))
+			assert.Equal(t, want, tcpIoEntriesByKey(got.entries))
+			assert.False(t, got.partial)
 		})
 	}
 }
@@ -53,7 +54,7 @@ func TestTCPIoMapReaderIteratesWhenABatchLookupFails(t *testing.T) {
 	got, err := reader.read(t.Context())
 
 	require.NoError(t, err)
-	assert.Equal(t, want, tcpIoEntriesByKey(got))
+	assert.Equal(t, want, tcpIoEntriesByKey(got.entries))
 	assert.False(t, reader.iterate, "only a missing batch API switches to iteration for good")
 }
 
@@ -71,7 +72,7 @@ func TestTCPIoMapReaderStopsWhenItsContextIsDone(t *testing.T) {
 			got, err := reader.read(ctx)
 
 			require.ErrorIs(t, err, context.Canceled)
-			assert.Empty(t, got)
+			assert.Empty(t, got.entries)
 		})
 	}
 }
