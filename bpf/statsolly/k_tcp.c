@@ -108,6 +108,8 @@ static __always_inline void flush_tcp_io_accum(struct sock *sk) {
     if (!accum_ptr) {
         return;
     }
+    // No add lands between the copy and the delete. Adds run under the socket lock; here the
+    // socket is dead (destroy) or its caller holds that lock (disconnect).
     const tcp_io_accum_t accum = *accum_ptr;
 
     // delete before submit: once userspace reads these events, no sweep can find the entry
