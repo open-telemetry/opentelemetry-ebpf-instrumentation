@@ -21,8 +21,12 @@ type Processes struct {
 }
 
 type trackedProcess struct {
-	startTime uint64
-	process   *Process
+	startTime      uint64
+	executableName string
+	// service is the file whose attributes describe the process. The pipeline
+	// keeps them up to date, so the metadata of a pod that Kubernetes reports
+	// late reaches the metrics of a process that was tracked before it.
+	service *exec.FileInfo
 }
 
 func NewProcesses() *Processes {
@@ -31,10 +35,26 @@ func NewProcesses() *Processes {
 
 // Get returns nil for a process that is not tracked.
 func (p *Processes) Get(pid uint32) *Process {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
+	if p == nil {
+		return nil
+	}
 
-	return p.byPID[app.PID(pid)].process
+	p.mu.RLock()
+	tracked, ok := p.byPID[app.PID(pid)]
+	p.mu.RUnlock()
+
+	if !ok {
+		return nil
+	}
+
+	service := tracked.service.ServiceAttrs()
+
+	return &Process{
+		PID:            pid,
+		ExecutableName: tracked.executableName,
+		Service:        service.UID,
+		Metadata:       service.Metadata,
+	}
 }
 
 func (p *Processes) update(event exec.ProcessEvent) {
@@ -48,18 +68,20 @@ func (p *Processes) update(event exec.ProcessEvent) {
 
 	switch event.Type {
 	case exec.ProcessEventCreated:
-		service := event.File.ServiceAttrs()
-		if !service.ExportModes.CanExportMetrics() {
+		// A worker that inherits the service of an ancestor, such as a Python
+		// worker, reports the attributes of that ancestor, as the other
+		// metric exporters do.
+		service := event.ServiceFile()
+		if !service.ServiceAttrs().ExportModes.CanExportMetrics() {
 			delete(p.byPID, pid)
 			return
 		}
 
-		p.byPID[pid] = trackedProcess{startTime: startTime, process: &Process{
-			PID:            uint32(pid),
-			ExecutableName: event.File.ExecutableName(),
-			Service:        service.UID,
-			Metadata:       service.Metadata,
-		}}
+		p.byPID[pid] = trackedProcess{
+			startTime:      startTime,
+			executableName: event.File.ExecutableName(),
+			service:        service,
+		}
 	case exec.ProcessEventTerminated:
 		// A late termination of an earlier process must not remove the one that reused its PID.
 		if tracked, ok := p.byPID[pid]; ok && tracked.startTime == startTime {

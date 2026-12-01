@@ -2195,3 +2195,21 @@ func TestConfigV1IgnoresAzure(t *testing.T) {
 	require.NoError(t, cfg.UnmarshalMap(map[string]any{"name_resolver": map[string]any{"sources": []any{"azure", "rdns"}}}))
 	require.Equal(t, []transform.Source{transform.SourceRDNS}, cfg.NameResolver.Sources)
 }
+
+func TestEBPFPipelinesEnabled(t *testing.T) {
+	cfg := loadConfig(t, envMap{"OTEL_EBPF_PROMETHEUS_PORT": "8080"})
+	cfg.GPUDevices.Enabled = true
+	assert.False(t, cfg.EBPFPipelinesEnabled(), "the GPU device metrics load no eBPF program")
+
+	withNetwork := loadConfig(t, envMap{"OTEL_EBPF_PROMETHEUS_PORT": "8080", "OTEL_EBPF_METRICS_FEATURES": "network"})
+	assert.True(t, withNetwork.EBPFPipelinesEnabled())
+
+	withApp := loadConfig(t, envMap{"OTEL_EBPF_PROMETHEUS_PORT": "8080", "OTEL_EBPF_AUTO_TARGET_EXE": "*"})
+	assert.True(t, withApp.EBPFPipelinesEnabled())
+}
+
+func TestConfigValidateRejectsGPUDeviceMetricsWithoutExporter(t *testing.T) {
+	cfg := loadConfig(t, envMap{})
+	cfg.GPUDevices.Enabled = true
+	require.ErrorContains(t, cfg.Validate(), "GPU device metrics requires")
+}

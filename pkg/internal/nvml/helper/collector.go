@@ -223,14 +223,19 @@ func (c *collector) sampleDevice(dev device) sample.Device {
 	add("hw.errors", "uncorrected", scaled(lib.ECCErrors(h, memoryErrorUncorrected, eccCounterAggregate, &uncorr), &uncorr, unchanged))
 	add("hw.errors", "pcie_replay", scaled(lib.PCIeReplays(h, &replays), &replays, unchanged))
 
-	// A GPU that does not remap rows has no known memory fault, so it is reported as healthy.
 	var rowsCorrected, rowsUncorrected, pending, failed uint32
 	rows := lib.RemappedRows(h, &rowsCorrected, &rowsUncorrected, &pending, &failed)
 	add("hw.gpu.memory.remapped_rows", "corrected", scaled(rows, &rowsCorrected, unchanged))
 	add("hw.gpu.memory.remapped_rows", "uncorrected", scaled(rows, &rowsUncorrected, unchanged))
-	add("hw.status", "failed", state(failed != 0))
-	add("hw.status", "predicted_failure", state(pending != 0 && failed == 0))
-	add("hw.status", "ok", state(pending == 0 && failed == 0))
+
+	// A GPU that does not remap rows has no known memory fault, so it is
+	// reported as healthy. One that failed to answer reports no health at all,
+	// rather than a healthy state that nothing confirms.
+	if rows == nvmlSuccess || rows == nvmlNotSupported {
+		add("hw.status", "failed", state(failed != 0))
+		add("hw.status", "predicted_failure", state(pending != 0 && failed == 0))
+		add("hw.status", "ok", state(pending == 0 && failed == 0))
+	}
 
 	for key, count := range c.xidErrors {
 		if key.device == h {
@@ -324,7 +329,9 @@ func (c *collector) processInfos(h uintptr) []nvmlProcessInfo {
 
 func runningProcesses(h uintptr, list func(device uintptr, count *uint32, infos *nvmlProcessInfo) int32) []nvmlProcessInfo {
 	var count uint32
-	if list(h, &count, nil) != nvmlInsufficientSize {
+	// NVML reports the number of processes as the size that is missing, and
+	// that the call succeeded when the GPU has none.
+	if list(h, &count, nil) != nvmlInsufficientSize || count == 0 {
 		return nil
 	}
 

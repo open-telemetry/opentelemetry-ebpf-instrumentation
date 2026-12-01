@@ -257,7 +257,10 @@ extensions:
 ```
 
 `interval` is the time between two readings of the GPUs. `driver_root` is
-described in [Where OBI looks for NVML](#where-obi-looks-for-nvml).
+described in [Where OBI looks for NVML](#where-obi-looks-for-nvml). As for the
+other metrics, an OpenTelemetry or Prometheus metrics exporter has to be
+enabled; the GPU device metrics are the only feature that can be enabled on
+its own, as they need no eBPF.
 
 ### How OBI reads NVML
 
@@ -404,8 +407,9 @@ Notes on what the values mean:
   driver, since OBI started reading the GPU.
 - `hw.status` reports `1` for the state the GPU is in and `0` for the others. A
   GPU is `predicted_failure` while a memory row remapping is pending, and
-  `failed` when it ran out of spare rows. There is one `ok` series per NVIDIA
-  GPU, so counting them gives their number.
+  `failed` when it ran out of spare rows. A GPU that the driver stopped
+  answering for reports no state at all, rather than a healthy one that
+  nothing confirms.
 - `hw.gpu.clock.throttled` reports `1` for each reason that currently limits
   the clocks of the GPU and `0` for the others.
 - `process.gpu.utilization` is the average utilization of the process since

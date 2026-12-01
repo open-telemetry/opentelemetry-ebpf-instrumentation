@@ -61,3 +61,44 @@ func TestProcessesSkipServicesThatExportNoMetrics(t *testing.T) {
 	processes.update(processEvent(exec.ProcessEventCreated, 100, tracesOnly))
 	assert.Nil(t, processes.Get(uint32(testPID)))
 }
+
+// A worker that inherits the service of an ancestor must report the service of
+// that ancestor, which is what decides whether its metrics are exported.
+func TestProcessesFollowTheServiceOfAnAncestor(t *testing.T) {
+	owner := exec.New(exec.Init{
+		Service:    svc.Attrs{UID: svc.UID{Name: "training", Namespace: "ml"}},
+		CmdExePath: "/usr/bin/python",
+		Pid:        4000,
+	})
+
+	event := processEvent(exec.ProcessEventCreated, 100, svc.Attrs{UID: svc.UID{Name: "unnamed"}})
+	event.File.SetRuntimeMetricServiceSource(owner)
+
+	processes := NewProcesses()
+	processes.update(event)
+
+	process := processes.Get(uint32(testPID))
+	require.NotNil(t, process)
+	assert.Equal(t, svc.UID{Name: "training", Namespace: "ml"}, process.Service)
+	// The process is still reported by its own PID and executable.
+	assert.Equal(t, uint32(testPID), process.PID)
+	assert.Equal(t, "trainer", process.ExecutableName)
+}
+
+// The pipeline decorates the file of a process after OBI discovered it, for
+// example when Kubernetes reports its pod late.
+func TestProcessesReportMetadataThatArrivesLate(t *testing.T) {
+	event := processEvent(exec.ProcessEventCreated, 100, svc.Attrs{UID: svc.UID{Name: "training"}})
+
+	processes := NewProcesses()
+	processes.update(event)
+	assert.Empty(t, processes.Get(uint32(testPID)).Metadata)
+
+	event.File.SetMetadata(map[attr.Name]string{attr.K8sPodName: "trainer-0"})
+	assert.Equal(t, map[attr.Name]string{attr.K8sPodName: "trainer-0"}, processes.Get(uint32(testPID)).Metadata)
+}
+
+func TestProcessesWithoutTracker(t *testing.T) {
+	var processes *Processes
+	assert.Nil(t, processes.Get(4242))
+}

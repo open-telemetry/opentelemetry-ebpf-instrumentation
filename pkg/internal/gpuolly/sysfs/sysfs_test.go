@@ -47,9 +47,19 @@ func (f *fakeSys) card(card, pciAddress, pciID, driver string) string {
 	return dev
 }
 
+// valuesOf also checks that the exporters, which report the metrics of
+// gpuolly.Metrics, know every metric that the backends report.
 func valuesOf(readings []gpuolly.Reading) map[string]float64 {
+	reported := map[string]bool{}
+	for _, m := range gpuolly.Metrics {
+		reported[m.Name.OTEL] = true
+	}
+
 	values := map[string]float64{}
 	for _, r := range readings {
+		if !reported[r.Metric.OTEL] {
+			panic("the exporters do not report " + r.Metric.OTEL)
+		}
 		values[r.Metric.OTEL+"/"+r.Kind] = r.Value
 	}
 

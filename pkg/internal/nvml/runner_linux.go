@@ -60,6 +60,9 @@ func Run(ctx context.Context, cfg RunnerConfig, handle func(sample.Sample)) {
 		switch {
 		case !noLibrary(err):
 			log.Warn("NVML helper stopped, it will be restarted", "error", err, "delay", restartDelay)
+		case cfg.DriverRoot != "":
+			// The driver is where the configuration says it is, or nowhere.
+			log.Warn("no NVIDIA driver in the configured driver root", "driver_root", cfg.DriverRoot, "error", err)
 		case !reportedNoLibrary:
 			// Expected on the hosts of a cluster that have no NVIDIA GPU.
 			log.Info("no NVIDIA driver found, the metrics of the NVIDIA GPUs wait for one", "error", err)
@@ -106,12 +109,22 @@ func runOnce(ctx context.Context, cfg RunnerConfig, handle func(sample.Sample)) 
 	}
 
 	readErr := readSamples(stdout, handle)
-
-	if err := cmd.Wait(); err != nil {
-		return fmt.Errorf("%w: %s", err, bytes.TrimSpace(stderr.Bytes()))
+	if readErr != nil {
+		// Nothing reads what the helper writes from here on, so it would block
+		// on a full pipe and never exit.
+		_ = cmd.Process.Kill()
 	}
 
-	return readErr
+	waitErr := cmd.Wait()
+
+	switch {
+	case readErr != nil:
+		return readErr
+	case waitErr != nil:
+		return fmt.Errorf("%w: %s", waitErr, bytes.TrimSpace(stderr.Bytes()))
+	}
+
+	return nil
 }
 
 func noLibrary(err error) bool {

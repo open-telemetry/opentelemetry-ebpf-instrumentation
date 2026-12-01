@@ -788,7 +788,9 @@ In receiver mode, place this at `instrumentation.gpu.device_metrics` in the OBI
 receiver body.
 
 `enabled` defaults to `false`. `interval` is the time between two readings of
-the GPUs and defaults to `30s`. `driver_root` is the host directory where the
+the GPUs and defaults to `30s`. The option requires a metrics exporter, and is
+the only capture setting that can be enabled on its own, as it needs no eBPF
+and therefore none of the capabilities that the eBPF pipelines require. `driver_root` is the host directory where the
 NVIDIA driver files are installed, such as `/run/nvidia/driver`; when it is
 omitted, OBI looks in the loader search path of the host and in the locations
 it knows. The option is independent of `gpu.enabled_mode`, which controls the

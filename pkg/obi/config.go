@@ -941,6 +941,12 @@ func (c *Config) validate(context validationContext) error {
 	otelMetricsEnabled := context.hostMetricsSink || c.OTELMetrics.EndpointEnabled()
 	tracesEnabled := context.hostTracesSink || c.Traces.Enabled()
 
+	if c.GPUDevices.Enabled && !otelMetricsEnabled && !c.Prometheus.EndpointEnabled() {
+		return ConfigError("enabling the GPU device metrics requires to enable at least the OpenTelemetry" +
+			" metrics exporter: otel_metrics_export or prometheus_export sections in the YAML configuration file; or the" +
+			" OTEL_EXPORTER_OTLP_ENDPOINT, OTEL_EXPORTER_OTLP_METRICS_ENDPOINT or OTEL_EBPF_PROMETHEUS_PORT environment variables")
+	}
+
 	if networkEnabled && !otelMetricsEnabled &&
 		!c.Prometheus.EndpointEnabled() && !c.NetworkFlows.Print {
 		return ConfigError("enabling network metrics requires to enable at least the OpenTelemetry" +
@@ -1141,6 +1147,15 @@ func (c *Config) Enabled(feature Feature) bool {
 		return c.promStatsO11yEnabled() || c.otelStatsO11yEnabled()
 	}
 	return false
+}
+
+// EBPFPipelinesEnabled reports whether a feature that loads eBPF programs is
+// enabled. The GPU device metrics are the only feature that does not. The
+// selected metrics are taken into account as well, as the pipeline they
+// describe can be enabled by whatever consumes them, such as a Collector.
+func (c *Config) EBPFPipelinesEnabled() bool {
+	return c.Enabled(FeatureAppO11y) || c.Enabled(FeatureNetO11y) || c.Enabled(FeatureStatsO11y) ||
+		c.Metrics.Features.AnyNetwork() || c.Metrics.Features.StatMetrics()
 }
 
 func (c *Config) SpanMetricsEnabledForTraces() bool {

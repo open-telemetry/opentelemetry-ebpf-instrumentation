@@ -231,6 +231,29 @@ func TestSampleWithoutOptionalFunctions(t *testing.T) {
 		valuesOf(s.Devices[0].Values))
 }
 
+// A GPU that cannot answer is not reported as healthy: nothing confirms it is.
+func TestSampleOmitsTheHealthOfAGPUThatFailsToAnswer(t *testing.T) {
+	for code, health := range map[int32]int{
+		nvmlSuccess:      3,
+		nvmlNotSupported: 3,
+		nvmlNotFound:     0,
+	} {
+		lib := requiredOnly()
+		lib.RemappedRows = func(_ uintptr, _, _, _, _ *uint32) int32 { return code }
+
+		c, err := newCollector(lib)
+		require.NoError(t, err)
+
+		states := 0
+		for _, v := range c.sample().Devices[0].Values {
+			if v.Metric == "hw.status" {
+				states++
+			}
+		}
+		assert.Equal(t, health, states, "NVML returned %d", code)
+	}
+}
+
 func TestBindLibrary(t *testing.T) {
 	_, err := bindLibrary(func(string) uintptr { return 0 })
 	require.ErrorContains(t, err, "nvmlInit_v2")

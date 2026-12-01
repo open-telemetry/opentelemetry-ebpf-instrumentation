@@ -62,8 +62,10 @@ func Run(ctx context.Context, ctxInfo *global.ContextInfo, cfg *obi.Config) erro
 
 	g.Go(func() error {
 		runner := nvml.RunnerConfig{Interval: cfg.GPUDevices.Interval, HostRoot: hostRoot, DriverRoot: cfg.GPUDevices.DriverRoot}
+		// The helper counts the Xid errors since it started, so a restart starts them over.
+		monotonic := gpuolly.NewMonotonic()
 		nvml.Run(ctx, runner, func(s sample.Sample) {
-			snapshot.Store(gpuolly.SourceNVML, gpuolly.Convert(&s, ctxInfo.GPUProcesses.Get))
+			snapshot.Store(gpuolly.SourceNVML, monotonic.Apply(gpuolly.Convert(&s, ctxInfo.GPUProcesses.Get)))
 		})
 		return nil
 	})
@@ -79,11 +81,13 @@ func Run(ctx context.Context, ctxInfo *global.ContextInfo, cfg *obi.Config) erro
 // sampleSysfs keeps the readings of the AMD and Intel GPUs up to date until ctx is done.
 func sampleSysfs(ctx context.Context, interval time.Duration, snapshot *gpuolly.Snapshot) {
 	sampler := sysfs.NewSampler(sysRoot)
+	// A driver counts the energy it reports since it was loaded.
+	monotonic := gpuolly.NewMonotonic()
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	for {
-		snapshot.Store(gpuolly.SourceSysfs, sampler.Sample())
+		snapshot.Store(gpuolly.SourceSysfs, monotonic.Apply(sampler.Sample()))
 
 		select {
 		case <-ctx.Done():
