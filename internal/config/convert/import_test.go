@@ -1534,7 +1534,8 @@ func TestV2ToRuntimePartialCaptureSectionsPreserveDefaults(t *testing.T) {
 				MinProcessAge: schema.Duration(6 * time.Second),
 			},
 			Limits: schema.CaptureLimits{
-				MetricSpanNames: 400,
+				MetricSpanNames:   400,
+				DstNamesPerSource: 50,
 			},
 			Safety: schema.CaptureSafety{
 				EnforceSystemCapabilities: true,
@@ -1585,6 +1586,7 @@ func TestV2ToRuntimePartialCaptureSectionsPreserveDefaults(t *testing.T) {
 	require.Equal(t, 6*time.Second, got.Discovery.MinProcessAge)
 	require.Equal(t, obi.DefaultConfig.Discovery.PollInterval, got.Discovery.PollInterval)
 	require.Equal(t, 400, got.Attributes.MetricSpanNameAggregationLimit)
+	require.Equal(t, 50, got.Attributes.DstNamesPerSource)
 	require.Equal(t, obi.DefaultConfig.NetworkFlows.CacheMaxFlows, got.NetworkFlows.CacheMaxFlows)
 	require.True(t, got.EnforceSysCaps)
 

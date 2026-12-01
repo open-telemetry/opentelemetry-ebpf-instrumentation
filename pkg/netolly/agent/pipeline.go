@@ -17,6 +17,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/internal/pipe"
 	"go.opentelemetry.io/obi/pkg/internal/pipe/cidr"
 	"go.opentelemetry.io/obi/pkg/internal/pipe/decorate"
+	"go.opentelemetry.io/obi/pkg/internal/pipe/dstlimit"
 	"go.opentelemetry.io/obi/pkg/internal/pipe/geoip"
 	"go.opentelemetry.io/obi/pkg/internal/pipe/rdns"
 	"go.opentelemetry.io/obi/pkg/internal/pipe/transform/dynamicpid"
@@ -131,10 +132,7 @@ func (f *Flows) buildPipeline(ctx context.Context) (*swarm.Runner, error) {
 		recordAttrs, dynamicDecoratedFlows, dynamicFilteredFlows),
 		swarm.WithID("DynamicPIDFilter"))
 
-	filteredFlows := f.ctxInfo.OverrideNetExportQueue
-	if filteredFlows == nil {
-		filteredFlows = msgh.QueueFromConfig[[]*ebpf.Record](f.cfg, f.ctxInfo.Metrics, "filteredFlows")
-	}
+	attrFilteredFlows := msgh.QueueFromConfig[[]*ebpf.Record](f.cfg, f.ctxInfo.Metrics, "attrFilteredFlows")
 	swi.Add(filter.ByAttribute(
 		f.cfg.Filters.Network,
 		nil,
@@ -143,8 +141,17 @@ func (f *Flows) buildPipeline(ctx context.Context) (*swarm.Runner, error) {
 			PortGuessPolicy: f.cfg.NetworkFlows.GuessPorts,
 		}),
 		dynamicFilteredFlows,
-		filteredFlows,
+		attrFilteredFlows,
 	), swarm.WithID("AttributeFilter"))
+
+	filteredFlows := f.ctxInfo.OverrideNetExportQueue
+	if filteredFlows == nil {
+		filteredFlows = msgh.QueueFromConfig[[]*ebpf.Record](f.cfg, f.ctxInfo.Metrics, "filteredFlows")
+	}
+	swi.Add(dstlimit.LimiterProvider(f.cfg.Attributes.DstNamesPerSource,
+		dstlimit.SeriesTTL(&f.cfg.OTELMetrics, &f.cfg.Prometheus),
+		recordAttrs, attrFilteredFlows, filteredFlows),
+		swarm.WithID("DstNameLimiter"))
 
 	// Terminal nodes export the flow record information out of the pipeline: OTEL, Prom and printer.
 	// Not all the nodes are mandatory here. Is the responsibility of each Provider function to decide

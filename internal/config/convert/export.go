@@ -435,8 +435,9 @@ func captureMetrics(cfg *obi.Config) schema.CaptureMetrics {
 
 func captureLimits(cfg *obi.Config) schema.CaptureLimits {
 	return schema.CaptureLimits{
-		NetworkPackets:  cfg.NetworkFlows.CacheMaxFlows,
-		MetricSpanNames: cfg.Attributes.MetricSpanNameAggregationLimit,
+		NetworkPackets:    cfg.NetworkFlows.CacheMaxFlows,
+		MetricSpanNames:   cfg.Attributes.MetricSpanNameAggregationLimit,
+		DstNamesPerSource: cfg.Attributes.DstNamesPerSource,
 	}
 }
 

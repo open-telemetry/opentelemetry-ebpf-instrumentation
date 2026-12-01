@@ -714,6 +714,12 @@
               "minimum": 0,
               "default": 100,
               "description": "Maximum tracked span-name cardinality for derived metrics.\nValue must be non-negative.\nA value of `0` disables span-name limiting.\nIf omitted, `100` is used.\n"
+            },
+            "dst_names_per_source": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "description": "Maximum number of `dst.name` values per source in network and stat metrics. Further names of that source are reported as `~other` until a name has not been seen for the metrics TTL.\nValue must be non-negative.\nA value of `0` disables destination-name limiting.\nIf omitted, `0` is used.\n"
             }
           }
         },

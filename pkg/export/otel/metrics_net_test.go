@@ -244,13 +244,21 @@ func TestDo(t *testing.T) {
 			},
 			Metrics: ebpf.NetFlowMetrics{Bytes: 200, Packets: 7},
 		},
+		// unknown-zone peer: not a zone crossing
+		{
+			CommonAttrs: pipe.CommonAttrs{
+				SrcName: "svc-e", DstName: "203.0.113.7",
+				SrcZone: "us-east-1a",
+			},
+			Metrics: ebpf.NetFlowMetrics{Bytes: 300, Packets: 9},
+		},
 	})
 
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
-		assert.Len(ct, me.flowBytes.entries.All(), 2,
-			"expected 2 flow entries (all records)")
-		assert.Len(ct, me.flowPackets.entries.All(), 2,
-			"expected 2 flow packets entries (all records)")
+		assert.Len(ct, me.flowBytes.entries.All(), 3,
+			"expected 3 flow entries (all records)")
+		assert.Len(ct, me.flowPackets.entries.All(), 3,
+			"expected 3 flow packets entries (all records)")
 		assert.Len(ct, me.interZoneBytes.entries.All(), 1,
 			"expected 1 inter-zone entry (only cross-zone record)")
 	}, 5*time.Second, 10*time.Millisecond)

@@ -166,7 +166,7 @@ func (r *netMetricsReporter) observeFlowBytes(flow *ebpf.Record) {
 }
 
 func (r *netMetricsReporter) observeInterZone(flow *ebpf.Record) {
-	if r.interZone == nil || flow.CommonAttrs.SrcZone == flow.CommonAttrs.DstZone {
+	if r.interZone == nil || !flow.CrossesZones() {
 		return
 	}
 	r.interZone.WithLabelValues(labelValues(flow, r.interZoneAttrs)...).

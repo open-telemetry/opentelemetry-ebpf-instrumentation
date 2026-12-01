@@ -234,6 +234,29 @@ func TestFor_StatsCIDR(t *testing.T) {
 	assert.Contains(t, p.For(StatTCPIo), attr.SrcCIDR)
 }
 
+func TestFor_StatsGeoIP(t *testing.T) {
+	statMetrics := []Name{StatTCPRtt, StatTCPFailedConnections, StatTCPRetransmits, StatTCPIo, StatTCPSuccessfulConnections, StatTCPResets}
+	geoIPAttrs := []attr.Name{attr.SrcCountry, attr.DstCountry, attr.SrcASN, attr.DstASN}
+
+	// the network flows GeoIP database must not add GeoIP attributes to the stat metrics
+	p, err := NewAttrSelector(GroupNetGeoIP, &SelectorConfig{})
+	require.NoError(t, err)
+	for _, metric := range statMetrics {
+		for _, a := range geoIPAttrs {
+			assert.NotContains(t, p.For(metric), a, metric.Section)
+		}
+	}
+
+	p, err = NewAttrSelector(GroupStatsGeoIP, &SelectorConfig{})
+	require.NoError(t, err)
+	for _, metric := range statMetrics {
+		for _, a := range geoIPAttrs {
+			assert.Contains(t, p.For(metric), a, metric.Section)
+		}
+	}
+	assert.NotContains(t, p.For(NetworkFlow), attr.DstCountry)
+}
+
 func TestFor_KubeDisabled(t *testing.T) {
 	p, err := NewAttrSelector(0, &SelectorConfig{
 		SelectionCfg: Selection{

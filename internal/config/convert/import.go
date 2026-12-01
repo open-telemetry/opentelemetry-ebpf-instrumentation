@@ -1134,12 +1134,16 @@ func applyV2Limits(cfg *obi.Config, limits schema.CaptureLimits, complete bool) 
 
 	if complete || completeLimits(limits) {
 		cfg.Attributes.MetricSpanNameAggregationLimit = limits.MetricSpanNames
+		cfg.Attributes.DstNamesPerSource = limits.DstNamesPerSource
 		cfg.NetworkFlows.CacheMaxFlows = limits.NetworkPackets
 		return
 	}
 
 	if limits.MetricSpanNames != 0 {
 		cfg.Attributes.MetricSpanNameAggregationLimit = limits.MetricSpanNames
+	}
+	if limits.DstNamesPerSource != 0 {
+		cfg.Attributes.DstNamesPerSource = limits.DstNamesPerSource
 	}
 	if limits.NetworkPackets != 0 {
 		cfg.NetworkFlows.CacheMaxFlows = limits.NetworkPackets

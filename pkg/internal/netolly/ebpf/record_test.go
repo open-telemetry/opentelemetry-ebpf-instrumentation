@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	"go.opentelemetry.io/obi/pkg/internal/pipe"
 )
 
 func TestAccumulate(t *testing.T) {
@@ -40,5 +42,21 @@ func TestAccumulate(t *testing.T) {
 				tc.expected,
 				agg)
 		})
+	}
+}
+
+func TestCrossesZones(t *testing.T) {
+	for _, tc := range []struct {
+		src, dst string
+		want     bool
+	}{
+		{src: "us-east-1a", dst: "us-east-1b", want: true},
+		{src: "us-east-1a", dst: "us-east-1a", want: false},
+		{src: "us-east-1a", dst: "", want: false},
+		{src: "", dst: "us-east-1b", want: false},
+		{src: "", dst: "", want: false},
+	} {
+		r := Record{CommonAttrs: pipe.CommonAttrs{SrcZone: tc.src, DstZone: tc.dst}}
+		assert.Equal(t, tc.want, r.CrossesZones(), "src=%q dst=%q", tc.src, tc.dst)
 	}
 }
