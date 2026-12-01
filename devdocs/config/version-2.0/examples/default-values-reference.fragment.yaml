@@ -531,6 +531,7 @@ extensions:
               # Dedup strategy for multi-interface duplicate flows.
               strategy: first_come
               first_come_ttl: 0s
+              follow_nat: false
             # Packet sampling rate (0 means disabled/default behavior).
             sampling: 0
             # How to assign client/server ports when connection initiator is unknown.

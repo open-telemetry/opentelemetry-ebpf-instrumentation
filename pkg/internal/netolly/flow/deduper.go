@@ -41,6 +41,8 @@ type Deduper struct {
 	Type               string
 	FCTTL              time.Duration
 	CacheActiveTimeout time.Duration
+	// FollowNAT rewrites translated flows to their real ends before comparing them
+	FollowNAT bool
 }
 
 func (d Deduper) Enabled() bool {
@@ -86,11 +88,18 @@ func DeduperProvider(dd *Deduper, input, output *msg.Queue[[]*ebpf.Record]) swar
 			entries: list.New(),
 			ifaces:  map[ebpf.NetFlowId]*list.Element{},
 		}
+		var nat *natFollower
+		if dd.FollowNAT {
+			nat = &natFollower{list: conntrackLister}
+		}
 		in := input.Subscribe(msg.SubscriberName("flow.Deduper"))
 		return func(_ context.Context) {
 			defer output.Close()
 			for records := range in {
 				cache.removeExpired()
+				if nat != nil {
+					nat.normalize(records)
+				}
 				fwd := make([]*ebpf.Record, 0, len(records))
 				for _, record := range records {
 					if cache.isDupe(record.FlowID()) {

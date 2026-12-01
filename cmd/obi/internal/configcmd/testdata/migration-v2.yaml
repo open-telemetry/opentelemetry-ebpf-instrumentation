@@ -356,6 +356,7 @@ extensions:
                         deduplication:
                             strategy: first_come
                             first_come_ttl: 0s
+                            follow_nat: false
                         sampling: 0
                         guess_ports: disable
                     interface_discovery:
