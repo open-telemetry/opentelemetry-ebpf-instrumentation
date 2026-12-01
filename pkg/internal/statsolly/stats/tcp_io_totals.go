@@ -146,6 +146,8 @@ type tcpIoMapReader struct {
 
 	// set when the kernel lacks batch lookup on this map type
 	iterate bool
+	// a batch lookup that keeps failing would otherwise warn every sweep
+	batchErrorLogged bool
 
 	keys    []uint64
 	values  []ebpf.TCPIoAccum
@@ -169,13 +171,28 @@ func (r *tcpIoMapReader) read(ctx context.Context) ([]tcpIoEntry, error) {
 	}
 
 	err := r.readBatches(ctx)
-	if errors.Is(err, ciliumebpf.ErrNotSupported) {
-		swlog().Info("batch map lookup is not supported, falling back to map iteration", "error", err)
-		r.iterate = true
-		r.entries = r.entries[:0]
-		return r.entries, r.readIterate(ctx)
+	if err == nil || ctx.Err() != nil {
+		return r.entries, err
 	}
-	return r.entries, err
+
+	// only a missing batch API is permanent: any other error can be gone at the next sweep
+	r.iterate = errors.Is(err, ciliumebpf.ErrNotSupported)
+	r.logBatchError(err)
+	r.entries = r.entries[:0]
+	return r.entries, r.readIterate(ctx)
+}
+
+func (r *tcpIoMapReader) logBatchError(err error) {
+	if r.iterate {
+		swlog().Info("batch map lookup is not supported, falling back to map iteration", "error", err)
+		return
+	}
+	if r.batchErrorLogged {
+		swlog().Debug("batch map lookup failed, reading tcp_io_accum by iteration", "error", err)
+		return
+	}
+	r.batchErrorLogged = true
+	swlog().Warn("batch map lookup failed, reading tcp_io_accum by iteration for this sweep", "error", err)
 }
 
 func (r *tcpIoMapReader) readBatches(ctx context.Context) error {

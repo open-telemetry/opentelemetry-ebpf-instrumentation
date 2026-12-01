@@ -17,6 +17,7 @@ import (
 	"github.com/cilium/ebpf/rlimit"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 
 	"go.opentelemetry.io/obi/pkg/internal/statsolly/ebpf"
 	"go.opentelemetry.io/obi/pkg/pipe/msg"
@@ -24,22 +25,8 @@ import (
 
 func TestTCPIoMapReaderReadsEveryEntry(t *testing.T) {
 	accum := newTCPIoAccumMap(t)
-
 	// more than one batch, so the batch reader follows its cursor
-	const entries = tcpIoReadBatchLen + 10
-	want := map[uint64]ebpf.TCPIoAccum{}
-	for i := range uint64(entries) {
-		sockPtr := 0xffff888000000000 + i*64
-		value := ebpf.TCPIoAccum{
-			TransmitBytes: i + 1,
-			ReceiveBytes:  2 * (i + 1),
-			StartNs:       i,
-			Conn:          ebpf.Conn{S_port: 40000, D_port: 443},
-			Role:          uint8(ebpf.CodeRoleClient),
-		}
-		require.NoError(t, accum.Put(sockPtr, value))
-		want[sockPtr] = value
-	}
+	want := putTCPIoEntries(t, accum, tcpIoReadBatchLen+10)
 
 	for _, iterate := range []bool{false, true} {
 		t.Run(fmt.Sprintf("iterate=%t", iterate), func(t *testing.T) {
@@ -49,13 +36,25 @@ func TestTCPIoMapReaderReadsEveryEntry(t *testing.T) {
 			got, err := reader.read(t.Context())
 
 			require.NoError(t, err)
-			gotByKey := map[uint64]ebpf.TCPIoAccum{}
-			for _, entry := range got {
-				gotByKey[entry.sockPtr] = entry.accum
-			}
-			assert.Equal(t, want, gotByKey)
+			assert.Equal(t, want, tcpIoEntriesByKey(got))
 		})
 	}
+}
+
+func TestTCPIoMapReaderIteratesWhenABatchLookupFails(t *testing.T) {
+	accum := newTCPIoAccumMap(t)
+	// enough sockets for two of them to share a hash bucket, which a batch of one entry cannot hold
+	want := putTCPIoEntries(t, accum, tcpIoReadBatchLen)
+	reader := newTCPIoMapReader(accum)
+	reader.keys = reader.keys[:1]
+	reader.values = reader.values[:1]
+	require.ErrorIs(t, reader.readBatches(t.Context()), unix.ENOSPC)
+
+	got, err := reader.read(t.Context())
+
+	require.NoError(t, err)
+	assert.Equal(t, want, tcpIoEntriesByKey(got))
+	assert.False(t, reader.iterate, "only a missing batch API switches to iteration for good")
 }
 
 func TestTCPIoMapReaderStopsWhenItsContextIsDone(t *testing.T) {
@@ -131,6 +130,32 @@ func TestSweeperWaitsForTheProbesToDetachBeforeTheLastSweep(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Equal(t, uint64(450), got[0].TCPIo.Bytes)
 	<-done
+}
+
+func putTCPIoEntries(t *testing.T, accum *cebpf.Map, entries uint64) map[uint64]ebpf.TCPIoAccum {
+	t.Helper()
+	want := map[uint64]ebpf.TCPIoAccum{}
+	for i := range entries {
+		sockPtr := 0xffff888000000000 + i*64
+		value := ebpf.TCPIoAccum{
+			TransmitBytes: i + 1,
+			ReceiveBytes:  2 * (i + 1),
+			StartNs:       i,
+			Conn:          ebpf.Conn{S_port: 40000, D_port: 443},
+			Role:          uint8(ebpf.CodeRoleClient),
+		}
+		require.NoError(t, accum.Put(sockPtr, value))
+		want[sockPtr] = value
+	}
+	return want
+}
+
+func tcpIoEntriesByKey(entries []tcpIoEntry) map[uint64]ebpf.TCPIoAccum {
+	byKey := map[uint64]ebpf.TCPIoAccum{}
+	for _, entry := range entries {
+		byKey[entry.sockPtr] = entry.accum
+	}
+	return byKey
 }
 
 // newTCPIoAccumMap creates a map like tcp_io_accum: an LRU hash keyed by struct sock *, far from
