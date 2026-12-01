@@ -4,6 +4,7 @@
 package docker
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -254,6 +255,45 @@ func TestComposeArgsIncludeOverrides(t *testing.T) {
 		"-f", "second.yml",
 		"up", "--detach",
 	}, c.composeArgs("up", "--detach"))
+}
+
+func TestServiceContainerID(t *testing.T) {
+	dockerDir := t.TempDir()
+	argsFile := filepath.Join(t.TempDir(), "args")
+	dockerScript := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$ARGS_FILE\"\nprintf '%s\\n' 'compose warning' >&2\nprintf '%s\\n' \"$CONTAINER_IDS\"\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dockerDir, "docker"), []byte(dockerScript), 0o700))
+	t.Setenv("PATH", dockerDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	c := &Compose{
+		Path: "compose.yml",
+		Env: []string{
+			"PATH=" + dockerDir,
+			"ARGS_FILE=" + argsFile,
+			"CONTAINER_IDS=container-id",
+		},
+	}
+	id, err := c.ServiceContainerID(context.Background(), "java")
+	require.NoError(t, err)
+	assert.Equal(t, "container-id", id)
+	args, err := os.ReadFile(argsFile)
+	require.NoError(t, err)
+	assert.Equal(t, strings.Join(c.composeArgs("ps", "--quiet", "java"), "\n")+"\n", string(args))
+
+	for _, tc := range []struct {
+		name string
+		ids  string
+		want string
+	}{
+		{name: "empty", ids: "", want: "0 container IDs"},
+		{name: "ambiguous", ids: "first\nsecond", want: "2 container IDs"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c.Env[2] = "CONTAINER_IDS=" + tc.ids
+			_, err := c.ServiceContainerID(context.Background(), "java")
+			require.ErrorContains(t, err, `service "java"`)
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
 }
 
 func TestComposeSuiteWithConfigMigration(t *testing.T) {

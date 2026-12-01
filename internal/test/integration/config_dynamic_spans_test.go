@@ -58,8 +58,8 @@ func TestConfigDynamicSpansReload(t *testing.T) {
 	cl, err := client.New(client.FromEnv)
 	require.NoError(t, err)
 	defer cl.Close()
-	obiID := testContainerID(t, cl, "hatest-obi-dynamic-spans")
-	require.NotEmpty(t, obiID)
+	obiID, err := compose.ServiceContainerID(t.Context(), "obi")
+	require.NoError(t, err)
 	obiBefore, err := cl.ContainerInspect(t.Context(), obiID, client.ContainerInspectOptions{})
 	require.NoError(t, err)
 	type workloadContainerState struct {
@@ -69,8 +69,8 @@ func TestConfigDynamicSpansReload(t *testing.T) {
 	}
 	workloadStates := map[string]workloadContainerState{}
 	for _, service := range []string{"java", "node"} {
-		id := testContainerID(t, cl, "hatest-"+service+"-dynamic-spans")
-		require.NotEmpty(t, id)
+		id, inspectErr := compose.ServiceContainerID(t.Context(), service)
+		require.NoError(t, inspectErr)
 		info, inspectErr := cl.ContainerInspect(t.Context(), id, client.ContainerInspectOptions{})
 		require.NoError(t, inspectErr)
 		require.Positive(t, info.Container.State.Pid, "%s container host PID", service)
@@ -122,7 +122,8 @@ func TestConfigDynamicSpansReload(t *testing.T) {
 	}
 
 	for service, before := range workloadStates {
-		id := testContainerID(t, cl, "hatest-"+service+"-dynamic-spans")
+		id, inspectErr := compose.ServiceContainerID(t.Context(), service)
+		require.NoError(t, inspectErr)
 		assert.Equal(t, before.id, id, "%s container ID changed", service)
 		info, inspectErr := cl.ContainerInspect(t.Context(), before.id, client.ContainerInspectOptions{})
 		require.NoError(t, inspectErr)
@@ -131,6 +132,9 @@ func TestConfigDynamicSpansReload(t *testing.T) {
 		assert.True(t, info.Container.State.Running)
 		assert.Zero(t, info.Container.RestartCount)
 	}
+	obiIDAfter, err := compose.ServiceContainerID(t.Context(), "obi")
+	require.NoError(t, err)
+	assert.Equal(t, obiID, obiIDAfter, "OBI container ID changed")
 	obiAfter, err := cl.ContainerInspect(t.Context(), obiID, client.ContainerInspectOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, obiBefore.Container.State.StartedAt, obiAfter.Container.State.StartedAt)
