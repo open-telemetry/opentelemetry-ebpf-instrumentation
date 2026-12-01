@@ -288,6 +288,18 @@ func TestV2ToRuntimeRejectsNegativeChannelBufferLength(t *testing.T) {
 	require.EqualError(t, err, "capture.channels.buffer_len must be greater than or equal to zero")
 }
 
+func TestV2ToRuntimeRejectsNegativeDstNamesPerSource(t *testing.T) {
+	t.Parallel()
+
+	_, err := V2ToRuntime(&schema.Extension{
+		Version: schema.SupportedVersion,
+		Capture: schema.Capture{
+			Limits: schema.CaptureLimits{DstNamesPerSource: -1},
+		},
+	})
+	require.EqualError(t, err, "capture.limits.dst_names_per_source must be greater than or equal to zero")
+}
+
 // A parsed v2 document that never mentions body_size_metrics inherits the default, which
 // matches what v1 emits for the "application" bundle. Existing v2 documents keep their
 // telemetry unchanged.

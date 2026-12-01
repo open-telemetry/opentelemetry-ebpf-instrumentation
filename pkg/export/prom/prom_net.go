@@ -14,6 +14,8 @@ import (
 	"go.opentelemetry.io/obi/pkg/export/connector"
 	"go.opentelemetry.io/obi/pkg/export/otel/perapp"
 	"go.opentelemetry.io/obi/pkg/internal/netolly/ebpf"
+	"go.opentelemetry.io/obi/pkg/internal/pipe"
+	"go.opentelemetry.io/obi/pkg/internal/pipe/dstlimit"
 	"go.opentelemetry.io/obi/pkg/netolly/flowdef"
 	"go.opentelemetry.io/obi/pkg/pipe/global"
 	"go.opentelemetry.io/obi/pkg/pipe/msg"
@@ -28,6 +30,8 @@ type NetPrometheusConfig struct {
 	SelectorCfg *attributes.SelectorConfig
 	CommonCfg   *perapp.GlobalMetricsConfig
 	GuessPorts  flowdef.PortGuessPolicy
+	// DstNamesPerSource bounds the dst.name values of each source. Zero means no limit.
+	DstNamesPerSource int
 }
 
 // Enabled returns whether the node needs to be activated
@@ -49,6 +53,8 @@ type netMetricsReporter struct {
 	flowPacketsAttrs []attributes.Field[*ebpf.Record, string]
 
 	interZoneAttrs []attributes.Field[*ebpf.Record, string]
+
+	dstNames *dstlimit.Limiter[ebpf.Record]
 
 	input <-chan []*ebpf.Record
 }
@@ -91,6 +97,8 @@ func newNetReporter(
 	mr := &netMetricsReporter{
 		cfg:         cfg.Config,
 		promConnect: ctxInfo.Prometheus,
+		dstNames: dstlimit.New(cfg.DstNamesPerSource, cfg.Config.TTL,
+			func(r *ebpf.Record) *pipe.CommonAttrs { return &r.CommonAttrs }, timeNow),
 	}
 	recordGettersConfig := ebpf.RecordGettersConfig{
 		PortGuessPolicy: cfg.GuessPorts,
@@ -149,11 +157,11 @@ func (r *netMetricsReporter) reportMetrics(ctx context.Context) {
 
 func (r *netMetricsReporter) collectMetrics(_ context.Context) {
 	for flows := range r.input {
-		for _, flow := range flows {
+		r.dstNames.Export(flows, func(flow *ebpf.Record) {
 			r.observeFlowBytes(flow)
 			r.observeInterZone(flow)
 			r.observeFlowPackets(flow)
-		}
+		})
 	}
 }
 

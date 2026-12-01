@@ -128,3 +128,44 @@ func TestMetricsExpiration(t *testing.T) {
 	assert.NotContains(t, exported, `obi_network_flow_bytes_total{dst_name="bar",src_name="foo"}`)
 	assert.NotContains(t, exported, `obi_network_flow_packets_total{dst_name="bar",src_name="foo"}`)
 }
+
+func TestNetMetricsLimitDstNames(t *testing.T) {
+	ctx := t.Context()
+	registry, promURL := newPrometheusTestServer(t)
+
+	metrics := msg.NewQueue[[]*ebpf.Record](msg.ChannelBufferLen(20))
+	exporter, err := NetPrometheusEndpoint(
+		&global.ContextInfo{Prometheus: registry.Manager},
+		&NetPrometheusConfig{
+			Config: &PrometheusConfig{
+				Port: registry.Port,
+				Path: "/metrics",
+				TTL:  3 * time.Minute,
+			},
+			SelectorCfg: &attributes.SelectorConfig{
+				SelectionCfg: attributes.Selection{
+					attributes.NetworkFlow.Section: attributes.InclusionLists{
+						Include: []string{"src_name", "dst_name"},
+					},
+				},
+			},
+			CommonCfg:         mpConfig,
+			DstNamesPerSource: 1,
+		}, metrics)(ctx)
+	require.NoError(t, err)
+
+	go exporter(ctx)
+
+	metrics.Send([]*ebpf.Record{
+		{CommonAttrs: pipe.CommonAttrs{SrcName: "foo", DstName: "bar"}, Metrics: ebpf.NetFlowMetrics{Bytes: 123}},
+		{CommonAttrs: pipe.CommonAttrs{SrcName: "foo", DstName: "baz"}, Metrics: ebpf.NetFlowMetrics{Bytes: 456}},
+	})
+
+	var exported string
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		exported = getMetrics(ct, promURL)
+		assert.Contains(ct, exported, `obi_network_flow_bytes_total{dst_name="bar",src_name="foo"} 123`)
+		assert.Contains(ct, exported, `obi_network_flow_bytes_total{dst_name="~other",src_name="foo"} 456`)
+	}, timeout, 100*time.Millisecond)
+	assert.NotContains(t, exported, `dst_name="baz"`)
+}

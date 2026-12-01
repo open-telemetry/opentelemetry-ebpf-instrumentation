@@ -14,7 +14,6 @@ import (
 	"go.opentelemetry.io/obi/pkg/internal/pipe"
 	"go.opentelemetry.io/obi/pkg/internal/pipe/cidr"
 	"go.opentelemetry.io/obi/pkg/internal/pipe/decorate"
-	"go.opentelemetry.io/obi/pkg/internal/pipe/dstlimit"
 	"go.opentelemetry.io/obi/pkg/internal/pipe/geoip"
 	"go.opentelemetry.io/obi/pkg/internal/pipe/rdns"
 	"go.opentelemetry.io/obi/pkg/internal/pipe/transform/dynamicpid"
@@ -97,32 +96,28 @@ func (s *Stats) buildPipeline(ctx, readerCtx context.Context) (*swarm.Runner, er
 		statAttrs, dynamicDecoratedStats, dynamicFilteredStats),
 		swarm.WithID("DynamicPIDFilter"))
 
-	attrFilteredStats := msgh.QueueFromConfig[[]*ebpf.Stat](s.cfg, s.ctxInfo.Metrics, "attrFilteredStats")
-	swi.Add(filter.ByAttribute(s.cfg.Filters.Stats, nil, selectorCfg.ExtraGroupAttributesCfg, ebpf.StatStringGetters, dynamicFilteredStats, attrFilteredStats),
-		swarm.WithID("AttributeFilter"))
-
 	filteredStats := s.ctxInfo.OverrideStatsExportQueue
 	if filteredStats == nil {
 		filteredStats = msgh.QueueFromConfig[[]*ebpf.Stat](s.cfg, s.ctxInfo.Metrics, "filteredStats")
 	}
-	swi.Add(dstlimit.LimiterProvider(s.cfg.Attributes.DstNamesPerSource,
-		dstlimit.SeriesTTL(&s.cfg.OTELMetrics, &s.cfg.Prometheus),
-		statAttrs, attrFilteredStats, filteredStats),
-		swarm.WithID("DstNameLimiter"))
+	swi.Add(filter.ByAttribute(s.cfg.Filters.Stats, nil, selectorCfg.ExtraGroupAttributesCfg, ebpf.StatStringGetters, dynamicFilteredStats, filteredStats),
+		swarm.WithID("AttributeFilter"))
 
 	// Terminal nodes export the stats record information out of the pipeline: OTEL, Prom and printer.
 	// Not all the nodes are mandatory here. Is the responsibility of each Provider function to decide
 	// whether each node is going to be instantiated or just ignored.
 	swi.Add(otel.StatMetricsExporterProvider(s.ctxInfo, &otel.StatMetricsConfig{
-		Metrics:     &s.cfg.OTELMetrics,
-		SelectorCfg: selectorCfg,
-		CommonCfg:   &s.cfg.Metrics,
+		Metrics:           &s.cfg.OTELMetrics,
+		SelectorCfg:       selectorCfg,
+		CommonCfg:         &s.cfg.Metrics,
+		DstNamesPerSource: s.cfg.Attributes.DstNamesPerSource,
 	}, filteredStats), swarm.WithID("OTelExporter"))
 
 	swi.Add(prom.StatsPrometheusEndpoint(s.ctxInfo, &prom.StatsPrometheusConfig{
-		Config:      &s.cfg.Prometheus,
-		SelectorCfg: selectorCfg,
-		CommonCfg:   &s.cfg.Metrics,
+		Config:            &s.cfg.Prometheus,
+		SelectorCfg:       selectorCfg,
+		CommonCfg:         &s.cfg.Metrics,
+		DstNamesPerSource: s.cfg.Attributes.DstNamesPerSource,
 	}, filteredStats), swarm.WithID("PrometheusExporter"))
 
 	swi.Add(swarm.DirectInstance(export.StatPrinterProvider(s.cfg.Stats.Print, filteredStats)),

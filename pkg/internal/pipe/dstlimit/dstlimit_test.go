@@ -8,17 +8,18 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 
 	attr "go.opentelemetry.io/obi/pkg/export/attributes/names"
-	"go.opentelemetry.io/obi/pkg/export/otel/otelcfg"
-	"go.opentelemetry.io/obi/pkg/export/prom"
 	"go.opentelemetry.io/obi/pkg/internal/pipe"
-	"go.opentelemetry.io/obi/pkg/internal/testutil"
-	"go.opentelemetry.io/obi/pkg/pipe/msg"
 )
 
-func attrs(namespace, src, dst string) *pipe.CommonAttrs {
+type fakeClock struct{ now time.Time }
+
+func (c *fakeClock) Now() time.Time { return c.now }
+
+func identity(a *pipe.CommonAttrs) *pipe.CommonAttrs { return a }
+
+func flow(namespace, src, dst string) *pipe.CommonAttrs {
 	return &pipe.CommonAttrs{
 		SrcName:  src,
 		DstName:  dst,
@@ -26,97 +27,92 @@ func attrs(namespace, src, dst string) *pipe.CommonAttrs {
 	}
 }
 
-func dstName(l *limiter, namespace, src, dst string, now time.Time) string {
-	a := attrs(namespace, src, dst)
-	l.apply(a, now)
-	return a.DstName
+// exportedNames returns the destination names that the limiter passes to the exporter.
+func exportedNames(l *Limiter[pipe.CommonAttrs], batch ...*pipe.CommonAttrs) []string {
+	var names []string
+	l.Export(batch, func(a *pipe.CommonAttrs) { names = append(names, a.DstName) })
+	return names
 }
 
 func TestLimiter(t *testing.T) {
-	now := time.Now()
-	l := newLimiter(2, time.Minute, now)
+	clock := &fakeClock{now: time.Now()}
+	l := New(2, time.Minute, identity, clock.Now)
 
-	assert.Equal(t, "db", dstName(l, "shop", "cart", "db", now))
-	assert.Equal(t, "cache", dstName(l, "shop", "cart", "cache", now))
-	assert.Equal(t, OtherName, dstName(l, "shop", "cart", "api.example.com", now))
-	// names seen before the limit was reached keep their value
-	assert.Equal(t, "db", dstName(l, "shop", "cart", "db", now))
+	assert.Equal(t,
+		[]string{"db", "cache", OtherName, "db"},
+		exportedNames(l,
+			flow("shop", "cart", "db"),
+			flow("shop", "cart", "cache"),
+			flow("shop", "cart", "api.example.com"),
+			// names seen before the limit was reached keep their value
+			flow("shop", "cart", "db"),
+		))
 
 	// each source has its own limit, and the namespace is part of the source
-	assert.Equal(t, "api.example.com", dstName(l, "shop", "checkout", "api.example.com", now))
-	assert.Equal(t, "api.example.com", dstName(l, "test", "cart", "api.example.com", now))
+	assert.Equal(t,
+		[]string{"api.example.com", "api.example.com"},
+		exportedNames(l, flow("shop", "checkout", "api.example.com"), flow("test", "cart", "api.example.com")))
 
 	// an empty name is not counted
-	assert.Empty(t, dstName(l, "shop", "checkout", "", now))
-	assert.Equal(t, "db", dstName(l, "shop", "checkout", "db", now))
-	assert.Equal(t, OtherName, dstName(l, "shop", "checkout", "cache", now))
+	assert.Equal(t,
+		[]string{"", "db", OtherName},
+		exportedNames(l, flow("shop", "checkout", ""), flow("shop", "checkout", "db"), flow("shop", "checkout", "cache")))
+}
+
+func TestLimiterCopiesLimitedRecords(t *testing.T) {
+	clock := &fakeClock{now: time.Now()}
+	l := New(1, time.Minute, identity, clock.Now)
+
+	// other exporters read the same batch, so the limiter must not modify it
+	batch := []*pipe.CommonAttrs{flow("shop", "cart", "db"), flow("shop", "cart", "cache")}
+	var exported []*pipe.CommonAttrs
+	l.Export(batch, func(a *pipe.CommonAttrs) { exported = append(exported, a) })
+
+	assert.Same(t, batch[0], exported[0])
+	assert.NotSame(t, batch[1], exported[1])
+	assert.Equal(t, "cache", batch[1].DstName)
+	assert.Equal(t, OtherName, exported[1].DstName)
+	assert.Equal(t, "cart", exported[1].SrcName)
 }
 
 func TestLimiterExpiry(t *testing.T) {
 	start := time.Now()
-	l := newLimiter(1, time.Minute, start)
+	clock := &fakeClock{now: start}
+	l := New(1, time.Minute, identity, clock.Now)
+	at := func(d time.Duration) { clock.now = start.Add(d) }
 
-	assert.Equal(t, "db", dstName(l, "shop", "cart", "db", start))
-	assert.Equal(t, OtherName, dstName(l, "shop", "cart", "cache", start))
+	// the exporter takes 10 s to report db, and the name counts from then
+	l.Export([]*pipe.CommonAttrs{flow("shop", "cart", "db")}, func(*pipe.CommonAttrs) { at(10 * time.Second) })
 
-	// before the TTL, nothing expires
-	l.expire(start.Add(30 * time.Second))
-	assert.Equal(t, OtherName, dstName(l, "shop", "cart", "cache", start.Add(30*time.Second)))
+	// the exporter can still keep the series of db up to twice the TTL after reporting it
+	for _, d := range []time.Duration{time.Minute, 2 * time.Minute} {
+		at(d)
+		assert.Equal(t, []string{OtherName}, exportedNames(l, flow("shop", "cart", "cache")), d)
+	}
 
-	// a name not seen for the TTL frees its slot, and sources without names are dropped
-	l.expire(start.Add(time.Minute))
-	assert.Empty(t, l.sources)
-	assert.Equal(t, "cache", dstName(l, "shop", "cart", "cache", start.Add(time.Minute)))
+	// expiry runs once per TTL, and sources without names are dropped
+	at(3 * time.Minute)
+	assert.Equal(t, []string{"cache"}, exportedNames(l, flow("shop", "cart", "cache")))
+	assert.Len(t, l.sources, 1)
+	assert.NotContains(t, l.sources[source{namespace: "shop", name: "cart"}], "db")
 }
 
 func TestLimiterWithoutTTL(t *testing.T) {
 	start := time.Now()
-	l := newLimiter(1, 0, start)
+	clock := &fakeClock{now: start}
+	l := New(1, 0, identity, clock.Now)
 
-	assert.Equal(t, "db", dstName(l, "shop", "cart", "db", start))
-	l.expire(start.Add(24 * time.Hour))
-	assert.Equal(t, OtherName, dstName(l, "shop", "cart", "cache", start.Add(24*time.Hour)))
+	assert.Equal(t, []string{"db"}, exportedNames(l, flow("shop", "cart", "db")))
+	clock.now = start.Add(24 * time.Hour)
+	assert.Equal(t, []string{OtherName}, exportedNames(l, flow("shop", "cart", "cache")))
 }
 
-func TestSeriesTTL(t *testing.T) {
-	otelEnabled := func(ttl time.Duration) *otelcfg.MetricsConfig {
-		return &otelcfg.MetricsConfig{CommonEndpoint: "http://collector:4318", TTL: ttl}
-	}
-	promEnabled := func(ttl time.Duration) *prom.PrometheusConfig {
-		return &prom.PrometheusConfig{Port: 9090, TTL: ttl}
-	}
+func TestLimiterDisabled(t *testing.T) {
+	l := New(0, time.Minute, identity, time.Now)
+	assert.Nil(t, l)
 
-	tests := []struct {
-		name string
-		otel *otelcfg.MetricsConfig
-		prom *prom.PrometheusConfig
-		want time.Duration
-	}{
-		{"only OTLP counts", otelEnabled(time.Minute), &prom.PrometheusConfig{TTL: time.Hour}, time.Minute},
-		{"only Prometheus counts", &otelcfg.MetricsConfig{TTL: time.Hour}, promEnabled(time.Minute), time.Minute},
-		{"both keep the longer", otelEnabled(time.Minute), promEnabled(time.Hour), time.Hour},
-		{"never expiring wins", otelEnabled(0), promEnabled(time.Hour), 0},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, SeriesTTL(tt.otel, tt.prom))
-		})
-	}
-}
-
-func TestLimiterProvider(t *testing.T) {
-	input := msg.NewQueue[[]*pipe.CommonAttrs](msg.ChannelBufferLen(10))
-	output := msg.NewQueue[[]*pipe.CommonAttrs](msg.ChannelBufferLen(10))
-	identity := func(a *pipe.CommonAttrs) *pipe.CommonAttrs { return a }
-
-	run, err := LimiterProvider(1, time.Minute, identity, input, output)(t.Context())
-	require.NoError(t, err)
-	out := output.Subscribe()
-	go run(t.Context())
-
-	input.Send([]*pipe.CommonAttrs{attrs("shop", "cart", "db"), attrs("shop", "cart", "cache")})
-	limited := testutil.ReadChannel(t, out, time.Second)
-	require.Len(t, limited, 2)
-	assert.Equal(t, "db", limited[0].DstName)
-	assert.Equal(t, OtherName, limited[1].DstName)
+	batch := []*pipe.CommonAttrs{flow("shop", "cart", "db"), flow("shop", "cart", "cache")}
+	var exported []*pipe.CommonAttrs
+	l.Export(batch, func(a *pipe.CommonAttrs) { exported = append(exported, a) })
+	assert.Equal(t, batch, exported)
 }

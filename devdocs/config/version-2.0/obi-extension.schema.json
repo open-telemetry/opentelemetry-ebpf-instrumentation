@@ -719,7 +719,7 @@
               "type": "integer",
               "minimum": 0,
               "default": 0,
-              "description": "Maximum number of `dst.name` values per source in network and stat metrics. Further names of that source are reported as `~other` until a name has not been seen for the metrics TTL.\nValue must be non-negative.\nA value of `0` disables destination-name limiting.\nIf omitted, `0` is used.\n"
+              "description": "Maximum number of `dst.name` values per source in each network and stat metric of the OTLP and Prometheus exporters. Further names of that source are reported as `~other` until the exporter has not reported a name for twice its metrics TTL.\nValue must be non-negative.\nA value of `0` disables destination-name limiting.\nIf omitted, `0` is used.\n"
             }
           }
         },

@@ -21,6 +21,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/export/otel/perapp"
 	"go.opentelemetry.io/obi/pkg/internal/netolly/ebpf"
 	"go.opentelemetry.io/obi/pkg/internal/pipe"
+	"go.opentelemetry.io/obi/pkg/internal/pipe/dstlimit"
 	"go.opentelemetry.io/obi/pkg/pipe/global"
 	"go.opentelemetry.io/obi/pkg/pipe/msg"
 )
@@ -262,6 +263,55 @@ func TestDo(t *testing.T) {
 		assert.Len(ct, me.interZoneBytes.entries.All(), 1,
 			"expected 1 inter-zone entry (only cross-zone record)")
 	}, 5*time.Second, 10*time.Millisecond)
+}
+
+func TestDoLimitsDstNames(t *testing.T) {
+	defer otelcfg.RestoreEnvAfterExecution()()
+	mcfg := &otelcfg.MetricsConfig{
+		MetricsEndpoint:   "http://foo",
+		Interval:          10 * time.Millisecond,
+		ReportersCacheLen: 100,
+		TTL:               5 * time.Minute,
+	}
+	input := msg.NewQueue[[]*ebpf.Record](msg.ChannelBufferLen(10))
+	me, err := newMetricsExporter(t.Context(), &global.ContextInfo{
+		OTELMetricsExporter: &otelcfg.MetricsExporterInstancer{Cfg: mcfg},
+	}, &NetMetricsConfig{
+		SelectorCfg: &attributes.SelectorConfig{
+			SelectionCfg: map[attributes.Section]attributes.InclusionLists{
+				attributes.NetworkFlow.Section: {Include: []string{"src.name", "dst.name"}},
+			},
+		},
+		Metrics:           mcfg,
+		CommonCfg:         &mpConfig,
+		DstNamesPerSource: 1,
+	}, input)
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go me.Do(ctx)
+
+	batch := []*ebpf.Record{
+		{CommonAttrs: pipe.CommonAttrs{SrcName: "svc-a", DstName: "svc-b"}, Metrics: ebpf.NetFlowMetrics{Bytes: 100}},
+		{CommonAttrs: pipe.CommonAttrs{SrcName: "svc-a", DstName: "svc-c"}, Metrics: ebpf.NetFlowMetrics{Bytes: 200}},
+	}
+	input.Send(batch)
+
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		assert.ElementsMatch(ct, []string{"svc-b", dstlimit.OtherName}, dstNames(me.flowBytes.entries.All()))
+	}, 5*time.Second, 10*time.Millisecond)
+	// other exporters read the same records
+	assert.Equal(t, "svc-c", batch[1].CommonAttrs.DstName)
+}
+
+func dstNames(series []attribute.Set) []string {
+	names := make([]string, 0, len(series))
+	for _, set := range series {
+		name, _ := set.Value(attr.DstName.OTEL())
+		names = append(names, name.AsString())
+	}
+	return names
 }
 
 func TestGetFilteredNetworkResourceAttrs(t *testing.T) {

@@ -17,7 +17,6 @@ import (
 	"go.opentelemetry.io/obi/pkg/internal/pipe"
 	"go.opentelemetry.io/obi/pkg/internal/pipe/cidr"
 	"go.opentelemetry.io/obi/pkg/internal/pipe/decorate"
-	"go.opentelemetry.io/obi/pkg/internal/pipe/dstlimit"
 	"go.opentelemetry.io/obi/pkg/internal/pipe/geoip"
 	"go.opentelemetry.io/obi/pkg/internal/pipe/rdns"
 	"go.opentelemetry.io/obi/pkg/internal/pipe/transform/dynamicpid"
@@ -132,7 +131,10 @@ func (f *Flows) buildPipeline(ctx context.Context) (*swarm.Runner, error) {
 		recordAttrs, dynamicDecoratedFlows, dynamicFilteredFlows),
 		swarm.WithID("DynamicPIDFilter"))
 
-	attrFilteredFlows := msgh.QueueFromConfig[[]*ebpf.Record](f.cfg, f.ctxInfo.Metrics, "attrFilteredFlows")
+	filteredFlows := f.ctxInfo.OverrideNetExportQueue
+	if filteredFlows == nil {
+		filteredFlows = msgh.QueueFromConfig[[]*ebpf.Record](f.cfg, f.ctxInfo.Metrics, "filteredFlows")
+	}
 	swi.Add(filter.ByAttribute(
 		f.cfg.Filters.Network,
 		nil,
@@ -141,33 +143,26 @@ func (f *Flows) buildPipeline(ctx context.Context) (*swarm.Runner, error) {
 			PortGuessPolicy: f.cfg.NetworkFlows.GuessPorts,
 		}),
 		dynamicFilteredFlows,
-		attrFilteredFlows,
+		filteredFlows,
 	), swarm.WithID("AttributeFilter"))
-
-	filteredFlows := f.ctxInfo.OverrideNetExportQueue
-	if filteredFlows == nil {
-		filteredFlows = msgh.QueueFromConfig[[]*ebpf.Record](f.cfg, f.ctxInfo.Metrics, "filteredFlows")
-	}
-	swi.Add(dstlimit.LimiterProvider(f.cfg.Attributes.DstNamesPerSource,
-		dstlimit.SeriesTTL(&f.cfg.OTELMetrics, &f.cfg.Prometheus),
-		recordAttrs, attrFilteredFlows, filteredFlows),
-		swarm.WithID("DstNameLimiter"))
 
 	// Terminal nodes export the flow record information out of the pipeline: OTEL, Prom and printer.
 	// Not all the nodes are mandatory here. Is the responsibility of each Provider function to decide
 	// whether each node is going to be instantiated or just ignored.
 	swi.Add(otel.NetMetricsExporterProvider(f.ctxInfo, &otel.NetMetricsConfig{
-		Metrics:     &f.cfg.OTELMetrics,
-		SelectorCfg: selectorCfg,
-		CommonCfg:   &f.cfg.Metrics,
-		GuessPorts:  f.cfg.NetworkFlows.GuessPorts,
+		Metrics:           &f.cfg.OTELMetrics,
+		SelectorCfg:       selectorCfg,
+		CommonCfg:         &f.cfg.Metrics,
+		GuessPorts:        f.cfg.NetworkFlows.GuessPorts,
+		DstNamesPerSource: f.cfg.Attributes.DstNamesPerSource,
 	}, filteredFlows), swarm.WithID("OTelExporter"))
 
 	swi.Add(prom.NetPrometheusEndpoint(f.ctxInfo, &prom.NetPrometheusConfig{
-		Config:      &f.cfg.Prometheus,
-		SelectorCfg: selectorCfg,
-		CommonCfg:   &f.cfg.Metrics,
-		GuessPorts:  f.cfg.NetworkFlows.GuessPorts,
+		Config:            &f.cfg.Prometheus,
+		SelectorCfg:       selectorCfg,
+		CommonCfg:         &f.cfg.Metrics,
+		GuessPorts:        f.cfg.NetworkFlows.GuessPorts,
+		DstNamesPerSource: f.cfg.Attributes.DstNamesPerSource,
 	}, filteredFlows), swarm.WithID("PrometheusExporter"))
 
 	swi.Add(swarm.DirectInstance(export.FlowPrinterProvider(f.cfg.NetworkFlows.Print, filteredFlows)),

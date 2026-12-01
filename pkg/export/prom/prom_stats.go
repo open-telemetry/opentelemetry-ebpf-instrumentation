@@ -13,6 +13,8 @@ import (
 	"go.opentelemetry.io/obi/pkg/export/attributes"
 	"go.opentelemetry.io/obi/pkg/export/connector"
 	"go.opentelemetry.io/obi/pkg/export/otel/perapp"
+	"go.opentelemetry.io/obi/pkg/internal/pipe"
+	"go.opentelemetry.io/obi/pkg/internal/pipe/dstlimit"
 	"go.opentelemetry.io/obi/pkg/internal/statsolly/ebpf"
 	"go.opentelemetry.io/obi/pkg/pipe/global"
 	"go.opentelemetry.io/obi/pkg/pipe/msg"
@@ -26,6 +28,8 @@ type StatsPrometheusConfig struct {
 	Config      *PrometheusConfig
 	SelectorCfg *attributes.SelectorConfig
 	CommonCfg   *perapp.GlobalMetricsConfig
+	// DstNamesPerSource bounds the dst.name values of each source. Zero means no limit.
+	DstNamesPerSource int
 }
 
 // Enabled returns whether the node needs to be activated
@@ -51,6 +55,8 @@ type statMetricsReporter struct {
 	tcpIoAttrs                    []attributes.Field[*ebpf.Stat, string]
 	tcpSuccessfulConnectionsAttrs []attributes.Field[*ebpf.Stat, string]
 	tcpResetsAttrs                []attributes.Field[*ebpf.Stat, string]
+
+	dstNames *dstlimit.Limiter[ebpf.Stat]
 
 	input <-chan []*ebpf.Stat
 }
@@ -93,6 +99,8 @@ func newStatsReporter(
 	mr := &statMetricsReporter{
 		cfg:         cfg.Config,
 		promConnect: ctxInfo.Prometheus,
+		dstNames: dstlimit.New(cfg.DstNamesPerSource, cfg.Config.TTL,
+			func(s *ebpf.Stat) *pipe.CommonAttrs { return &s.CommonAttrs }, timeNow),
 	}
 
 	var register []prometheus.Collector
@@ -203,14 +211,14 @@ func (r *statMetricsReporter) reportMetrics(ctx context.Context) {
 
 func (r *statMetricsReporter) collectMetrics(_ context.Context) {
 	for stats := range r.input {
-		for _, stat := range stats {
+		r.dstNames.Export(stats, func(stat *ebpf.Stat) {
 			r.observeTCPRtt(stat)
 			r.observeTCPFailedConnections(stat)
 			r.observeTCPSuccessfulConnections(stat)
 			r.observeTCPRetransmits(stat)
 			r.observeTCPIo(stat)
 			r.observeTCPResets(stat)
-		}
+		})
 	}
 }
 

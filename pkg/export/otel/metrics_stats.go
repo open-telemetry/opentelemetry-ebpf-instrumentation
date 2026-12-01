@@ -21,6 +21,8 @@ import (
 	metric2 "go.opentelemetry.io/obi/pkg/export/otel/metric/api/metric"
 	"go.opentelemetry.io/obi/pkg/export/otel/otelcfg"
 	"go.opentelemetry.io/obi/pkg/export/otel/perapp"
+	"go.opentelemetry.io/obi/pkg/internal/pipe"
+	"go.opentelemetry.io/obi/pkg/internal/pipe/dstlimit"
 	"go.opentelemetry.io/obi/pkg/internal/statsolly/ebpf"
 	"go.opentelemetry.io/obi/pkg/pipe/global"
 	"go.opentelemetry.io/obi/pkg/pipe/msg"
@@ -34,6 +36,8 @@ type StatMetricsConfig struct {
 	Metrics     *otelcfg.MetricsConfig
 	CommonCfg   *perapp.GlobalMetricsConfig
 	SelectorCfg *attributes.SelectorConfig
+	// DstNamesPerSource bounds the dst.name values of each source. Zero means no limit.
+	DstNamesPerSource int
 }
 
 func (mc *StatMetricsConfig) Enabled() bool {
@@ -95,6 +99,7 @@ type statMetricsExporter struct {
 	tcpSuccessfulConnections *Expirer[*ebpf.Stat, metric2.Int64Counter, int64]
 	tcpResets                *Expirer[*ebpf.Stat, metric2.Int64Counter, int64]
 	expireTTL                time.Duration
+	dstNames                 *dstlimit.Limiter[ebpf.Stat]
 	in                       <-chan []*ebpf.Stat
 }
 
@@ -148,6 +153,8 @@ func newStatMetricsExporter(
 	nme := &statMetricsExporter{
 		provider:  provider,
 		expireTTL: cfg.Metrics.TTL,
+		dstNames: dstlimit.New(cfg.DstNamesPerSource, cfg.Metrics.TTL,
+			func(s *ebpf.Stat) *pipe.CommonAttrs { return &s.CommonAttrs }, timeNow),
 	}
 
 	if cfg.CommonCfg.Features.StatsTCPRtt() {
@@ -257,7 +264,7 @@ func newStatMetricsExporter(
 func (me *statMetricsExporter) Do(ctx context.Context) {
 	defer me.shutdown(ctx)
 	for i := range me.in {
-		for _, v := range i {
+		me.dstNames.Export(i, func(v *ebpf.Stat) {
 			if me.tcpRtt != nil && v.TCPRtt != nil {
 				tcpRtt, attrs := me.tcpRtt.ForRecord(v)
 				tcpRtt.Record(ctx, float64(v.TCPRtt.SrttUs)/1_000_000.0, metric2.WithAttributeSet(attrs))
@@ -282,7 +289,7 @@ func (me *statMetricsExporter) Do(ctx context.Context) {
 				tcpResets, attrs := me.tcpResets.ForRecord(v)
 				tcpResets.Add(ctx, 1, metric2.WithAttributeSet(attrs))
 			}
-		}
+		})
 	}
 }
 

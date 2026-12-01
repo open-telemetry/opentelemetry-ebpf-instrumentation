@@ -66,6 +66,9 @@ func V2ToRuntime(src *schema.Extension) (*obi.Config, error) {
 	if src.Capture.Telemetry.Metrics.ConnectionInfoTTL.TimeDuration() < 0 {
 		return nil, errors.New("capture.telemetry.metrics.connection_info_ttl must not be negative")
 	}
+	if src.Capture.Limits.DstNamesPerSource < 0 {
+		return nil, errors.New("capture.limits.dst_names_per_source must be greater than or equal to zero")
+	}
 	if err := validateV2Channels(src.Capture.Channels); err != nil {
 		return nil, err
 	}
@@ -1142,7 +1145,7 @@ func applyV2Limits(cfg *obi.Config, limits schema.CaptureLimits, complete bool) 
 	if limits.MetricSpanNames != 0 {
 		cfg.Attributes.MetricSpanNameAggregationLimit = limits.MetricSpanNames
 	}
-	if limits.DstNamesPerSource != 0 {
+	if limits.DstNamesPerSource > 0 {
 		cfg.Attributes.DstNamesPerSource = limits.DstNamesPerSource
 	}
 	if limits.NetworkPackets != 0 {
