@@ -156,7 +156,7 @@ if [ "$VERDICT" = "rerun" ]; then
     fi
   fi
   echo "Re-running failed jobs for run ${RUN_ID}..."
-  gh run rerun "$RUN_ID" --repo "$REPO" --failed
+  gh api --method POST "repos/${REPO}/actions/runs/${RUN_ID}/rerun-failed-jobs"
 else
   echo "Skipping re-run: ${REASON}"
 fi

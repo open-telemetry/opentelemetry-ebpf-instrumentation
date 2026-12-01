@@ -29,7 +29,8 @@ on:
         required: false
 
 concurrency:
-  group: pr-oats-${{ github.head_ref || github.run_id }}
+  # A late retry must not cancel a newer commit's initial run.
+  group: pr-oats-${{ github.head_ref || github.run_id }}-${{ github.run_attempt > 1 && format('retry-{0}', github.run_id) || 'initial' }}
   cancel-in-progress: true
 
 permissions:

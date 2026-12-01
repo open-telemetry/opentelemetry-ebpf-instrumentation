@@ -46,8 +46,8 @@ case "${1:-} ${2:-}" in
     expected=(api "$2")
     action=ref
     ;;
-  "run rerun")
-    expected=(run rerun "$RUN_ID" --repo "$REPO" --failed)
+  "api --method")
+    expected=(api --method POST "repos/${REPO}/actions/runs/${RUN_ID}/rerun-failed-jobs")
     action=rerun
     ;;
   "api repos/${REPO}/check-runs/"*)
@@ -186,7 +186,7 @@ view_call='gh run view 12345 --repo open-telemetry/obi --json attempt\,jobs\,nam
 metadata_call='gh api repos/open-telemetry/obi/actions/runs/12345'
 ref_call='gh api repos/fork/obi/git/ref/heads/feature'
 head_calls="${metadata_call}"$'\n'"${ref_call}"
-rerun_command='gh run rerun 12345 --repo open-telemetry/obi --failed'
+rerun_command='gh api --method POST repos/open-telemetry/obi/actions/runs/12345/rerun-failed-jobs'
 rerun_call="${view_call}"$'\n'"${head_calls}"$'\n'"${rerun_command}"
 annotations_call="${view_call}"$'\n''gh api repos/open-telemetry/obi/check-runs/777/annotations --jq .\[\].message'
 timeout_annotation='The job has exceeded the maximum execution time of 45m0s'
