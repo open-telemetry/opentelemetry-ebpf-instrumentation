@@ -22,6 +22,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/export/instrumentations"
 	"go.opentelemetry.io/obi/pkg/filter"
 	"go.opentelemetry.io/obi/pkg/kube/kubecache"
+	"go.opentelemetry.io/obi/pkg/metadata"
 	"go.opentelemetry.io/obi/pkg/obi"
 	"go.opentelemetry.io/obi/pkg/transform"
 )
@@ -40,10 +41,6 @@ var defaultV2ServiceNameSourcesWithCloud = []transform.Source{
 	transform.SourceK8s,
 	transform.SourceECS,
 	transform.SourceRoute53,
-}
-
-var defaultV2ServiceNameSourcesWithoutCloud = []transform.Source{
-	transform.SourceK8s,
 }
 
 // V2ToRuntime converts a config v2 extension shape into an OBI runtime
@@ -137,20 +134,8 @@ func V2ToRuntime(src *schema.Extension) (*obi.Config, error) {
 	if err := cfg.EBPF.LogEnricher.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid log trace annotation: %w", err)
 	}
-	if !cfg.CloudMetadata.DetectionEnabled {
-		if serviceNameSourcesOmitted {
-			cfg.NameResolver.Sources = cloneSources(defaultV2ServiceNameSourcesWithoutCloud)
-		}
-
-		for _, source := range cfg.NameResolver.Sources {
-			switch transform.Source(strings.ToLower(string(source))) {
-			case transform.SourceECS, transform.SourceRoute53, transform.SourceGCE, transform.SourceAzure:
-				return nil, fmt.Errorf(
-					"enrich.service_name.sources: %q requires enrich.enrichers.cloud.detection.enabled to be true",
-					source,
-				)
-			}
-		}
+	if err := applyV2CloudServiceNameSources(&cfg, serviceNameSourcesOmitted); err != nil {
+		return nil, err
 	}
 
 	if cfg.NameResolver != nil && len(cfg.CloudMetadata.Route53.HostedZoneIDs) == 0 {
@@ -2242,8 +2227,9 @@ func applyV2CloudEnricher(cfg *obi.Config, enrich *schema.Enrich, complete bool)
 	}
 
 	cloud := enrich.Enrichers.Cloud
-	if cloud.Detection.Enabled != nil {
-		cfg.CloudMetadata.DetectionEnabled = *cloud.Detection.Enabled
+	if cloud.Detection.Detectors != nil {
+		cfg.CloudMetadata.Detectors = make([]metadata.CloudDetector, len(*cloud.Detection.Detectors))
+		copy(cfg.CloudMetadata.Detectors, *cloud.Detection.Detectors)
 	}
 
 	if complete || completeCloudEnricher(cloud) {

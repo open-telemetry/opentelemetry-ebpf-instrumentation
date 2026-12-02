@@ -436,9 +436,8 @@ discovery:
 			Interval: 30 * time.Second,
 		},
 		CloudMetadata: transform.CloudMetadataConfig{
-			DetectionEnabled: true,
-			Route53:          transform.Route53MetadataConfig{RefreshInterval: 5 * time.Minute},
-			RefreshInterval:  30 * time.Second,
+			Route53:         transform.Route53MetadataConfig{RefreshInterval: 5 * time.Minute},
+			RefreshInterval: 30 * time.Second,
 		},
 		Discovery: services.DiscoveryConfig{
 			ExcludeOTelInstrumentedServices: true,

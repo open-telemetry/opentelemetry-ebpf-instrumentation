@@ -50,16 +50,16 @@ func fetchClusterName(ctx context.Context, provider *metadata.MetadataProvider) 
 	clusterNameFetchers := []struct {
 		provider string
 		fetch    clusterNameFetcher
-		cloud    bool
+		detector metadata.CloudDetector
 	}{
-		{"Label", nodeLabelsClusterNameFetcher(provider.K8sInformer), false},
-		{"OpenShift", openshiftClusterNameFetcher(provider.K8sInformer), false},
-		{"EC2", eksClusterNameFetcher, true},
-		{"GCP", gcpClusterNameFetcher, true},
-		{"Azure", azureClusterNameFetcher, true},
+		{"Label", nodeLabelsClusterNameFetcher(provider.K8sInformer), ""},
+		{"OpenShift", openshiftClusterNameFetcher(provider.K8sInformer), ""},
+		{"EC2", eksClusterNameFetcher, metadata.CloudDetectorEC2},
+		{"GCP", gcpClusterNameFetcher, metadata.CloudDetectorGCP},
+		{"Azure", azureClusterNameFetcher, metadata.CloudDetectorAzureVM},
 	}
 	for _, f := range clusterNameFetchers {
-		if f.cloud && !provider.CloudMetadata.DetectionEnabled {
+		if f.detector != "" && !provider.CloudMetadata.Detects(f.detector) {
 			continue
 		}
 		provider, fetch := f.provider, f.fetch

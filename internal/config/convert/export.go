@@ -682,6 +682,12 @@ func insecureOTLPTransport(endpoint string) bool {
 }
 
 func enrich(cfg *obi.Config) *schema.Enrich {
+	detection := schema.CloudDetection{}
+	if cfg.CloudMetadata.Detectors != nil {
+		detectors := slices.Clone(cfg.CloudMetadata.Detectors)
+		detection.Detectors = &detectors
+	}
+
 	return &schema.Enrich{
 		Enrichers: schema.Enrichers{
 			PeerMetadata: peerMetadataEnrichment(cfg.PeerMetadata),
@@ -711,9 +717,7 @@ func enrich(cfg *obi.Config) *schema.Enrich {
 				},
 			},
 			Cloud: schema.CloudEnricher{
-				Detection: schema.CloudDetection{
-					Enabled: &cfg.CloudMetadata.DetectionEnabled,
-				},
+				Detection:       detection,
 				ClusterName:     cfg.CloudMetadata.ClusterName,
 				Region:          cfg.CloudMetadata.Region,
 				RefreshInterval: schema.Duration(cfg.CloudMetadata.RefreshInterval),

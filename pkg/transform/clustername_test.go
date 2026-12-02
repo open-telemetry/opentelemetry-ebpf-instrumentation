@@ -113,7 +113,7 @@ func TestFetchClusterNameOpenShiftWithCloudDetectionDisabled(t *testing.T) {
 
 	name := fetchClusterName(t.Context(), &metadata.MetadataProvider{
 		K8sInformer:   mp,
-		CloudMetadata: CloudMetadataConfig{DetectionEnabled: false},
+		CloudMetadata: CloudMetadataConfig{Detectors: []metadata.CloudDetector{}},
 	})
 
 	assert.Equal(t, "my-cluster", name)
@@ -149,19 +149,14 @@ func TestFetchClusterNameCloudDetection(t *testing.T) {
 
 	tests := []struct {
 		name             string
-		enabled          bool
+		detectors        []metadata.CloudDetector
 		expectedRequests int32
 	}{
-		{
-			name:             "disabled",
-			enabled:          false,
-			expectedRequests: 0,
-		},
-		{
-			name:             "enabled",
-			enabled:          true,
-			expectedRequests: 2,
-		},
+		{name: "omitted", expectedRequests: 2},
+		{name: "empty", detectors: []metadata.CloudDetector{}},
+		{name: "GCP", detectors: []metadata.CloudDetector{metadata.CloudDetectorGCP}, expectedRequests: 1},
+		{name: "Azure", detectors: []metadata.CloudDetector{metadata.CloudDetectorAzureVM}, expectedRequests: 1},
+		{name: "EC2 and ECS", detectors: []metadata.CloudDetector{metadata.CloudDetectorEC2, metadata.CloudDetectorECS}},
 	}
 
 	for _, tt := range tests {
@@ -174,7 +169,7 @@ func TestFetchClusterNameCloudDetection(t *testing.T) {
 
 			name := fetchClusterName(t.Context(), &metadata.MetadataProvider{
 				K8sInformer:   mp,
-				CloudMetadata: CloudMetadataConfig{DetectionEnabled: tt.enabled},
+				CloudMetadata: CloudMetadataConfig{Detectors: tt.detectors},
 			})
 
 			assert.Empty(t, name)
@@ -189,7 +184,7 @@ func TestKubeClusterNameConfiguredWithCloudDetectionDisabled(t *testing.T) {
 	}
 
 	name := KubeClusterNameWithMetadataProvider(t.Context(), cfg, &metadata.MetadataProvider{
-		CloudMetadata: CloudMetadataConfig{DetectionEnabled: false},
+		CloudMetadata: CloudMetadataConfig{Detectors: []metadata.CloudDetector{}},
 	})
 
 	assert.Equal(t, "configured-cluster", name)

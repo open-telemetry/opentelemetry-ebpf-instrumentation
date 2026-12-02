@@ -1259,6 +1259,36 @@ flows early; those collections share at most one extra read per
 `active_timeout` on average and otherwise reuse the previous read. Translation
 done in eBPF, such as Cilium's kube-proxy replacement, is not followed.
 
+## Cloud metadata detection
+
+Use `extensions.obi.enrich.enrichers.cloud.detection.detectors` to select cloud
+metadata sources in standalone mode:
+
+```yaml
+extensions:
+  obi:
+    version: "2.0"
+    enrich:
+      enrichers:
+        cloud:
+          detection:
+            detectors: [ec2, ecs]
+```
+
+The supported detectors are `azure_vm`, `gcp`, `ec2`, and `ecs`. An omitted list
+runs all four detectors. An empty list (`detectors: []`) skips cloud detection,
+including cloud cluster-name lookup. Local and Kubernetes metadata and explicit
+host ID overrides remain active.
+
+Default service-name sources follow this selection: `ecs` requires `ecs`, and
+`route53` requires `ec2`. Explicit cloud service-name sources require their
+matching detectors (`gce` requires `gcp`; `azure` requires `azure_vm`). Validation
+rejects a source whose detector is absent.
+
+The unreleased `detection.enabled` switch has been removed. Replace
+`enabled: false` with `detectors: []`, or omit `detectors` for the previous
+`enabled: true` behavior.
+
 ## GCE service name resolution
 
 Standalone Config v2 enables service name resolution from zonal Google Compute

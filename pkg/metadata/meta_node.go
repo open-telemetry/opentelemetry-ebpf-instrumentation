@@ -118,8 +118,7 @@ func NewNodeMeta(
 	retryCfg RetryConfig,
 ) NodeMeta {
 	return NewNodeMetaWithMetadataProvider(ctx, overrideHost, &MetadataProvider{
-		K8sInformer:   kubeInformer,
-		CloudMetadata: CloudMetadataConfig{DetectionEnabled: true},
+		K8sInformer: kubeInformer,
 	}, retryCfg)
 }
 
@@ -138,15 +137,19 @@ func NewNodeMetaWithMetadataProvider(
 		kubeNodeFetcher(provider.K8sInformer),
 	}
 
-	if provider.CloudMetadata.DetectionEnabled {
-		fetchers = append(fetchers,
-			otelNodeFetcher(ClusterAzureVM, azurevm.NewResourceDetector(
-				azurevm.WithAttributeFilter(azureVMAttributeFilter),
-			)),
-			otelNodeFetcher(ClusterGCP, gcp.NewDetector()),
-			ec2NodeFetcher,
-			ecsNodeFetcher,
-		)
+	if provider.CloudMetadata.Detects(CloudDetectorAzureVM) {
+		fetchers = append(fetchers, otelNodeFetcher(ClusterAzureVM, azurevm.NewResourceDetector(
+			azurevm.WithAttributeFilter(azureVMAttributeFilter),
+		)))
+	}
+	if provider.CloudMetadata.Detects(CloudDetectorGCP) {
+		fetchers = append(fetchers, otelNodeFetcher(ClusterGCP, gcp.NewDetector()))
+	}
+	if provider.CloudMetadata.Detects(CloudDetectorEC2) {
+		fetchers = append(fetchers, ec2NodeFetcher)
+	}
+	if provider.CloudMetadata.Detects(CloudDetectorECS) {
+		fetchers = append(fetchers, ecsNodeFetcher)
 	}
 
 	fetchers = append(fetchers, func(_ context.Context) (NodeMeta, error) {

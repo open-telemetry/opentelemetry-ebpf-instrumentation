@@ -11,12 +11,75 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/aws/smithy-go/logging"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestNodeMetaSelectedCloudRequests(t *testing.T) {
+	var ec2Requests, ecsRequests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/latest/") {
+			ecsRequests.Add(1)
+			if r.URL.Path == "/task" {
+				fmt.Fprint(w, `{"Cluster":"test","TaskARN":"arn:aws:ecs:us-east-1:123456789012:task/test/task-1"}`)
+			} else {
+				fmt.Fprint(w, "{}")
+			}
+			return
+		}
+
+		ec2Requests.Add(1)
+		switch r.URL.Path {
+		case "/latest/api/token":
+			w.Header().Set("X-aws-ec2-metadata-token-ttl-seconds", "21600")
+			fmt.Fprint(w, "token")
+		case "/latest/dynamic/instance-identity/document":
+			fmt.Fprint(w, `{"region":"us-east-1","instanceId":"i-test"}`)
+		case "/latest/meta-data/hostname":
+			fmt.Fprint(w, "test-host")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	t.Setenv("AWS_CONFIG_FILE", t.TempDir()+"/config")
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", t.TempDir()+"/credentials")
+	t.Setenv("AWS_PROFILE", "")
+	t.Setenv("AWS_DEFAULT_PROFILE", "")
+	t.Setenv("AWS_EC2_METADATA_SERVICE_ENDPOINT", server.URL)
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "false")
+	t.Setenv("ECS_CONTAINER_METADATA_URI_V4", server.URL)
+	t.Setenv("ECS_CONTAINER_METADATA_URI", "")
+
+	for _, tc := range []struct {
+		name      string
+		detectors []CloudDetector
+		features  NodeFeatures
+	}{
+		{"none", []CloudDetector{}, 0},
+		{"EC2", []CloudDetector{CloudDetectorEC2}, ClusterEC2},
+		{"ECS", []CloudDetector{CloudDetectorECS}, ClusterECS},
+		{"both", []CloudDetector{CloudDetectorEC2, CloudDetectorECS}, ClusterEC2 | ClusterECS},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ec2Requests.Store(0)
+			ecsRequests.Store(0)
+			node := NewNodeMetaWithMetadataProvider(t.Context(), "host-override", &MetadataProvider{
+				CloudMetadata: CloudMetadataConfig{Detectors: tc.detectors},
+			}, DefaultRetryConfig)
+			assert.Equal(t, "host-override", node.HostID)
+			assert.Equal(t, tc.features, node.Features)
+			assert.Equal(t, tc.features.Has(ClusterEC2), ec2Requests.Load() > 0)
+			assert.Equal(t, tc.features.Has(ClusterECS), ecsRequests.Load() > 0)
+		})
+	}
+}
 
 func TestEC2SDKLoggerLevels(t *testing.T) {
 	for _, tc := range []struct {
