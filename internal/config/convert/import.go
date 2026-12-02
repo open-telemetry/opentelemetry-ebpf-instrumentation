@@ -54,8 +54,6 @@ func V2ToRuntime(src *schema.Extension) (*obi.Config, error) {
 	defaults.Enrich.ServiceName.Sources = cloneSources(defaultV2ServiceNameSourcesWithCloud)
 	// Omitted features retain the protocol and network enablement mapping.
 	defaults.Capture.Metrics.Features = nil
-	// Check before applying defaults to distinguish omitted sources from explicit ones.
-	serviceNameSourcesOmitted := src.Enrich == nil || src.Enrich.ServiceName.Sources == nil
 	var complete bool
 	var err error
 	src, complete, err = src.WithDefaults(defaults)
@@ -134,8 +132,8 @@ func V2ToRuntime(src *schema.Extension) (*obi.Config, error) {
 	if err := cfg.EBPF.LogEnricher.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid log trace annotation: %w", err)
 	}
-	if err := applyV2CloudServiceNameSources(&cfg, serviceNameSourcesOmitted); err != nil {
-		return nil, err
+	if cfg.NameResolver != nil {
+		cfg.NameResolver.UseV2CloudSources = true
 	}
 
 	if cfg.NameResolver != nil && len(cfg.CloudMetadata.Route53.HostedZoneIDs) == 0 {
