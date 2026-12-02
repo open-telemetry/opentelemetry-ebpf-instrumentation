@@ -152,7 +152,7 @@ OBI adopts the standard declarative fields incrementally. For the first stable v
 | Declarative section | Stable v2 behavior |
 | --- | --- |
 | `file_format` | Required and restricted to `"1.0"`. |
-| `resource` | Partial: string `host.name`, `host.id`, `service.name`, and `service.namespace` attributes are imported. Cloud detectors can be selected through `detection/development` as described in [Cloud resource detection](#cloud-resource-detection). Other attributes, unsupported detectors and options, and schema URLs are rejected. |
+| `resource` | Partial: string `host.name`, `host.id`, `service.name`, and `service.namespace` attributes are imported. Shared resource detectors can be selected through `detection/development` as described in [Cloud resource detection](#cloud-resource-detection). Other attributes, unsupported detectors and options, and schema URLs are rejected. |
 | `tracer_provider.sampler` | Partial: `always_on`, `always_off`, `trace_id_ratio_based`, and simple `parent_based` roots that use those samplers. |
 | `tracer_provider.processors` | Partial: one batch processor with one OTLP exporter. Automatic migration emits gRPC; the gated standalone importer in [#2682](https://github.com/open-telemetry/opentelemetry-ebpf-instrumentation/pull/2682) also accepts HTTP/protobuf, HTTP/JSON, and declarative exporter headers. |
 | `meter_provider.readers` | Partial: at most one periodic OTLP reader and one Prometheus development pull reader. Automatic migration emits OTLP/gRPC; the gated standalone importer in [#2682](https://github.com/open-telemetry/opentelemetry-ebpf-instrumentation/pull/2682) also accepts OTLP/HTTP and declarative exporter headers. |
@@ -1262,7 +1262,15 @@ done in eBPF, such as Cilium's kube-proxy replacement, is not followed.
 ## Cloud resource detection
 
 Use the standard `resource.detection/development.detectors` section to select
-cloud resource detectors:
+resource detectors shared by instrumented applications.
+
+This section is experimental. Its configuration shape, supported detectors,
+and behavior may change incompatibly in minor releases, as allowed for
+explicitly documented development surfaces in [VERSIONING.md](../../../VERSIONING.md).
+This exception does not relax guarantees for stable telemetry or the existing
+automatic detection behavior when the section is absent.
+
+For example:
 
 ```yaml
 file_format: "1.0"
@@ -1276,15 +1284,26 @@ extensions:
     version: "2.0"
 ```
 
-OBI supports `aws.ec2`, `aws.ecs`, `azure.vm`, and `gcp`, with empty options.
-Each list entry names one detector. Other detectors, detector-specific options,
-and `detection/development.attributes` filtering are rejected. When detectors
-provide overlapping metadata, later entries take precedence.
+OBI uses the pinned Go [`autodetect` registry](https://pkg.go.dev/go.opentelemetry.io/contrib/detectors/autodetect@v0.19.0).
+Supported shared-resource detectors include `aws.ec2`, `aws.ecs`, `aws.eks`,
+`aws.elasticbeanstalk`, `azure.vm`, `gcp`, `hetzner`, `ibmcloud.vpc`, `vultr`,
+`k8sapi`, `kubeadm`, `openshift`, `host`, `host.id`, `os.type`, and `os.description`.
+Each list entry names one detector with empty options. Unknown names,
+detector-specific options, and `detection/development.attributes` filtering are
+rejected. When detectors provide overlapping metadata, later entries take precedence.
+
+Detectors for OBI's own process, container, or serverless workload are rejected:
+`process`, `process.*`, `service`, `container`, `docker`, `telemetry.sdk`,
+`aws.lambda`, and `azure.container_apps`. Their identity does not describe every
+instrumented application. Additional registry detectors contribute only `cloud.*`,
+`host.*`, `os.*`, and `k8s.cluster.*` attributes. The existing EC2, ECS, Azure VM,
+and GCP adapters retain their metadata handling and resolver data. Detected
+Kubernetes cluster names are reused by enrichment without a second lookup.
 
 An explicit detection block enables only the listed detectors. An empty block
 (`detection/development: {}`), or an omitted, null, or empty `detectors` list
-within that block, disables cloud detection, including cloud cluster-name
-lookup. Newly supported detectors require explicit selection.
+within that block, disables optional resource detection, including cloud
+cluster-name lookup. Newly supported detectors require explicit selection.
 
 When the entire `resource.detection/development` block is absent or null, OBI
 preserves its existing automatic cloud detection behavior for compatibility.

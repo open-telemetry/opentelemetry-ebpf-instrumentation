@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/contrib/detectors/autodetect"
 	"go.opentelemetry.io/contrib/detectors/azure/azurevm"
 	"go.opentelemetry.io/contrib/detectors/gcp"
 	"go.opentelemetry.io/otel/attribute"
@@ -100,6 +101,9 @@ type NodeMeta struct {
 	// AzureInstanceID retains the detected VM UUID independently of host.id overrides.
 	AzureInstanceID string
 
+	// KubernetesClusterName retains a cluster name from explicit shared-resource detection.
+	KubernetesClusterName string
+
 	// Cluster and Region provide resolver defaults and are also retained in Metadata.
 	Cluster  string
 	Region   string
@@ -153,6 +157,19 @@ func NewNodeMetaWithMetadataProvider(
 			fetchers = append(fetchers, ec2NodeFetcher)
 		case CloudDetectorECS:
 			fetchers = append(fetchers, ecsNodeFetcher)
+		default:
+			if err := ValidateResourceDetector(string(detector)); err != nil {
+				nslog().Warn("ignoring invalid resource detector", "detector", detector, "error", err)
+				continue
+			}
+			// Construct one detector at a time: autodetect's composite does not
+			// guarantee merge order, while fetchEntries preserves list order.
+			instance, err := autodetect.Detector(autodetect.ID(detector))
+			if err != nil {
+				nslog().Warn("can't create resource detector", "detector", detector, "error", err)
+				continue
+			}
+			fetchers = append(fetchers, otelNodeFetcher(0, &sharedResourceDetector{instance}))
 		}
 	}
 
@@ -247,6 +264,9 @@ func (ns *NodeMeta) merge(src NodeMeta) {
 	if instanceID := strings.TrimSpace(src.AzureInstanceID); instanceID != "" {
 		ns.AzureInstanceID = instanceID
 	}
+	if src.KubernetesClusterName != "" {
+		ns.KubernetesClusterName = src.KubernetesClusterName
+	}
 	if cluster := strings.TrimSpace(src.Cluster); cluster != "" {
 		ns.Cluster = cluster
 	}
@@ -259,7 +279,8 @@ func (ns *NodeMeta) merge(src NodeMeta) {
 		keyPos[att.Key] = i
 	}
 	for _, entry := range src.Metadata {
-		if _, ok := filterAttrs[entry.Key]; ok {
+		if _, ok := filterAttrs[entry.Key]; ok &&
+			(entry.Key != attr.K8sClusterName || src.KubernetesClusterName == "") {
 			continue
 		}
 		if pos, ok := keyPos[entry.Key]; ok {

@@ -110,7 +110,8 @@ func KubeDecoratorProvider(
 	input, output *msg.Queue[[]request.Span],
 ) swarm.InstanceFunc {
 	return KubeDecoratorProviderWithMetadataProvider(&metadata.MetadataProvider{
-		K8sInformer: ctxInfo.K8sInformer,
+		K8sInformer:         ctxInfo.K8sInformer,
+		DetectedClusterName: ctxInfo.NodeMeta.KubernetesClusterName,
 	}, cfg, input, output)
 }
 
@@ -146,7 +147,8 @@ func KubeProcessEventDecoratorProvider(
 	input, output *msg.Queue[exec.ProcessEvent],
 ) swarm.InstanceFunc {
 	return KubeProcessEventDecoratorProviderWithMetadataProvider(&metadata.MetadataProvider{
-		K8sInformer: ctxInfo.K8sInformer,
+		K8sInformer:         ctxInfo.K8sInformer,
+		DetectedClusterName: ctxInfo.NodeMeta.KubernetesClusterName,
 	}, cfg, input, output)
 }
 
@@ -564,6 +566,10 @@ func KubeClusterNameWithMetadataProvider(ctx context.Context, cfg *KubernetesDec
 		log.Debug("using cluster name from configuration", "cluster_name", cfg.ClusterName)
 		return cfg.ClusterName
 	}
+	if provider.DetectedClusterName != "" {
+		return provider.DetectedClusterName
+	}
+
 	retries := 0
 	for retries < clusterMetadataRetries {
 		if clusterName := fetchClusterName(ctx, provider); clusterName != "" {

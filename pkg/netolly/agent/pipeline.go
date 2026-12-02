@@ -78,8 +78,9 @@ func (f *Flows) buildPipeline(ctx context.Context) (*swarm.Runner, error) {
 	kubeDecoratedFlows := msgh.QueueFromConfig[[]*ebpf.Record](f.cfg, f.ctxInfo.Metrics, "kubeDecoratedFlows")
 	swi.Add(k8s.MetadataDecoratorProvider(ctx, &f.cfg.Attributes.Kubernetes,
 		&metadata.MetadataProvider{
-			K8sInformer:   f.ctxInfo.K8sInformer,
-			CloudMetadata: f.cfg.CloudMetadata,
+			K8sInformer:         f.ctxInfo.K8sInformer,
+			DetectedClusterName: f.ctxInfo.NodeMeta.KubernetesClusterName,
+			CloudMetadata:       f.cfg.CloudMetadata,
 		},
 		recordAttrs,
 		dedupedEBPFFlows, kubeDecoratedFlows), swarm.WithID("K8sMetadataDecorator"))

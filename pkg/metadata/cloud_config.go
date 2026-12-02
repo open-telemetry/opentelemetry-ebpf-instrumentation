@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// CloudDetector identifies a cloud resource detector by its declarative name.
+// CloudDetector identifies a shared resource detector by its declarative name.
 type CloudDetector string
 
 const (
