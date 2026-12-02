@@ -2319,7 +2319,7 @@
                     "follow_nat": {
                       "type": "boolean",
                       "default": false,
-                      "description": "Counts flows the node translates (SNAT, Service DNAT) once by following the host's conntrack table.\nRequires the `first_come` strategy and CAP_NET_ADMIN.\nIf omitted, `false` is used.\n"
+                      "description": "Counts flows the node translates (SNAT, Service DNAT) once by following the host's conntrack table.\nRequires the `first_come` strategy and `CAP_NET_ADMIN`.\nIf omitted, `false` is used.\n"
                     }
                   }
                 },

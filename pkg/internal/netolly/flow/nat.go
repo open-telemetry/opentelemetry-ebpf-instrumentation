@@ -4,19 +4,21 @@
 package flow // import "go.opentelemetry.io/obi/pkg/internal/netolly/flow"
 
 import (
+	"errors"
+	"syscall"
 	"time"
 
 	"go.opentelemetry.io/obi/pkg/internal/netolly/ebpf"
+	"go.opentelemetry.io/obi/pkg/internal/netolly/flow/transport"
 	"go.opentelemetry.io/obi/pkg/internal/pipe"
 )
 
 const (
-	protocolTCP = 6
-	protocolUDP = 17
-
 	// map evictions arrive once per active timeout and must see fresh entries; this only
 	// bounds the reads when overflowing flows arrive one by one
 	natRefreshInterval = 100 * time.Millisecond
+
+	natRetryInterval = time.Minute
 )
 
 // conntrackLister is replaced by tests
@@ -35,6 +37,11 @@ func (t natTuple) reversed() natTuple {
 	return natTuple{proto: t.proto, src: t.dst, dst: t.src, srcPort: t.dstPort, dstPort: t.srcPort}
 }
 
+func packetTuple(r *ebpf.Record) natTuple {
+	a := &r.CommonAttrs
+	return natTuple{proto: r.NetAttrs.TransportProtocol, src: a.SrcAddr, dst: a.DstAddr, srcPort: a.SrcPort, dstPort: a.DstPort}
+}
+
 // conntrackEntry holds the original and reply tuples of a conntrack entry.
 type conntrackEntry struct {
 	orig  natTuple
@@ -48,7 +55,7 @@ type natTable map[natTuple]natTuple
 func newNATTable(entries []conntrackEntry) natTable {
 	table := natTable{}
 	for _, e := range entries {
-		if e.orig.proto != protocolTCP && e.orig.proto != protocolUDP {
+		if proto := transport.Protocol(e.orig.proto); proto != transport.TCP && proto != transport.UDP {
 			continue
 		}
 		// without translation, the reply tuple is the original one reversed
@@ -67,44 +74,97 @@ func newNATTable(entries []conntrackEntry) natTable {
 	return table
 }
 
-func (t natTable) normalize(r *ebpf.Record) {
-	a := &r.CommonAttrs
-	ends, ok := t[natTuple{
-		proto:   r.NetAttrs.TransportProtocol,
-		src:     a.SrcAddr,
-		dst:     a.DstAddr,
-		srcPort: a.SrcPort,
-		dstPort: a.DstPort,
-	}]
-	if !ok {
-		return
-	}
-	r.SetEndpoints(ends.src, ends.dst, ends.srcPort, ends.dstPort)
+type retiredEnds struct {
+	ends  natTuple
+	until time.Time
 }
 
 // natFollower keeps a recent copy of the host's conntrack table.
 type natFollower struct {
-	list        func() ([]conntrackEntry, error)
-	table       natTable
-	lastRefresh time.Time
-	failed      bool
+	list func() ([]conntrackEntry, error)
+	// how long a translation outlives its conntrack entry, for the flows still on their way
+	retain  time.Duration
+	table   natTable
+	retired map[natTuple]retiredEnds
+
+	batchTime   time.Time
+	nextRefresh time.Time
+	disabled    bool
+	failing     bool
 }
 
-func (f *natFollower) normalize(records []*ebpf.Record) {
-	if f.failed {
+func newNATFollower(list func() ([]conntrackEntry, error), retain time.Duration) *natFollower {
+	return &natFollower{list: list, retain: retain, table: natTable{}, retired: map[natTuple]retiredEnds{}}
+}
+
+func (f *natFollower) refresh() {
+	if f.disabled {
 		return
 	}
-	if now := timeNow(); now.Sub(f.lastRefresh) >= natRefreshInterval {
-		entries, err := f.list()
-		if err != nil {
-			dlog().Warn("can't read the conntrack table. Translated flows can be counted twice", "error", err)
-			f.failed = true
+	f.batchTime = timeNow()
+	if f.batchTime.Before(f.nextRefresh) {
+		return
+	}
+
+	start := time.Now()
+	entries, err := f.list()
+	if err != nil {
+		f.fail(err)
+		return
+	}
+	dlog().Debug("read the conntrack table", "entries", len(entries), "duration", time.Since(start))
+
+	f.failing = false
+	f.replace(newNATTable(entries))
+	f.nextRefresh = f.batchTime.Add(natRefreshInterval)
+}
+
+func (f *natFollower) fail(err error) {
+	if errors.Is(err, syscall.EPERM) {
+		dlog().Warn("can't read the conntrack table. Translated flows can be counted twice", "error", err)
+		f.disabled = true
+		return
+	}
+
+	if f.failing {
+		dlog().Debug("can't read the conntrack table", "error", err)
+	} else {
+		dlog().Warn("can't read the conntrack table. Translated flows can be counted twice until a retry succeeds",
+			"error", err, "retryInterval", natRetryInterval)
+	}
+	f.failing = true
+	f.replace(natTable{})
+	f.nextRefresh = f.batchTime.Add(natRetryInterval)
+}
+
+// replace keeps the translations missing from the new table for the retain duration.
+func (f *natFollower) replace(table natTable) {
+	for key, retired := range f.retired {
+		if f.batchTime.After(retired.until) {
+			delete(f.retired, key)
+		}
+	}
+	for key, ends := range f.table {
+		if _, kept := table[key]; !kept {
+			f.retired[key] = retiredEnds{ends: ends, until: f.batchTime.Add(f.retain)}
+		}
+	}
+	f.table = table
+}
+
+func (f *natFollower) normalize(r *ebpf.Record) {
+	if f.disabled {
+		return
+	}
+	packet := packetTuple(r)
+	// a live connection wins over a retired one that used the same tuple
+	ends, ok := f.table[packet]
+	if !ok {
+		retired, found := f.retired[packet]
+		if !found || f.batchTime.After(retired.until) {
 			return
 		}
-		f.table = newNATTable(entries)
-		f.lastRefresh = now
+		ends = retired.ends
 	}
-	for _, r := range records {
-		f.table.normalize(r)
-	}
+	r.SetEndpoints(ends.src, ends.dst, ends.srcPort, ends.dstPort)
 }

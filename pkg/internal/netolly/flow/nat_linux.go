@@ -23,7 +23,11 @@ func listConntrack() ([]conntrackEntry, error) {
 				return fmt.Errorf("listing conntrack table (family %d): %w", family, err)
 			}
 			for _, f := range flows {
-				entries = append(entries, conntrackEntry{orig: tupleOf(&f.Forward), reply: tupleOf(&f.Reverse)})
+				orig, origOK := tupleOf(&f.Forward)
+				reply, replyOK := tupleOf(&f.Reverse)
+				if origOK && replyOK {
+					entries = append(entries, conntrackEntry{orig: orig, reply: reply})
+				}
 			}
 		}
 		return nil
@@ -31,12 +35,17 @@ func listConntrack() ([]conntrackEntry, error) {
 	return entries, err
 }
 
-func tupleOf(t *netlink.IPTuple) natTuple {
+// tupleOf fails when netlink did not parse the addresses, which would not fit an IPAddr.
+func tupleOf(t *netlink.IPTuple) (natTuple, bool) {
+	src, dst := t.SrcIP.To16(), t.DstIP.To16()
+	if src == nil || dst == nil {
+		return natTuple{}, false
+	}
 	return natTuple{
 		proto:   t.Protocol,
-		src:     pipe.IPAddr(t.SrcIP.To16()),
-		dst:     pipe.IPAddr(t.DstIP.To16()),
+		src:     pipe.IPAddr(src),
+		dst:     pipe.IPAddr(dst),
 		srcPort: t.SrcPort,
 		dstPort: t.DstPort,
-	}
+	}, true
 }

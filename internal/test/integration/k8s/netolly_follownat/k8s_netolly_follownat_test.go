@@ -74,6 +74,8 @@ func TestNetworkFlowBytes_FollowNAT(t *testing.T) {
 		Data: k8s.Pinger{
 			PodName:   "internal-pinger",
 			TargetURL: "http://testserver:8080/iping",
+			// a new connection per request, so the conntrack entries are created while OBI runs
+			Env: map[string]string{"DISABLE_KEEPALIVES": "true"},
 		},
 	}
 	cluster.TestEnv().Test(t, features.New("network flow bytes through kube-proxy").

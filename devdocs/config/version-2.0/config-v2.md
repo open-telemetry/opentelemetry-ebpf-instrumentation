@@ -1209,8 +1209,10 @@ Packets the node rewrites (SNAT to the internet, kube-proxy Service DNAT) are
 captured before and after the rewrite, so `first_come` counts them twice.
 `capture.network.capture.flow_lifecycle.deduplication.follow_nat: true` follows
 the host's conntrack table and counts each connection once, between its real
-ends. It requires the `first_come` strategy and CAP_NET_ADMIN. Translation done
-in eBPF, such as Cilium's kube-proxy replacement, is not followed.
+ends. It requires the `first_come` strategy and `CAP_NET_ADMIN`. OBI reads the
+whole table at most every 100 ms while flows arrive, which costs CPU on nodes
+with large tables. Translation done in eBPF, such as Cilium's kube-proxy
+replacement, is not followed.
 
 ## GCE service name resolution
 

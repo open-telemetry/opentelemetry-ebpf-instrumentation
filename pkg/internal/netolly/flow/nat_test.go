@@ -5,7 +5,9 @@ package flow
 
 import (
 	"errors"
+	"fmt"
 	"net"
+	"syscall"
 	"testing"
 	"time"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.opentelemetry.io/obi/pkg/internal/netolly/ebpf"
+	"go.opentelemetry.io/obi/pkg/internal/netolly/flow/transport"
 	"go.opentelemetry.io/obi/pkg/internal/pipe"
 	"go.opentelemetry.io/obi/pkg/internal/testutil"
 	"go.opentelemetry.io/obi/pkg/netolly/flowdef"
@@ -24,7 +27,7 @@ func addr(ip string) pipe.IPAddr {
 }
 
 func tuple(src string, srcPort uint16, dst string, dstPort uint16) natTuple {
-	return natTuple{proto: protocolTCP, src: addr(src), dst: addr(dst), srcPort: srcPort, dstPort: dstPort}
+	return natTuple{proto: uint8(transport.TCP), src: addr(src), dst: addr(dst), srcPort: srcPort, dstPort: dstPort}
 }
 
 func record(t natTuple, ifIndex uint32, bytes uint64) *ebpf.Record {
@@ -33,11 +36,6 @@ func record(t natTuple, ifIndex uint32, bytes uint64) *ebpf.Record {
 	}, ebpf.NetFlowMetrics{Bytes: bytes, Packets: 1})
 	r.SetEndpoints(t.src, t.dst, t.srcPort, t.dstPort)
 	return r
-}
-
-func endpoints(r *ebpf.Record) natTuple {
-	a := r.CommonAttrs
-	return natTuple{proto: r.NetAttrs.TransportProtocol, src: a.SrcAddr, dst: a.DstAddr, srcPort: a.SrcPort, dstPort: a.DstPort}
 }
 
 var (
@@ -51,6 +49,11 @@ var (
 		orig:  tuple("10.0.1.5", 40001, "172.20.0.10", 80),
 		reply: tuple("10.0.2.7", 8080, "10.0.1.5", 40001),
 	}
+	// a pod reaches a Service that selects the pod itself, and kube-proxy rewrites both ends (hairpin)
+	hairpin = conntrackEntry{
+		orig:  tuple("10.0.1.5", 40003, "172.20.0.11", 80),
+		reply: tuple("10.0.1.5", 8080, "10.0.1.1", 62000),
+	}
 	// a connection without translation
 	plain = conntrackEntry{
 		orig:  tuple("10.0.1.5", 40002, "10.0.2.7", 8080),
@@ -58,8 +61,24 @@ var (
 	}
 )
 
+// fakeClock replaces timeNow until the test ends.
+func fakeClock(t *testing.T) *time.Time {
+	previous := timeNow
+	t.Cleanup(func() { timeNow = previous })
+	now := time.Now()
+	timeNow = func() time.Time { return now }
+	return &now
+}
+
+func normalized(f *natFollower, packet natTuple) natTuple {
+	r := record(packet, 1, 100)
+	f.normalize(r)
+	return packetTuple(r)
+}
+
 func TestNATTable(t *testing.T) {
-	table := newNATTable([]conntrackEntry{snat, dnat, plain})
+	f := newNATFollower(func() ([]conntrackEntry, error) { return []conntrackEntry{snat, dnat, plain}, nil }, time.Minute)
+	f.refresh()
 
 	for _, tc := range []struct {
 		name   string
@@ -77,25 +96,27 @@ func TestNATTable(t *testing.T) {
 		{name: "no translation", packet: plain.orig, want: plain.orig},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := record(tc.packet, 1, 100)
-			table.normalize(r)
-			assert.Equal(t, tc.want, endpoints(r))
+			assert.Equal(t, tc.want, normalized(f, tc.packet))
 		})
 	}
-	assert.NotContains(t, table, plain.orig, "untranslated connections are not stored")
+	assert.NotContains(t, f.table, plain.orig, "untranslated connections are not stored")
 }
 
-func TestDedupeFollowNAT(t *testing.T) {
-	previous := conntrackLister
-	t.Cleanup(func() { conntrackLister = previous })
-	conntrackLister = func() ([]conntrackEntry, error) { return []conntrackEntry{snat, dnat}, nil }
-
+func runDeduper(t *testing.T) (*msg.Queue[[]*ebpf.Record], <-chan []*ebpf.Record) {
 	input := msg.NewQueue[[]*ebpf.Record](msg.ChannelBufferLen(10))
 	outputQueue := msg.NewQueue[[]*ebpf.Record](msg.ChannelBufferLen(10))
 	output := outputQueue.Subscribe()
 	dedupe, err := DeduperProvider(&Deduper{Type: flowdef.DeduperFirstCome, FCTTL: time.Minute, FollowNAT: true}, input, outputQueue)(t.Context())
 	require.NoError(t, err)
 	go dedupe(t.Context())
+	return input, output
+}
+
+func TestDedupeFollowNAT(t *testing.T) {
+	previous := conntrackLister
+	t.Cleanup(func() { conntrackLister = previous })
+	conntrackLister = func() ([]conntrackEntry, error) { return []conntrackEntry{snat, dnat}, nil }
+	input, output := runDeduper(t)
 
 	// each connection is seen at the pod interface (1) and, translated, at the node interface (2)
 	input.Send([]*ebpf.Record{
@@ -107,35 +128,117 @@ func TestDedupeFollowNAT(t *testing.T) {
 
 	deduped := testutil.ReadChannel(t, output, time.Second)
 	require.Len(t, deduped, 2)
-	assert.Equal(t, snat.orig, endpoints(deduped[0]))
-	assert.Equal(t, tuple("10.0.1.5", 40001, "10.0.2.7", 8080), endpoints(deduped[1]))
+	assert.Equal(t, snat.orig, packetTuple(deduped[0]))
+	assert.Equal(t, tuple("10.0.1.5", 40001, "10.0.2.7", 8080), packetTuple(deduped[1]))
 }
 
-func TestFollowNATFailureKeepsRecords(t *testing.T) {
-	f := natFollower{list: func() ([]conntrackEntry, error) { return nil, errors.New("no permission") }}
-	r := record(snat.reply.reversed(), 2, 1000)
+func TestDedupeFollowNATHairpin(t *testing.T) {
+	previous := conntrackLister
+	t.Cleanup(func() { conntrackLister = previous })
+	conntrackLister = func() ([]conntrackEntry, error) { return []conntrackEntry{hairpin}, nil }
+	input, output := runDeduper(t)
 
-	f.normalize([]*ebpf.Record{r})
+	// both observations cross the pod's own host-side interface (3)
+	for _, bytes := range []uint64{1000, 300} {
+		input.Send([]*ebpf.Record{
+			record(hairpin.orig, 3, bytes),
+			record(hairpin.reply.reversed(), 3, bytes),
+		})
 
-	assert.True(t, f.failed)
-	assert.Equal(t, snat.reply.reversed(), endpoints(r))
+		deduped := testutil.ReadChannel(t, output, time.Second)
+		require.Len(t, deduped, 1, "batch with %d bytes", bytes)
+		assert.Equal(t, tuple("10.0.1.5", 40003, "10.0.1.5", 8080), packetTuple(deduped[0]))
+		assert.Equal(t, bytes, deduped[0].Metrics.Bytes)
+	}
+}
+
+func TestFollowNATPermissionErrorDisablesIt(t *testing.T) {
+	now := fakeClock(t)
+	reads := 0
+	f := newNATFollower(func() ([]conntrackEntry, error) {
+		reads++
+		return nil, fmt.Errorf("join target netns: %w", syscall.EPERM)
+	}, time.Minute)
+
+	f.refresh()
+	*now = now.Add(time.Hour)
+	f.refresh()
+
+	assert.Equal(t, 1, reads)
+	assert.Equal(t, snat.reply.reversed(), normalized(f, snat.reply.reversed()))
+}
+
+func TestFollowNATRetriesOtherErrors(t *testing.T) {
+	now := fakeClock(t)
+	var err error
+	f := newNATFollower(func() ([]conntrackEntry, error) { return []conntrackEntry{snat}, err }, time.Minute)
+
+	err = errors.New("no buffer space available")
+	f.refresh()
+	assert.Equal(t, snat.reply.reversed(), normalized(f, snat.reply.reversed()))
+
+	// the next batches before the retry interval don't read the table again
+	err = nil
+	*now = now.Add(natRetryInterval - time.Second)
+	f.refresh()
+	assert.Equal(t, snat.reply.reversed(), normalized(f, snat.reply.reversed()))
+
+	*now = now.Add(time.Second)
+	f.refresh()
+	assert.Equal(t, snat.orig, normalized(f, snat.reply.reversed()))
 }
 
 func TestFollowNATRefreshesForNewConnections(t *testing.T) {
-	previous := timeNow
-	t.Cleanup(func() { timeNow = previous })
-	now := time.Now()
-	timeNow = func() time.Time { return now }
-
+	now := fakeClock(t)
 	var entries []conntrackEntry
-	f := natFollower{list: func() ([]conntrackEntry, error) { return entries, nil }}
-	f.normalize(nil)
+	f := newNATFollower(func() ([]conntrackEntry, error) { return entries, nil }, time.Minute)
+	f.refresh()
 
 	// a connection opened after the last read is found once the next batch arrives
 	entries = []conntrackEntry{snat}
-	now = now.Add(natRefreshInterval)
-	r := record(snat.reply.reversed(), 2, 1000)
-	f.normalize([]*ebpf.Record{r})
+	*now = now.Add(natRefreshInterval)
+	f.refresh()
 
-	assert.Equal(t, snat.orig, endpoints(r))
+	assert.Equal(t, snat.orig, normalized(f, snat.reply.reversed()))
+}
+
+func TestFollowNATKeepsTranslationsConntrackDropped(t *testing.T) {
+	now := fakeClock(t)
+	entries := []conntrackEntry{snat}
+	f := newNATFollower(func() ([]conntrackEntry, error) { return entries, nil }, time.Minute)
+	f.refresh()
+
+	// conntrack drops the connection while its last flows are still on their way
+	entries = nil
+	*now = now.Add(natRefreshInterval)
+	f.refresh()
+	assert.Equal(t, snat.orig, normalized(f, snat.reply.reversed()))
+
+	// until the retain duration passes
+	*now = now.Add(time.Minute + time.Nanosecond)
+	f.refresh()
+	assert.Equal(t, snat.reply.reversed(), normalized(f, snat.reply.reversed()))
+	assert.Empty(t, f.retired)
+}
+
+func TestFollowNATReusedTupleReplacesRetiredTranslation(t *testing.T) {
+	now := fakeClock(t)
+	entries := []conntrackEntry{snat}
+	f := newNATFollower(func() ([]conntrackEntry, error) { return entries, nil }, time.Minute)
+	f.refresh()
+
+	entries = nil
+	*now = now.Add(natRefreshInterval)
+	f.refresh()
+
+	// another pod's connection gets the same node address and port
+	reused := conntrackEntry{
+		orig:  tuple("10.0.1.6", 50000, "140.82.112.3", 443),
+		reply: snat.reply,
+	}
+	entries = []conntrackEntry{reused}
+	*now = now.Add(natRefreshInterval)
+	f.refresh()
+
+	assert.Equal(t, reused.orig, normalized(f, snat.reply.reversed()))
 }
