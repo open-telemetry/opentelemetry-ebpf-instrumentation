@@ -7,4 +7,4 @@
 // clock domain than Go's wall-clock time.Time. Use MonoTimeNow to read
 // CLOCK_MONOTONIC directly, or KernelTime to convert an eBPF timestamp into
 // wall-clock time.
-package timing
+package timing // import "go.opentelemetry.io/obi/pkg/ebpf/timing"
