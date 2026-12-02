@@ -59,6 +59,9 @@ const (
 type javaHTTP1TestObjects struct {
 	RustCaps       *ebpf.Map     `ebpf:"rust_capabilities"`
 	RustThreads    *ebpf.Map     `ebpf:"rust_threads"`
+	RustTasks      *ebpf.Map     `ebpf:"rust_task_context"`
+	RustLiveSpans  *ebpf.Map     `ebpf:"rust_live_spans"`
+	RustH2Streams  *ebpf.Map     `ebpf:"rust_h2_streams"`
 	ServerIndex    *ebpf.Map     `ebpf:"http_server_trace_index"`
 	Servers        *ebpf.Map     `ebpf:"server_traces"`
 	HTTP2          *ebpf.Map     `ebpf:"ongoing_http2_grpc"`
@@ -125,6 +128,9 @@ func loadJavaHTTP1ReservationsWithLoops(t *testing.T, enabled, useBPFLoop bool) 
 	t.Cleanup(func() {
 		objs.RustCaps.Close()
 		objs.RustThreads.Close()
+		objs.RustTasks.Close()
+		objs.RustLiveSpans.Close()
+		objs.RustH2Streams.Close()
 		objs.ServerIndex.Close()
 		objs.Servers.Close()
 		objs.HTTP2.Close()

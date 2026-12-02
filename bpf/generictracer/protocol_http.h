@@ -398,6 +398,10 @@ static __always_inline void handle_http_response(unsigned char *small_buf,
                                                  lw_thread_t lw_thread) {
     process_http_response(info, small_buf);
     if (info->type == k_event_type_http_request) {
+        // 100 and 103 leave the status unset: the request is still running.
+        if (info->status) {
+            rust_end_server_span(&info->tp);
+        }
         cleanup_http_server_response_data(pid_conn, info);
     } else {
         delete_client_trace_info(pid_conn);
