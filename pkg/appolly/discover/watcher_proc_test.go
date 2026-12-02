@@ -412,7 +412,7 @@ func TestWatcherStartupPortScans(t *testing.T) {
 					acc.bpfWatcherIsReady()
 				}
 				fetchPorts, _ := acc.pollRequirements()
-				procs, err := fetchProcessPorts(fetchPorts)
+				procs, err := fetchProcessInfo(fetchPorts)
 				require.NoError(t, err)
 				require.Contains(t, procs, app.PID(42))
 				require.Equal(t, tc.wantReads == 0, acc.processTooNew(procs[42]), "only a port scan bypasses min_process_age")
@@ -611,7 +611,7 @@ func TestMinProcessAge(t *testing.T) {
 		output:            msg.NewQueue[[]Event[ProcessAttrs]](msg.ChannelBufferLen(1)),
 	}
 
-	procs, err := fetchProcessPorts(false)
+	procs, err := fetchProcessInfo(false)
 	require.NoError(t, err)
 	process, ok := procs[app.PID(1)]
 
@@ -626,7 +626,7 @@ func TestMinProcessAge(t *testing.T) {
 	assert.False(t, acc.processTooNew(process))
 
 	for range 10 {
-		procs, err = fetchProcessPorts(false)
+		procs, err = fetchProcessInfo(false)
 		require.NoError(t, err)
 	}
 

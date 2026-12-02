@@ -123,7 +123,7 @@ func ProcessWatcherWithCriteriaUpdates(
 		interval:          cfg.Discovery.PollInterval,
 		pids:              map[app.PID]ProcessAttrs{},
 		pidPorts:          map[pidPort]ProcessAttrs{},
-		listProcesses:     fetchProcessPorts,
+		listProcesses:     fetchProcessInfo,
 		executableReady:   ExecutableReady,
 		loadBPFWatcher:    loadBPFWatcher,
 		loadBPFLogger:     loadBPFLogger,
@@ -649,7 +649,7 @@ var processPidsFunc = process.Pids
 
 // fetchProcessConnections returns a map with the PIDs of all the running processes as a key,
 // and the open ports for the given process as a value
-func fetchProcessPorts(scanPorts bool) (map[app.PID]ProcessAttrs, error) {
+func fetchProcessInfo(scanPorts bool) (map[app.PID]ProcessAttrs, error) {
 	log := wplog()
 	processes := map[app.PID]ProcessAttrs{}
 	pids, err := processPidsFunc()
