@@ -2549,7 +2549,7 @@
                       "ecs"
                     ]
                   },
-                  "description": "Cloud metadata detectors to run. Omitting this list selects all four detectors; an empty list disables cloud detection."
+                  "description": "Cloud metadata detectors to run. Omitting this list enables all supported detectors, including detectors added in future releases. An explicit list enables only the named detectors; an empty list disables cloud detection."
                 },
                 "cluster_name": {
                   "type": "string",

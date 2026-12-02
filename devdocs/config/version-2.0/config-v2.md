@@ -1274,10 +1274,12 @@ extensions:
           detectors: [ec2, ecs]
 ```
 
-The supported detectors are `azure_vm`, `gcp`, `ec2`, and `ecs`. An omitted list
-runs all four detectors. An empty list (`detectors: []`) skips cloud detection,
-including cloud cluster-name lookup. Local and Kubernetes metadata and explicit
-host ID overrides remain active.
+The supported detectors are currently `azure_vm`, `gcp`, `ec2`, and `ecs`.
+Omitting `detectors` enables every supported detector, including detectors added
+in future releases. Specify an explicit list to enable only the named detectors
+across upgrades. An empty list (`detectors: []`) skips cloud detection, including
+cloud cluster-name lookup. Local and Kubernetes metadata and explicit host ID
+overrides remain active.
 
 Default service-name sources follow this selection: `ecs` requires `ecs`, and
 `route53` requires `ec2`. Explicit cloud service-name sources require their

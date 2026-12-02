@@ -705,7 +705,8 @@ extensions:
               # Overrides the host from address when checking the k8s-cache certificate.
               server_name: ""
         cloud:
-          # Omitted detectors select azure_vm, gcp, ec2, and ecs. [] skips cloud detection.
+          # Omission enables all supported detectors, including future additions.
+          # An explicit list enables only the named detectors; [] skips cloud detection.
           # detectors: [azure_vm, gcp, ec2, ecs]
           # Overrides automatic cloud cluster and region detection.
           cluster_name: ""
