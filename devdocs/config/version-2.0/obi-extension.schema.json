@@ -2538,24 +2538,18 @@
               "description": "Cloud metadata enricher configuration.\nIf omitted, implementation defaults are used.\n",
               "additionalProperties": true,
               "properties": {
-                "detection": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "properties": {
-                    "detectors": {
-                      "type": "array",
-                      "items": {
-                        "type": "string",
-                        "enum": [
-                          "azure_vm",
-                          "gcp",
-                          "ec2",
-                          "ecs"
-                        ]
-                      },
-                      "description": "Cloud metadata detectors to run. Omitting this list selects all four detectors; an empty list disables cloud detection."
-                    }
-                  }
+                "detectors": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "azure_vm",
+                      "gcp",
+                      "ec2",
+                      "ecs"
+                    ]
+                  },
+                  "description": "Cloud metadata detectors to run. Omitting this list selects all four detectors; an empty list disables cloud detection."
                 },
                 "cluster_name": {
                   "type": "string",

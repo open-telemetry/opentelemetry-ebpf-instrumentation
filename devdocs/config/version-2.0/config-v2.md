@@ -1261,7 +1261,7 @@ done in eBPF, such as Cilium's kube-proxy replacement, is not followed.
 
 ## Cloud metadata detection
 
-Use `extensions.obi.enrich.enrichers.cloud.detection.detectors` to select cloud
+Use `extensions.obi.enrich.enrichers.cloud.detectors` to select cloud
 metadata sources in standalone mode:
 
 ```yaml
@@ -1271,8 +1271,7 @@ extensions:
     enrich:
       enrichers:
         cloud:
-          detection:
-            detectors: [ec2, ecs]
+          detectors: [ec2, ecs]
 ```
 
 The supported detectors are `azure_vm`, `gcp`, `ec2`, and `ecs`. An omitted list

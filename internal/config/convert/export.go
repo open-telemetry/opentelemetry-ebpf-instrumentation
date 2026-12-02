@@ -17,6 +17,7 @@ import (
 	featureexport "go.opentelemetry.io/obi/pkg/export"
 	"go.opentelemetry.io/obi/pkg/export/instrumentations"
 	"go.opentelemetry.io/obi/pkg/export/otel/otelcfg"
+	"go.opentelemetry.io/obi/pkg/metadata"
 	"go.opentelemetry.io/obi/pkg/obi"
 	"go.opentelemetry.io/obi/pkg/transform"
 )
@@ -682,10 +683,10 @@ func insecureOTLPTransport(endpoint string) bool {
 }
 
 func enrich(cfg *obi.Config) *schema.Enrich {
-	detection := schema.CloudDetection{}
+	var detectors *[]metadata.CloudDetector
 	if cfg.CloudMetadata.Detectors != nil {
-		detectors := slices.Clone(cfg.CloudMetadata.Detectors)
-		detection.Detectors = &detectors
+		selected := slices.Clone(cfg.CloudMetadata.Detectors)
+		detectors = &selected
 	}
 
 	return &schema.Enrich{
@@ -717,7 +718,7 @@ func enrich(cfg *obi.Config) *schema.Enrich {
 				},
 			},
 			Cloud: schema.CloudEnricher{
-				Detection:       detection,
+				Detectors:       detectors,
 				ClusterName:     cfg.CloudMetadata.ClusterName,
 				Region:          cfg.CloudMetadata.Region,
 				RefreshInterval: schema.Duration(cfg.CloudMetadata.RefreshInterval),

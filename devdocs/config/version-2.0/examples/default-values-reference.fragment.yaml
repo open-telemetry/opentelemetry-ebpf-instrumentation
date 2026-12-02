@@ -706,7 +706,7 @@ extensions:
               server_name: ""
         cloud:
           # Omitted detectors select azure_vm, gcp, ec2, and ecs. [] skips cloud detection.
-          detection: {}
+          # detectors: [azure_vm, gcp, ec2, ecs]
           # Overrides automatic cloud cluster and region detection.
           cluster_name: ""
           region: ""

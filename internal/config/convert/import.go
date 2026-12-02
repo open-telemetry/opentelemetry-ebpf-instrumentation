@@ -2227,9 +2227,9 @@ func applyV2CloudEnricher(cfg *obi.Config, enrich *schema.Enrich, complete bool)
 	}
 
 	cloud := enrich.Enrichers.Cloud
-	if cloud.Detection.Detectors != nil {
-		cfg.CloudMetadata.Detectors = make([]metadata.CloudDetector, len(*cloud.Detection.Detectors))
-		copy(cfg.CloudMetadata.Detectors, *cloud.Detection.Detectors)
+	if cloud.Detectors != nil {
+		cfg.CloudMetadata.Detectors = make([]metadata.CloudDetector, len(*cloud.Detectors))
+		copy(cfg.CloudMetadata.Detectors, *cloud.Detectors)
 	}
 
 	if complete || completeCloudEnricher(cloud) {
