@@ -168,8 +168,7 @@ extensions:
     enrich:
       enrichers:
         cloud:
-          detection:
-            detectors: []
+          detectors: []
 `))
 	require.NoError(t, err)
 
@@ -187,42 +186,42 @@ func TestCloudDetectorSelectionRoundTrip(t *testing.T) {
 
 	for _, tc := range []struct {
 		name      string
-		detection string
+		cloud     string
 		detectors []metadata.CloudDetector
 		sources   []transform.Source
 	}{
 		{
-			name:      "omitted",
-			detection: "{}",
-			sources:   []transform.Source{transform.SourceK8s, transform.SourceECS, transform.SourceRoute53},
+			name:    "omitted",
+			cloud:   "{}",
+			sources: []transform.Source{transform.SourceK8s, transform.SourceECS, transform.SourceRoute53},
 		},
 		{
 			name:      "empty",
-			detection: "{detectors: []}",
+			cloud:     "{detectors: []}",
 			detectors: []metadata.CloudDetector{},
 			sources:   []transform.Source{transform.SourceK8s},
 		},
 		{
 			name:      "EC2",
-			detection: "{detectors: [ec2]}",
+			cloud:     "{detectors: [ec2]}",
 			detectors: []metadata.CloudDetector{metadata.CloudDetectorEC2},
 			sources:   []transform.Source{transform.SourceK8s, transform.SourceRoute53},
 		},
 		{
 			name:      "ECS",
-			detection: "{detectors: [ecs]}",
+			cloud:     "{detectors: [ecs]}",
 			detectors: []metadata.CloudDetector{metadata.CloudDetectorECS},
 			sources:   []transform.Source{transform.SourceK8s, transform.SourceECS},
 		},
 		{
 			name:      "GCP",
-			detection: "{detectors: [gcp]}",
+			cloud:     "{detectors: [gcp]}",
 			detectors: []metadata.CloudDetector{metadata.CloudDetectorGCP},
 			sources:   []transform.Source{transform.SourceK8s},
 		},
 		{
 			name:      "Azure",
-			detection: "{detectors: [azure_vm]}",
+			cloud:     "{detectors: [azure_vm]}",
 			detectors: []metadata.CloudDetector{metadata.CloudDetectorAzureVM},
 			sources:   []transform.Source{transform.SourceK8s},
 		},
@@ -237,9 +236,8 @@ extensions:
     version: "2.0"
     enrich:
       enrichers:
-        cloud:
-          detection: %s
-`, tc.detection)))
+        cloud: %s
+`, tc.cloud)))
 			require.NoError(t, err)
 			cfg, err := DocumentToRuntime(doc)
 			require.NoError(t, err)
@@ -268,15 +266,15 @@ func TestCloudDetectorSelectionRejectsInvalidInput(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
-		detection string
+		cloud     string
 		wantError string
 	}{
-		{"{enabled: true}", "enrich.enrichers.cloud.detection.enabled"},
-		{"{enabled: false}", "enrich.enrichers.cloud.detection.enabled"},
-		{"{enabled: false, detectors: [ec2]}", "enrich.enrichers.cloud.detection.enabled"},
+		{"{enabled: true}", "enrich.enrichers.cloud.enabled"},
+		{"{enabled: false}", "enrich.enrichers.cloud.enabled"},
+		{"{detection: {detectors: [ec2]}}", "enrich.enrichers.cloud.detection"},
 		{"{detectors: [unknown]}", `invalid detector "unknown"`},
 	} {
-		t.Run(tc.detection, func(t *testing.T) {
+		t.Run(tc.cloud, func(t *testing.T) {
 			t.Parallel()
 
 			doc, _, err := schema.ParseStandaloneYAML([]byte(fmt.Sprintf(`
@@ -286,9 +284,8 @@ extensions:
     version: "2.0"
     enrich:
       enrichers:
-        cloud:
-          detection: %s
-`, tc.detection)))
+        cloud: %s
+`, tc.cloud)))
 			require.NoError(t, err)
 			_, err = DocumentToRuntime(doc)
 			require.ErrorContains(t, err, tc.wantError)
@@ -303,7 +300,7 @@ func TestCloudDetectorSelectionPresentNilSlice(t *testing.T) {
 	cfg, err := V2ToRuntime(&schema.Extension{
 		Version: schema.SupportedVersion,
 		Enrich: &schema.Enrich{Enrichers: schema.Enrichers{Cloud: schema.CloudEnricher{
-			Detection: schema.CloudDetection{Detectors: &detectors},
+			Detectors: &detectors,
 		}}},
 	})
 	require.NoError(t, err)
@@ -333,8 +330,7 @@ extensions:
     enrich:
       enrichers:
         cloud:
-          detection:
-            detectors: []
+          detectors: []
       service_name:
         sources: [%s]
 `, source)))
@@ -343,7 +339,7 @@ extensions:
 			_, err = DocumentToRuntime(doc)
 
 			require.ErrorContains(t, err, fmt.Sprintf(
-				"enrich.service_name.sources: %q requires enrich.enrichers.cloud.detection.detectors to include %q",
+				"enrich.service_name.sources: %q requires enrich.enrichers.cloud.detectors to include %q",
 				source, detector,
 			))
 		})
@@ -385,8 +381,7 @@ extensions:
     enrich:
       enrichers:
         cloud:
-          detection:
-            detectors: []
+          detectors: []
       service_name:
         sources: %s
 `, tt.sources)))
@@ -512,9 +507,9 @@ func TestV2ToRuntimeRejectsUnsupportedEnrichment(t *testing.T) {
 		},
 		{
 			name: "cloud detection",
-			path: "enrich.enrichers.cloud.detection.enable",
+			path: "enrich.enrichers.cloud.detection",
 			mutate: func(enrich *schema.Enrich) {
-				enrich.Enrichers.Cloud.Detection.AdditionalProperties = map[string]any{"enable": false}
+				enrich.Enrichers.Cloud.AdditionalProperties = map[string]any{"detection": map[string]any{"enabled": false}}
 			},
 		},
 		{

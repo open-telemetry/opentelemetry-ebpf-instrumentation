@@ -46,7 +46,7 @@ func applyV2CloudServiceNameSources(cfg *obi.Config, sourcesOmitted bool) error 
 				continue
 			}
 			return fmt.Errorf(
-				"enrich.service_name.sources: %q requires enrich.enrichers.cloud.detection.detectors to include %q",
+				"enrich.service_name.sources: %q requires enrich.enrichers.cloud.detectors to include %q",
 				source, detector,
 			)
 		}
