@@ -6,6 +6,7 @@ package integration
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -21,14 +22,14 @@ import (
 
 	"go.opentelemetry.io/obi/internal/test/integration/components/docker"
 	"go.opentelemetry.io/obi/internal/test/integration/components/jaeger"
-	ti "go.opentelemetry.io/obi/pkg/test/integration"
 )
 
 const (
-	dynamicSpansJavaServer  = "http://localhost:18080"
-	dynamicSpansNodeServer  = "http://localhost:18090"
-	dynamicSpanPollInterval = 100 * time.Millisecond
-	dynamicSpanSettleWindow = 2 * time.Second
+	dynamicSpansJavaServer    = "http://localhost:18080"
+	dynamicSpansNodeServer    = "http://localhost:18090"
+	dynamicSpanPollInterval   = 100 * time.Millisecond
+	dynamicSpanSettleWindow   = 2 * time.Second
+	dynamicSpanErrorBodyLimit = 2048
 )
 
 func TestConfigDynamicSpansReload(t *testing.T) {
@@ -51,8 +52,8 @@ func TestConfigDynamicSpansReload(t *testing.T) {
 	httpClient := &http.Client{Timeout: 30 * time.Second}
 	t.Cleanup(httpClient.CloseIdleConnections)
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
-		ti.DoHTTPGetWithClient(ct, httpClient, dynamicSpansJavaServer+"/health", http.StatusOK)
-		ti.DoHTTPGetWithClient(ct, httpClient, dynamicSpansNodeServer+"/ready", http.StatusOK)
+		doDynamicSpansHTTPGet(ct, httpClient, dynamicSpansJavaServer+"/call/dynamic-readiness")
+		doDynamicSpansHTTPGet(ct, httpClient, dynamicSpansNodeServer+"/ready")
 	}, testTimeout, 250*time.Millisecond)
 
 	cl, err := client.New(client.FromEnv)
@@ -187,7 +188,7 @@ func waitDynamicSpanTrace(t *testing.T, httpClient *http.Client, workload dynami
 		attempt++
 		path := workload.path(fmt.Sprintf("%s-%d", marker, attempt))
 		start := time.Now().Truncate(time.Millisecond)
-		ti.DoHTTPGetWithClient(ct, httpClient, workload.port+path, http.StatusOK)
+		doDynamicSpansHTTPGet(ct, httpClient, workload.port+path)
 		require.EventuallyWithT(ct, func(traceCT *assert.CollectT) {
 			trace, err := dynamicSpanTrace(workload.service, path)
 			require.NoError(traceCT, err)
@@ -221,6 +222,38 @@ func waitDynamicSpanTrace(t *testing.T, httpClient *http.Client, workload dynami
 		}, dynamicSpanSettleWindow, dynamicSpanPollInterval, "dynamic span counts changed after they settled")
 		require.NoError(ct, queryErr)
 	}, testTimeout, 250*time.Millisecond)
+}
+
+func doDynamicSpansHTTPGet(t require.TestingT, httpClient *http.Client, target string) {
+	// Keep the request body used by DoHTTPGetWithClient to preserve this fixture's request shape.
+	request, err := http.NewRequest(http.MethodGet, target, strings.NewReader(`{"productId": 123456, "quantity": 100}`))
+	require.NoError(t, err, "build GET request for %s", target)
+	if err != nil {
+		return
+	}
+	request.Header.Set("Content-Type", "application/json")
+	resp, err := httpClient.Do(request)
+	require.NoError(t, err, "GET %s failed", target)
+	if err != nil {
+		return
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusOK {
+		return
+	}
+
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, dynamicSpanErrorBodyLimit+1))
+	truncated := len(body) > dynamicSpanErrorBodyLimit
+	if truncated {
+		body = body[:dynamicSpanErrorBodyLimit]
+	}
+	bodyReadError := ""
+	if readErr != nil {
+		bodyReadError = fmt.Sprintf("; reading response body failed: %v", readErr)
+	}
+	require.Equal(t, http.StatusOK, resp.StatusCode,
+		"GET %s returned HTTP %d (response body capped at %d bytes; truncated=%t): %q%s",
+		target, resp.StatusCode, dynamicSpanErrorBodyLimit, truncated, string(body), bodyReadError)
 }
 
 func dynamicSpanTrace(service, path string) (jaeger.Trace, error) {

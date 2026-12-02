@@ -12,11 +12,17 @@ services:
     ports:
       - "18080:8080"
 
+  downstream:
+    image: hatest-java-dynamic-spans
+    command: [downstream]
+
   proxy:
     image: hatest-java-dynamic-spans
     entrypoint: [/fixture/proxy]
     depends_on:
       java:
+        condition: service_started
+      downstream:
         condition: service_started
 
   node:
