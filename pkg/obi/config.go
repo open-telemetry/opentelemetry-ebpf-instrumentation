@@ -231,9 +231,8 @@ var DefaultConfig = Config{
 	},
 	PeerMetadata: peer.DefaultConfig(),
 	CloudMetadata: transform.CloudMetadataConfig{
-		DetectionEnabled: true,
-		RefreshInterval:  30 * time.Second,
-		Route53:          transform.Route53MetadataConfig{RefreshInterval: cloud.DefaultRoute53RefreshInterval},
+		RefreshInterval: 30 * time.Second,
+		Route53:         transform.Route53MetadataConfig{RefreshInterval: cloud.DefaultRoute53RefreshInterval},
 	},
 	NameResolver: &transform.NameResolverConfig{
 		Sources: []transform.Source{

@@ -1211,8 +1211,7 @@ extensions:
 ```
 
 The supported detectors are `azure_vm`, `gcp`, `ec2`, and `ecs`. Omitting
-`detectors` runs all four; setting `detectors: []` runs none. Setting
-`enabled: false` skips cloud metadata detection regardless of the detector list.
+`detectors` runs all four. Setting `detectors: []` runs none.
 
 The default `ecs` and `route53` service name sources require the ECS and EC2
 detectors, respectively. Explicit cloud sources must match selected detectors.

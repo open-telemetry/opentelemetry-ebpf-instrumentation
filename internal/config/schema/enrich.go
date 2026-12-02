@@ -101,7 +101,7 @@ type KubernetesSourceLabels struct {
 
 // CloudEnricher describes cloud metadata enrichment settings.
 type CloudEnricher struct {
-	Detection            CloudDetection `yaml:"detection"`
+	Detection            CloudDetection `yaml:"detection,omitempty"`
 	ClusterName          string         `yaml:"cluster_name"`
 	Region               string         `yaml:"region"`
 	RefreshInterval      Duration       `yaml:"refresh_interval"`
@@ -111,7 +111,6 @@ type CloudEnricher struct {
 
 // CloudDetection describes cloud metadata detection settings.
 type CloudDetection struct {
-	Enabled              *bool            `yaml:"enabled,omitempty"`
 	Detectors            *[]CloudDetector `yaml:"detectors,omitempty"`
 	AdditionalProperties map[string]any   `yaml:",inline"`
 }

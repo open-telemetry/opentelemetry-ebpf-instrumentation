@@ -118,8 +118,7 @@ func NewNodeMeta(
 	retryCfg RetryConfig,
 ) NodeMeta {
 	return NewNodeMetaWithMetadataProvider(ctx, overrideHost, &MetadataProvider{
-		K8sInformer:   kubeInformer,
-		CloudMetadata: CloudMetadataConfig{DetectionEnabled: true},
+		K8sInformer: kubeInformer,
 	}, retryCfg)
 }
 

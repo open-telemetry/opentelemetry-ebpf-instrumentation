@@ -213,9 +213,9 @@ func TestNewNodeMetaEC2DetectorSelection(t *testing.T) {
 		config   CloudMetadataConfig
 		wantsEC2 bool
 	}{
-		{"EC2 only", CloudMetadataConfig{DetectionEnabled: true, Detectors: []CloudDetector{CloudDetectorEC2}}, true},
-		{"ECS only", CloudMetadataConfig{DetectionEnabled: true, Detectors: []CloudDetector{CloudDetectorECS}}, false},
-		{"empty detector list", CloudMetadataConfig{DetectionEnabled: true, Detectors: []CloudDetector{}}, false},
+		{"EC2 only", CloudMetadataConfig{Detectors: []CloudDetector{CloudDetectorEC2}}, true},
+		{"ECS only", CloudMetadataConfig{Detectors: []CloudDetector{CloudDetectorECS}}, false},
+		{"empty detector list", CloudMetadataConfig{Detectors: []CloudDetector{}}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			requests.Store(0)

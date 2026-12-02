@@ -26,8 +26,6 @@ const (
 
 // CloudMetadataConfig configures overrides for detected cloud metadata.
 type CloudMetadataConfig struct {
-	// DetectionEnabled controls startup cloud metadata detection through Config v2.
-	DetectionEnabled bool `yaml:"-" env:"-"`
 	// Detectors limits cloud detection through Config v2. Nil selects all detectors.
 	Detectors []CloudDetector `yaml:"-" env:"-" jsonschema:"-" validate:"-"`
 	// ClusterName overrides automatic cluster detection.
@@ -43,7 +41,7 @@ type CloudMetadataConfig struct {
 
 // Detects reports whether the specified cloud metadata detector is enabled.
 func (c CloudMetadataConfig) Detects(detector CloudDetector) bool {
-	return c.DetectionEnabled && (c.Detectors == nil || slices.Contains(c.Detectors, detector))
+	return c.Detectors == nil || slices.Contains(c.Detectors, detector)
 }
 
 // Route53MetadataConfig maps A/AAAA records to fully qualified names.

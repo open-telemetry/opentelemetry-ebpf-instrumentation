@@ -764,12 +764,6 @@ func reconcileV2CloudServiceNameSources(cfg *obi.Config, sourcesOmitted bool) er
 		if !ok || cfg.CloudMetadata.Detects(detector) {
 			continue
 		}
-		if !cfg.CloudMetadata.DetectionEnabled {
-			return fmt.Errorf(
-				"enrich.service_name.sources: %q requires enrich.enrichers.cloud.detection.enabled to be true",
-				source,
-			)
-		}
 		return fmt.Errorf(
 			"enrich.service_name.sources: %q requires enrich.enrichers.cloud.detection.detectors to include %q",
 			source, detector,
@@ -2259,9 +2253,6 @@ func applyV2CloudEnricher(cfg *obi.Config, enrich *schema.Enrich, complete bool)
 	}
 
 	cloud := enrich.Enrichers.Cloud
-	if cloud.Detection.Enabled != nil {
-		cfg.CloudMetadata.DetectionEnabled = *cloud.Detection.Enabled
-	}
 	if cloud.Detection.Detectors != nil {
 		cfg.CloudMetadata.Detectors = make([]metadata.CloudDetector, len(*cloud.Detection.Detectors))
 		for i, detector := range *cloud.Detection.Detectors {

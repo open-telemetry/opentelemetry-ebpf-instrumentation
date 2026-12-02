@@ -689,11 +689,9 @@ extensions:
               # Overrides the host from address when checking the k8s-cache certificate.
               server_name: ""
         cloud:
-          # Set to false to skip cloud metadata detection at startup.
-          detection:
-            enabled: true
-            # Omitted detectors select azure_vm, gcp, ec2, and ecs. [] selects none.
-            # detectors: [ec2, ecs]
+          # Omitted detectors select azure_vm, gcp, ec2, and ecs. [] selects none.
+          # detection:
+          #   detectors: [ec2, ecs]
           # Overrides automatic cloud cluster and region detection.
           cluster_name: ""
           region: ""

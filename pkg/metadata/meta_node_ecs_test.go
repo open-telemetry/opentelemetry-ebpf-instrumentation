@@ -132,9 +132,7 @@ func TestNewNodeMetaECS(t *testing.T) {
 		{
 			name: "metadata provider",
 			get: func(ctx context.Context) NodeMeta {
-				return NewNodeMetaWithMetadataProvider(ctx, "host-override", &MetadataProvider{
-					CloudMetadata: CloudMetadataConfig{DetectionEnabled: true},
-				}, DefaultRetryConfig)
+				return NewNodeMetaWithMetadataProvider(ctx, "host-override", &MetadataProvider{}, DefaultRetryConfig)
 			},
 		},
 	} {
@@ -163,7 +161,7 @@ func TestNewNodeMetaECSDetectionDisabled(t *testing.T) {
 	t.Setenv("ECS_CONTAINER_METADATA_URI", "")
 
 	got := NewNodeMetaWithMetadataProvider(t.Context(), "host-override", &MetadataProvider{
-		CloudMetadata: CloudMetadataConfig{DetectionEnabled: false},
+		CloudMetadata: CloudMetadataConfig{Detectors: []CloudDetector{}},
 	}, DefaultRetryConfig)
 
 	assert.Zero(t, requests.Load())
@@ -191,11 +189,10 @@ func TestNewNodeMetaECSDetectorSelection(t *testing.T) {
 		config   CloudMetadataConfig
 		wantsECS bool
 	}{
-		{"ECS only", CloudMetadataConfig{DetectionEnabled: true, Detectors: []CloudDetector{CloudDetectorECS}}, true},
-		{"EC2 and ECS", CloudMetadataConfig{DetectionEnabled: true, Detectors: []CloudDetector{CloudDetectorEC2, CloudDetectorECS}}, true},
-		{"EC2 only", CloudMetadataConfig{DetectionEnabled: true, Detectors: []CloudDetector{CloudDetectorEC2}}, false},
-		{"empty detector list", CloudMetadataConfig{DetectionEnabled: true, Detectors: []CloudDetector{}}, false},
-		{"detection disabled", CloudMetadataConfig{DetectionEnabled: false, Detectors: []CloudDetector{CloudDetectorECS}}, false},
+		{"ECS only", CloudMetadataConfig{Detectors: []CloudDetector{CloudDetectorECS}}, true},
+		{"EC2 and ECS", CloudMetadataConfig{Detectors: []CloudDetector{CloudDetectorEC2, CloudDetectorECS}}, true},
+		{"EC2 only", CloudMetadataConfig{Detectors: []CloudDetector{CloudDetectorEC2}}, false},
+		{"empty detector list", CloudMetadataConfig{Detectors: []CloudDetector{}}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			requests.Store(0)
