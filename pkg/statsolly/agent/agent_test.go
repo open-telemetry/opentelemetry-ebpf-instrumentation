@@ -27,16 +27,18 @@ type noopFetcher struct{}
 func (noopFetcher) Close() error                    { return nil }
 func (noopFetcher) StatsEventsMap() *ciliumebpf.Map { return nil }
 func (noopFetcher) DebugEventsMap() *ciliumebpf.Map { return nil }
+func (noopFetcher) TCPIoAccumMap() *ciliumebpf.Map  { return nil }
 
 func TestRunForwardsRecordsDrainedAfterTheSignal(t *testing.T) {
 	exported := msg.NewQueue[[]*ebpf.Stat](msg.ChannelBufferLen(10))
 	exportedStats := exported.Subscribe()
 
 	stats := Stats{
-		agentIP: net.ParseIP("1.2.3.4"),
-		ctxInfo: &global.ContextInfo{OverrideStatsExportQueue: exported},
-		cfg:     &obi.Config{ChannelBufferLen: 10, ChannelSendTimeout: time.Minute, ShutdownTimeout: 10 * time.Second},
-		fetcher: noopFetcher{},
+		agentIP:        net.ParseIP("1.2.3.4"),
+		ctxInfo:        &global.ContextInfo{OverrideStatsExportQueue: exported},
+		cfg:            &obi.Config{ChannelBufferLen: 10, ChannelSendTimeout: time.Minute, ShutdownTimeout: 10 * time.Second},
+		fetcher:        noopFetcher{},
+		probesDetached: make(chan struct{}),
 	}
 
 	originalTracer := newRingBufTracer

@@ -197,6 +197,12 @@ section empty once drained.
   hosts with context propagation enabled, in both OTLP and Prometheus. Kernel TLS sends are
   counted too, and on kernels before 6.5 every sendpage path: `sendfile()`, splice, and
   in-kernel senders such as NFS, NVMe/TCP, iSCSI, Ceph and ESP-in-TCP.
+- `obi.stat.tcp.io` (`obi_stat_tcp_io_bytes_total` in Prometheus) reports the bytes of every
+  open connection every 10 seconds. Before, a socket's bytes were exported every 10 send or
+  receive calls or when it closed: an idle keep-alive connection reported nothing until it
+  closed, and a busy one within a few seconds. Idle connections now report earlier, busy ones
+  up to about 10 seconds later. For connections that close normally, totals are unchanged, in
+  both OTLP and Prometheus.
 - A worker that takes jobs off a Redis queue outside a request gets one trace per job, rooted
   at the fetch that took it, instead of a trace per call. Spans and metrics are unchanged; the
   client spans of a job gain a parent. A Config v2 rule turns it off with
