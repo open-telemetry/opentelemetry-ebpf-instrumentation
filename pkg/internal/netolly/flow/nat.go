@@ -52,26 +52,22 @@ type conntrackEntry struct {
 // node rewrites its addresses, to the connection's real ends.
 type natTable map[natTuple]natTuple
 
-func newNATTable(entries []conntrackEntry) natTable {
-	table := natTable{}
-	for _, e := range entries {
-		if proto := transport.Protocol(e.orig.proto); proto != transport.TCP && proto != transport.UDP {
-			continue
-		}
-		// without translation, the reply tuple is the original one reversed
-		if e.reply == e.orig.reversed() {
-			continue
-		}
-		// the client is the original source, and the server is whoever answers
-		forward := natTuple{proto: e.orig.proto, src: e.orig.src, dst: e.reply.src, srcPort: e.orig.srcPort, dstPort: e.reply.srcPort}
-		reply := forward.reversed()
-
-		table[e.orig] = forward
-		table[e.reply.reversed()] = forward
-		table[e.reply] = reply
-		table[e.orig.reversed()] = reply
+func (table natTable) add(e conntrackEntry) {
+	if proto := transport.Protocol(e.orig.proto); proto != transport.TCP && proto != transport.UDP {
+		return
 	}
-	return table
+	// without translation, the reply tuple is the original one reversed
+	if e.reply == e.orig.reversed() {
+		return
+	}
+	// the client is the original source, and the server is whoever answers
+	forward := natTuple{proto: e.orig.proto, src: e.orig.src, dst: e.reply.src, srcPort: e.orig.srcPort, dstPort: e.reply.srcPort}
+	reply := forward.reversed()
+
+	table[e.orig] = forward
+	table[e.reply.reversed()] = forward
+	table[e.reply] = reply
+	table[e.orig.reversed()] = reply
 }
 
 type retiredEnds struct {
@@ -81,42 +77,52 @@ type retiredEnds struct {
 
 // natFollower keeps a recent copy of the host's conntrack table.
 type natFollower struct {
-	list func() ([]conntrackEntry, error)
+	list func(add func(conntrackEntry)) error
 	// how long a translation outlives its conntrack entry, for the flows still on their way
 	retain  time.Duration
 	table   natTable
 	retired map[natTuple]retiredEnds
 
-	batchTime   time.Time
-	nextRefresh time.Time
-	disabled    bool
-	failing     bool
+	batchTime time.Time
+	lastRead  time.Time
+	retryAt   time.Time
+	disabled  bool
+	failing   bool
 }
 
-func newNATFollower(list func() ([]conntrackEntry, error), retain time.Duration) *natFollower {
+func newNATFollower(list func(add func(conntrackEntry)) error, retain time.Duration) *natFollower {
 	return &natFollower{list: list, retain: retain, table: natTable{}, retired: map[natTuple]retiredEnds{}}
 }
 
-func (f *natFollower) refresh() {
+func (f *natFollower) refresh(overflow bool) {
 	if f.disabled {
 		return
 	}
 	f.batchTime = timeNow()
-	if f.batchTime.Before(f.nextRefresh) {
+	if f.batchTime.Before(f.retryAt) {
+		return
+	}
+	if overflow && f.batchTime.Before(f.lastRead.Add(natRefreshInterval)) {
 		return
 	}
 
 	start := time.Now()
-	entries, err := f.list()
+	// sized like the previous read, so that a large table isn't rehashed while it fills
+	table := make(natTable, len(f.table))
+	entries := 0
+	err := f.list(func(e conntrackEntry) {
+		entries++
+		table.add(e)
+	})
 	if err != nil {
 		f.fail(err)
 		return
 	}
-	dlog().Debug("read the conntrack table", "entries", len(entries), "duration", time.Since(start))
+	dlog().Debug("read the conntrack table", "entries", entries, "duration", time.Since(start))
 
 	f.failing = false
-	f.replace(newNATTable(entries))
-	f.nextRefresh = f.batchTime.Add(natRefreshInterval)
+	f.replace(table)
+	f.lastRead = f.batchTime
 }
 
 func (f *natFollower) fail(err error) {
@@ -134,7 +140,7 @@ func (f *natFollower) fail(err error) {
 	}
 	f.failing = true
 	f.replace(natTable{})
-	f.nextRefresh = f.batchTime.Add(natRetryInterval)
+	f.retryAt = f.batchTime.Add(natRetryInterval)
 }
 
 // replace keeps the translations missing from the new table for the retain duration.

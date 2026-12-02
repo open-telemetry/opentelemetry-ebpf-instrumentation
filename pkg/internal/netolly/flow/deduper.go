@@ -99,8 +99,8 @@ func DeduperProvider(dd *Deduper, input, output *msg.Queue[[]*ebpf.Record]) swar
 			defer output.Close()
 			for records := range in {
 				cache.removeExpired()
-				if nat != nil {
-					nat.refresh()
+				if nat != nil && len(records) > 0 {
+					nat.refresh(overflowed(records))
 				}
 				fwd := make([]*ebpf.Record, 0, len(records))
 				for _, record := range records {
@@ -125,6 +125,11 @@ func DeduperProvider(dd *Deduper, input, output *msg.Queue[[]*ebpf.Record]) swar
 			}
 		}, nil
 	}
+}
+
+// the ring buffer forwards each flow that didn't fit in the map on its own, with the insertion error
+func overflowed(records []*ebpf.Record) bool {
+	return len(records) == 1 && records[0].Metrics.Errno != 0
 }
 
 // isDupe returns whether the passed record has been already checked for duplicate for

@@ -76,9 +76,19 @@ func normalized(f *natFollower, packet natTuple) natTuple {
 	return packetTuple(r)
 }
 
+// listing lists what entries holds at each read.
+func listing(entries *[]conntrackEntry) func(func(conntrackEntry)) error {
+	return func(add func(conntrackEntry)) error {
+		for _, e := range *entries {
+			add(e)
+		}
+		return nil
+	}
+}
+
 func TestNATTable(t *testing.T) {
-	f := newNATFollower(func() ([]conntrackEntry, error) { return []conntrackEntry{snat, dnat, plain}, nil }, time.Minute)
-	f.refresh()
+	f := newNATFollower(listing(&[]conntrackEntry{snat, dnat, plain}), time.Minute)
+	f.refresh(false)
 
 	for _, tc := range []struct {
 		name   string
@@ -115,7 +125,7 @@ func runDeduper(t *testing.T) (*msg.Queue[[]*ebpf.Record], <-chan []*ebpf.Record
 func TestDedupeFollowNAT(t *testing.T) {
 	previous := conntrackLister
 	t.Cleanup(func() { conntrackLister = previous })
-	conntrackLister = func() ([]conntrackEntry, error) { return []conntrackEntry{snat, dnat}, nil }
+	conntrackLister = listing(&[]conntrackEntry{snat, dnat})
 	input, output := runDeduper(t)
 
 	// each connection is seen at the pod interface (1) and, translated, at the node interface (2)
@@ -135,7 +145,7 @@ func TestDedupeFollowNAT(t *testing.T) {
 func TestDedupeFollowNATHairpin(t *testing.T) {
 	previous := conntrackLister
 	t.Cleanup(func() { conntrackLister = previous })
-	conntrackLister = func() ([]conntrackEntry, error) { return []conntrackEntry{hairpin}, nil }
+	conntrackLister = listing(&[]conntrackEntry{hairpin})
 	input, output := runDeduper(t)
 
 	// both observations cross the pod's own host-side interface (3)
@@ -155,14 +165,14 @@ func TestDedupeFollowNATHairpin(t *testing.T) {
 func TestFollowNATPermissionErrorDisablesIt(t *testing.T) {
 	now := fakeClock(t)
 	reads := 0
-	f := newNATFollower(func() ([]conntrackEntry, error) {
+	f := newNATFollower(func(func(conntrackEntry)) error {
 		reads++
-		return nil, fmt.Errorf("join target netns: %w", syscall.EPERM)
+		return fmt.Errorf("join target netns: %w", syscall.EPERM)
 	}, time.Minute)
 
-	f.refresh()
+	f.refresh(false)
 	*now = now.Add(time.Hour)
-	f.refresh()
+	f.refresh(false)
 
 	assert.Equal(t, 1, reads)
 	assert.Equal(t, snat.reply.reversed(), normalized(f, snat.reply.reversed()))
@@ -171,52 +181,84 @@ func TestFollowNATPermissionErrorDisablesIt(t *testing.T) {
 func TestFollowNATRetriesOtherErrors(t *testing.T) {
 	now := fakeClock(t)
 	var err error
-	f := newNATFollower(func() ([]conntrackEntry, error) { return []conntrackEntry{snat}, err }, time.Minute)
+	// a read that fails midway, after listing some entries
+	f := newNATFollower(func(add func(conntrackEntry)) error {
+		add(snat)
+		return err
+	}, time.Minute)
 
 	err = errors.New("no buffer space available")
-	f.refresh()
+	f.refresh(false)
 	assert.Equal(t, snat.reply.reversed(), normalized(f, snat.reply.reversed()))
 
 	// the next batches before the retry interval don't read the table again
 	err = nil
 	*now = now.Add(natRetryInterval - time.Second)
-	f.refresh()
+	f.refresh(false)
 	assert.Equal(t, snat.reply.reversed(), normalized(f, snat.reply.reversed()))
 
 	*now = now.Add(time.Second)
-	f.refresh()
+	f.refresh(false)
 	assert.Equal(t, snat.orig, normalized(f, snat.reply.reversed()))
 }
 
 func TestFollowNATRefreshesForNewConnections(t *testing.T) {
-	now := fakeClock(t)
+	fakeClock(t)
 	var entries []conntrackEntry
-	f := newNATFollower(func() ([]conntrackEntry, error) { return entries, nil }, time.Minute)
-	f.refresh()
+	f := newNATFollower(listing(&entries), time.Minute)
+	f.refresh(false)
 
-	// a connection opened after the last read is found once the next batch arrives
+	// a map eviction holds connections opened since the last read, however recent it was
 	entries = []conntrackEntry{snat}
-	*now = now.Add(natRefreshInterval)
-	f.refresh()
+	f.refresh(false)
 
 	assert.Equal(t, snat.orig, normalized(f, snat.reply.reversed()))
+}
+
+func TestFollowNATOverflowReusesRecentRead(t *testing.T) {
+	now := fakeClock(t)
+	reads := 0
+	f := newNATFollower(func(add func(conntrackEntry)) error {
+		reads++
+		add(snat)
+		return nil
+	}, time.Minute)
+	f.refresh(false)
+
+	f.refresh(true)
+	*now = now.Add(natRefreshInterval - time.Nanosecond)
+	f.refresh(true)
+	assert.Equal(t, 1, reads)
+
+	*now = now.Add(time.Nanosecond)
+	f.refresh(true)
+	assert.Equal(t, 2, reads)
+}
+
+func TestOverflowed(t *testing.T) {
+	overflow := record(snat.orig, 1, 100)
+	overflow.Metrics.Errno = uint8(syscall.E2BIG)
+
+	assert.True(t, overflowed([]*ebpf.Record{overflow}))
+	assert.False(t, overflowed([]*ebpf.Record{record(snat.orig, 1, 100)}))
+	assert.False(t, overflowed([]*ebpf.Record{overflow, record(dnat.orig, 1, 100)}))
 }
 
 func TestFollowNATKeepsTranslationsConntrackDropped(t *testing.T) {
 	now := fakeClock(t)
 	entries := []conntrackEntry{snat}
-	f := newNATFollower(func() ([]conntrackEntry, error) { return entries, nil }, time.Minute)
-	f.refresh()
+	f := newNATFollower(listing(&entries), time.Minute)
+	f.refresh(false)
 
 	// conntrack drops the connection while its last flows are still on their way
 	entries = nil
 	*now = now.Add(natRefreshInterval)
-	f.refresh()
+	f.refresh(false)
 	assert.Equal(t, snat.orig, normalized(f, snat.reply.reversed()))
 
 	// until the retain duration passes
 	*now = now.Add(time.Minute + time.Nanosecond)
-	f.refresh()
+	f.refresh(false)
 	assert.Equal(t, snat.reply.reversed(), normalized(f, snat.reply.reversed()))
 	assert.Empty(t, f.retired)
 }
@@ -224,12 +266,12 @@ func TestFollowNATKeepsTranslationsConntrackDropped(t *testing.T) {
 func TestFollowNATReusedTupleReplacesRetiredTranslation(t *testing.T) {
 	now := fakeClock(t)
 	entries := []conntrackEntry{snat}
-	f := newNATFollower(func() ([]conntrackEntry, error) { return entries, nil }, time.Minute)
-	f.refresh()
+	f := newNATFollower(listing(&entries), time.Minute)
+	f.refresh(false)
 
 	entries = nil
 	*now = now.Add(natRefreshInterval)
-	f.refresh()
+	f.refresh(false)
 
 	// another pod's connection gets the same node address and port
 	reused := conntrackEntry{
@@ -238,7 +280,7 @@ func TestFollowNATReusedTupleReplacesRetiredTranslation(t *testing.T) {
 	}
 	entries = []conntrackEntry{reused}
 	*now = now.Add(natRefreshInterval)
-	f.refresh()
+	f.refresh(false)
 
 	assert.Equal(t, reused.orig, normalized(f, snat.reply.reversed()))
 }

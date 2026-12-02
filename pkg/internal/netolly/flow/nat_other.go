@@ -7,6 +7,6 @@ package flow // import "go.opentelemetry.io/obi/pkg/internal/netolly/flow"
 
 import "errors"
 
-func listConntrack() ([]conntrackEntry, error) {
-	return nil, errors.New("conntrack is only available on Linux")
+func listConntrack(func(conntrackEntry)) error {
+	return errors.New("conntrack is only available on Linux")
 }
