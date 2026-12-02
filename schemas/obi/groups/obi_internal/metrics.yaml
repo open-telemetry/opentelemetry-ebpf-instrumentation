@@ -34,6 +34,9 @@ metrics:
       - ref: service.version
         requirement_level:
           conditionally_required: if the workload reported a version
+      - ref: jvm.language
+        requirement_level:
+          conditionally_required: if the main JAR of a JVM workload identifies its language
       - ref: telemetry.sdk.language
         requirement_level: required
       - ref: telemetry.sdk.name
@@ -165,6 +168,9 @@ metrics:
       - ref: service.version
         requirement_level:
           conditionally_required: if the workload reported a version
+      - ref: jvm.language
+        requirement_level:
+          conditionally_required: if the main JAR of a JVM workload identifies its language
       - ref: telemetry.sdk.language
         requirement_level: required
       - ref: telemetry.sdk.name

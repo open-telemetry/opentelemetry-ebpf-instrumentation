@@ -79,6 +79,14 @@ Attributes carried by OBI's own internal (obi.*) OTLP metrics. Keys are namespac
 | `subscriber` | string | development | Name of the pipeline stage consuming the internal queue, as given to msg.SubscriberName when the stage subscribed. Subscribers that do not provide a name fall back to the name of the queue they subscribed to. | discover.CriteriaMatcher; traceAttacher |
 | `telemetry.type` | string | development | Which OBI pipeline avoided instrumenting a service that already has OpenTelemetry instrumentation. Value is "metrics" or "traces". | metrics; traces |
 
+## `registry.obi.jvm`
+
+Language the main JAR of a JVM application was built with.
+
+| Attribute | Type | Stability | Description | Examples |
+| --- | --- | --- | --- | --- |
+| `jvm.language` | string | development | Language the application in the main JAR of a `java -jar` launch was built with, taken from metadata the compiler writes for the application: its Kotlin module file, the main class's TASTy file, or the Scala-Compiler-Version manifest header. When libraries merged into the JAR bring their own Kotlin module files, only one that lists the main class's package counts. Omitted when no such metadata is found, which includes Java applications. This does not describe every language used by a mixed-language application. | kotlin; scala |
+
 ## `registry.obi.k8s`
 
 Kubernetes metadata OBI's k8s decorator (pkg/transform/k8s.go) attaches to the resource attributes of every decorated signal, beyond the upstream `k8s.*` semconv attributes (`k8s.pod.name`, `k8s.namespace.name`, …) it also sets. Declared here because upstream semconv has no equivalent for the "top-level owner" abstraction OBI uses to name the workload independently of its kind.

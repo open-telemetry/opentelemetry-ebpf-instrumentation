@@ -80,12 +80,12 @@ func TestResolveServiceMetadata(t *testing.T) {
 		assert.Equal(t, "2.0", service.Metadata[serviceVersion])
 	})
 
-	t.Run("explicit name and version skip process inspection", func(t *testing.T) {
+	t.Run("explicit name, version and language skip process inspection", func(t *testing.T) {
 		root := t.TempDir()
 		expectedErr := errors.New("must not inspect")
 		fileInfo := mockJavaProcessWithErrors(t, root, nil, nil, expectedErr, expectedErr)
 		fileInfo.SetUID(svc.UID{Name: "explicit-orders"})
-		fileInfo.SetMetadata(map[attr.Name]string{serviceVersion: "2.0"})
+		fileInfo.SetMetadata(map[attr.Name]string{serviceVersion: "2.0", jvmLanguage: languageKotlin})
 
 		err := ResolveServiceMetadata(fileInfo)
 
@@ -214,7 +214,10 @@ func TestServiceResourceLimits(t *testing.T) {
 func TestParseManifest(t *testing.T) {
 	manifest := []byte("Implementation-Title: Orders \r\n Service\r\nImplementation-Version: 1.2.3\r\n\r\nName: ignored\r\n")
 
-	assert.Equal(t, ServiceMetadata{Name: "Orders Service", Version: "1.2.3"}, parseManifest(manifest))
+	assert.Equal(t, map[string]string{
+		"Implementation-Title":   "Orders Service",
+		"Implementation-Version": "1.2.3",
+	}, parseManifest(manifest))
 }
 
 func mockJavaProcess(t *testing.T, root string, args []string, env map[string]string) *exec.FileInfo {

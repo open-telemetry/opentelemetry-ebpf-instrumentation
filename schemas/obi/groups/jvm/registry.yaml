@@ -1,0 +1,30 @@
+# OBI reports `telemetry.sdk.language=java` for every JVM process.
+# `jvm.language` adds the language the application was written in, when the
+# compiler left metadata for it in the application's main JAR.
+file_format: definition/2
+attributes:
+  - key: jvm.language
+    annotations:
+      obi:
+        upstream_deviation: upstream defines no attribute for the language a JVM application was written in
+    type: string
+    stability: development
+    brief: >
+      Language the application in the main JAR of a `java -jar` launch was
+      built with, taken from metadata the compiler writes for the application:
+      its Kotlin module file, the main class's TASTy file, or the
+      Scala-Compiler-Version manifest header. When libraries merged into the
+      JAR bring their own Kotlin module files, only one that lists the main
+      class's package counts. Omitted when no such metadata is found, which
+      includes Java applications. This does not describe every language used
+      by a mixed-language application.
+    examples: ["kotlin", "scala"]
+
+attribute_groups:
+  - id: registry.obi.jvm
+    visibility: public
+    brief: >
+      Language the main JAR of a JVM application was built with.
+    stability: development
+    attributes:
+      - ref: jvm.language

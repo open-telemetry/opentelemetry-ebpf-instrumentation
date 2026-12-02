@@ -30,7 +30,11 @@ const (
 	envSpringApplicationName = "SPRING_APPLICATION_NAME"
 	springApplicationName    = "spring.application.name"
 	serviceVersion           = attr.Name("service.version")
+	jvmLanguage              = attr.Name("jvm.language")
 	maxPlaceholderExpansions = 32
+
+	manifestPath            = "META-INF/MANIFEST.MF"
+	springBootClassesPrefix = "BOOT-INF/classes/"
 )
 
 var (
@@ -41,8 +45,9 @@ var (
 
 // ServiceMetadata contains service resource attributes derived from a Java launch.
 type ServiceMetadata struct {
-	Name    string
-	Version string
+	Name     string
+	Version  string
+	Language string
 }
 
 var springResourceNames = []string{
@@ -55,7 +60,7 @@ var springResourceNames = []string{
 }
 
 // ResolveServiceMetadata derives missing Java service metadata from Spring configuration,
-// the application manifest, and the launch JAR name.
+// the application manifest, and the launch JAR.
 func ResolveServiceMetadata(fileInfo *exec.FileInfo) error {
 	if fileInfo == nil {
 		return errors.New("java service metadata requires process file info")
@@ -64,7 +69,8 @@ func ResolveServiceMetadata(fileInfo *exec.FileInfo) error {
 	service := fileInfo.ServiceAttrs()
 	resolveName := service.UID.Name == ""
 	resolveVersion := service.Metadata[serviceVersion] == ""
-	if !resolveName && !resolveVersion {
+	resolveLanguage := service.Metadata[jvmLanguage] == ""
+	if !resolveName && !resolveVersion && !resolveLanguage {
 		return nil
 	}
 
@@ -92,6 +98,10 @@ func ResolveServiceMetadata(fileInfo *exec.FileInfo) error {
 	}
 
 	launch := ParseJavaLaunch(args, env)
+	if !resolveName && !resolveVersion && launch.Jar == "" {
+		return nil
+	}
+
 	var roots []ScanRoot
 	var mainJarPath string
 	if cmdlineErr == nil && cwdErr == nil {
@@ -109,7 +119,7 @@ func ResolveServiceMetadata(fileInfo *exec.FileInfo) error {
 	}
 
 	manifest := ServiceMetadata{}
-	if mainJarPath != "" && (resolveVersion || name == "") {
+	if mainJarPath != "" && (resolveVersion || name == "" || resolveLanguage) {
 		manifest = manifestServiceMetadata(mainJarPath)
 	}
 	if resolveName && name == "" {
@@ -128,6 +138,11 @@ func ResolveServiceMetadata(fileInfo *exec.FileInfo) error {
 
 	if resolveVersion && manifest.Version != "" {
 		service.Metadata[serviceVersion] = manifest.Version
+		fileInfo.SetMetadata(service.Metadata)
+	}
+
+	if resolveLanguage && manifest.Language != "" {
+		service.Metadata[jvmLanguage] = manifest.Language
 		fileInfo.SetMetadata(service.Metadata)
 	}
 
@@ -238,13 +253,13 @@ func readArchiveResource(path, name string) ([]byte, bool) {
 	var bootEntry *zip.File
 	for _, file := range reader.File {
 		entryName := filepath.ToSlash(file.Name)
-		if entryName == "BOOT-INF/classes/" || strings.HasPrefix(entryName, "BOOT-INF/classes/") {
+		if strings.HasPrefix(entryName, springBootClassesPrefix) {
 			bootLayout = true
 		}
 		switch entryName {
 		case name:
 			rootEntry = file
-		case "BOOT-INF/classes/" + name:
+		case springBootClassesPrefix + name:
 			bootEntry = file
 		}
 	}
@@ -261,17 +276,29 @@ func manifestServiceMetadata(path string) ServiceMetadata {
 	}
 	defer reader.Close()
 
-	for _, file := range reader.File {
-		if filepath.ToSlash(file.Name) != "META-INF/MANIFEST.MF" {
-			continue
-		}
-		data, ok := readZipEntry(file)
-		if !ok {
-			return ServiceMetadata{}
-		}
-		return parseManifest(data)
+	headers := manifestHeaders(reader.File)
+	return ServiceMetadata{
+		Name:     headers["Implementation-Title"],
+		Version:  headers["Implementation-Version"],
+		Language: languageFromJar(reader.File, headers),
 	}
-	return ServiceMetadata{}
+}
+
+func manifestHeaders(files []*zip.File) map[string]string {
+	data, ok := readZipEntry(archiveEntry(files, manifestPath))
+	if !ok {
+		return nil
+	}
+	return parseManifest(data)
+}
+
+func archiveEntry(files []*zip.File, name string) *zip.File {
+	for _, file := range files {
+		if filepath.ToSlash(file.Name) == name {
+			return file
+		}
+	}
+	return nil
 }
 
 func openArchive(path string) (*zip.ReadCloser, bool) {
@@ -297,7 +324,7 @@ func readZipEntry(file *zip.File) ([]byte, bool) {
 	return data, err == nil && int64(len(data)) <= maxServiceResourceBytes
 }
 
-func parseManifest(data []byte) ServiceMetadata {
+func parseManifest(data []byte) map[string]string {
 	values := map[string]string{}
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	scanner.Buffer(make([]byte, 1024), int(maxServiceResourceBytes))
@@ -319,10 +346,7 @@ func parseManifest(data []byte) ServiceMetadata {
 		key = line[:separator]
 		values[key] = strings.TrimPrefix(line[separator+1:], " ")
 	}
-	return ServiceMetadata{
-		Name:    values["Implementation-Title"],
-		Version: values["Implementation-Version"],
-	}
+	return values
 }
 
 func propertyValue(data []byte, wanted string) string {
