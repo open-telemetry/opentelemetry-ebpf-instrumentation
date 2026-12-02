@@ -320,17 +320,6 @@
       "allowedVersions": "/^3\\.14(\\.|-|$)/"
     },
     {
-      "description": "Keep Laravel and Slim route fixtures on PHP 8.5 until their locked dependencies support PHP 8.6",
-      "matchManagers": ["dockerfile"],
-      "matchFileNames": [
-        "internal/test/integration/components/php/harvest/laravel/Dockerfile",
-        "internal/test/integration/components/php/harvest/slim/Dockerfile"
-      ],
-      "matchDatasources": ["docker"],
-      "matchPackageNames": ["php", "docker.io/library/php", "library/php"],
-      "allowedVersions": "/^8\\.5\\./"
-    },
-    {
       "description": "Keep ZooKeeper-based Kafka test fixtures on the 3.9 release line",
       "matchManagers": ["docker-compose"],
       "matchFileNames": ["internal/test/**"],
@@ -424,6 +413,18 @@
       "matchFileNames": ["internal/test/**"],
       "matchUpdateTypes": ["patch", "digest"],
       "enabled": false
+    },
+    {
+      "description": "Keep Laravel and Slim route fixtures on PHP 8.5 until their locked dependencies support PHP 8.6",
+      "matchManagers": ["dockerfile"],
+      "matchFileNames": [
+        "internal/test/integration/components/php/harvest/laravel/Dockerfile",
+        "internal/test/integration/components/php/harvest/slim/Dockerfile"
+      ],
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["php", "docker.io/library/php", "library/php"],
+      "allowedVersions": "/^8\\.5\\./",
+      "enabled": true
     },
     {
       "description": "Keep the Java HttpClient fixture's pinned Gradle images current",
