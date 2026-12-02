@@ -1,0 +1,45 @@
+name: PR CI
+
+on:
+  pull_request:
+    branches: [main, release-*]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  actions: read
+  checks: read
+  contents: read
+
+concurrency:
+  group: pr-ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  required-checks:
+    name: Required checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 185
+    steps:
+      - name: Wait for required workflows
+        uses: int128/wait-for-workflows-action@759e64d7d1638c9c36e9ab9d57f625e14cfae027 # v1.113.0
+        with:
+          initial-delay-seconds: 60
+          period-seconds: 60
+          fail-fast: false
+          filter-workflow-names: |
+            PR checks
+            Lint
+            Unit tests
+            Unit tests (privileged)
+            BPF unit tests
+            Build test
+            Integration tests
+            Integration tests K8S
+            OATS tests
+            Integration tests VM
+            Java Agent CI
+            Node.js Span Bridge CI
+            GitHub Actions Security Analysis with zizmor 🌈
+            Markdown
+            Go Trace API example
+            Store Demo Architecture
