@@ -221,3 +221,10 @@ func TestKubeClusterNameCloudDetectionEnabledByDefault(t *testing.T) {
 
 	assert.Equal(t, "cloud-cluster", name)
 }
+
+func TestKubeClusterNameReusesDetectedResource(t *testing.T) {
+	// No informer is needed: a detected name avoids any secondary lookup.
+	provider := &metadata.MetadataProvider{DetectedClusterName: "detected-cluster"}
+	require.Equal(t, "detected-cluster", KubeClusterNameWithMetadataProvider(t.Context(), &KubernetesDecorator{}, provider))
+	require.Equal(t, "configured-cluster", KubeClusterNameWithMetadataProvider(t.Context(), &KubernetesDecorator{ClusterName: "configured-cluster"}, provider))
+}

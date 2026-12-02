@@ -129,8 +129,9 @@ func newGraphBuilderWithProtocolMetricSelection(
 	kubeToContainerDecorator := msg2.QueueFromConfig[[]request.Span](config, ctxInfo.Metrics, "kubeToContainerDecorator")
 	swi.Add(transform.KubeDecoratorProviderWithMetadataProvider(
 		&metadata.MetadataProvider{
-			K8sInformer:   ctxInfo.K8sInformer,
-			CloudMetadata: config.CloudMetadata,
+			K8sInformer:         ctxInfo.K8sInformer,
+			DetectedClusterName: ctxInfo.NodeMeta.KubernetesClusterName,
+			CloudMetadata:       config.CloudMetadata,
 		},
 		&config.Attributes.Kubernetes,
 		routerToKubeDecorator, kubeToContainerDecorator,

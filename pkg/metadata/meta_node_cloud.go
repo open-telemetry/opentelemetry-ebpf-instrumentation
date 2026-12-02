@@ -75,7 +75,10 @@ func otelNodeFetcher(clusterKind NodeFeatures, detector resource.Detector) fetch
 					store.AzureInstanceID = store.HostID
 				}
 				continue
-				// TODO: add cluster names from other cloud providers
+			case semconv.K8SClusterNameKey:
+				if clusterKind == 0 {
+					store.KubernetesClusterName = at.Value.AsString()
+				}
 			case semconv.AWSECSClusterARNKey:
 				store.Cluster = at.Value.AsString()
 			case semconv.CloudRegionKey:

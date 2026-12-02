@@ -101,8 +101,9 @@ func NewWithProtocolMetricSelection(ctx context.Context, ctxInfo *global.Context
 	processEventsKubeDecorated := msg2.QueueFromConfig[exec.ProcessEvent](config, ctxInfo.Metrics, "processEventsKubeDecorated")
 	swi.Add(transform.KubeProcessEventDecoratorProviderWithMetadataProvider(
 		&metadata.MetadataProvider{
-			K8sInformer:   ctxInfo.K8sInformer,
-			CloudMetadata: config.CloudMetadata,
+			K8sInformer:         ctxInfo.K8sInformer,
+			DetectedClusterName: ctxInfo.NodeMeta.KubernetesClusterName,
+			CloudMetadata:       config.CloudMetadata,
 		},
 		&config.Attributes.Kubernetes,
 		processEventsHostDecorated,

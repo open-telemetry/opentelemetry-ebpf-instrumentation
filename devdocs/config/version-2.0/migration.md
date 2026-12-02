@@ -366,7 +366,9 @@ document is never retried as v1.
 
 Migration leaves `resource.detection/development` absent to preserve automatic
 cloud detection. An explicit detection block instead enables only its named
-detectors; an empty block disables cloud detection. See
+detectors; an empty block disables optional resource detection. This development
+section can change incompatibly in minor releases. Detectors for OBI's own
+process or container are rejected. See
 [Cloud resource detection](config-v2.md#cloud-resource-detection).
 
 The generated document contains defaults represented by the current v2 model.

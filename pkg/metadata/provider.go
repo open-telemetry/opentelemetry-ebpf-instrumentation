@@ -6,6 +6,7 @@ package metadata // import "go.opentelemetry.io/obi/pkg/metadata"
 import "go.opentelemetry.io/obi/pkg/kube"
 
 type MetadataProvider struct {
-	K8sInformer   *kube.MetadataProvider
-	CloudMetadata CloudMetadataConfig
+	K8sInformer         *kube.MetadataProvider
+	DetectedClusterName string
+	CloudMetadata       CloudMetadataConfig
 }

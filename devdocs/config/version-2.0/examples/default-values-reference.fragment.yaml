@@ -10,7 +10,8 @@ log_level: info
 # The target adapter applies string host.name, host.id, service.name, and
 # service.namespace attributes. Other attributes and resource schema URLs
 # are rejected. Omission of detection/development preserves automatic cloud detection.
-# Use detection/development: {} to disable cloud detection, or select named detectors:
+# detection/development is experimental and may change in minor releases.
+# Use detection/development: {} to disable optional detection, or select named detectors:
 # resource:
 #   detection/development:
 #     detectors:
