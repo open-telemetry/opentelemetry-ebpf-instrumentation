@@ -1281,10 +1281,35 @@ across upgrades. An empty list (`detectors: []`) skips cloud detection, includin
 cloud cluster-name lookup. Local and Kubernetes metadata and explicit host ID
 overrides remain active.
 
-Default service-name sources follow this selection: `ecs` requires `ecs`, and
-`route53` requires `ec2`. Explicit cloud service-name sources require their
-matching detectors (`gce` requires `gcp`; `azure` requires `azure_vm`). Validation
-rejects a source whose detector is absent.
+`service_name.sources` selects service-name resolvers independently of metadata
+detection. A resolver can use detected metadata or an explicitly configured
+scope. With detection disabled, supply `cloud.cluster_name` and `cloud.region`
+for ECS, `cloud.route53.hosted_zone_ids` for Route53, `service_name.gce.project_id`
+and `service_name.gce.zone` for GCE, or `service_name.azure.subscription_id` and
+`service_name.azure.resource_group` for Azure. The `cloud` paths here are under
+`enrich.enrichers`; the `service_name` paths are under `enrich`.
+
+For example, resolve names from specified Route53 zones without cloud metadata
+detection:
+
+```yaml
+extensions:
+  obi:
+    version: "2.0"
+    enrich:
+      enrichers:
+        cloud:
+          detectors: []
+          route53:
+            hosted_zone_ids: [Z123]
+      service_name:
+        sources: [route53]
+```
+
+Cloud API credentials and permissions are still required. Resolvers without
+detected metadata or configured scope remain inactive. If the available scope
+is incomplete, initialization logs the missing inputs. Selecting a resolver
+does not enable an excluded detector.
 
 ## GCE service name resolution
 
@@ -1307,8 +1332,8 @@ extensions:
           zone: us-central1-a
 ```
 
-The resolver runs on GCE hosts and enumerates managed instance groups in the
-selected project and zone. Group names identify local VMs by instance ID and
+The resolver uses detected GCE metadata or an explicit project and zone to
+enumerate managed instance groups. Group names identify local VMs by instance ID and
 remote services by private IP address. Explicit application service names take
 precedence.
 
@@ -1355,9 +1380,10 @@ extensions:
 ```
 
 Both scope settings are optional when the Azure VM metadata service supplies
-the host's ARM resource ID. Each omitted setting uses the detected value. Discovery
-runs only on detected Azure VM hosts outside Kubernetes and covers one subscription
-and resource group. See the [standalone example](examples/azure-service-resolution.yaml).
+the host's ARM resource ID. Each omitted setting uses the detected value.
+An explicit subscription and resource group also allow remote discovery without
+detected Azure metadata. Discovery covers one subscription and resource group.
+See the [standalone example](examples/azure-service-resolution.yaml).
 
 OBI uses Azure `DefaultAzureCredential`. On Azure, assign a managed identity to
 the VM scale set and grant it Reader access to the selected resource group.

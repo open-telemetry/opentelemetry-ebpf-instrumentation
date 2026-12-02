@@ -177,8 +177,8 @@ extensions:
 
 	require.NotNil(t, got.CloudMetadata.Detectors)
 	require.Empty(t, got.CloudMetadata.Detectors)
-	require.False(t, got.CloudMetadata.Route53.DiscoverHostedZones)
-	require.Equal(t, []transform.Source{transform.SourceK8s}, got.NameResolver.Sources)
+	require.True(t, got.CloudMetadata.Route53.DiscoverHostedZones)
+	require.Equal(t, defaultV2ServiceNameSourcesWithCloud, got.NameResolver.Sources)
 }
 
 func TestCloudDetectorSelectionRoundTrip(t *testing.T) {
@@ -188,42 +188,35 @@ func TestCloudDetectorSelectionRoundTrip(t *testing.T) {
 		name      string
 		cloud     string
 		detectors []metadata.CloudDetector
-		sources   []transform.Source
 	}{
 		{
-			name:    "omitted",
-			cloud:   "{}",
-			sources: []transform.Source{transform.SourceK8s, transform.SourceECS, transform.SourceRoute53},
+			name:  "omitted",
+			cloud: "{}",
 		},
 		{
 			name:      "empty",
 			cloud:     "{detectors: []}",
 			detectors: []metadata.CloudDetector{},
-			sources:   []transform.Source{transform.SourceK8s},
 		},
 		{
 			name:      "EC2",
 			cloud:     "{detectors: [ec2]}",
 			detectors: []metadata.CloudDetector{metadata.CloudDetectorEC2},
-			sources:   []transform.Source{transform.SourceK8s, transform.SourceRoute53},
 		},
 		{
 			name:      "ECS",
 			cloud:     "{detectors: [ecs]}",
 			detectors: []metadata.CloudDetector{metadata.CloudDetectorECS},
-			sources:   []transform.Source{transform.SourceK8s, transform.SourceECS},
 		},
 		{
 			name:      "GCP",
 			cloud:     "{detectors: [gcp]}",
 			detectors: []metadata.CloudDetector{metadata.CloudDetectorGCP},
-			sources:   []transform.Source{transform.SourceK8s},
 		},
 		{
 			name:      "Azure",
 			cloud:     "{detectors: [azure_vm]}",
 			detectors: []metadata.CloudDetector{metadata.CloudDetectorAzureVM},
-			sources:   []transform.Source{transform.SourceK8s},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -242,7 +235,7 @@ extensions:
 			cfg, err := DocumentToRuntime(doc)
 			require.NoError(t, err)
 			require.Equal(t, tc.detectors, cfg.CloudMetadata.Detectors)
-			require.Equal(t, tc.sources, cfg.NameResolver.Sources)
+			require.Equal(t, defaultV2ServiceNameSourcesWithCloud, cfg.NameResolver.Sources)
 
 			exported, _ := RuntimeToV2(cfg)
 			data, err := yaml.Marshal(exported)
@@ -306,22 +299,15 @@ func TestCloudDetectorSelectionPresentNilSlice(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, cfg.CloudMetadata.Detectors)
 	require.Empty(t, cfg.CloudMetadata.Detectors)
-	require.Equal(t, []transform.Source{transform.SourceK8s}, cfg.NameResolver.Sources)
+	require.Equal(t, obi.DefaultConfig.NameResolver.Sources, cfg.NameResolver.Sources)
 }
 
-func TestDocumentToRuntimeRejectsCloudSourcesWhenDetectionDisabled(t *testing.T) {
+func TestDocumentToRuntimeCloudSourcesWithoutDetection(t *testing.T) {
 	t.Parallel()
 
-	for source, detector := range map[string]metadata.CloudDetector{
-		"ecs":     metadata.CloudDetectorECS,
-		"route53": metadata.CloudDetectorEC2,
-		"gce":     metadata.CloudDetectorGCP,
-		"azure":   metadata.CloudDetectorAzureVM,
-		"ECS":     metadata.CloudDetectorECS,
-	} {
-		t.Run(source, func(t *testing.T) {
+	for _, source := range []transform.Source{transform.SourceECS, transform.SourceRoute53, transform.SourceGCE, transform.SourceAzure, "ECS"} {
+		t.Run(string(source), func(t *testing.T) {
 			t.Parallel()
-
 			doc, _, err := schema.ParseStandaloneYAML([]byte(fmt.Sprintf(`
 file_format: "1.0"
 extensions:
@@ -335,13 +321,12 @@ extensions:
         sources: [%s]
 `, source)))
 			require.NoError(t, err)
-
-			_, err = DocumentToRuntime(doc)
-
-			require.ErrorContains(t, err, fmt.Sprintf(
-				"enrich.service_name.sources: %q requires enrich.enrichers.cloud.detectors to include %q",
-				source, detector,
-			))
+			cfg, err := DocumentToRuntime(doc)
+			require.NoError(t, err)
+			require.Equal(t, []transform.Source{source}, cfg.NameResolver.Sources)
+			require.True(t, cfg.NameResolver.UseV2CloudSources)
+			require.NotNil(t, cfg.CloudMetadata.Detectors)
+			require.Empty(t, cfg.CloudMetadata.Detectors)
 		})
 	}
 }
