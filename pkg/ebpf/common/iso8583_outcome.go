@@ -62,9 +62,10 @@ var iso8583FieldFormats = [39][2]iso8583FieldFormat{
 	38: {{6, 0, isoBytes}, {6, 0, isoBytes}},
 }
 
-func (m *iso8583Message) readReferenceAndOutcome(buf *largebuf.LargeBuffer, offset, frameEnd, secondaryFields, lastField int) {
+func (m *iso8583Message) readReferenceAndOutcome(r *largebuf.LargeBufferReader, wireLen, secondaryFields, lastField int) {
 	version := m.mti[0] - '0'
-	end := min(frameEnd, buf.Len())
+	offset := 0
+	end := min(wireLen, r.Remaining())
 	fields := m.bitmap & (iso8583FieldBit(11) - iso8583FieldBit(38))
 	for fields != 0 {
 		field := bits.LeadingZeros64(fields) + 1
@@ -83,7 +84,7 @@ func (m *iso8583Message) readReferenceAndOutcome(buf *largebuf.LargeBuffer, offs
 				return
 			}
 
-			_ = buf.CopyAt(offset, length[:n])
+			_, _ = r.Read(length[:n])
 
 			width = iso8583DecimalLength(length[:n], m.packed)
 			if width < 0 || width > format.width {
@@ -102,7 +103,7 @@ func (m *iso8583Message) readReferenceAndOutcome(buf *largebuf.LargeBuffer, offs
 
 		if field == iso8583RRNField {
 			var rrn [12]byte
-			_ = buf.CopyAt(offset, rrn[:])
+			_, _ = r.Read(rrn[:])
 			if validISO8583RRN(rrn) {
 				m.rrn = rrn
 			}
@@ -110,6 +111,8 @@ func (m *iso8583Message) readReferenceAndOutcome(buf *largebuf.LargeBuffer, offs
 			if lastField == iso8583RRNField {
 				return
 			}
+		} else {
+			_ = r.Skip(width)
 		}
 		offset += width
 	}
@@ -123,13 +126,13 @@ func (m *iso8583Message) readReferenceAndOutcome(buf *largebuf.LargeBuffer, offs
 	// Fields after DE39 occupy the low bits of the primary bitmap and the entire secondary bitmap.
 	remainingPrimary := m.bitmap & (iso8583FieldBit(iso8583ResponseCodeField) - 1)
 	laterFields := bits.OnesCount64(remainingPrimary) + secondaryFields
-	after := frameEnd - (offset + n)
+	after := wireLen - (offset + n)
 	if offset+n > end || after < laterFields || (laterFields == 0 && after != 0) {
 		return
 	}
 
 	var code [3]byte
-	_ = buf.CopyAt(offset, code[:n])
+	_, _ = r.Read(code[:n])
 	if version == iso8583Version1993 && m.packed {
 		// The ISO93 binary packager right-pads the three digits with a zero nibble.
 		a, b := code[0], code[1]

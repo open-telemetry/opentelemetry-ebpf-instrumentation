@@ -20,7 +20,7 @@ var iso8583Protocol = tcpMultiplexProtocol{
 		}
 
 		for op := range x.initialOperations {
-			if hasISO8583Prefix(op.data) {
+			if hasISO8583OperationPrefix(op.data) {
 				return true
 			}
 		}

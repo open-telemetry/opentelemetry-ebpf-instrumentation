@@ -4,6 +4,7 @@
 package ebpfcommon // import "go.opentelemetry.io/obi/pkg/ebpf/common"
 
 import (
+	"io"
 	"testing"
 	"time"
 
@@ -13,20 +14,41 @@ import (
 	"go.opentelemetry.io/obi/pkg/config"
 	"go.opentelemetry.io/obi/pkg/ebpf/ringbuf"
 	"go.opentelemetry.io/obi/pkg/ebpf/timing"
+	"go.opentelemetry.io/obi/pkg/internal/largebuf"
 )
+
+func TestTCPMultiplexLargeOperationReaders(t *testing.T) {
+	large := largebuf.NewLargeBuffer()
+	large.AppendChunk([]byte("ab"))
+	large.AppendChunk([]byte("cdEF"))
+	large.AppendChunk([]byte("GH"))
+	x := tcpExchange{event: &TCPRequestInfo{}, large: large}
+
+	first := x.operation(&BpfTcpIoRangeT{Len: 4, LargeLen: 4})
+	second := x.operation(&BpfTcpIoRangeT{Len: 4, LargeOffset: 4, LargeLen: 4})
+
+	read := func(op tcpOperation) string {
+		t.Helper()
+		b, err := io.ReadAll(&op.data)
+		require.NoError(t, err)
+		return string(b)
+	}
+	require.Equal(t, "abcd", read(first))
+	require.Equal(t, "EFGH", read(second))
+}
 
 // This test protocol uses a verb byte and a one-byte correlation ID.
 type testIDProtocol map[byte]uint64
 
 func (p testIDProtocol) exchange(x tcpExchange) ([]request.Span, bool) {
 	reply := x.oppositeOperation()
-	response := reply.data.UnsafeView()
-	if len(response) != 2 || response[0] != 'R' {
+	response, _ := reply.data.Peek(2)
+	if reply.data.Remaining() != 2 || response[0] != 'R' {
 		return nil, false
 	}
 	for op := range x.initialOperations {
-		data := op.data.UnsafeView()
-		if len(data) == 2 && data[0] == 'Q' {
+		data, _ := op.data.Peek(2)
+		if op.data.Remaining() == 2 && data[0] == 'Q' {
 			p[data[1]] = op.observed
 		}
 	}
@@ -34,8 +56,8 @@ func (p testIDProtocol) exchange(x tcpExchange) ([]request.Span, bool) {
 }
 
 func (p testIDProtocol) observe(_ *TCPRequestInfo, op tcpOperation) []request.Span {
-	data := op.data.UnsafeView()
-	if len(data) == 2 && data[0] == 'R' {
+	data, _ := op.data.Peek(2)
+	if op.data.Remaining() == 2 && data[0] == 'R' {
 		if start, ok := p[data[1]]; ok {
 			delete(p, data[1])
 			return []request.Span{{Start: int64(start), End: int64(op.observed)}}

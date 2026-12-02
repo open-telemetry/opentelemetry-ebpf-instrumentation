@@ -131,8 +131,17 @@ func hasISO8583Prefix(buf *largebuf.LargeBuffer) bool {
 
 	var header [iso8583ASCIILength + iso8583MTISize]byte
 	_ = buf.CopyAt(0, header[:])
+	return validISO8583Prefix(header[:])
+}
 
-	if binary.BigEndian.Uint16(header[:]) >= iso8583MinPayload && validISO8583MTI(header[iso8583BinaryLength:]) {
+func hasISO8583OperationPrefix(r largebuf.LargeBufferReader) bool {
+	var header [iso8583BinaryLength + iso8583MinPayload]byte
+	n, _ := r.Read(header[:])
+	return n == len(header) && validISO8583Prefix(header[:])
+}
+
+func validISO8583Prefix(header []byte) bool {
+	if binary.BigEndian.Uint16(header) >= iso8583MinPayload && validISO8583MTI(header[iso8583BinaryLength:]) {
 		return true
 	}
 
@@ -150,10 +159,9 @@ func iso8583Bitmap(data []byte) (uint64, bool) {
 	return binary.BigEndian.Uint64(bitmap[:]), err == nil
 }
 
-func readISO8583Message(buf *largebuf.LargeBuffer, start, size int) (iso8583Message, bool) {
+func readISO8583Message(r largebuf.LargeBufferReader, size int) (iso8583Message, bool) {
 	var m iso8583Message
-	captured := min(size, buf.Len()-start)
-	data, _ := buf.UnsafeViewAt(start, min(captured, iso8583TimingPrefix))
+	data, _ := r.Peek(min(size, r.Remaining(), iso8583TimingPrefix))
 	if len(data) < iso8583MinPayload || !validISO8583MTI(data) {
 		return m, false
 	}
@@ -212,7 +220,9 @@ func readISO8583Message(buf *largebuf.LargeBuffer, start, size int) (iso8583Mess
 
 	used := m.readTimingFields(data[offset:])
 	if used >= 0 && lastField > iso8583STANField {
-		m.readReferenceAndOutcome(buf, start+offset+used, start+size, secondaryFields, lastField)
+		fieldsStart := offset + used
+		_ = r.Skip(fieldsStart)
+		m.readReferenceAndOutcome(&r, size-fieldsStart, secondaryFields, lastField)
 	}
 
 	return m, true
@@ -224,29 +234,30 @@ type iso8583Stream struct {
 	complete bool
 }
 
-func readISO8583Stream(buf *largebuf.LargeBuffer, prefix, observed int, capped bool) iso8583Stream {
+func readISO8583Stream(r largebuf.LargeBufferReader, prefix, observed int, capped bool) iso8583Stream {
 	stream := iso8583Stream{prefix: prefix}
 	var length [iso8583ASCIILength]byte
-	for offset := 0; offset+prefix <= buf.Len() && len(stream.messages) < iso8583MaxFrames; {
-		_ = buf.CopyAt(offset, length[:prefix])
+	for consumed := 0; r.Remaining() >= prefix && len(stream.messages) < iso8583MaxFrames; {
+		_, _ = r.Read(length[:prefix])
 		size := iso8583PayloadSize(length[:prefix])
-		frameEnd := offset + prefix + size
+		frameEnd := consumed + prefix + size
 
 		if size < iso8583MinPayload || (frameEnd > observed && !capped) {
 			break
 		}
 
-		message, ok := readISO8583Message(buf, offset+prefix, size)
+		message, ok := readISO8583Message(r, size)
 		if !ok {
 			break
 		}
 
 		stream.messages = append(stream.messages, message)
 		stream.complete = frameEnd >= observed
-		if stream.complete {
+		if stream.complete || size > r.Remaining() {
 			break
 		}
-		offset = frameEnd
+		_ = r.Skip(size)
+		consumed = frameEnd
 	}
 
 	return stream
@@ -257,7 +268,7 @@ func (conn *iso8583Connection) exchange(x tcpExchange) ([]request.Span, bool) {
 	opposite := x.oppositeOperation()
 
 	var first, second iso8583Stream
-	if hasISO8583Prefix(firstOp.data) && hasISO8583Prefix(opposite.data) {
+	if hasISO8583OperationPrefix(firstOp.data) && hasISO8583OperationPrefix(opposite.data) {
 		first, second = readISO8583Exchange(firstOp, opposite)
 	}
 

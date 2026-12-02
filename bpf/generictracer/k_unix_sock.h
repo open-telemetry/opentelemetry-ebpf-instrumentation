@@ -16,7 +16,6 @@
 #include <generictracer/protocol_http.h>
 
 #include <generictracer/maps/active_recv_args.h>
-#include <generictracer/maps/tcp_req_mem.h>
 
 #include <logger/bpf_dbg.h>
 
@@ -24,6 +23,8 @@
 #include <maps/ongoing_tcp_req.h>
 
 #include <pid/pid.h>
+
+SCRATCH_MEM_TYPED(tcp_req, tcp_req_t);
 
 static __always_inline struct unix_sock *unix_sock_from_socket(struct socket *sock) {
     struct sock *sk;

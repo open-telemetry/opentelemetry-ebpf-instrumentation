@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"unsafe"
 
 	"github.com/hashicorp/golang-lru/v2/simplelru"
 
@@ -69,7 +68,7 @@ func ReadTCPRequestIntoSpan(parseCtx *EBPFParseContext, cfg *config.EBPFTracer, 
 		return span, ignore, err
 	}
 
-	if span, ignore, matched, err := detectTCPFallback(parseCtx, cfg, event, requestBuffer, responseBuffer, firstLarge, record.RawSample[unsafe.Sizeof(*event):]); matched {
+	if span, ignore, matched, err := detectTCPFallback(parseCtx, cfg, event, requestBuffer, responseBuffer, firstLarge, record); matched {
 		return span, ignore, err
 	}
 
@@ -371,15 +370,20 @@ func matchMemcachedNoreply(parseCtx *EBPFParseContext, event *TCPRequestInfo, re
 	return request.Span{}, false, false, nil
 }
 
-func detectTCPFallback(parseCtx *EBPFParseContext, cfg *config.EBPFTracer, event *TCPRequestInfo, requestBuffer, responseBuffer, firstLarge *largebuf.LargeBuffer, trailer []byte) (request.Span, bool, bool, error) {
+func detectTCPFallback(parseCtx *EBPFParseContext, cfg *config.EBPFTracer, event *TCPRequestInfo, requestBuffer, responseBuffer, firstLarge *largebuf.LargeBuffer, record *ringbuf.Record) (request.Span, bool, bool, error) {
 	span, ignore, matched, err := detectHeuristicProtocol(parseCtx, event, requestBuffer, responseBuffer)
 	if matched {
 		span.ParentConditional = event.ParentStatus == parentStatusConditional
 	} else if event.ProtocolType == ProtocolTypeUnknown && len(parseCtx.tcpMultiplex.protocols) != 0 {
-		spans := parseCtx.tcpMultiplex.decode(cfg, newTCPExchange(event, requestBuffer, responseBuffer, firstLarge, trailer))
-		if len(spans) != 0 {
-			parseCtx.emitExtraSpans(spans[1:]...)
-			return spans[0], false, true, nil
+		x, err := newTCPExchange(record, requestBuffer, responseBuffer, firstLarge)
+		if err == nil {
+			spans := parseCtx.tcpMultiplex.decode(cfg, x)
+			if len(spans) != 0 {
+				parseCtx.emitExtraSpans(spans[1:]...)
+				return spans[0], false, true, nil
+			}
+		} else {
+			slog.Debug("error creating tcp exchange from ebpf record", "error", err)
 		}
 	}
 	return span, ignore, matched, err

@@ -4,6 +4,7 @@
 package ebpfcommon // import "go.opentelemetry.io/obi/pkg/ebpf/common"
 
 import (
+	"fmt"
 	"unsafe"
 
 	"github.com/hashicorp/golang-lru/v2/simplelru"
@@ -15,8 +16,9 @@ import (
 	"go.opentelemetry.io/obi/pkg/internal/largebuf"
 )
 
+// Operation readers borrow from the current record. Decoders must copy any payload fields they retain.
 type tcpOperation struct {
-	data      *largebuf.LargeBuffer
+	data      largebuf.LargeBufferReader
 	observed  uint64
 	length    int // wire bytes, including any uncaptured suffix
 	direction uint8
@@ -30,50 +32,64 @@ type tcpExchange struct {
 	ranges                   []byte
 }
 
-func newTCPExchange(event *TCPRequestInfo, req, resp, large *largebuf.LargeBuffer, trailer []byte) tcpExchange {
-	x := tcpExchange{event: event, request: req, response: resp}
-	if event.Flags != EventTypeTCPMultiplex {
-		return x
+func newTCPExchange(record *ringbuf.Record, req, resp, large *largebuf.LargeBuffer) (tcpExchange, error) {
+	event, err := ReinterpretCast[TCPRequestInfo](record.RawSample)
+	if err != nil {
+		return tcpExchange{}, err
 	}
 
+	x := tcpExchange{event: event, request: req, response: resp}
+	if event.Flags != EventTypeTCPMultiplex {
+		return x, nil
+	}
+
+	trailer := record.RawSample[unsafe.Sizeof(*event):]
 	header, err := ReinterpretCast[BpfTcpMultiplexHeaderT](trailer)
 	if err != nil {
-		return x
+		return tcpExchange{}, err
+	}
+
+	trailer = trailer[unsafe.Sizeof(*header):]
+	size := int(header.Count) * int(unsafe.Sizeof(BpfTcpIoRangeT{}))
+	if len(trailer) < size {
+		return tcpExchange{}, fmt.Errorf("invalid TCP multiplex record: expected %d bytes, got %d", size, len(trailer))
 	}
 
 	x.header = header
-	trailer = trailer[unsafe.Sizeof(*header):]
-	x.ranges = trailer[:min(len(trailer), int(header.Count)*int(unsafe.Sizeof(BpfTcpIoRangeT{})))]
-
+	x.ranges = trailer[:size]
 	if large != nil {
 		captured := event.LbReqBytes
 		if event.Direction != directionByPacketType(packetTypeRequest, !event.IsServer) {
 			captured = event.LbResBytes
 		}
-
 		// A missing chunk would shift the offsets of every operation following it.
 		if uint32(large.Len()) == captured {
 			x.large = large
 		}
 	}
 
-	return x
+	return x, nil
 }
 
 func (x tcpExchange) operation(r *BpfTcpIoRangeT) tcpOperation {
-	var data []byte
+	op := tcpOperation{length: int(r.Len), observed: r.Timestamp, direction: x.event.Direction}
+	var inline []byte
 	start, n := int(r.InlineOffset), int(r.InlineLen)
-	if n <= int(r.Len) && start+n <= min(int(x.event.Len), len(x.event.Buf)) {
-		data = x.event.Buf[start : start+n]
+	if n <= op.length && start+n <= min(int(x.event.Len), len(x.event.Buf)) {
+		inline = x.event.Buf[start : start+n]
 	}
 
-	if x.large != nil && r.LargeLen > uint32(len(data)) && r.LargeLen <= r.Len {
-		if b, err := x.large.UnsafeViewAt(int(r.LargeOffset), int(r.LargeLen)); err == nil {
-			data = b
+	if x.large != nil && r.LargeLen > uint32(len(inline)) && r.LargeLen <= r.Len {
+		offset := int(r.LargeOffset)
+		reader, err := x.large.NewLimitedReader(offset, offset+int(r.LargeLen))
+		if err == nil {
+			op.data = reader
+			return op
 		}
 	}
 
-	return tcpOperation{data: largebuf.NewLargeBufferFrom(data), length: int(r.Len), observed: r.Timestamp, direction: x.event.Direction}
+	op.data = largebuf.NewLargeBufferFrom(inline).NewReader()
+	return op
 }
 
 func (x tcpExchange) initialWireLen() int {
@@ -87,13 +103,13 @@ func (x tcpExchange) firstOperation() (tcpOperation, bool) {
 	}
 
 	return tcpOperation{
-		data: x.request, observed: x.event.StartMonotimeNs, direction: x.event.Direction,
+		data: x.request.NewReader(), observed: x.event.StartMonotimeNs, direction: x.event.Direction,
 		length: x.initialWireLen(),
 	}, false
 }
 
 // initialOperations yields individually observed reads or writes in the direction
-// that opened the record. Each view is valid until the next operation is read.
+// that opened the record. Each reader is bounded to its operation in this record.
 func (x tcpExchange) initialOperations(yield func(tcpOperation) bool) {
 	for ranges := x.ranges; len(ranges) >= int(unsafe.Sizeof(BpfTcpIoRangeT{})); ranges = ranges[unsafe.Sizeof(BpfTcpIoRangeT{}):] {
 		r, _ := ReinterpretCast[BpfTcpIoRangeT](ranges)
@@ -110,7 +126,7 @@ func (x tcpExchange) oppositeOperation() tcpOperation {
 	}
 
 	return tcpOperation{
-		data: x.response, length: length, observed: x.event.EndMonotimeNs,
+		data: x.response.NewReader(), length: length, observed: x.event.EndMonotimeNs,
 		direction: reverseDirection(x.event.Direction),
 		capped:    x.header == nil && int(x.event.RespLen) == len(x.event.Rbuf),
 	}
@@ -236,7 +252,7 @@ func readTCPMultiplexCont(ctx *EBPFParseContext, record *ringbuf.Record, filter 
 		StartMonotimeNs: r.RecordStart, EndMonotimeNs: r.Observed,
 	}
 
-	spans := session.decoder.observe(&event, tcpOperation{data: buf, length: int(r.Len), observed: r.Observed, direction: r.Direction})
+	spans := session.decoder.observe(&event, tcpOperation{data: buf.NewReader(), length: int(r.Len), observed: r.Observed, direction: r.Direction})
 	if len(spans) == 0 {
 		return request.Span{}, true, nil
 	}

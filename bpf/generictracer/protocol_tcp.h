@@ -28,9 +28,9 @@
 #include <generictracer/protocol_common.h>
 #include <generictracer/tcp_capture.h>
 
-#include <generictracer/maps/tcp_req_mem.h>
-
 #include <logger/bpf_dbg.h>
+
+SCRATCH_MEM_TYPED(tcp_req, tcp_req_t);
 
 static __always_inline void set_tcp_trace_info(u32 type,
                                                connection_info_t *conn,

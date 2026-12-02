@@ -111,7 +111,7 @@ func TestISO8583AuthOutcome(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := iso8583TestBody(t, tc.mti, tc.packed, tc.fields, tc.data)
-			m, ok := readISO8583Message(largebuf.NewLargeBufferFrom(body), 0, len(body))
+			m, ok := readISO8583Message(largebuf.NewLargeBufferFrom(body).NewReader(), len(body))
 			require.True(t, ok)
 			assert.Equal(t, tc.want, m.outcome)
 		})
@@ -125,7 +125,7 @@ func TestISO8583AuthOutcomeCaptureBoundaries(t *testing.T) {
 		"0400000000000000"+"123456"+"03123"+"104"+strings.Repeat("0", 104)+"000000"+"51"+"301")
 	codeEnd := len(body) - 3
 	for i := 0; i <= len(body); i++ {
-		m, ok := readISO8583Message(largebuf.NewLargeBufferFrom(body[:i]), 0, len(body))
+		m, ok := readISO8583Message(largebuf.NewLargeBufferFrom(body[:i]).NewReader(), len(body))
 		if i < codeEnd {
 			assert.Equal(t, request.ISO8583Unknown, m.outcome)
 		} else {
@@ -134,7 +134,7 @@ func TestISO8583AuthOutcomeCaptureBoundaries(t *testing.T) {
 		}
 		chunks := largebuf.NewLargeBufferFrom(body[:i])
 		chunks.AppendChunk(body[i:])
-		m, ok = readISO8583Message(chunks, 0, len(body))
+		m, ok = readISO8583Message(chunks.NewReader(), len(body))
 		require.True(t, ok)
 		assert.Equal(t, request.ISO8583Declined, m.outcome)
 	}
@@ -153,7 +153,7 @@ func TestISO8583AuthOutcomeCaptureBoundaries(t *testing.T) {
 	truncated := iso8583TestFrame("011000000000020000000")
 	next := iso8583TestFrame("0110000000000200000000")
 	batch := largebuf.NewLargeBufferFrom(append(truncated, next...))
-	stream := readISO8583Stream(batch, 2, batch.Len(), false)
+	stream := readISO8583Stream(batch.NewReader(), 2, batch.Len(), false)
 	require.Len(t, stream.messages, 2)
 	assert.Equal(t, request.ISO8583Unknown, stream.messages[0].outcome)
 	assert.Equal(t, request.ISO8583Approved, stream.messages[1].outcome)
@@ -164,7 +164,7 @@ func BenchmarkISO8583AuthOutcome(b *testing.B) {
 	buf := largebuf.NewLargeBufferFrom(body)
 	b.ReportAllocs()
 	for b.Loop() {
-		m, ok := readISO8583Message(buf, 0, len(body))
+		m, ok := readISO8583Message(buf.NewReader(), len(body))
 		if !ok || m.outcome != request.ISO8583Declined {
 			b.Fatal("missing issuer decline")
 		}
@@ -192,7 +192,7 @@ func TestISO8583ReferenceCapture(t *testing.T) {
 			body := iso8583TestBody(t, tc.mti, tc.packed, []int{11, 32, 37}, prefix+tc.value)
 			buf := largebuf.NewLargeBufferFrom(body[:len(body)-1])
 			read := func() *request.ISO8583References {
-				msg, ok := readISO8583Message(buf, 0, len(body))
+				msg, ok := readISO8583Message(buf.NewReader(), len(body))
 				require.True(t, ok)
 				return msg.references(iso8583Message{})
 			}
@@ -206,7 +206,7 @@ func TestISO8583ReferenceCapture(t *testing.T) {
 	body := iso8583TestFrame("01100000000008000000" + "12345678901")
 	next := iso8583AuthReply("000123", "00")
 	buf := largebuf.NewLargeBufferFrom(append(body, next...))
-	stream := readISO8583Stream(buf, 2, buf.Len(), false)
+	stream := readISO8583Stream(buf.NewReader(), 2, buf.Len(), false)
 	require.Len(t, stream.messages, 2)
 	assert.Nil(t, stream.messages[0].references(iso8583Message{}))
 }
@@ -273,12 +273,12 @@ func TestISO8583EncodedTimingFields(t *testing.T) {
 				body, err = hex.DecodeString(encoded)
 				require.NoError(t, err)
 			}
-			m, ok := readISO8583Message(largebuf.NewLargeBufferFrom(body), 0, len(body))
+			m, ok := readISO8583Message(largebuf.NewLargeBufferFrom(body).NewReader(), len(body))
 			require.True(t, ok)
 			assert.Equal(t, timestamp, string(m.transmission[:]))
 			assert.Equal(t, stan, string(m.stan[:]))
 			for end := range len(body) {
-				m, _ := readISO8583Message(largebuf.NewLargeBufferFrom(body[:end]), 0, len(body))
+				m, _ := readISO8583Message(largebuf.NewLargeBufferFrom(body[:end]).NewReader(), len(body))
 				if m.transmission[0] != 0 {
 					assert.Equal(t, timestamp, string(m.transmission[:]))
 				}
@@ -287,10 +287,14 @@ func TestISO8583EncodedTimingFields(t *testing.T) {
 	}
 }
 
-func decodeTestTCP(event *TCPRequestInfo, req, resp, large *largebuf.LargeBuffer, trailer []byte) []request.Span {
-	cfg := &config.EBPFTracer{}
+func decodeTestTCP(t *testing.T, event *TCPRequestInfo, req, resp, large *largebuf.LargeBuffer, trailer []byte) []request.Span {
+	t.Helper()
+	record := &ringbuf.Record{RawSample: append(traceRecordBytes(event), trailer...)}
+	x, err := newTCPExchange(record, req, resp, large)
+	require.NoError(t, err)
+
 	mux := tcpMultiplex{protocols: []tcpMultiplexProtocol{iso8583Protocol}}
-	return mux.decode(cfg, newTCPExchange(event, req, resp, large, trailer))
+	return mux.decode(&config.EBPFTracer{}, x)
 }
 
 func TestISO8583AsynchronousResponse(t *testing.T) {
@@ -308,7 +312,7 @@ func TestISO8583AsynchronousResponse(t *testing.T) {
 	event := TCPRequestInfo{StartMonotimeNs: now - uint64(time.Millisecond), EndMonotimeNs: now, Direction: directionSend}
 	event.Tp.TraceId[0], event.Tp.SpanId[0], event.Tp.ParentId[0] = 1, 2, 3
 	exchange := func(req, resp []byte) []request.Span {
-		return decodeTestTCP(&event, largebuf.NewLargeBufferFrom(req), largebuf.NewLargeBufferFrom(resp), nil, nil)
+		return decodeTestTCP(t, &event, largebuf.NewLargeBufferFrom(req), largebuf.NewLargeBufferFrom(resp), nil, nil)
 	}
 	spans := exchange(call, reply)
 	require.Len(t, spans, 1)
@@ -331,7 +335,7 @@ func TestISO8583AsynchronousResponse(t *testing.T) {
 	standalone := func(data []byte) []request.Span {
 		r := newTCPTestRecord(event.Direction, event.StartMonotimeNs, event.EndMonotimeNs, data, nil)
 		r.ConnInfo = event.ConnInfo
-		return decodeTestTCP(&r.TCPRequestInfo, largebuf.NewLargeBufferFrom(data), empty, nil, r.trailer())
+		return decodeTestTCP(t, &r.TCPRequestInfo, largebuf.NewLargeBufferFrom(data), empty, nil, r.trailer())
 	}
 	spans = standalone(reply)
 	require.Len(t, spans, 1)
@@ -580,7 +584,7 @@ func TestISO8583DetectionPriority(t *testing.T) {
 		overlap := packet[:iso8583BinaryLength+int(binary.BigEndian.Uint16(packet))]
 		response := iso8583TestFrame(string(packedBody))
 		event := TCPRequestInfo{ReqLen: uint32(len(overlap)), StartMonotimeNs: now, EndMonotimeNs: now}
-		require.NotEmpty(t, decodeTestTCP(&event, largebuf.NewLargeBufferFrom(overlap), largebuf.NewLargeBufferFrom(response), nil, nil))
+		require.NotEmpty(t, decodeTestTCP(t, &event, largebuf.NewLargeBufferFrom(overlap), largebuf.NewLargeBufferFrom(response), nil, nil))
 		s, ignore, err := read(t, ProtocolTypeUnknown, overlap, response, markedInline)
 		require.NoError(t, err)
 		require.False(t, ignore)
@@ -957,7 +961,7 @@ func TestISO8583AppendInsideMQTT(t *testing.T) {
 				require.NoError(t, err)
 			}
 			r := tcpTestRecord{TCPRequestInfo: event, operations: []BpfTcpIoRangeT{write}}
-			iso := decodeTestTCP(&event, largebuf.NewLargeBufferFrom(packet), largebuf.NewLargeBuffer(), nil, r.trailer())
+			iso := decodeTestTCP(t, &event, largebuf.NewLargeBufferFrom(packet), largebuf.NewLargeBuffer(), nil, r.trailer())
 			require.Len(t, iso, 1)
 			require.Equal(t, "0600", iso[0].Method)
 			ctx.emitSpans = func(spans []request.Span) { assert.Empty(t, spans) }
@@ -987,9 +991,9 @@ func TestISO8583FirstWriteUsesCompleteLargeCapture(t *testing.T) {
 	large.AppendChunk(last)
 	r := tcpTestRecord{TCPRequestInfo: event, operations: []BpfTcpIoRangeT{{Timestamp: now, Len: wireLen, InlineLen: uint16(event.Len)}}}
 	// Later captured chunks cannot stand in for a failed first large-buffer read.
-	require.Empty(t, decodeTestTCP(&event, inline, empty, large, r.trailer()))
+	require.Empty(t, decodeTestTCP(t, &event, inline, empty, large, r.trailer()))
 	r.operations[0].LargeLen = wireLen
-	spans := decodeTestTCP(&event, inline, empty, large, r.trailer())
+	spans := decodeTestTCP(t, &event, inline, empty, large, r.trailer())
 	require.Len(t, spans, 2)
 	assert.Equal(t, "0420", spans[0].Method)
 	assert.Equal(t, "0120", spans[1].Method)
@@ -997,7 +1001,7 @@ func TestISO8583FirstWriteUsesCompleteLargeCapture(t *testing.T) {
 
 	// With only the last chunk in userspace, its offset from the start of the TCP record is unknown.
 	large = largebuf.NewLargeBufferFrom(last)
-	assert.Empty(t, decodeTestTCP(&event, inline, empty, large, r.trailer()))
+	assert.Empty(t, decodeTestTCP(t, &event, inline, empty, large, r.trailer()))
 }
 
 func TestISO8583InvalidWriteRanges(t *testing.T) {
@@ -1013,14 +1017,16 @@ func TestISO8583InvalidWriteRanges(t *testing.T) {
 		{Len: 1, Timestamp: now, InlineLen: uint16(len(frame)), LargeLen: uint32(len(frame))},
 	} {
 		r := tcpTestRecord{TCPRequestInfo: event, operations: []BpfTcpIoRangeT{mark}}
-		assert.Empty(t, decodeTestTCP(&event, buf, empty, buf, r.trailer()))
+		assert.Empty(t, decodeTestTCP(t, &event, buf, empty, buf, r.trailer()))
 	}
 	mark := BpfTcpIoRangeT{Len: uint32(len(frame)), Timestamp: now, InlineLen: uint16(len(frame))}
 	raw := traceRecordBytes(&mark)
 	header := BpfTcpMultiplexHeaderT{Count: 2}
 	trailer := append(traceRecordBytes(&header), raw...)
 	trailer = append(trailer, raw[:len(raw)-1]...)
-	assert.Len(t, decodeTestTCP(&event, buf, empty, nil, trailer), 1)
+	record := &ringbuf.Record{RawSample: append(traceRecordBytes(&event), trailer...)}
+	_, err := newTCPExchange(record, buf, empty, nil)
+	require.ErrorContains(t, err, "invalid TCP multiplex record")
 }
 
 func TestISO8583ProtocolDebug(t *testing.T) {
@@ -1082,7 +1088,8 @@ func BenchmarkISO8583PrefixReject(b *testing.B) {
 			var event TCPRequestInfo
 			cfg := &config.EBPFTracer{}
 			mux := tcpMultiplex{protocols: []tcpMultiplexProtocol{iso8583Protocol}}
-			x := newTCPExchange(&event, req, resp, nil, nil)
+			x, err := newTCPExchange(&ringbuf.Record{RawSample: traceRecordBytes(&event)}, req, resp, nil)
+			require.NoError(b, err)
 			b.ReportAllocs()
 			for b.Loop() {
 				if spans := mux.decode(cfg, x); len(spans) != 0 {
@@ -1121,7 +1128,7 @@ func TestISO8583RequiresMatchingFramedHeaders(t *testing.T) {
 		{"HTTP", []byte("GET /0100 HTTP/1.1\r\n"), []byte("HTTP/1.1 200 OK\r\n")},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			spans := decodeTestTCP(&event, largebuf.NewLargeBufferFrom(tt.req), largebuf.NewLargeBufferFrom(tt.resp), nil, nil)
+			spans := decodeTestTCP(t, &event, largebuf.NewLargeBufferFrom(tt.req), largebuf.NewLargeBufferFrom(tt.resp), nil, nil)
 			assert.Empty(t, spans)
 		})
 	}
@@ -1131,7 +1138,7 @@ func TestISO8583RequiresMatchingFramedHeaders(t *testing.T) {
 			buf := largebuf.NewLargeBufferFrom(req[:split])
 			buf.AppendChunk(req[split:])
 			require.True(t, hasISO8583Prefix(buf))
-			assert.Len(t, decodeTestTCP(&event, buf, largebuf.NewLargeBufferFrom(resp), nil, nil), 1)
+			assert.Len(t, decodeTestTCP(t, &event, buf, largebuf.NewLargeBufferFrom(resp), nil, nil), 1)
 		})
 	}
 }
