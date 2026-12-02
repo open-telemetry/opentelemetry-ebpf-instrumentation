@@ -256,8 +256,37 @@ func (d Document) MarshalYAML() (any, error) {
 	if err := node.Encode(value); err != nil {
 		return nil, err
 	}
+	preserveEmptyDetectorOptions(&node, d.Resource)
 	removeNullAdditionalProperties(&node)
 	return &node, nil
+}
+
+// Upstream detector option maps use omitempty, which drops an enabled detector's
+// name when its options are empty. Restore those keys for a lossless round trip.
+func preserveEmptyDetectorOptions(node *yaml.Node, resource *otelconfx.Resource) {
+	if resource == nil || resource.DetectionDevelopment == nil {
+		return
+	}
+	resourceNode, _ := mappingValue(node, "resource")
+	detectionNode, _ := mappingValue(resourceNode, "detection/development")
+	detectorsNode, ok := mappingValue(detectionNode, "detectors")
+	if !ok {
+		return
+	}
+	for i, detector := range resource.DetectionDevelopment.Detectors {
+		value := reflect.ValueOf(detector)
+		for field := range value.Type().Fields() {
+			options := value.FieldByIndex(field.Index)
+			if options.Kind() != reflect.Map || options.IsNil() || options.Len() != 0 {
+				continue
+			}
+			name, _, _ := strings.Cut(field.Tag.Get("yaml"), ",")
+			detectorsNode.Content[i].Content = append(detectorsNode.Content[i].Content,
+				&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: name},
+				&yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"},
+			)
+		}
+	}
 }
 
 // otelconf/x models extensible objects with an untagged AdditionalProperties

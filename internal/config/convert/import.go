@@ -22,7 +22,6 @@ import (
 	"go.opentelemetry.io/obi/pkg/export/instrumentations"
 	"go.opentelemetry.io/obi/pkg/filter"
 	"go.opentelemetry.io/obi/pkg/kube/kubecache"
-	"go.opentelemetry.io/obi/pkg/metadata"
 	"go.opentelemetry.io/obi/pkg/obi"
 	"go.opentelemetry.io/obi/pkg/transform"
 )
@@ -2225,10 +2224,6 @@ func applyV2CloudEnricher(cfg *obi.Config, enrich *schema.Enrich, complete bool)
 	}
 
 	cloud := enrich.Enrichers.Cloud
-	if cloud.Detectors != nil {
-		cfg.CloudMetadata.Detectors = make([]metadata.CloudDetector, len(*cloud.Detectors))
-		copy(cfg.CloudMetadata.Detectors, *cloud.Detectors)
-	}
 
 	if complete || completeCloudEnricher(cloud) {
 		applyFullV2CloudEnricher(cfg, cloud)

@@ -152,7 +152,7 @@ OBI adopts the standard declarative fields incrementally. For the first stable v
 | Declarative section | Stable v2 behavior |
 | --- | --- |
 | `file_format` | Required and restricted to `"1.0"`. |
-| `resource` | Partial: string `host.name`, `host.id`, `service.name`, and `service.namespace` attributes are imported. Other attributes, detection configuration, and schema URLs are rejected by the target adapter in #2682. |
+| `resource` | Partial: string `host.name`, `host.id`, `service.name`, and `service.namespace` attributes are imported. Cloud detectors can be selected through `detection/development` as described in [Cloud resource detection](#cloud-resource-detection). Other attributes, unsupported detectors and options, and schema URLs are rejected. |
 | `tracer_provider.sampler` | Partial: `always_on`, `always_off`, `trace_id_ratio_based`, and simple `parent_based` roots that use those samplers. |
 | `tracer_provider.processors` | Partial: one batch processor with one OTLP exporter. Automatic migration emits gRPC; the gated standalone importer in [#2682](https://github.com/open-telemetry/opentelemetry-ebpf-instrumentation/pull/2682) also accepts HTTP/protobuf, HTTP/JSON, and declarative exporter headers. |
 | `meter_provider.readers` | Partial: at most one periodic OTLP reader and one Prometheus development pull reader. Automatic migration emits OTLP/gRPC; the gated standalone importer in [#2682](https://github.com/open-telemetry/opentelemetry-ebpf-instrumentation/pull/2682) also accepts OTLP/HTTP and declarative exporter headers. |
@@ -1259,27 +1259,37 @@ flows early; those collections share at most one extra read per
 `active_timeout` on average and otherwise reuse the previous read. Translation
 done in eBPF, such as Cilium's kube-proxy replacement, is not followed.
 
-## Cloud metadata detection
+## Cloud resource detection
 
-Use `extensions.obi.enrich.enrichers.cloud.detectors` to select cloud
-metadata sources in standalone mode:
+Use the standard `resource.detection/development.detectors` section to select
+cloud resource detectors:
 
 ```yaml
+file_format: "1.0"
+resource:
+  detection/development:
+    detectors:
+      - aws.ec2: {}
+      - aws.ecs: {}
 extensions:
   obi:
     version: "2.0"
-    enrich:
-      enrichers:
-        cloud:
-          detectors: [ec2, ecs]
 ```
 
-The supported detectors are currently `azure_vm`, `gcp`, `ec2`, and `ecs`.
-Omitting `detectors` enables every supported detector, including detectors added
-in future releases. Specify an explicit list to enable only the named detectors
-across upgrades. An empty list (`detectors: []`) skips cloud detection, including
-cloud cluster-name lookup. Local and Kubernetes metadata and explicit host ID
-overrides remain active.
+OBI supports `aws.ec2`, `aws.ecs`, `azure.vm`, and `gcp`, with empty options.
+Each list entry names one detector. Other detectors, detector-specific options,
+and `detection/development.attributes` filtering are rejected. When detectors
+provide overlapping metadata, later entries take precedence.
+
+An explicit detection block enables only the listed detectors. An empty block
+(`detection/development: {}`), or an omitted, null, or empty `detectors` list
+within that block, disables cloud detection, including cloud cluster-name
+lookup. Newly supported detectors require explicit selection.
+
+When the entire `resource.detection/development` block is absent or null, OBI
+preserves its existing automatic cloud detection behavior for compatibility.
+Local and Kubernetes metadata and explicit host ID overrides remain active
+regardless of the cloud detector selection.
 
 `service_name.sources` selects service-name resolvers independently of metadata
 detection. A resolver can use detected metadata or an explicitly configured
@@ -1293,13 +1303,16 @@ For example, resolve names from specified Route53 zones without cloud metadata
 detection:
 
 ```yaml
+file_format: "1.0"
+resource:
+  detection/development:
+    detectors: []
 extensions:
   obi:
     version: "2.0"
     enrich:
       enrichers:
         cloud:
-          detectors: []
           route53:
             hosted_zone_ids: [Z123]
       service_name:

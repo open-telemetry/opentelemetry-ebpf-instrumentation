@@ -45,14 +45,16 @@ func TestV2CloudSourcesWithoutDetectedPlatform(t *testing.T) {
 		cloud    string
 		settings string
 	}{
-		{"ecs", "{detectors: [], cluster_name: cluster, region: us-east-1}", ""},
-		{"route53", "{detectors: [], route53: {hosted_zone_ids: [test-zone]}}", ""},
-		{"gce", "{detectors: []}", "gce: {project_id: project, zone: us-central1-a}"},
-		{"azure", "{detectors: []}", "azure: {subscription_id: subscription, resource_group: group}"},
+		{"ecs", "{cluster_name: cluster, region: us-east-1}", ""},
+		{"route53", "{route53: {hosted_zone_ids: [test-zone]}}", ""},
+		{"gce", "{}", "gce: {project_id: project, zone: us-central1-a}"},
+		{"azure", "{}", "azure: {subscription_id: subscription, resource_group: group}"},
 	} {
 		t.Run(tc.source, func(t *testing.T) {
 			doc, _, err := schema.ParseStandaloneYAML([]byte(fmt.Sprintf(`
 file_format: "1.0"
+resource:
+  detection/development: {}
 extensions:
   obi:
     version: "2.0"

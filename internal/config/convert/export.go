@@ -17,7 +17,6 @@ import (
 	featureexport "go.opentelemetry.io/obi/pkg/export"
 	"go.opentelemetry.io/obi/pkg/export/instrumentations"
 	"go.opentelemetry.io/obi/pkg/export/otel/otelcfg"
-	"go.opentelemetry.io/obi/pkg/metadata"
 	"go.opentelemetry.io/obi/pkg/obi"
 	"go.opentelemetry.io/obi/pkg/transform"
 )
@@ -533,7 +532,7 @@ func resource(cfg *obi.Config) *otelconfx.Resource {
 	if cfg.Attributes.HostID.Override != "" {
 		attributes = append(attributes, stringAttribute("host.id", cfg.Attributes.HostID.Override))
 	}
-	return &otelconfx.Resource{Attributes: attributes}
+	return &otelconfx.Resource{Attributes: attributes, DetectionDevelopment: resourceDetection(cfg.CloudMetadata.Detectors)}
 }
 
 func stringAttribute(name, value string) otelconfx.AttributeNameValue {
@@ -683,12 +682,6 @@ func insecureOTLPTransport(endpoint string) bool {
 }
 
 func enrich(cfg *obi.Config) *schema.Enrich {
-	var detectors *[]metadata.CloudDetector
-	if cfg.CloudMetadata.Detectors != nil {
-		selected := slices.Clone(cfg.CloudMetadata.Detectors)
-		detectors = &selected
-	}
-
 	return &schema.Enrich{
 		Enrichers: schema.Enrichers{
 			PeerMetadata: peerMetadataEnrichment(cfg.PeerMetadata),
@@ -718,7 +711,6 @@ func enrich(cfg *obi.Config) *schema.Enrich {
 				},
 			},
 			Cloud: schema.CloudEnricher{
-				Detectors:       detectors,
 				ClusterName:     cfg.CloudMetadata.ClusterName,
 				Region:          cfg.CloudMetadata.Region,
 				RefreshInterval: schema.Duration(cfg.CloudMetadata.RefreshInterval),

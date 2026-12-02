@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.yaml.in/yaml/v3"
 
 	"go.opentelemetry.io/obi/internal/config/schema"
 	"go.opentelemetry.io/obi/pkg/export/attributes"
@@ -107,7 +106,7 @@ func TestV2ToRuntimeKubernetesMetadataCacheTLSOverride(t *testing.T) {
 	require.Equal(t, kubecache.ClientTLSConfig{CAFile: "/tls/ca.crt"}, got.Attributes.Kubernetes.MetaCacheTLS)
 }
 
-func TestV2ToRuntimeCloudEnricherRoundTrip(t *testing.T) {
+func TestDocumentToRuntimeCloudEnricherRoundTrip(t *testing.T) {
 	t.Parallel()
 
 	cfg := defaultRuntimeConfig()
@@ -119,8 +118,8 @@ func TestV2ToRuntimeCloudEnricherRoundTrip(t *testing.T) {
 	cfg.CloudMetadata.Route53.HostedZoneIDs = []string{"Z123", "/hostedzone/Z456"}
 	cfg.NameResolver.Sources = []transform.Source{transform.SourceK8s}
 
-	_, ext := RuntimeToV2(&cfg)
-	got, err := V2ToRuntime(ext)
+	doc, _ := RuntimeToV2(&cfg)
+	got, err := DocumentToRuntime(doc)
 	require.NoError(t, err)
 
 	require.Equal(t, cfg.CloudMetadata, got.CloudMetadata)
@@ -162,13 +161,11 @@ func TestDocumentToRuntimeCloudDetectionDisabled(t *testing.T) {
 
 	doc, _, err := schema.ParseStandaloneYAML([]byte(`
 file_format: "1.0"
+resource:
+  detection/development: {}
 extensions:
   obi:
     version: "2.0"
-    enrich:
-      enrichers:
-        cloud:
-          detectors: []
 `))
 	require.NoError(t, err)
 
@@ -181,127 +178,6 @@ extensions:
 	require.Equal(t, defaultV2ServiceNameSourcesWithCloud, got.NameResolver.Sources)
 }
 
-func TestCloudDetectorSelectionRoundTrip(t *testing.T) {
-	t.Parallel()
-
-	for _, tc := range []struct {
-		name      string
-		cloud     string
-		detectors []metadata.CloudDetector
-	}{
-		{
-			name:  "omitted",
-			cloud: "{}",
-		},
-		{
-			name:      "empty",
-			cloud:     "{detectors: []}",
-			detectors: []metadata.CloudDetector{},
-		},
-		{
-			name:      "EC2",
-			cloud:     "{detectors: [ec2]}",
-			detectors: []metadata.CloudDetector{metadata.CloudDetectorEC2},
-		},
-		{
-			name:      "ECS",
-			cloud:     "{detectors: [ecs]}",
-			detectors: []metadata.CloudDetector{metadata.CloudDetectorECS},
-		},
-		{
-			name:      "GCP",
-			cloud:     "{detectors: [gcp]}",
-			detectors: []metadata.CloudDetector{metadata.CloudDetectorGCP},
-		},
-		{
-			name:      "Azure",
-			cloud:     "{detectors: [azure_vm]}",
-			detectors: []metadata.CloudDetector{metadata.CloudDetectorAzureVM},
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			doc, _, err := schema.ParseStandaloneYAML([]byte(fmt.Sprintf(`
-file_format: "1.0"
-extensions:
-  obi:
-    version: "2.0"
-    enrich:
-      enrichers:
-        cloud: %s
-`, tc.cloud)))
-			require.NoError(t, err)
-			cfg, err := DocumentToRuntime(doc)
-			require.NoError(t, err)
-			require.Equal(t, tc.detectors, cfg.CloudMetadata.Detectors)
-			require.Equal(t, defaultV2ServiceNameSourcesWithCloud, cfg.NameResolver.Sources)
-
-			exported, _ := RuntimeToV2(cfg)
-			data, err := yaml.Marshal(exported)
-			require.NoError(t, err)
-			if tc.detectors == nil {
-				require.NotContains(t, string(data), "detectors:")
-			} else if len(tc.detectors) == 0 {
-				require.Contains(t, string(data), "detectors: []")
-			}
-			doc, _, err = schema.ParseStandaloneYAML(data)
-			require.NoError(t, err)
-			roundTrip, err := DocumentToRuntime(doc)
-			require.NoError(t, err)
-			require.Equal(t, cfg.CloudMetadata, roundTrip.CloudMetadata)
-			require.Equal(t, cfg.NameResolver.Sources, roundTrip.NameResolver.Sources)
-		})
-	}
-}
-
-func TestCloudDetectorSelectionRejectsInvalidInput(t *testing.T) {
-	t.Parallel()
-
-	for _, tc := range []struct {
-		cloud     string
-		wantError string
-	}{
-		{"{enabled: true}", "enrich.enrichers.cloud.enabled"},
-		{"{enabled: false}", "enrich.enrichers.cloud.enabled"},
-		{"{detection: {detectors: [ec2]}}", "enrich.enrichers.cloud.detection"},
-		{"{detectors: [unknown]}", `invalid detector "unknown"`},
-	} {
-		t.Run(tc.cloud, func(t *testing.T) {
-			t.Parallel()
-
-			doc, _, err := schema.ParseStandaloneYAML([]byte(fmt.Sprintf(`
-file_format: "1.0"
-extensions:
-  obi:
-    version: "2.0"
-    enrich:
-      enrichers:
-        cloud: %s
-`, tc.cloud)))
-			require.NoError(t, err)
-			_, err = DocumentToRuntime(doc)
-			require.ErrorContains(t, err, tc.wantError)
-		})
-	}
-}
-
-func TestCloudDetectorSelectionPresentNilSlice(t *testing.T) {
-	t.Parallel()
-
-	var detectors []metadata.CloudDetector
-	cfg, err := V2ToRuntime(&schema.Extension{
-		Version: schema.SupportedVersion,
-		Enrich: &schema.Enrich{Enrichers: schema.Enrichers{Cloud: schema.CloudEnricher{
-			Detectors: &detectors,
-		}}},
-	})
-	require.NoError(t, err)
-	require.NotNil(t, cfg.CloudMetadata.Detectors)
-	require.Empty(t, cfg.CloudMetadata.Detectors)
-	require.Equal(t, obi.DefaultConfig.NameResolver.Sources, cfg.NameResolver.Sources)
-}
-
 func TestDocumentToRuntimeCloudSourcesWithoutDetection(t *testing.T) {
 	t.Parallel()
 
@@ -310,13 +186,12 @@ func TestDocumentToRuntimeCloudSourcesWithoutDetection(t *testing.T) {
 			t.Parallel()
 			doc, _, err := schema.ParseStandaloneYAML([]byte(fmt.Sprintf(`
 file_format: "1.0"
+resource:
+  detection/development: {}
 extensions:
   obi:
     version: "2.0"
     enrich:
-      enrichers:
-        cloud:
-          detectors: []
       service_name:
         sources: [%s]
 `, source)))
@@ -360,13 +235,12 @@ func TestDocumentToRuntimePreservesNonCloudSourcesWhenDetectionDisabled(t *testi
 
 			doc, _, err := schema.ParseStandaloneYAML([]byte(fmt.Sprintf(`
 file_format: "1.0"
+resource:
+  detection/development: {}
 extensions:
   obi:
     version: "2.0"
     enrich:
-      enrichers:
-        cloud:
-          detectors: []
       service_name:
         sources: %s
 `, tt.sources)))

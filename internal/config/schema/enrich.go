@@ -8,7 +8,6 @@ import (
 
 	"go.opentelemetry.io/obi/pkg/export/attributes"
 	attr "go.opentelemetry.io/obi/pkg/export/attributes/names"
-	"go.opentelemetry.io/obi/pkg/metadata"
 	"go.opentelemetry.io/obi/pkg/transform"
 )
 
@@ -102,12 +101,11 @@ type KubernetesSourceLabels struct {
 
 // CloudEnricher describes cloud metadata enrichment settings.
 type CloudEnricher struct {
-	Detectors            *[]metadata.CloudDetector `yaml:"detectors,omitempty"`
-	ClusterName          string                    `yaml:"cluster_name"`
-	Region               string                    `yaml:"region"`
-	RefreshInterval      Duration                  `yaml:"refresh_interval"`
-	Route53              Route53                   `yaml:"route53"`
-	AdditionalProperties map[string]any            `yaml:",inline"`
+	ClusterName          string         `yaml:"cluster_name"`
+	Region               string         `yaml:"region"`
+	RefreshInterval      Duration       `yaml:"refresh_interval"`
+	Route53              Route53        `yaml:"route53"`
+	AdditionalProperties map[string]any `yaml:",inline"`
 }
 
 // Route53 describes the Route53 hosted zones used for service name resolution.
