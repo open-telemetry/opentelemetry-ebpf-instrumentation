@@ -139,6 +139,8 @@ type GoRuntimeMetricSnapshot struct {
 	MemoryGCGoal      *int64
 }
 
+// GoRuntimeCPUTimeSnapshot contains the raw Go CPU time counters. Values are
+// cumulative since the process started and are in nanoseconds.
 type GoRuntimeCPUTimeSnapshot struct {
 	GCAssistTime       int64
 	GCDedicatedTime    int64
@@ -152,14 +154,22 @@ type GoRuntimeCPUTimeSnapshot struct {
 
 const goRuntimeCPUTimeValueCount = 8
 
+// GoRuntimeCPUTimeValue identifies one exported Go CPU time series.
 type GoRuntimeCPUTimeValue struct {
-	State         string
+	// State is the CPU state, such as "user", "gc", "scavenge", or "idle".
+	State string
+	// DetailedState further identifies a state, such as "gc/mark/assist", and is
+	// empty when the state has no detailed series.
 	DetailedState string
-	Nanoseconds   int64
+	// Nanoseconds is the raw counter value, in nanoseconds. Exporters convert it
+	// to seconds when they report it.
+	Nanoseconds int64
 }
 
 // GoRuntimeCPUTimeValues returns every CPU time series. A nil snapshot returns
 // the same series with zero values so exporters can remove them consistently.
+// The returned values are the raw nanosecond counters, not seconds; exporters
+// convert them to seconds when they report them.
 func GoRuntimeCPUTimeValues(cpu *GoRuntimeCPUTimeSnapshot) [goRuntimeCPUTimeValueCount]GoRuntimeCPUTimeValue {
 	var snapshot GoRuntimeCPUTimeSnapshot
 	if cpu != nil {
