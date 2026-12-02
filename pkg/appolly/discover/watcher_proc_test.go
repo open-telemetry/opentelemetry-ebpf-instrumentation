@@ -37,6 +37,7 @@ func TestWatcherExecutableReplacement(t *testing.T) {
 					cfg:               &obi.Config{},
 					executableReady:   func(app.PID) (string, bool) { return "", true },
 					bpfWatcherEnabled: true,
+					portsOfInterest:   services.IntEnum{Ranges: []services.IntRange{{Start: 8080}}},
 				}
 				original := ProcessAttrs{pid: 123, executable: cacheKey{Dev: 1, Ino: 2}, openPorts: ports}
 				require.Equal(t, []Event[ProcessAttrs]{{Type: EventCreated, Obj: original}}, acc.snapshot(map[app.PID]ProcessAttrs{123: original}, false))
@@ -375,6 +376,102 @@ func TestProcessNotReady(t *testing.T) {
 
 func TestPortsFetchRequired(t *testing.T) {
 	synctest.Test(t, testPortsFetchRequired)
+}
+
+func TestWatcherStartupPortScans(t *testing.T) {
+	originalPIDs, originalPorts, originalAge := processPidsFunc, processPorts, processAgeFunc
+	t.Cleanup(func() { processPidsFunc, processPorts, processAgeFunc = originalPIDs, originalPorts, originalAge })
+	processPidsFunc = func() ([]int32, error) { return []int32{42}, nil }
+	processAgeFunc = func(app.PID) time.Duration { return time.Second }
+
+	const metadataOnly = "discovery:\n  min_process_age: 5s\n  instrument:\n    - k8s_namespace: production\n"
+	for _, tc := range []struct {
+		name      string
+		config    string
+		wantReads int
+	}{
+		{name: "Kubernetes namespace", config: metadataOnly},
+		{name: "exclude", config: metadataOnly + "  exclude_instrument:\n    - open_ports: 8080-8089\n", wantReads: 1},
+		{name: "log enrichment", config: metadataOnly + "ebpf:\n  log_enricher:\n    services:\n    - service:\n      - open_ports: 8080-8089\n", wantReads: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := obi.LoadConfig(bytes.NewBufferString(tc.config))
+			require.NoError(t, err)
+			acc := pollAccounter{
+				cfg: cfg, findingCriteria: FindingCriteria(cfg), logCriteria: LogEnricherFindingCriteria(cfg), fetchPorts: true,
+			}
+			acc.refreshPortCriteria()
+			portReads := 0
+			processPorts = func(context.Context, app.PID) ([]uint32, error) {
+				portReads++
+				return []uint32{8081}, nil
+			}
+
+			for _, watcherReady := range []bool{false, true} {
+				if watcherReady {
+					acc.bpfWatcherIsReady()
+				}
+				fetchPorts, _ := acc.pollRequirements()
+				procs, err := fetchProcessPorts(fetchPorts)
+				require.NoError(t, err)
+				require.Contains(t, procs, app.PID(42))
+				require.Equal(t, tc.wantReads == 0, acc.processTooNew(procs[42]), "only a port scan bypasses min_process_age")
+				require.Equal(t, tc.wantReads, portReads)
+				portReads = 0
+			}
+
+			acc.portOpened(8081)
+			fetchPorts, _ := acc.pollRequirements()
+			require.Equal(t, tc.wantReads > 0, fetchPorts)
+			fetchPorts, _ = acc.pollRequirements()
+			require.False(t, fetchPorts)
+		})
+	}
+}
+
+func TestWatcherRefreshPortScans(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		initial, err := obi.LoadConfig(bytes.NewBufferString("open_port: 8080"))
+		require.NoError(t, err)
+		updater := NewCriteriaUpdater(initial)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		matcher := Matcher{
+			Log: slog.Default(), Criteria: FindingCriteria(initial), CriteriaUpdates: updater.Updates(),
+			Output: msg.NewQueue[[]Event[ProcessMatch]](),
+		}
+		go matcher.Run(ctx)
+
+		acc := pollAccounter{cfg: initial, criteriaUpdates: updater.Updates(), fetchPorts: true}
+		acc.refreshPortCriteria()
+		acc.bpfWatcherIsReady()
+		fetchPorts, _ := acc.pollRequirements()
+		require.True(t, fetchPorts)
+
+		refresh := func(cfg *obi.Config, wantPorts bool) {
+			t.Helper()
+			require.NoError(t, updater.Update(ctx, cfg))
+			fetchPorts, forceRescan := acc.pollRequirements()
+			require.True(t, forceRescan)
+			require.Equal(t, wantPorts, fetchPorts)
+		}
+		pathOnly := criteriaConfig(t, "    - exe_path: /srv/app\n")
+		refresh(pathOnly, false)
+		acc.portOpened(8080)
+		fetchPorts, _ = acc.pollRequirements()
+		require.False(t, fetchPorts, "the startup port no longer selects processes")
+
+		withExclusion := criteriaConfig(t, "    - exe_path: /srv/app\n")
+		withExclusion.Discovery.ExcludeInstrument = services.GlobDefinitionCriteria{{OpenPorts: initial.Port}}
+		refresh(withExclusion, true)
+		acc.portOpened(8080)
+		fetchPorts, _ = acc.pollRequirements()
+		require.True(t, fetchPorts)
+
+		acc.portOpened(8080)
+		refresh(pathOnly, false)
+		refresh(criteriaConfig(t, "    - open_ports: 9090\n"), true)
+	})
 }
 
 func testPortsFetchRequired(t *testing.T) {
