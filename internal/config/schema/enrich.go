@@ -8,6 +8,7 @@ import (
 
 	"go.opentelemetry.io/obi/pkg/export/attributes"
 	attr "go.opentelemetry.io/obi/pkg/export/attributes/names"
+	"go.opentelemetry.io/obi/pkg/metadata"
 	"go.opentelemetry.io/obi/pkg/transform"
 )
 
@@ -111,8 +112,8 @@ type CloudEnricher struct {
 
 // CloudDetection describes cloud metadata detection settings.
 type CloudDetection struct {
-	Enabled              *bool          `yaml:"enabled,omitempty"`
-	AdditionalProperties map[string]any `yaml:",inline"`
+	Detectors            *[]metadata.CloudDetector `yaml:"detectors,omitempty"`
+	AdditionalProperties map[string]any            `yaml:",inline"`
 }
 
 // Route53 describes the Route53 hosted zones used for service name resolution.

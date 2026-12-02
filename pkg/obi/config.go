@@ -234,9 +234,8 @@ var DefaultConfig = Config{
 		Interval: 30 * time.Second,
 	},
 	CloudMetadata: transform.CloudMetadataConfig{
-		DetectionEnabled: true,
-		RefreshInterval:  30 * time.Second,
-		Route53:          transform.Route53MetadataConfig{RefreshInterval: cloud.DefaultRoute53RefreshInterval},
+		RefreshInterval: 30 * time.Second,
+		Route53:         transform.Route53MetadataConfig{RefreshInterval: cloud.DefaultRoute53RefreshInterval},
 	},
 	NameResolver: &transform.NameResolverConfig{
 		Sources: []transform.Source{

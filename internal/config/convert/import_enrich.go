@@ -3,7 +3,12 @@
 
 package convert // import "go.opentelemetry.io/obi/internal/config/convert"
 
-import "go.opentelemetry.io/obi/internal/config/schema"
+import (
+	"fmt"
+
+	"go.opentelemetry.io/obi/internal/config/schema"
+	"go.opentelemetry.io/obi/pkg/metadata"
+)
 
 func validateUnsupportedV2Enrichment(src *schema.Extension) error {
 	if src.Enrich == nil {
@@ -29,6 +34,16 @@ func validateUnsupportedV2Enrichment(src *schema.Extension) error {
 	} {
 		if err := rejectAdditionalProperties(properties.path, properties.values); err != nil {
 			return err
+		}
+	}
+
+	if detectors := src.Enrich.Enrichers.Cloud.Detection.Detectors; detectors != nil {
+		for _, detector := range *detectors {
+			switch detector {
+			case metadata.CloudDetectorAzureVM, metadata.CloudDetectorGCP, metadata.CloudDetectorEC2, metadata.CloudDetectorECS:
+			default:
+				return fmt.Errorf("enrich.enrichers.cloud.detection.detectors: invalid detector %q", detector)
+			}
 		}
 	}
 

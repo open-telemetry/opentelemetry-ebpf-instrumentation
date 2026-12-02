@@ -133,7 +133,7 @@ func TestNewNodeMetaECS(t *testing.T) {
 			name: "metadata provider",
 			get: func(ctx context.Context) NodeMeta {
 				return NewNodeMetaWithMetadataProvider(ctx, "host-override", &MetadataProvider{
-					CloudMetadata: CloudMetadataConfig{DetectionEnabled: true},
+					CloudMetadata: CloudMetadataConfig{},
 				}, DefaultRetryConfig)
 			},
 		},
@@ -163,7 +163,7 @@ func TestNewNodeMetaECSDetectionDisabled(t *testing.T) {
 	t.Setenv("ECS_CONTAINER_METADATA_URI", "")
 
 	got := NewNodeMetaWithMetadataProvider(t.Context(), "host-override", &MetadataProvider{
-		CloudMetadata: CloudMetadataConfig{DetectionEnabled: false},
+		CloudMetadata: CloudMetadataConfig{Detectors: []CloudDetector{}},
 	}, DefaultRetryConfig)
 
 	assert.Zero(t, requests.Load())
