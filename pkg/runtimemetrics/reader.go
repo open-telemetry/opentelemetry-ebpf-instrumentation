@@ -161,15 +161,12 @@ type GoRuntimeCPUTimeValue struct {
 	// DetailedState further identifies a state, such as "gc/mark/assist", and is
 	// empty when the state has no detailed series.
 	DetailedState string
-	// Nanoseconds is the raw counter value, in nanoseconds. Exporters convert it
-	// to seconds when they report it.
+	// Nanoseconds is the raw counter value.
 	Nanoseconds int64
 }
 
 // GoRuntimeCPUTimeValues returns every CPU time series. A nil snapshot returns
 // the same series with zero values so exporters can remove them consistently.
-// The returned values are the raw nanosecond counters, not seconds; exporters
-// convert them to seconds when they report them.
 func GoRuntimeCPUTimeValues(cpu *GoRuntimeCPUTimeSnapshot) [goRuntimeCPUTimeValueCount]GoRuntimeCPUTimeValue {
 	var snapshot GoRuntimeCPUTimeSnapshot
 	if cpu != nil {
