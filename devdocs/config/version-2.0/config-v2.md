@@ -1285,10 +1285,6 @@ Default service-name sources follow this selection: `ecs` requires `ecs`, and
 matching detectors (`gce` requires `gcp`; `azure` requires `azure_vm`). Validation
 rejects a source whose detector is absent.
 
-The unreleased `detection.enabled` switch has been removed. Replace
-`enabled: false` with `detectors: []`, or omit `detectors` for the previous
-`enabled: true` behavior.
-
 ## GCE service name resolution
 
 Standalone Config v2 enables service name resolution from zonal Google Compute
