@@ -228,7 +228,7 @@ func TestCIDRAttributes(t *testing.T) {
 	}, timeout, 100*time.Millisecond)
 }
 
-func fakeIoRecordWithAddrs(src, dst string, direction uint8, bytes uint32) *ebpf.Stat {
+func fakeIoRecordWithAddrs(src, dst string, direction uint8, bytes uint64) *ebpf.Stat {
 	record := fakeIoRecord(40000, 443, direction, bytes)
 	copy(record.CommonAttrs.SrcAddr[:], net.ParseIP(src).To16())
 	copy(record.CommonAttrs.DstAddr[:], net.ParseIP(dst).To16())
@@ -282,7 +282,7 @@ func fakeRetransmitRecord(srcPort, dstPort uint16) *ebpf.Stat {
 	}
 }
 
-func fakeIoRecord(srcPort, dstPort uint16, direction uint8, bytes uint32) *ebpf.Stat {
+func fakeIoRecord(srcPort, dstPort uint16, direction uint8, bytes uint64) *ebpf.Stat {
 	return &ebpf.Stat{
 		TCPIo: &ebpf.TCPIo{
 			Direction: direction,

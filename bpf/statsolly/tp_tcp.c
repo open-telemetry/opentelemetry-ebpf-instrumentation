@@ -19,6 +19,7 @@
 #include <statsolly/maps/closing_seg_rst.h>
 #include <statsolly/maps/stats_events.h>
 #include <statsolly/maps/sock_role.h>
+#include <statsolly/maps/tcp_io_accum.h>
 
 #ifndef ECONNREFUSED
 #define ECONNREFUSED 111
@@ -104,6 +105,12 @@ int obi_stats_tp_inet_sock_set_state_conn_role(struct trace_event_raw_inet_sock_
         if (args->newstate == TCP_ESTABLISHED) {
             const u8 role = (args->oldstate == TCP_SYN_SENT) ? role_client : role_server;
             bpf_map_update_elem(&sock_role, &sk, &role, BPF_ANY);
+
+            // Fast Open reads data before the socket is established, so its io entry has no role yet
+            tcp_io_accum_t *accum = bpf_map_lookup_elem(&tcp_io_accum, &sk);
+            if (accum) {
+                accum->role = role;
+            }
         }
     }
 

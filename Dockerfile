@@ -1,9 +1,9 @@
 ARG TAG=0.2.18@sha256:00da54aef610c9d8ed77757afab9c419079f17852bad0e02fe0102e5ce508be4
 
 # Build JNI native library using Go image (has gcc, no apt install needed)
-FROM golang:1.27.3@sha256:2920bb124f1a2e12a1d39f0cab756ae0068441ee1da7655dec7f5e374944095b AS jni-builder
+FROM golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS jni-builder
 ARG BUILDARCH=amd64
-COPY --from=gradle:9.8.2-jdk21-noble@sha256:1278203f5f52e4781e6d7096250375a4d54ab599f26e5ba44e672b4bdbd793f7 /opt/java/openjdk/include /opt/java/include
+COPY --from=gradle:9.9.3-jdk21-noble@sha256:be954da5046fedf58bc6f46cea659fded9e5ce7c66af2ce7a249ec2906ce8b03 /opt/java/openjdk/include /opt/java/include
 WORKDIR /build
 COPY pkg/internal/java/agent/src/main/c/ src/main/c/
 COPY pkg/internal/java/agent/Makefile.jni Makefile.jni
@@ -36,7 +36,7 @@ RUN case "$BUILDARCH" in \
     make -f Makefile.jni CC=$CC JAVA_HOME=/opt/java JNI_HEADERS_DIR=src/main/c BUILD_DIR=build/jni/$SLUG TARGET_DIR=target/classes/native/$SLUG
 
 # Build the Java OBI agent
-FROM gradle:9.8.2-jdk21-noble@sha256:1278203f5f52e4781e6d7096250375a4d54ab599f26e5ba44e672b4bdbd793f7 AS javaagent-builder
+FROM gradle:9.9.3-jdk21-noble@sha256:be954da5046fedf58bc6f46cea659fded9e5ce7c66af2ce7a249ec2906ce8b03 AS javaagent-builder
 
 WORKDIR /build
 
@@ -72,7 +72,8 @@ COPY cmd/ cmd/
 COPY internal/goabi/ internal/goabi/
 COPY internal/goversion/ internal/goversion/
 COPY internal/config/ internal/config/
-COPY internal/rustexec/ internal/rustexec/
+COPY internal/dwarfutil/ internal/dwarfutil/
+COPY internal/rustabi/ internal/rustabi/
 COPY pkg/ pkg/
 COPY Makefile ./
 COPY --from=javaagent-builder /build/build/obi-java-agent.jar /src/pkg/internal/java/embedded/obi-java-agent.jar

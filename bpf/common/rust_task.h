@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <bpfcore/vmlinux.h>
+#include <bpfcore/bpf_builtins.h>
 #include <bpfcore/utils.h>
 #include <common/event_defs.h>
 #include <common/runtime.h>
@@ -114,11 +116,84 @@ static __always_inline tp_info_pid_t *rust_current_context(u64 id) {
     return bpf_map_lookup_elem(&rust_task_context, &key);
 }
 
-// Stores or replaces the request context for the current Rust task.
-static __always_inline void rust_set_context(u64 id, const tp_info_pid_t *context) {
-    rust_task_key_t key = {};
+static __always_inline rust_server_span_key_t rust_server_span_key(u32 pid, const tp_info_t *tp) {
+    rust_server_span_key_t key = {.pid = pid};
+    bpf_memcpy(key.span_id, tp->span_id, sizeof(key.span_id));
 
-    if (rust_current_task(id, &key)) {
+    return key;
+}
+
+// The server span can no longer parent the copies its tasks spawned: called when its
+// response starts, or its HTTP/2 stream ends.
+static __always_inline void rust_end_server_span(const tp_info_t *tp) {
+    const u64 id = bpf_get_current_pid_tgid();
+    if (!rust_task_context_enabled(id)) {
+        return;
+    }
+
+    const rust_server_span_key_t key = rust_server_span_key(obi_pid(id), tp);
+    bpf_map_delete_elem(&rust_live_spans, &key);
+}
+
+// hyper streams an HTTP/2 body from a task spawned per stream: keep the span until the stream ends
+static __always_inline void rust_keep_h2_span_live(const http2_conn_stream_t *stream,
+                                                   const tp_info_t *tp) {
+    const u64 id = bpf_get_current_pid_tgid();
+    if (!rust_task_context_enabled(id)) {
+        return;
+    }
+
+    const rust_server_span_key_t key = rust_server_span_key(obi_pid(id), tp);
+    bpf_map_update_elem(&rust_h2_streams, stream, &key, BPF_ANY);
+}
+
+static __always_inline u8 rust_end_h2_stream(const http2_conn_stream_t *stream) {
+    const rust_server_span_key_t *key = bpf_map_lookup_elem(&rust_h2_streams, stream);
+    if (!key) {
+        return 0;
+    }
+
+    bpf_map_delete_elem(&rust_live_spans, key);
+    bpf_map_delete_elem(&rust_h2_streams, stream);
+    return 1;
+}
+
+// A copy made at spawn can outlive its request, as a pooled connection task does.
+// Once that request's server span has ended, the copy is kept but marked invalid:
+// a missing entry would let hyper binaries fall back to the thread lookup.
+static __always_inline void rust_expire_copied_context(u64 id, tp_info_pid_t *context) {
+    if (!context || !context->valid || !context->response_sent ||
+        context->req_type != k_event_type_http_request) {
+        return;
+    }
+
+    // Every task poll gets here: resolve the pid only for a copy.
+    const rust_server_span_key_t key = rust_server_span_key(obi_pid(id), &context->tp);
+    if (!bpf_map_lookup_elem(&rust_live_spans, &key)) {
+        context->valid = 0;
+        bpf_dbg_printk("rust copied context expired pid=%u", key.pid);
+    }
+}
+
+// Records a starting server request as live, and stores or replaces it as the
+// request context of the current Rust task.
+static __always_inline void rust_set_context(u64 id, const tp_info_pid_t *context) {
+    const u32 pid = obi_pid(id);
+    const rust_capabilities_t *capabilities = rust_process_capabilities(pid);
+    if (!capabilities || !capabilities->task_context) {
+        return;
+    }
+
+    // Plain threads serve requests too, and the tasks they spawn copy that request.
+    // TCP server requests also get here, and no path ends them.
+    if (context->req_type == k_event_type_http_request) {
+        const rust_server_span_key_t live_key = rust_server_span_key(pid, &context->tp);
+        const u8 live = 1;
+        bpf_map_update_elem(&rust_live_spans, &live_key, &live, BPF_ANY);
+    }
+
+    rust_task_key_t key = {};
+    if (rust_process_task(id, pid, capabilities, &key)) {
         const long result = bpf_map_update_elem(&rust_task_context, &key, context, BPF_ANY);
         if (result) {
             bpf_dbg_printk("rust context store failed task=%llx, err=%ld", key.addr, result);
@@ -154,11 +229,12 @@ static __always_inline const tp_info_pid_t *rust_spawner_context(u64 id) {
 // caller that checked the process is instrumented.
 // Without a parent the key is deleted instead: a missing entry already means no
 // context, so a recycled key cannot retain an old parent, and context-less tasks
-// do not fill the LRU slots that live request contexts need.
+// do not fill the LRU slots that live request contexts need. An invalid parent is
+// copied as is, so the child cannot fall back to the thread lookup either.
 // The destination must store rust_task_key_t -> tp_info_pid_t.
 static __always_inline void rust_copy_context(u64 id, void *map, const rust_task_key_t *key) {
     const tp_info_pid_t *parent = rust_spawner_context(id);
-    if (!parent || !parent->valid) {
+    if (!parent) {
         bpf_map_delete_elem(map, key);
         bpf_dbg_printk("rust inherit none key=%llx, pid=%u", key->addr, key->pid);
         return;
@@ -178,7 +254,8 @@ static __always_inline void rust_copy_context(u64 id, void *map, const rust_task
 // connection driver started by its first caller and reused by later requests.
 // Its inherited parent is therefore marked as possibly ended: parent_kind() then
 // makes the link conditional, and userspace keeps it only for client calls that
-// start before that request ends.
+// start before that request ends. The poll probes invalidate it once that request's
+// response starts (rust_expire_copied_context).
 static __always_inline void rust_inherit_task_context(u64 id, const rust_task_key_t *key) {
     rust_copy_context(id, &rust_task_context, key);
 

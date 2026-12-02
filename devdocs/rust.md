@@ -13,11 +13,79 @@ Threads that never poll a Tokio task, such as `std::thread` or rayon workers,
 keep per-thread request tracking. A task spawned from such a thread inherits the
 request that thread is serving.
 
+## Enabling
+
+Tokio task tracking is off by default. Enable it in Config v2:
+
+```yaml
+file_format: "1.0"
+extensions:
+  obi:
+    version: "2.0"
+    capture:
+      runtimes:
+        rust:
+          enabled: true
+```
+
+The switch exists only in Config v2, and Config v2 does not read `OTEL_EBPF_*`
+environment variables, so a Config v1 deployment has to migrate first: see the
+[Config v1 to v2 migration guide](config/version-2.0/migration.md). When the
+switch is off, OBI attaches no Tokio probe, shrinks the Rust maps to one entry
+at load, and traces a Rust service like any other native binary.
+
+## Tasks that outlive their request
+
+A spawned task keeps the request it inherited until OBI sees that request
+answered. With HTTP/1.1 this is the start of the response; an interim response
+(`100 Continue`, `103 Early Hints`) sent in one write does not count. With
+HTTP/2 this is the end of the response stream, or a reset of the stream, so the
+calls of a streaming handler, which hyper runs in a task spawned per stream,
+stay in the request's trace while it sends the body. After that, the task's
+client calls and logs have no parent, so a long-lived task, such as the
+connection task behind a shared `reqwest::Client`, never puts a later
+request's calls in the first request's trace. Known limits:
+
+- A pooled connection reused while the request that spawned it is still running
+  still parents the new call with that request. With HTTP/2 the new call stays
+  in that request's trace until its response stream ends.
+- With HTTP/1.1, a task that calls after the response has started gets no
+  parent, also while the response body is still being sent, as a task that
+  produces a streamed body does.
+- A task that is spawned and not awaited, and calls after the response, starts
+  a new trace.
+- A connection that hyper-util opens in the background for request X carries
+  X's context while X is running.
+- With HTTP/2, several request HEADERS read at once give every stream the last
+  request.
+- With HTTP/1.1, an interim response whose headers come in a later write ends
+  the request. OBI already takes it as the response there for every runtime.
+  hyper does not send it that way.
+- A request that ends without a response (the client closes the connection
+  before the response), or that a newer request replaces on its connection, is
+  never seen to end. Its inherited tasks keep
+  it as the parent of their calls for
+  `capture.engine.transactions.max_duration` (5 minutes by default), and their
+  logs can carry it longer.
+- An HTTP/2 response stream whose end OBI misses (the connection closes
+  without ending it, or the end comes after the frames OBI scans in one write)
+  stays open. Its tasks put later calls in its trace, without a parent, for
+  `capture.engine.transactions.max_duration`, and their logs carry it until OBI
+  evicts the request from its live-request map.
+- Only HTTP requests are followed this way. A task spawned while serving a
+  request that OBI captured as generic TCP keeps that request for the same
+  5 minutes.
+- A task spawned by a task whose request has ended keeps an entry that says
+  "no parent". Many such tasks can push a running request out of the task map.
+  In a binary that links hyper, that request's next call is then matched by
+  thread and can get another request as its parent.
+
 ## Log enrichment
 
-When log enrichment is enabled for a Rust service, OBI can add the current
-task’s trace and span IDs to logs written to stdout or stderr. A task can yield
-and resume on another worker and still log with the same context. OBI looks up
-the context when the write occurs, so a logger that queues records for a
-dedicated writer thread loses the originating task’s context.
+When log enrichment and Tokio task tracking are both enabled for a Rust
+service, OBI can add the current task’s trace and span IDs to logs written to
+stdout or stderr. A task can yield and resume on another worker and still log
+with the same context. OBI looks up the context when the write occurs, so a
+logger that queues records for a dedicated writer thread loses the originating
+task’s context.
 See [trace-log correlation](trace-log-correlation.md#rust-tokio-task-polls).

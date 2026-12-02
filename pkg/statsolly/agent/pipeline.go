@@ -48,9 +48,13 @@ func (s *Stats) buildPipeline(ctx, readerCtx context.Context) (*swarm.Runner, er
 
 	swi := &swarm.Instancer{}
 	// Start nodes: those generating stats (reading them from eBPF)
-	ebpfStats := msgh.QueueFromConfig[[]*ebpf.Stat](s.cfg, s.ctxInfo.Metrics, "ebpfStats")
+	// The ring buffer tracer and the tcp io sweeper both send to ebpfStats, which is closed after
+	// both of them have marked it closeable, hence ClosingAttempts(2).
+	ebpfStats := msgh.QueueFromConfig[[]*ebpf.Stat](s.cfg, s.ctxInfo.Metrics, "ebpfStats", msg.ClosingAttempts(2))
 	readRingBuf := newRingBufTracer(s, ebpfStats)
 	swi.Add(swarm.DirectInstance(func(_ context.Context) { readRingBuf(readerCtx) }), swarm.WithID("RingBufTracer"))
+	sweepTCPIo := s.ioSweeper.Loop(ebpfStats)
+	swi.Add(swarm.DirectInstance(func(_ context.Context) { sweepTCPIo(readerCtx) }), swarm.WithID("TCPIoSweeper"))
 
 	// Middle nodes: transforming stats and passing them to the next stage in the pipeline.
 	// Many of the nodes here are not mandatory. It's decision of each InstanceFunc to decide

@@ -113,6 +113,8 @@ To turn this off and fallback to the normal network based instrumentation for Go
 | github.com/gorilla/mux         |    HTTP    |             >= v1.5.0 | All     |  Yes   |                Yes |         N/A
 | github.com/gin-gonic/gin       |    HTTP    |   >= v1.6.0,!= v1.7.5 | All     |  Yes   |                Yes |         N/A
 | github.com/emicklei/go-restful/v3 |    HTTP    |             >= v3.0.0 | All     |  Yes   |                Yes |         N/A
+| github.com/labstack/echo/v4 | HTTP | >= v4.13.4 | All | Yes | Yes | Built-in router templates; offsets tracked through v4.16.6, runtime-tested at v4.13.4 |
+| github.com/labstack/echo/v5 | HTTP | >= v5.0.0 | All | Yes | Yes | Built-in `DefaultRouter` templates; offsets tracked through v5.4.7, runtime-tested at v5.0.0; custom routers are not covered |
 | google.golang.org/grpc         |    gRPC    |               >= 1.40 | All     |  Yes   |                Yes |         N/A
 | net/rpc/jsonrpc                |  JsonRPC   |               >= 1.17 | All     |  Yes   |                 No |         N/A
 | database/sql                   |    SQL     |               >= 1.17 | All     |  Yes   |                 No |         N/A
@@ -222,4 +224,4 @@ OBI has support for several asynchronous frameworks that allow it to propagate c
 | Java Thread pool    |   Java    |           JDK 8+ | Parent lookup walks up to 3 thread-nesting levels; `-Xrs` or `-XX:+DisableAttachMechanism` prevents agent attachment | Stable
 | Java Virtual Threads |  Java    |          JDK 21+ | Log enrichment is skipped on virtual threads; `-Xrs` or `-XX:+DisableAttachMechanism` prevents agent attachment | Stable
 | Python asyncio      |  Python   | GIL-enabled, 64-bit CPython 3.9 through 3.14 | Free-threaded builds are unsupported; `asyncio.start_server()` is not correlated under uvloop; mutated contexts and cancelled `to_thread` tasks may lose correlation | Stable
-| Tokio tasks | Rust | rustc `1.97.x`–`1.100.x`, Tokio `1.51`–`1.54` | Requires retained Tokio task symbols on Linux amd64 or arm64. Tracks up to 8 nested task polls. See [Rust runtime](rust.md). | Experimental
+| Tokio tasks | Rust | rustc `1.97.x`–`1.100.x`, Tokio `1.51`–`1.54` | Off by default; enable with `capture.runtimes.rust.enabled` (Config v2). Requires retained Tokio task symbols on Linux amd64 or arm64. Tracks up to 8 nested task polls. See [Rust runtime](rust.md). | Experimental

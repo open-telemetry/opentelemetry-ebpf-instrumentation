@@ -40,6 +40,14 @@ static __always_inline void rust_refresh_thread_context(u64 id) {
     rust_publish_thread_context(id, rust_current_context(id));
 }
 
+// Publishes the context of the worker's innermost task, after dropping a copy whose
+// request has started its response.
+static __always_inline void rust_publish_polled_context(u64 id, const rust_thread_state_t *thread) {
+    tp_info_pid_t *context = rust_thread_context(id, thread);
+    rust_expire_copied_context(id, context);
+    rust_publish_thread_context(id, context);
+}
+
 // Enter a task while Tokio polls it, through either raw::poll or Harness::poll.
 // The worker's task stack selects its parent context even across nested polls.
 SEC("uprobe/rust:tokio_poll")
@@ -69,7 +77,7 @@ int GUARDED_PROG(obi_rust_task_poll, struct pt_regs *, ctx) {
                    thread->depth,
                    PT_REGS_IP(ctx));
     // Task tracking was checked and the worker state fetched above: reuse both per poll.
-    rust_publish_thread_context(id, rust_thread_context(id, thread));
+    rust_publish_polled_context(id, thread);
 
     return 0;
 }
@@ -96,7 +104,7 @@ int GUARDED_PROG(obi_rust_task_poll_ret, struct pt_regs *, ctx) {
         thread->spawn_depth = 0;
     }
 
-    rust_publish_thread_context(id, rust_thread_context(id, thread));
+    rust_publish_polled_context(id, thread);
     return 0;
 }
 

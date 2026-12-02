@@ -345,6 +345,7 @@ type Tracer struct {
 	attachGoAutoSDKProbe              func(goAutoSDKActivationProbe, app.PID, uint64, uint64, uint64) (io.Closer, error)
 	goAutoSDKProcessStartTime         func(app.PID) (uint64, error)
 	exceptionsEnabled                 bool
+	rustEnabled                       bool
 	exceptionsMu                      sync.Mutex
 	exceptionProbes                   map[executableIdentity][]ebpfcommon.GoProbe
 	exceptionProcesses                map[app.PID]goExceptionProcess
@@ -382,6 +383,7 @@ func New(
 		attachGoAutoSDKProbe:              attachGoAutoSDKActivationProbe,
 		goAutoSDKProcessStartTime:         readGoAutoSDKProcessStartTime,
 		exceptionsEnabled:                 cfg.ExceptionsEnabled() && cfg.Logs.Enabled(),
+		rustEnabled:                       cfg.Rust.Enabled,
 		exceptionProbes:                   map[executableIdentity][]ebpfcommon.GoProbe{},
 		exceptionProcesses:                map[app.PID]goExceptionProcess{},
 		attachGoExceptionProbe:            attachGoExceptionProbe,
@@ -506,6 +508,9 @@ func (p *Tracer) LoadSpecs() ([]*ebpfcommon.SpecBundle, error) {
 	if !p.exceptionsEnabled {
 		ebpfcommon.ShrinkPythonExceptionMaps(spec)
 	}
+	if !p.rustEnabled {
+		ebpfcommon.ShrinkRustMaps(spec)
+	}
 
 	return []*ebpfcommon.SpecBundle{{
 		Spec:      spec,
@@ -576,6 +581,7 @@ func (p *Tracer) RegisterOffsets(fileInfo *exec.FileInfo, offsets *goexec.Offset
 	initMissingGoOffsets(&offTable, goHTTPClientRequestOffsetFields[:])
 	initMissingGoOffsets(&offTable, goAutoSDKSpanContextOffsetFields[:])
 	initMissingGoOffsets(&offTable, goGRPCBufWriterOffsetFields[:])
+	setEchoOffsets(&offTable, offsets)
 	initMissingGoOffsets(&offTable, []goexec.GoOffset{
 		goexec.ReqProtoMajorPos,
 		goexec.ReqProtoMinorPos,
@@ -922,6 +928,21 @@ func setFramerPaddingOffset(
 		if fn.Symbol == symbol && fn.PadStart != 0 && fn.PadOffset != 0 {
 			offTable.Table[field] = fn.PadOffset
 			return
+		}
+	}
+}
+
+func setEchoOffsets(offTable *BpfOffTableT, offsets *goexec.Offsets) {
+	fields := [...]goexec.GoOffset{
+		goexec.EchoV5ContextPathPos,
+		goexec.EchoV4ContextPathPos,
+		goexec.EchoV5ContextRequestPos,
+		goexec.EchoV4ContextRequestPos,
+	}
+	initMissingGoOffsets(offTable, fields[:])
+	for _, field := range fields {
+		if value, ok := offsets.Field[field].(uint64); ok {
+			offTable.Table[field] = value
 		}
 	}
 }
@@ -2385,6 +2406,14 @@ func (p *Tracer) GoProbes() map[string][]*ebpfcommon.ProbeDesc {
 		// go-restful router
 		m["github.com/emicklei/go-restful/v3.(*Route).wrapRequestResponse"] = []*ebpfcommon.ProbeDesc{{
 			Start: p.bpfObjects.ObiUprobeRestfulRouteWrapRequestResponse,
+		}}
+		m["github.com/labstack/echo/v5.(*DefaultRouter).Route"] = []*ebpfcommon.ProbeDesc{{
+			Start: p.bpfObjects.ObiUprobeEchoV5Route,
+			End:   p.bpfObjects.ObiUprobeEchoV5RouteReturns,
+		}}
+		m["github.com/labstack/echo/v4.(*Router).Find"] = []*ebpfcommon.ProbeDesc{{
+			Start: p.bpfObjects.ObiUprobeEchoV4Find,
+			End:   p.bpfObjects.ObiUprobeEchoV4FindReturns,
 		}}
 	}
 
