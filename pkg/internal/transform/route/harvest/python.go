@@ -74,16 +74,17 @@ func inContainer(pid app.PID) bool {
 // serves. All walks share maxFiles.
 func extractPythonProcessRoutes(ctx context.Context, root string, dirs pythontools.AppDirs, maxFiles int) (*RouteHarvesterResult, error) {
 	e := pythonExtractor{
-		routes:       map[string]struct{}{},
-		djangoRoutes: map[string][]djangoRoute{},
+		completeRoutes: map[string]struct{}{},
+		partialRoutes:  map[string]struct{}{},
+		djangoRoutes:   map[string][]djangoRoute{},
 	}
 	walked := map[string]struct{}{}
 	kind, err := e.scanAppDir(ctx, root, dirs.App, maxFiles, walked)
 	if err != nil {
 		return nil, err
 	}
-	if len(e.routes) > 0 || !slices.ContainsFunc(dirs.ImportRoots, func(dir string) bool { return dir != dirs.App }) {
-		return sortedPythonRoutes(ctx, e.routes, kind)
+	if len(e.completeRoutes) > 0 || len(e.partialRoutes) > 0 || !slices.ContainsFunc(dirs.ImportRoots, func(dir string) bool { return dir != dirs.App }) {
+		return e.sortedRoutes(ctx, kind)
 	}
 	return e.scanImportRoots(ctx, root, dirs, walked, maxFiles-len(walked))
 }
@@ -115,8 +116,11 @@ func (e *pythonExtractor) scanAppDir(ctx context.Context, root, dir string, maxF
 	if err != nil {
 		return PartialRoutes, fmt.Errorf("scan Python directory: %w", err)
 	}
+	if kind != CompleteRoutes && e.hasFalconRoutes && !e.hasPartialRoutes && len(e.partialRoutes) == 0 {
+		kind = CompleteRoutes
+	}
 
-	if err := resolveDjangoRoutes(ctx, dir, e.djangoRoutes, e.routes); err != nil {
+	if err := resolveDjangoRoutes(ctx, dir, e.djangoRoutes, e.completeRoutes); err != nil {
 		return PartialRoutes, err
 	}
 	return kind, nil
@@ -166,27 +170,55 @@ func (e *pythonExtractor) scanImportRoots(ctx context.Context, root string, dirs
 		remaining -= scanned
 	}
 
-	djangoRoots, err := resolveImportRootDjangoRoutes(ctx, root, scanDirs, dirs.ImportRoots, e.djangoRoutes, e.routes)
+	djangoRoots, err := resolveImportRootDjangoRoutes(ctx, root, scanDirs, dirs.ImportRoots, e.djangoRoutes, e.completeRoutes)
 	if err != nil {
 		return nil, err
 	}
 	kind := PartialRoutes
-	if slices.ContainsFunc(djangoRoots, func(file string) bool { return langtools.PathWithinBoundary(dirs.App, file) }) {
+	if slices.ContainsFunc(djangoRoots, func(file string) bool { return langtools.PathWithinBoundary(dirs.App, file) }) ||
+		(e.hasFalconRoutes && !e.hasPartialRoutes && len(e.partialRoutes) == 0) {
 		kind = CompleteRoutes
 	}
-	return sortedPythonRoutes(ctx, e.routes, kind)
+	return e.sortedRoutes(ctx, kind)
 }
 
-func sortedPythonRoutes(ctx context.Context, routes map[string]struct{}, kind RouteHarvesterResultKind) (*RouteHarvesterResult, error) {
-	result := make([]string, 0, len(routes))
-	for route := range routes {
+func (e *pythonExtractor) sortedRoutes(ctx context.Context, kind RouteHarvesterResultKind) (*RouteHarvesterResult, error) {
+	complete := make([]string, 0, len(e.completeRoutes))
+	partial := make([]string, 0, len(e.partialRoutes))
+	all := make(map[string]struct{}, len(e.completeRoutes)+len(e.partialRoutes))
+
+	for route := range e.completeRoutes {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		complete = append(complete, route)
+		all[route] = struct{}{}
+	}
+
+	for route := range e.partialRoutes {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		partial = append(partial, route)
+		all[route] = struct{}{}
+	}
+
+	result := make([]string, 0, len(all))
+	for route := range all {
 		result = append(result, route)
 	}
+
+	sort.Strings(complete)
+	sort.Strings(partial)
 	sort.Strings(result)
-	return &RouteHarvesterResult{Routes: result, Kind: kind}, nil
+
+	return &RouteHarvesterResult{
+		Routes:            result,
+		Kind:              kind,
+		Complete:          complete,
+		Partial:           partial,
+		HasSeparateRoutes: len(complete) > 0 && len(partial) > 0,
+	}, nil
 }
 
 // pythonScanRoots returns the directories to walk: the application
@@ -355,9 +387,39 @@ func skipPythonDir(name string) bool {
 }
 
 type pythonExtractor struct {
-	routes       map[string]struct{}
-	djangoRoutes map[string][]djangoRoute
-	aiohttp      bool
+	completeRoutes   map[string]struct{}
+	partialRoutes    map[string]struct{}
+	djangoRoutes     map[string][]djangoRoute
+	hasFalconRoutes  bool
+	hasPartialRoutes bool
+	aiohttp          bool
+}
+
+type pythonStatementScanner struct {
+	completeRoutes  map[string]struct{}
+	partialRoutes   map[string]struct{}
+	hasFalcon       bool
+	hasFalconRoutes bool
+}
+
+func (s *pythonStatementScanner) scan(stmt string) {
+	if falconImportPattern.MatchString(stmt) {
+		s.hasFalcon = true
+	}
+
+	scanFastAPI(stmt, s.partialRoutes)
+	scanFlask(stmt, s.partialRoutes)
+
+	if s.hasFalcon && scanFalcon(stmt, s.completeRoutes) {
+		s.hasFalconRoutes = true
+		return
+	}
+	scanPyramid(stmt, s.partialRoutes)
+}
+
+func (s *pythonStatementScanner) starts(line string) bool {
+	return startsFastAPI(line) || startsFlask(line) || startsPyramid(line) ||
+		s.hasFalcon && startsFalcon(line)
 }
 
 func (e *pythonExtractor) scanFile(ctx context.Context, path string) error {
@@ -372,12 +434,22 @@ func (e *pythonExtractor) scanFile(ctx context.Context, path string) error {
 
 	var djangoRoutes []djangoRoute
 	djangoLists := map[string]*djangoList{}
+	pythonScanner := pythonStatementScanner{
+		completeRoutes: e.completeRoutes,
+		partialRoutes:  e.partialRoutes,
+	}
 	djangoAliases := map[string]string{}
 	hasDjangoPath := false
 	aiohttp := aiohttpFile{enabled: e.aiohttp}
 	scanStmt := func(text string) {
-		if !aiohttp.scan(text, e.routes) {
-			scanPythonStmt(text, e.routes)
+		if aiohttp.scan(text, e.partialRoutes) {
+			e.hasPartialRoutes = true
+		} else {
+			if startsFastAPI(text) || startsFlask(text) {
+				e.hasPartialRoutes = true
+			}
+			pythonScanner.scan(text)
+			e.hasFalconRoutes = e.hasFalconRoutes || pythonScanner.hasFalconRoutes
 		}
 		if match := djangoFromImportAliasPattern.FindStringSubmatch(text); match != nil {
 			djangoAliases[match[3]] = match[1] + "." + match[2]
@@ -415,7 +487,7 @@ func (e *pythonExtractor) scanFile(ctx context.Context, path string) error {
 		if stmt.Len() == 0 {
 			aiohttp.startStatement(len(raw) - len(strings.TrimLeft(raw, " \t")))
 			depth = parenDelta(line)
-			startsStmt := startsFastAPI(line) || startsFlask(line) || aiohttp.starts(line) || startsPyramid(line) ||
+			startsStmt := pythonScanner.starts(line) || aiohttp.starts(line) ||
 				djangoImportStart.MatchString(line) ||
 				hasDjangoPath && (djangoPathStart.MatchString(line) || djangoI18nStart.MatchString(line) ||
 					djangoListAssignmentPattern.MatchString(line))
@@ -450,12 +522,6 @@ func (e *pythonExtractor) scanFile(ctx context.Context, path string) error {
 	}
 	e.djangoRoutes[path] = djangoRoutes
 	return ctx.Err()
-}
-
-func scanPythonStmt(stmt string, routes map[string]struct{}) {
-	scanFastAPI(stmt, routes)
-	scanFlask(stmt, routes)
-	scanPyramid(stmt, routes)
 }
 
 // parenDelta returns opening minus closing parentheses and square brackets on a
