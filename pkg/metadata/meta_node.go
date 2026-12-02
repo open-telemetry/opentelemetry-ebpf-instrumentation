@@ -137,19 +137,23 @@ func NewNodeMetaWithMetadataProvider(
 		kubeNodeFetcher(provider.K8sInformer),
 	}
 
-	if provider.CloudMetadata.Detects(CloudDetectorAzureVM) {
-		fetchers = append(fetchers, otelNodeFetcher(ClusterAzureVM, azurevm.NewResourceDetector(
-			azurevm.WithAttributeFilter(azureVMAttributeFilter),
-		)))
+	detectors := provider.CloudMetadata.Detectors
+	if detectors == nil {
+		detectors = []CloudDetector{CloudDetectorAzureVM, CloudDetectorGCP, CloudDetectorEC2, CloudDetectorECS}
 	}
-	if provider.CloudMetadata.Detects(CloudDetectorGCP) {
-		fetchers = append(fetchers, otelNodeFetcher(ClusterGCP, gcp.NewDetector()))
-	}
-	if provider.CloudMetadata.Detects(CloudDetectorEC2) {
-		fetchers = append(fetchers, ec2NodeFetcher)
-	}
-	if provider.CloudMetadata.Detects(CloudDetectorECS) {
-		fetchers = append(fetchers, ecsNodeFetcher)
+	for _, detector := range detectors {
+		switch detector {
+		case CloudDetectorAzureVM:
+			fetchers = append(fetchers, otelNodeFetcher(ClusterAzureVM, azurevm.NewResourceDetector(
+				azurevm.WithAttributeFilter(azureVMAttributeFilter),
+			)))
+		case CloudDetectorGCP:
+			fetchers = append(fetchers, otelNodeFetcher(ClusterGCP, gcp.NewDetector()))
+		case CloudDetectorEC2:
+			fetchers = append(fetchers, ec2NodeFetcher)
+		case CloudDetectorECS:
+			fetchers = append(fetchers, ecsNodeFetcher)
+		}
 	}
 
 	fetchers = append(fetchers, func(_ context.Context) (NodeMeta, error) {

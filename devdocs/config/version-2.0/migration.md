@@ -360,9 +360,14 @@ and invalid supported shapes. In the target adapter delivered by #2682,
 `distribution`, non-empty `propagator`, `instrumentation/development`, and
 `logger_provider` are also rejected. Empty schema placeholders such as
 `propagator: {}`, `distribution: {}`, and `disabled: false` do not enable
-runtime behavior. Unsupported resource detection, resource schema URLs, and
-resource attributes are rejected rather than ignored. A recognized broken v2
+runtime behavior. Unsupported resource detectors and options, resource schema
+URLs, and resource attributes are rejected rather than ignored. A recognized broken v2
 document is never retried as v1.
+
+Migration leaves `resource.detection/development` absent to preserve automatic
+cloud detection. An explicit detection block instead enables only its named
+detectors; an empty block disables cloud detection. See
+[Cloud resource detection](config-v2.md#cloud-resource-detection).
 
 The generated document contains defaults represented by the current v2 model.
 There is no promise that a hand-minimized document will have the same behavior,

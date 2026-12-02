@@ -10,19 +10,20 @@ import (
 	"time"
 )
 
-// CloudDetector identifies a source of cloud metadata.
+// CloudDetector identifies a cloud resource detector by its declarative name.
 type CloudDetector string
 
 const (
-	CloudDetectorAzureVM CloudDetector = "azure_vm"
+	CloudDetectorAzureVM CloudDetector = "azure.vm"
 	CloudDetectorGCP     CloudDetector = "gcp"
-	CloudDetectorEC2     CloudDetector = "ec2"
-	CloudDetectorECS     CloudDetector = "ecs"
+	CloudDetectorEC2     CloudDetector = "aws.ec2"
+	CloudDetectorECS     CloudDetector = "aws.ecs"
 )
 
 // CloudMetadataConfig configures overrides for detected cloud metadata.
 type CloudMetadataConfig struct {
-	// Detectors selects cloud metadata sources in Config v2. Nil selects all; empty selects none.
+	// Detectors follows resource.detection/development in Config v2.
+	// Nil preserves automatic detection; empty selects none.
 	Detectors []CloudDetector `yaml:"-" env:"-" jsonschema:"-" validate:"-"`
 	// ClusterName overrides automatic cluster detection.
 	ClusterName string `yaml:"cluster_name" env:"OTEL_EBPF_CLUSTER_NAME"`

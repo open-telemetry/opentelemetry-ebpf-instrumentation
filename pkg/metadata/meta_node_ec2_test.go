@@ -26,7 +26,7 @@ func TestNodeMetaSelectedCloudRequests(t *testing.T) {
 		if !strings.HasPrefix(r.URL.Path, "/latest/") {
 			ecsRequests.Add(1)
 			if r.URL.Path == "/task" {
-				fmt.Fprint(w, `{"Cluster":"test","TaskARN":"arn:aws:ecs:us-east-1:123456789012:task/test/task-1"}`)
+				fmt.Fprint(w, `{"Cluster":"test","TaskARN":"arn:aws:ecs:us-west-2:123456789012:task/test/task-1"}`)
 			} else {
 				fmt.Fprint(w, "{}")
 			}
@@ -61,11 +61,13 @@ func TestNodeMetaSelectedCloudRequests(t *testing.T) {
 		name      string
 		detectors []CloudDetector
 		features  NodeFeatures
+		region    string
 	}{
-		{"none", []CloudDetector{}, 0},
-		{"EC2", []CloudDetector{CloudDetectorEC2}, ClusterEC2},
-		{"ECS", []CloudDetector{CloudDetectorECS}, ClusterECS},
-		{"both", []CloudDetector{CloudDetectorEC2, CloudDetectorECS}, ClusterEC2 | ClusterECS},
+		{"none", []CloudDetector{}, 0, ""},
+		{"EC2", []CloudDetector{CloudDetectorEC2}, ClusterEC2, "us-east-1"},
+		{"ECS", []CloudDetector{CloudDetectorECS}, ClusterECS, "us-west-2"},
+		{"EC2 then ECS", []CloudDetector{CloudDetectorEC2, CloudDetectorECS}, ClusterEC2 | ClusterECS, "us-west-2"},
+		{"ECS then EC2", []CloudDetector{CloudDetectorECS, CloudDetectorEC2}, ClusterEC2 | ClusterECS, "us-east-1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ec2Requests.Store(0)
@@ -75,6 +77,7 @@ func TestNodeMetaSelectedCloudRequests(t *testing.T) {
 			}, DefaultRetryConfig)
 			assert.Equal(t, "host-override", node.HostID)
 			assert.Equal(t, tc.features, node.Features)
+			assert.Equal(t, tc.region, node.Region)
 			assert.Equal(t, tc.features.Has(ClusterEC2), ec2Requests.Load() > 0)
 			assert.Equal(t, tc.features.Has(ClusterECS), ecsRequests.Load() > 0)
 		})
