@@ -58,6 +58,42 @@ func TestCheckLocalHostNameWithNodeName(t *testing.T) {
 	}
 }
 
+func TestCheckLocalHostNameWithNodeNameAmbiguousAddress(t *testing.T) {
+	previous := hostIPs
+	t.Cleanup(func() { hostIPs = previous })
+
+	client := fake.NewClientset(
+		testNode("i-0aaaaaaaaaaaaaaaa",
+			v1.NodeAddress{Type: v1.NodeInternalIP, Address: "10.0.1.10"},
+			v1.NodeAddress{Type: v1.NodeInternalDNS, Address: "worker-a.zone1.internal"},
+		),
+		testNode("i-0bbbbbbbbbbbbbbbb",
+			v1.NodeAddress{Type: v1.NodeInternalIP, Address: "10.0.2.20"},
+			v1.NodeAddress{Type: v1.NodeInternalDNS, Address: "worker-a.zone2.internal"},
+		),
+		testNode("i-0cccccccccccccccc",
+			v1.NodeAddress{Type: v1.NodeInternalIP, Address: "10.0.1.10"},
+		),
+	)
+
+	for _, tc := range []struct {
+		name    string
+		hostIPs []string
+		want    string
+	}{
+		{name: "host IP identifies the node", hostIPs: []string{"10.0.2.20"}, want: "i-0bbbbbbbbbbbbbbbb"},
+		{name: "host IP is ambiguous too", hostIPs: []string{"10.0.1.10"}, want: "worker-a"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hostIPs = func() ([]string, error) { return tc.hostIPs, nil }
+
+			got, err := checkLocalHostNameWithNodeName(t.Context(), slog.Default(), client, "worker-a")
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
 func TestCheckLocalHostNameWithNodeNameNoMatch(t *testing.T) {
 	previous := hostIPs
 	hostIPs = func() ([]string, error) { return []string{"192.0.2.1"}, nil }

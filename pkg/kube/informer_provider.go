@@ -314,13 +314,19 @@ func nodeByAddress(log *slog.Logger, nodes []v1.Node, hostName string) (string, 
 	})
 }
 
+// an address that several Nodes match (e.g. the same short hostname in two domains) doesn't identify the local one
 func nodeWithAddress(nodes []v1.Node, match func(v1.NodeAddress) bool) (string, bool) {
+	found := ""
 	for i := range nodes {
-		if slices.ContainsFunc(nodes[i].Status.Addresses, match) {
-			return nodes[i].Name, true
+		if !slices.ContainsFunc(nodes[i].Status.Addresses, match) {
+			continue
 		}
+		if found != "" {
+			return "", false
+		}
+		found = nodes[i].Name
 	}
-	return "", false
+	return found, found != ""
 }
 
 // initLocalInformers initializes an informer client that directly connects to the Node Kube API
