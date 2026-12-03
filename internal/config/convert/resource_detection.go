@@ -56,9 +56,30 @@ func resourceDetection(detectors []metadata.CloudDetector) *otelconfx.Experiment
 	}
 	detection := &otelconfx.ExperimentalResourceDetection{}
 	for _, detector := range detectors {
-		detection.Detectors = append(detection.Detectors, otelconfx.ExperimentalResourceDetector{
-			AdditionalProperties: map[string]any{string(detector): map[string]any{}},
-		})
+		entry := otelconfx.ExperimentalResourceDetector{}
+		switch detector {
+		case metadata.CloudDetectorEC2:
+			entry.AWSEC2 = otelconfx.ExperimentalAWSEC2ResourceDetector{}
+		case metadata.CloudDetectorECS:
+			entry.AWSECS = otelconfx.ExperimentalAWSECSResourceDetector{}
+		case metadata.CloudDetectorAzureVM:
+			entry.AzureVM = otelconfx.ExperimentalAzureVMResourceDetector{}
+		case metadata.CloudDetectorGCP:
+			entry.GCP = otelconfx.ExperimentalGCPResourceDetector{}
+		case "aws.eks":
+			entry.AWSEKS = otelconfx.ExperimentalAWSEKSResourceDetector{}
+		case "container":
+			entry.Container = otelconfx.ExperimentalContainerResourceDetector{}
+		case "host":
+			entry.Host = otelconfx.ExperimentalHostResourceDetector{}
+		case "process":
+			entry.Process = otelconfx.ExperimentalProcessResourceDetector{}
+		case "service":
+			entry.Service = otelconfx.ExperimentalServiceResourceDetector{}
+		default:
+			entry.AdditionalProperties = map[string]any{string(detector): map[string]any{}}
+		}
+		detection.Detectors = append(detection.Detectors, entry)
 	}
 	return detection
 }

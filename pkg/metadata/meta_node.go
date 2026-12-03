@@ -157,6 +157,8 @@ func NewNodeMetaWithMetadataProvider(
 			fetchers = append(fetchers, ec2NodeFetcher)
 		case CloudDetectorECS:
 			fetchers = append(fetchers, ecsNodeFetcher)
+		case "host":
+			fetchers = append(fetchers, otelNodeFetcher(0, &hostResourceDetector{}))
 		default:
 			if err := ValidateResourceDetector(string(detector)); err != nil {
 				nslog().Warn("ignoring invalid resource detector", "detector", detector, "error", err)

@@ -1288,6 +1288,7 @@ OBI uses the pinned Go [`autodetect` registry](https://pkg.go.dev/go.opentelemet
 Supported shared-resource detectors include `aws.ec2`, `aws.ecs`, `aws.eks`,
 `aws.elasticbeanstalk`, `azure.vm`, `gcp`, `hetzner`, `ibmcloud.vpc`, `vultr`,
 `k8sapi`, `kubeadm`, `openshift`, `host`, `host.id`, `os.type`, and `os.description`.
+The built-in `host` detector includes host and OS detection, matching `otelconf`.
 Each list entry names one detector with empty options. Unknown names,
 detector-specific options, and `detection/development.attributes` filtering are
 rejected. When detectors provide overlapping metadata, later entries take precedence.

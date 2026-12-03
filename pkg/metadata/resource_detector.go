@@ -50,3 +50,9 @@ func (d sharedResourceDetector) Detect(ctx context.Context) (*resource.Resource,
 	})
 	return resource.NewWithAttributes(detected.SchemaURL(), attrs...), err
 }
+
+type hostResourceDetector struct{}
+
+func (hostResourceDetector) Detect(ctx context.Context) (*resource.Resource, error) {
+	return resource.New(ctx, resource.WithHost(), resource.WithOS())
+}
