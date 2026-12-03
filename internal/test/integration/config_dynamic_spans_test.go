@@ -231,6 +231,8 @@ func doDynamicSpansHTTPGet(t require.TestingT, httpClient *http.Client, target s
 	if err != nil {
 		return
 	}
+	// Close the connection so OBI can flush the delayed server span without a later request.
+	request.Close = true
 	request.Header.Set("Content-Type", "application/json")
 	resp, err := httpClient.Do(request)
 	require.NoError(t, err, "GET %s failed", target)
@@ -239,6 +241,8 @@ func doDynamicSpansHTTPGet(t require.TestingT, httpClient *http.Client, target s
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusOK {
+		_, err = io.Copy(io.Discard, resp.Body)
+		require.NoError(t, err, "drain GET %s response body", target)
 		return
 	}
 
