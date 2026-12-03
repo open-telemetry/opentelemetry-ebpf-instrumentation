@@ -78,7 +78,7 @@ func TestBuildDirectoryCanContainDatabase(t *testing.T) {
 	require.NoError(t, err)
 	result := make(chan error, 1)
 	go func() {
-		result <- withBuildLock(work, func() error {
+		result <- withBuildLock(t.Context(), work, func() error {
 			_, err := saveMeasurement(filepath.Join(work, "offsets.json"), measured)
 			return err
 		})
@@ -89,6 +89,19 @@ func TestBuildDirectoryCanContainDatabase(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("build and database locks must not deadlock when output is in the work directory")
 	}
+}
+
+func TestBuildLockWaitObservesCancellation(t *testing.T) {
+	work := t.TempDir()
+	err := withBuildLock(t.Context(), work, func() error {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+		defer cancel()
+		return withBuildLock(ctx, work, func() error {
+			t.Error("a contended build lock must not run its action")
+			return nil
+		})
+	})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
 func TestPruneRemovesObsoleteTypeRecords(t *testing.T) {

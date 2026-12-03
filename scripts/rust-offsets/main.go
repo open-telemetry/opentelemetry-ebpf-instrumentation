@@ -137,7 +137,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		defer cancel()
 	}
 	builder := cargoBuilder{root: root, work: opts.work, offline: opts.offline, log: stderr, cleanBuilds: opts.cleanBuilds}
-	return withBuildLock(opts.work, func() error {
+	return withBuildLock(ctx, opts.work, func() error {
 		return builder.update(ctx, versions, opts)
 	})
 }

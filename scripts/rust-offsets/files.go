@@ -4,9 +4,12 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -33,7 +36,9 @@ func copyFile(source, destination string) error {
 	return rustabi.WriteFile(destination, data, info.Mode().Perm())
 }
 
-func withBuildLock(work string, action func() error) error {
+const lockRetryInterval = 100 * time.Millisecond
+
+func withBuildLock(ctx context.Context, work string, action func() error) error {
 	// Cargo build cleanup must not replace the inode used for this lock.
 	path := filepath.Join(work, ".obi-rust-build.lock")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -44,10 +49,30 @@ func withBuildLock(work string, action func() error) error {
 		return err
 	}
 	defer lock.Close()
-	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
+	if err := waitForLock(ctx, lock); err != nil {
 		return err
 	}
 	return action()
+}
+
+// Another updater may hold the lock for a whole run; a blocking flock would
+// ignore the deadline and interrupts carried by ctx.
+func waitForLock(ctx context.Context, file *os.File) error {
+	retry := time.NewTicker(lockRetryInterval)
+	defer retry.Stop()
+
+	for {
+		err := unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		if !errors.Is(err, unix.EWOULDBLOCK) {
+			return err
+		}
+
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-retry.C:
+		}
+	}
 }
 
 // Lock the directory: replacing a JSON file by rename changes its inode.
