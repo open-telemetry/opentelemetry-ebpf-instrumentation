@@ -263,16 +263,19 @@ var amd64v3CPUFlags = []string{"avx", "avx2", "bmi1", "bmi2", "f16c", "fma", "ab
 func dockerHostSupportsAMD64v3(t *testing.T) bool {
 	t.Helper()
 
-	out, err := osexec.CommandContext(t.Context(), "docker", "run", "--rm", "--entrypoint", "grep",
-		obiTestImgCurl, "-m1", "^flags", "/proc/cpuinfo").Output()
-	if err != nil {
-		t.Logf("cannot read CPU flags from the Docker host: %v", err)
-		return false
-	}
+	out, err := osexec.CommandContext(t.Context(), "docker", "run", "--rm", "--entrypoint", "cat",
+		obiTestImgCurl, "/proc/cpuinfo").Output()
+	require.NoError(t, err, "cannot read CPU flags from the Docker host")
 
 	flags := map[string]struct{}{}
-	for _, flag := range strings.Fields(string(out)) {
-		flags[flag] = struct{}{}
+	for _, line := range strings.Split(string(out), "\n") {
+		if !strings.HasPrefix(line, "flags") {
+			continue
+		}
+		for _, flag := range strings.Fields(line) {
+			flags[flag] = struct{}{}
+		}
+		break
 	}
 	for _, required := range amd64v3CPUFlags {
 		if _, ok := flags[required]; !ok {
