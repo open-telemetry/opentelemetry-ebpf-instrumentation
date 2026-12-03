@@ -8,15 +8,16 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/time/rate"
+
 	"go.opentelemetry.io/obi/pkg/internal/netolly/ebpf"
 	"go.opentelemetry.io/obi/pkg/internal/netolly/flow/transport"
 	"go.opentelemetry.io/obi/pkg/internal/pipe"
 )
 
 const (
-	// map evictions arrive once per active timeout and must see fresh entries; this only
-	// bounds the reads when overflowing flows arrive one by one
-	natRefreshInterval = 100 * time.Millisecond
+	// one for the periodic map eviction, one spare for the early evictions of a full flow map
+	natReadsPerActiveTimeout = 2
 
 	natRetryInterval = time.Minute
 )
@@ -80,29 +81,32 @@ type natFollower struct {
 	list func(add func(conntrackEntry)) error
 	// how long a translation outlives its conntrack entry, for the flows still on their way
 	retain  time.Duration
+	reads   *rate.Limiter
 	table   natTable
 	retired map[natTuple]retiredEnds
 
 	batchTime time.Time
-	lastRead  time.Time
 	retryAt   time.Time
 	disabled  bool
 	failing   bool
 }
 
-func newNATFollower(list func(add func(conntrackEntry)) error, retain time.Duration) *natFollower {
-	return &natFollower{list: list, retain: retain, table: natTable{}, retired: map[natTuple]retiredEnds{}}
+func newNATFollower(list func(add func(conntrackEntry)) error, retain, activeTimeout time.Duration) *natFollower {
+	return &natFollower{
+		list:    list,
+		retain:  retain,
+		reads:   rate.NewLimiter(rate.Every(activeTimeout/natReadsPerActiveTimeout), natReadsPerActiveTimeout),
+		table:   natTable{},
+		retired: map[natTuple]retiredEnds{},
+	}
 }
 
-func (f *natFollower) refresh(overflow bool) {
+func (f *natFollower) refresh() {
 	if f.disabled {
 		return
 	}
 	f.batchTime = timeNow()
-	if f.batchTime.Before(f.retryAt) {
-		return
-	}
-	if overflow && f.batchTime.Before(f.lastRead.Add(natRefreshInterval)) {
+	if f.batchTime.Before(f.retryAt) || !f.reads.AllowN(f.batchTime, 1) {
 		return
 	}
 
@@ -122,7 +126,6 @@ func (f *natFollower) refresh(overflow bool) {
 
 	f.failing = false
 	f.replace(table)
-	f.lastRead = f.batchTime
 }
 
 func (f *natFollower) fail(err error) {

@@ -87,8 +87,8 @@ func listing(entries *[]conntrackEntry) func(func(conntrackEntry)) error {
 }
 
 func TestNATTable(t *testing.T) {
-	f := newNATFollower(listing(&[]conntrackEntry{snat, dnat, plain}), time.Minute)
-	f.refresh(false)
+	f := newNATFollower(listing(&[]conntrackEntry{snat, dnat, plain}), time.Minute, 0)
+	f.refresh()
 
 	for _, tc := range []struct {
 		name   string
@@ -168,11 +168,11 @@ func TestFollowNATPermissionErrorDisablesIt(t *testing.T) {
 	f := newNATFollower(func(func(conntrackEntry)) error {
 		reads++
 		return fmt.Errorf("join target netns: %w", syscall.EPERM)
-	}, time.Minute)
+	}, time.Minute, 0)
 
-	f.refresh(false)
+	f.refresh()
 	*now = now.Add(time.Hour)
-	f.refresh(false)
+	f.refresh()
 
 	assert.Equal(t, 1, reads)
 	assert.Equal(t, snat.reply.reversed(), normalized(f, snat.reply.reversed()))
@@ -185,80 +185,90 @@ func TestFollowNATRetriesOtherErrors(t *testing.T) {
 	f := newNATFollower(func(add func(conntrackEntry)) error {
 		add(snat)
 		return err
-	}, time.Minute)
+	}, time.Minute, 0)
 
 	err = errors.New("no buffer space available")
-	f.refresh(false)
+	f.refresh()
 	assert.Equal(t, snat.reply.reversed(), normalized(f, snat.reply.reversed()))
 
 	// the next batches before the retry interval don't read the table again
 	err = nil
 	*now = now.Add(natRetryInterval - time.Second)
-	f.refresh(false)
+	f.refresh()
 	assert.Equal(t, snat.reply.reversed(), normalized(f, snat.reply.reversed()))
 
 	*now = now.Add(time.Second)
-	f.refresh(false)
+	f.refresh()
 	assert.Equal(t, snat.orig, normalized(f, snat.reply.reversed()))
 }
 
 func TestFollowNATRefreshesForNewConnections(t *testing.T) {
 	fakeClock(t)
 	var entries []conntrackEntry
-	f := newNATFollower(listing(&entries), time.Minute)
-	f.refresh(false)
+	f := newNATFollower(listing(&entries), time.Minute, time.Second)
+	f.refresh()
 
-	// a map eviction holds connections opened since the last read, however recent it was
+	// a full flow map is evicted early, with connections opened since the periodic read
 	entries = []conntrackEntry{snat}
-	f.refresh(false)
+	f.refresh()
 
 	assert.Equal(t, snat.orig, normalized(f, snat.reply.reversed()))
 }
 
-func TestFollowNATOverflowReusesRecentRead(t *testing.T) {
-	now := fakeClock(t)
-	reads := 0
-	f := newNATFollower(func(add func(conntrackEntry)) error {
-		reads++
-		add(snat)
+func countReads(reads *int) func(func(conntrackEntry)) error {
+	return func(func(conntrackEntry)) error {
+		*reads++
 		return nil
-	}, time.Minute)
-	f.refresh(false)
-
-	f.refresh(true)
-	*now = now.Add(natRefreshInterval - time.Nanosecond)
-	f.refresh(true)
-	assert.Equal(t, 1, reads)
-
-	*now = now.Add(time.Nanosecond)
-	f.refresh(true)
-	assert.Equal(t, 2, reads)
+	}
 }
 
-func TestOverflowed(t *testing.T) {
-	overflow := record(snat.orig, 1, 100)
-	overflow.Metrics.Errno = uint8(syscall.E2BIG)
+func TestFollowNATReadsForEveryPeriodicEviction(t *testing.T) {
+	now := fakeClock(t)
+	reads := 0
+	f := newNATFollower(countReads(&reads), time.Minute, time.Second)
 
-	assert.True(t, overflowed([]*ebpf.Record{overflow}))
-	assert.False(t, overflowed([]*ebpf.Record{record(snat.orig, 1, 100)}))
-	assert.False(t, overflowed([]*ebpf.Record{overflow, record(dnat.orig, 1, 100)}))
+	for early := 10 * time.Millisecond; early < time.Second; early += 10 * time.Millisecond {
+		start := *now
+		before := reads
+		f.refresh()
+		require.Equal(t, before+1, reads, "periodic eviction after an early one")
+
+		*now = start.Add(early)
+		f.refresh()
+		*now = start.Add(time.Second)
+	}
+}
+
+func TestFollowNATBoundsReadsWhileFlowMapIsFull(t *testing.T) {
+	now := fakeClock(t)
+	reads := 0
+	f := newNATFollower(countReads(&reads), time.Minute, time.Second)
+
+	// the full flow map is evicted every 10 ms
+	const periods = 10
+	for range periods*100 + 1 {
+		f.refresh()
+		*now = now.Add(10 * time.Millisecond)
+	}
+	// two at once, then one every half period
+	assert.Equal(t, 2+2*periods, reads)
 }
 
 func TestFollowNATKeepsTranslationsConntrackDropped(t *testing.T) {
 	now := fakeClock(t)
 	entries := []conntrackEntry{snat}
-	f := newNATFollower(listing(&entries), time.Minute)
-	f.refresh(false)
+	f := newNATFollower(listing(&entries), time.Minute, 0)
+	f.refresh()
 
 	// conntrack drops the connection while its last flows are still on their way
 	entries = nil
-	*now = now.Add(natRefreshInterval)
-	f.refresh(false)
+	*now = now.Add(time.Second)
+	f.refresh()
 	assert.Equal(t, snat.orig, normalized(f, snat.reply.reversed()))
 
 	// until the retain duration passes
 	*now = now.Add(time.Minute + time.Nanosecond)
-	f.refresh(false)
+	f.refresh()
 	assert.Equal(t, snat.reply.reversed(), normalized(f, snat.reply.reversed()))
 	assert.Empty(t, f.retired)
 }
@@ -266,12 +276,12 @@ func TestFollowNATKeepsTranslationsConntrackDropped(t *testing.T) {
 func TestFollowNATReusedTupleReplacesRetiredTranslation(t *testing.T) {
 	now := fakeClock(t)
 	entries := []conntrackEntry{snat}
-	f := newNATFollower(listing(&entries), time.Minute)
-	f.refresh(false)
+	f := newNATFollower(listing(&entries), time.Minute, 0)
+	f.refresh()
 
 	entries = nil
-	*now = now.Add(natRefreshInterval)
-	f.refresh(false)
+	*now = now.Add(time.Second)
+	f.refresh()
 
 	// another pod's connection gets the same node address and port
 	reused := conntrackEntry{
@@ -279,8 +289,8 @@ func TestFollowNATReusedTupleReplacesRetiredTranslation(t *testing.T) {
 		reply: snat.reply,
 	}
 	entries = []conntrackEntry{reused}
-	*now = now.Add(natRefreshInterval)
-	f.refresh(false)
+	*now = now.Add(time.Second)
+	f.refresh()
 
 	assert.Equal(t, reused.orig, normalized(f, snat.reply.reversed()))
 }

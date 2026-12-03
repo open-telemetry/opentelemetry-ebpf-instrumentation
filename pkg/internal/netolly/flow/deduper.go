@@ -92,7 +92,7 @@ func DeduperProvider(dd *Deduper, input, output *msg.Queue[[]*ebpf.Record]) swar
 		var nat *natFollower
 		if dd.FollowNAT {
 			// as long as the cache remembers a flow, so its late records still match after conntrack drops it
-			nat = newNATFollower(conntrackLister, deduperExpireTime)
+			nat = newNATFollower(conntrackLister, deduperExpireTime, dd.CacheActiveTimeout)
 		}
 		in := input.Subscribe(msg.SubscriberName("flow.Deduper"))
 		return func(_ context.Context) {
@@ -100,7 +100,7 @@ func DeduperProvider(dd *Deduper, input, output *msg.Queue[[]*ebpf.Record]) swar
 			for records := range in {
 				cache.removeExpired()
 				if nat != nil && len(records) > 0 {
-					nat.refresh(overflowed(records))
+					nat.refresh()
 				}
 				fwd := make([]*ebpf.Record, 0, len(records))
 				for _, record := range records {
@@ -125,11 +125,6 @@ func DeduperProvider(dd *Deduper, input, output *msg.Queue[[]*ebpf.Record]) swar
 			}
 		}, nil
 	}
-}
-
-// the ring buffer forwards each flow that didn't fit in the map on its own, with the insertion error
-func overflowed(records []*ebpf.Record) bool {
-	return len(records) == 1 && records[0].Metrics.Errno != 0
 }
 
 // isDupe returns whether the passed record has been already checked for duplicate for

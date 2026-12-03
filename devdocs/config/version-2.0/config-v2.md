@@ -1210,10 +1210,11 @@ captured before and after the rewrite, so `first_come` counts them twice.
 `capture.network.capture.flow_lifecycle.deduplication.follow_nat: true` follows
 the host's conntrack table and counts each connection once, between its real
 ends. It requires the `first_come` strategy and `CAP_NET_ADMIN`. OBI reads the
-whole table every time it collects flows (each `active_timeout`), and at most
-every 100 ms for flows that overflow the flow map, which costs CPU on nodes with
-large tables. Translation done in eBPF, such as Cilium's kube-proxy replacement,
-is not followed.
+whole table every time it collects flows (each `active_timeout`), which costs
+CPU on nodes with large tables. While the flow map is full, OBI also collects
+flows early; those collections share at most one extra read per
+`active_timeout` on average and otherwise reuse the previous read. Translation
+done in eBPF, such as Cilium's kube-proxy replacement, is not followed.
 
 ## GCE service name resolution
 
