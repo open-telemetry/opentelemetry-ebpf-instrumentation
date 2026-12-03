@@ -647,7 +647,7 @@ func (r *procStatReader) processAge(pid app.PID) time.Duration {
 // overridden in tests
 var processPidsFunc = process.Pids
 
-// fetchProcessConnections returns a map with the PIDs of all the running processes as a key,
+// fetchProcessInfo returns a map with the PIDs of all the running processes as a key,
 // and the open ports for the given process as a value
 func fetchProcessInfo(scanPorts bool) (map[app.PID]ProcessAttrs, error) {
 	log := wplog()
