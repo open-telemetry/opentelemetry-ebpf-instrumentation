@@ -4,14 +4,17 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 
 	"go.opentelemetry.io/obi/internal/rustabi"
 )
@@ -76,6 +79,24 @@ func TestPrepareReusesSnapshotsAndRejectsStaleOnes(t *testing.T) {
 	require.ErrorContains(t, err, "stale dependency snapshot")
 	_, err = os.Stat(filepath.Join(filepath.Dir(manifest), "Cargo.lock"))
 	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestPrepareHonorsDeadlineWhileOffsetsDirectoryIsLocked(t *testing.T) {
+	builder := testBuilder(t)
+	c := latestFixture(t, builder)
+	directory, err := os.Open(filepath.Join(builder.root, offsetsDir))
+	require.NoError(t, err)
+	defer directory.Close()
+	require.NoError(t, unix.Flock(int(directory.Fd()), unix.LOCK_EX|unix.LOCK_NB))
+
+	// Release the other updater's lock eventually so a regression fails promptly.
+	release := time.AfterFunc(5*time.Second, func() { directory.Close() })
+	defer release.Stop()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+	defer cancel()
+	_, err = builder.prepare(ctx, c, "1.100.0", prepareOptions{})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.NoFileExists(t, filepath.Join(builder.work, "1.100.0", c.Name, "Cargo.lock"))
 }
 
 func fakeCargo(t *testing.T, body string) {

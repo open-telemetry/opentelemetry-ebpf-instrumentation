@@ -59,7 +59,7 @@ func (b *cargoBuilder) update(ctx context.Context, versions releaseConfig, opts 
 		return err
 	}
 
-	return b.prune(opts.output, active, cases)
+	return b.prune(ctx, opts.output, active, cases)
 }
 
 func (b *cargoBuilder) selectCompilers(ctx context.Context, configured []string, opts options) ([]string, error) {
@@ -173,7 +173,7 @@ func (b *cargoBuilder) measureCase(ctx context.Context, c fixtureCase, compiler 
 			continue
 		}
 		key := measurementKey(target, c.Name)
-		if err := b.measure(binary, c.Variant, opts.output, database, key); err != nil {
+		if err := b.measure(ctx, binary, c.Variant, opts.output, database, key); err != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", key, err))
 		}
 	}
@@ -220,7 +220,7 @@ func (b *cargoBuilder) recordCompiler(ctx context.Context, compiler string, targ
 			return fmt.Errorf("unsupported Rust target %q", target)
 		}
 
-		saved, err := saveMeasurement(output, rustabi.Measurement{Compiler: profile})
+		saved, err := saveMeasurement(ctx, output, rustabi.Measurement{Compiler: profile})
 		if err != nil {
 			return err
 		}
@@ -230,13 +230,13 @@ func (b *cargoBuilder) recordCompiler(ctx context.Context, compiler string, targ
 	return nil
 }
 
-func (b *cargoBuilder) measure(binary, variant, output string, database *rustabi.Database, key string) error {
+func (b *cargoBuilder) measure(ctx context.Context, binary, variant, output string, database *rustabi.Database, key string) error {
 	measured, err := rustabi.Inspect(binary)
 	if err != nil {
 		return err
 	}
 	measured.Variant = variant
-	saved, err := saveMeasurement(output, measured)
+	saved, err := saveMeasurement(ctx, output, measured)
 	if err != nil {
 		return err
 	}
@@ -249,8 +249,8 @@ func measurementKey(target, fixtureName string) string {
 	return target + "/" + fixtureName
 }
 
-func (b *cargoBuilder) prune(output string, active map[string]bool, cases []fixtureCase) error {
-	err := withDirectoryLock(filepath.Dir(output), func() error {
+func (b *cargoBuilder) prune(ctx context.Context, output string, active map[string]bool, cases []fixtureCase) error {
+	err := withDirectoryLock(ctx, filepath.Dir(output), func() error {
 		database, err := rustabi.Load(output)
 		if err != nil {
 			return err
@@ -279,7 +279,7 @@ func (b *cargoBuilder) prune(output string, active map[string]bool, cases []fixt
 	if err != nil {
 		return err
 	}
-	return withDirectoryLock(filepath.Join(b.root, offsetsDir), func() error {
+	return withDirectoryLock(ctx, filepath.Join(b.root, offsetsDir), func() error {
 		path := filepath.Join(b.root, dependenciesPath)
 		var snapshots map[string]dependencySnapshot
 		if err := readJSON(path, &snapshots); err != nil {

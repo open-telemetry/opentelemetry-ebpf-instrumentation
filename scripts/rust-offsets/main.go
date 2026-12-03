@@ -101,7 +101,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	if opts.binary != "" {
-		return inspect(opts.binary, opts.output, opts.variant)
+		return inspect(ctx, opts.binary, opts.output, opts.variant)
 	}
 	root, err := os.Getwd()
 	if err != nil {
@@ -142,19 +142,19 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	})
 }
 
-func inspect(binary, output, variant string) error {
+func inspect(ctx context.Context, binary, output, variant string) error {
 	measured, err := rustabi.Inspect(binary)
 	if err != nil {
 		return err
 	}
 	measured.Variant = variant
-	_, err = saveMeasurement(output, measured)
+	_, err = saveMeasurement(ctx, output, measured)
 	return err
 }
 
-func saveMeasurement(output string, measured rustabi.Measurement) (rustabi.Database, error) {
+func saveMeasurement(ctx context.Context, output string, measured rustabi.Measurement) (rustabi.Database, error) {
 	var database rustabi.Database
-	err := withDirectoryLock(filepath.Dir(output), func() error {
+	err := withDirectoryLock(ctx, filepath.Dir(output), func() error {
 		var err error
 		database, err = rustabi.Load(output)
 		if err != nil {

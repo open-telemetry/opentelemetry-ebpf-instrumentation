@@ -35,7 +35,7 @@ func TestConcurrentMeasurementsPreserveCompilerSupport(t *testing.T) {
 			m := measured
 			m.Compiler.CompilerCommit = fmt.Sprintf("compiler-%d", i)
 			m.Types = slices.Clone(m.Types)
-			_, err := saveMeasurement(path, m)
+			_, err := saveMeasurement(t.Context(), path, m)
 			results <- err
 		}()
 	}
@@ -56,12 +56,12 @@ func TestFailedMeasurementPreservesDatabase(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "offsets.json")
 	measured, err := rustabi.Inspect("../../internal/rustabi/testdata/rustls/rustls.elf")
 	require.NoError(t, err)
-	_, err = saveMeasurement(path, measured)
+	_, err = saveMeasurement(t.Context(), path, measured)
 	require.NoError(t, err)
 	before, err := os.ReadFile(path)
 	require.NoError(t, err)
 	measured.Types[0].Fields["buffer"]++
-	_, err = saveMeasurement(path, measured)
+	_, err = saveMeasurement(t.Context(), path, measured)
 	require.ErrorContains(t, err, "conflicting offsets")
 	after, err := os.ReadFile(path)
 	require.NoError(t, err)
@@ -79,7 +79,7 @@ func TestBuildDirectoryCanContainDatabase(t *testing.T) {
 	result := make(chan error, 1)
 	go func() {
 		result <- withBuildLock(t.Context(), work, func() error {
-			_, err := saveMeasurement(filepath.Join(work, "offsets.json"), measured)
+			_, err := saveMeasurement(t.Context(), filepath.Join(work, "offsets.json"), measured)
 			return err
 		})
 	}()
@@ -148,7 +148,7 @@ func TestPruneRemovesObsoleteTypeRecords(t *testing.T) {
 		{Name: "rustls-0.23.47-minimal", Library: "rustls", Version: "0.23.47", Variant: "minimal"},
 		{Name: "rustls-0.20.0-minimal", Library: "rustls", Version: "0.20.0", Variant: "minimal"},
 	}
-	require.NoError(t, builder.prune(path, active, cases))
+	require.NoError(t, builder.prune(t.Context(), path, active, cases))
 	database, err := rustabi.Load(path)
 	require.NoError(t, err)
 	require.ElementsMatch(t, profiles, database.Profiles)

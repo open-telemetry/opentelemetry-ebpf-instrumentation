@@ -134,7 +134,7 @@ func (b *cargoBuilder) prepare(ctx context.Context, c fixtureCase, compiler stri
 			return "", err
 		}
 	}
-	err = withDirectoryLock(filepath.Join(b.root, offsetsDir), func() error {
+	err = withDirectoryLock(ctx, filepath.Join(b.root, offsetsDir), func() error {
 		return b.prepareLock(ctx, c.Name, compiler, path, manifest, opts)
 	})
 	return path, err

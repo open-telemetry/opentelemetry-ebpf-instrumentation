@@ -76,7 +76,7 @@ func waitForLock(ctx context.Context, file *os.File) error {
 }
 
 // Lock the directory: replacing a JSON file by rename changes its inode.
-func withDirectoryLock(path string, action func() error) error {
+func withDirectoryLock(ctx context.Context, path string, action func() error) error {
 	if err := os.MkdirAll(path, 0o755); err != nil {
 		return err
 	}
@@ -85,7 +85,7 @@ func withDirectoryLock(path string, action func() error) error {
 		return err
 	}
 	defer directory.Close()
-	if err := unix.Flock(int(directory.Fd()), unix.LOCK_EX); err != nil {
+	if err := waitForLock(ctx, directory); err != nil {
 		return err
 	}
 	return action()
