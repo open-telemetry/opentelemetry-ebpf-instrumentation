@@ -87,6 +87,180 @@ func TestReporterPoolRemoveDoesNotReuseLastReporter(t *testing.T) {
 	assert.Equal(t, 2, constructed)
 }
 
+func TestReporterPoolRefreshesWhenPodUIDChanges(t *testing.T) {
+	service1 := &svc.Attrs{
+		UID: svc.UID{Name: "web", Namespace: "default", Instance: "default.web-0.web"},
+		Metadata: map[attr.Name]string{
+			attr.K8sPodUID: "uid-pod-1",
+		},
+	}
+	service2 := &svc.Attrs{
+		UID: svc.UID{Name: "web", Namespace: "default", Instance: "default.web-0.web"},
+		Metadata: map[attr.Name]string{
+			attr.K8sPodUID: "uid-pod-2",
+		},
+	}
+	constructed := 0
+	evicted := []int{}
+
+	reporters, err := NewReporterPool[*svc.Attrs, int](
+		10,
+		time.Minute,
+		time.Now,
+		func(_ svc.UID, value int) {
+			evicted = append(evicted, value)
+		},
+		func(_ *svc.Attrs) (int, error) {
+			constructed++
+			return constructed, nil
+		},
+	)
+	require.NoError(t, err)
+
+	first, err := reporters.For(service1)
+	require.NoError(t, err)
+	assert.Equal(t, 1, first)
+
+	// Same service1 again (should reuse cached reporter without re-constructing)
+	firstAgain, err := reporters.For(service1)
+	require.NoError(t, err)
+	assert.Equal(t, 1, firstAgain)
+	assert.Equal(t, 1, constructed)
+
+	// StatefulSet pod is recreated with the same UID (name/namespace/instance) but a new pod UID
+	second, err := reporters.For(service2)
+	require.NoError(t, err)
+	assert.Equal(t, 2, second)
+	assert.Equal(t, []int{1}, evicted)
+	assert.Equal(t, 2, constructed)
+
+	// Accessing service2 again reuses the new reporter
+	secondAgain, err := reporters.For(service2)
+	require.NoError(t, err)
+	assert.Equal(t, 2, secondAgain)
+	assert.Equal(t, 2, constructed)
+
+	// Asking for service1 again (with old pod UID) replaces the entry: evicts reporter 2 and constructs 3
+	firstRebuilt, err := reporters.For(service1)
+	require.NoError(t, err)
+	assert.Equal(t, 3, firstRebuilt)
+	assert.Equal(t, []int{1, 2}, evicted)
+	assert.Equal(t, 3, constructed)
+}
+
+func TestReporterPoolPodUIDChangeAfterOtherService(t *testing.T) {
+	service1 := &svc.Attrs{
+		UID: svc.UID{Name: "web", Namespace: "default", Instance: "default.web-0.web"},
+		Metadata: map[attr.Name]string{
+			attr.K8sPodUID: "uid-pod-1",
+		},
+	}
+	otherService := &svc.Attrs{
+		UID: svc.UID{Name: "other", Namespace: "default", Instance: "default.other-0.other"},
+		Metadata: map[attr.Name]string{
+			attr.K8sPodUID: "uid-other-1",
+		},
+	}
+	service2 := &svc.Attrs{
+		UID: svc.UID{Name: "web", Namespace: "default", Instance: "default.web-0.web"},
+		Metadata: map[attr.Name]string{
+			attr.K8sPodUID: "uid-pod-2",
+		},
+	}
+	constructed := 0
+	evicted := []int{}
+
+	reporters, err := NewReporterPool[*svc.Attrs, int](
+		10,
+		time.Minute,
+		time.Now,
+		func(_ svc.UID, value int) {
+			evicted = append(evicted, value)
+		},
+		func(_ *svc.Attrs) (int, error) {
+			constructed++
+			return constructed, nil
+		},
+	)
+	require.NoError(t, err)
+
+	first, err := reporters.For(service1)
+	require.NoError(t, err)
+	assert.Equal(t, 1, first)
+
+	// Interleave with another service
+	other, err := reporters.For(otherService)
+	require.NoError(t, err)
+	assert.Equal(t, 2, other)
+	assert.Equal(t, 2, constructed)
+
+	// Pod UID changes for web service - exercises the get() path (not lastReporter fast path)
+	second, err := reporters.For(service2)
+	require.NoError(t, err)
+	assert.Equal(t, 3, second)
+	assert.Equal(t, 3, constructed)
+	assert.Equal(t, []int{1}, evicted)
+
+	// Query service2 again
+	secondAgain, err := reporters.For(service2)
+	require.NoError(t, err)
+	assert.Equal(t, 3, secondAgain)
+	assert.Equal(t, 3, constructed)
+
+	// Querying service1 (old pod UID) again replaces the entry: evicts reporter 3 and constructs 4
+	firstRebuilt, err := reporters.For(service1)
+	require.NoError(t, err)
+	assert.Equal(t, 4, firstRebuilt)
+	assert.Equal(t, 4, constructed)
+	assert.Equal(t, []int{1, 3}, evicted)
+}
+
+func TestReporterPoolServiceWithNoMetadata(t *testing.T) {
+	now := time.Unix(0, 0)
+	serviceNoMeta := &svc.Attrs{
+		UID: svc.UID{Name: "bare-svc", Namespace: "default"},
+	}
+	constructed := 0
+	evicted := []int{}
+
+	reporters, err := NewReporterPool[*svc.Attrs, int](
+		10,
+		time.Minute,
+		func() time.Time { return now },
+		func(_ svc.UID, value int) {
+			evicted = append(evicted, value)
+		},
+		func(_ *svc.Attrs) (int, error) {
+			constructed++
+			return constructed, nil
+		},
+	)
+	require.NoError(t, err)
+
+	first, err := reporters.For(serviceNoMeta)
+	require.NoError(t, err)
+	assert.Equal(t, 1, first)
+
+	// Repeated access uses fast path
+	firstAgain, err := reporters.For(serviceNoMeta)
+	require.NoError(t, err)
+	assert.Equal(t, 1, firstAgain)
+	assert.Equal(t, 1, constructed)
+
+	// Service with no metadata never gets evicted prematurely (only when TTL expires)
+	assert.Empty(t, evicted)
+
+	val, found := reporters.Lookup(serviceNoMeta.UID)
+	assert.True(t, found)
+	assert.Equal(t, 1, val)
+
+	// Explicit remove works
+	require.True(t, reporters.Remove(serviceNoMeta.UID))
+	assert.Equal(t, []int{1}, evicted)
+	_, found = reporters.Lookup(serviceNoMeta.UID)
+	assert.False(t, found)
+}
+
 func TestOtlpOptions_AsMetricHTTP(t *testing.T) {
 	type testCase struct {
 		in  OTLPOptions
