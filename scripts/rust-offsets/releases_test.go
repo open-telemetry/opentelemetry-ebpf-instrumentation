@@ -12,14 +12,14 @@ import (
 
 func TestLatestToolchains(t *testing.T) {
 	var tags strings.Builder
-	for _, version := range []string{"1.96.9", "1.97.0", "1.97.1", "1.98.1", "1.99.0", "1.99.2", "1.100.0", "1.101.0-beta.1"} {
+	for _, version := range []string{"1.96.9", "1.97.0", "1.97.1", "1.98.0", "1.98.1", "1.99.0", "1.99.2", "1.100.1", "1.100.0", "1.101.0-beta.1"} {
 		tags.WriteString("hash refs/tags/" + version + "\n")
 		tags.WriteString("hash refs/tags/" + version + "^{}\n")
 	}
-	versions, err := latestToolchains(tags.String(), []string{"1.96.0", "1.98.0", "1.99.0", "1.99.1"})
+	versions, err := latestToolchains(tags.String())
 	require.NoError(t, err)
-	require.Equal(t, []string{"1.97.1", "1.98.1", "1.99.0", "1.99.2", "1.100.0"}, versions)
-	_, err = latestToolchains("hash refs/tags/1.100.0", nil)
+	require.Equal(t, []string{"1.97.0", "1.97.1", "1.98.0", "1.98.1", "1.99.0", "1.99.2", "1.100.0", "1.100.1"}, versions)
+	_, err = latestToolchains("hash refs/tags/1.100.0")
 	require.ErrorContains(t, err, "four stable compiler minors")
 }
 
@@ -35,7 +35,7 @@ func TestRegistryReleases(t *testing.T) {
 {"vers":"2.0.0+custom"}`
 	versions, err := registryReleases(strings.NewReader(releases))
 	require.NoError(t, err)
-	require.Equal(t, []string{"0.13.5", "0.14.1", "1.0.0", "1.1.0"}, versions)
+	require.Equal(t, []string{"0.13.0", "0.13.5", "0.14.1", "1.0.0", "1.1.0"}, versions)
 	for _, invalid := range []string{"", "{", `{"vers":"2.0.0-rc.1"}`} {
 		_, err := registryReleases(strings.NewReader(invalid))
 		require.Error(t, err)
@@ -43,10 +43,22 @@ func TestRegistryReleases(t *testing.T) {
 }
 
 func TestFixtureSelection(t *testing.T) {
-	cases := libraryCases(map[string][]string{"rustls": {"0.20.9", "0.23.47"}})
+	cases := rustlsCases([]string{"0.20.9", "0.23.47"})
 	selected, err := selectCases(cases, []string{"rustls-0.23.47"})
 	require.NoError(t, err)
 	require.Equal(t, "0.23.47", selected[0].Version)
 	_, err = selectCases(cases, []string{"missing"})
 	require.ErrorContains(t, err, "unknown Rust fixture")
+}
+
+func TestLatestMinorReleasesIncludesEarlierPatches(t *testing.T) {
+	versions := []string{
+		"0.19.9", "0.20.9", "0.20.0", "0.21.12", "0.21.0", "0.22.4",
+		"0.23.47", "0.23.2", "0.23.46", "0.23.10", "0.23.46",
+		"0.24.0-rc.1", "0.24.0+custom", "invalid",
+	}
+	require.Equal(t, []string{
+		"0.20.0", "0.20.9", "0.21.0", "0.21.12", "0.22.4",
+		"0.23.2", "0.23.10", "0.23.46", "0.23.47",
+	}, latestMinorReleases(versions))
 }

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 
 	"golang.org/x/mod/semver"
 )
@@ -21,9 +22,11 @@ func SelectLayouts(build Build, database Database) (*Layouts, error) {
 	if err := database.CheckCompiler(build); err != nil {
 		return nil, err
 	}
+
 	if len(build.Crates["rustls"]) == 0 {
 		return &Layouts{}, nil
 	}
+
 	records := map[string]TypeOffsets{}
 	for _, spec := range rustlsTypes(build.Crates["rustls"]) {
 		record, err := selectType(build, database, spec)
@@ -32,19 +35,22 @@ func SelectLayouts(build Build, database Database) (*Layouts, error) {
 		}
 		records[spec.name] = record
 	}
+
 	reader, common := records[readerType], records[commonType]
 	client, server := records[clientType], records[serverType]
 	if client.Fields["common"] != server.Fields["common"] {
 		return &Layouts{}, errors.New("rustls client and server CommonState offsets differ")
 	}
+
 	config := Layouts{
 		ReaderBuffer: reader.Fields["buffer"], TLSCommon: client.Fields["common"],
 		TLSPlaintext: common.Fields["plaintext"], TLSSendable: common.Fields["sendable"],
 		TLSDecrypter: common.Fields["decrypter"], TLSEncrypter: common.Fields["encrypter"], Rustls: 1,
 	}
+
 	for _, version := range build.Crates["rustls"] {
 		external := uint8(0)
-		if semver.Compare("v"+version, "v0.22.0") >= 0 {
+		if newRustTLS(version) {
 			external = 1
 		}
 		if version != build.Crates["rustls"][0] && external != config.TLSExternalDeframer {
@@ -52,6 +58,7 @@ func SelectLayouts(build Build, database Database) (*Layouts, error) {
 		}
 		config.TLSExternalDeframer = external
 	}
+
 	if config.TLSExternalDeframer != 0 {
 		deframer := records[deframerType]
 		config.TLSDeframerPointer, config.TLSDeframerUsed = deframer.Fields["ptr"], deframer.Fields["used"]
@@ -112,10 +119,13 @@ func validateType(record TypeOffsets, spec typeMeasurement) error {
 
 func rustlsTypes(versions []string) []typeMeasurement {
 	specs := []typeMeasurement{readerMeasurement, commonMeasurement, clientMeasurement, serverMeasurement}
-	for _, version := range versions {
-		if semver.Compare("v"+version, "v0.22.0") >= 0 {
-			return append(specs, deframerMeasurement)
-		}
+	if slices.ContainsFunc(versions, newRustTLS) {
+		return append(specs, deframerMeasurement)
 	}
+
 	return specs
+}
+
+func newRustTLS(version string) bool {
+	return semver.Compare("v"+version, "v0.22.1") >= 0
 }

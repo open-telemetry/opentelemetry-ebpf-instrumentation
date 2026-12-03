@@ -62,7 +62,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "rustcontext"
+name = "rustls-offsets"
 version = "0.1.0"
 dependencies = [
  "rustls",

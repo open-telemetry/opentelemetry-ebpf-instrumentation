@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -28,9 +27,9 @@ func latestFixture(t *testing.T, builder cargoBuilder) fixtureCase {
 	t.Helper()
 	var versions releaseConfig
 	require.NoError(t, readJSON(filepath.Join(builder.root, versionsPath), &versions))
-	releases := versions.Libraries["rustls"]
+	releases := versions.Rustls
 	require.NotEmpty(t, releases)
-	selected, err := selectCases(libraryCases(versions.Libraries), []string{"rustls-" + releases[len(releases)-1]})
+	selected, err := selectCases(rustlsCases(versions.Rustls), []string{"rustls-" + releases[len(releases)-1]})
 	require.NoError(t, err)
 	return selected[0]
 }
@@ -43,7 +42,7 @@ func TestManifestsPreserveRecordedDependencies(t *testing.T) {
 	require.NoError(t, readJSON(filepath.Join(builder.root, dependenciesPath), &snapshots))
 	template, err := os.ReadFile(filepath.Join(builder.root, fixturePath, "Cargo.toml"))
 	require.NoError(t, err)
-	for _, c := range libraryCases(versions.Libraries) {
+	for _, c := range rustlsCases(versions.Rustls) {
 		t.Run(c.Name, func(t *testing.T) {
 			manifest, err := fixtureManifest(string(template), c)
 			require.NoError(t, err)
@@ -60,18 +59,18 @@ func TestPrepareReusesSnapshotsAndRejectsStaleOnes(t *testing.T) {
 	builder := testBuilder(t)
 	t.Setenv("PATH", t.TempDir())
 	c := latestFixture(t, builder)
-	manifest, err := builder.prepare(t.Context(), c, "1.100.0", "", false, false)
+	manifest, err := builder.prepare(t.Context(), c, "1.100.0", prepareOptions{})
 	require.NoError(t, err)
 	first, err := os.ReadFile(filepath.Join(filepath.Dir(manifest), "Cargo.lock"))
 	require.NoError(t, err)
 	builder.work = t.TempDir()
-	manifest, err = builder.prepare(t.Context(), c, "1.100.0", "", false, false)
+	manifest, err = builder.prepare(t.Context(), c, "1.100.0", prepareOptions{})
 	require.NoError(t, err)
 	second, err := os.ReadFile(filepath.Join(filepath.Dir(manifest), "Cargo.lock"))
 	require.NoError(t, err)
 	require.Equal(t, first, second)
 	c.Version = "0.0.0"
-	_, err = builder.prepare(t.Context(), c, "1.100.0", "", false, false)
+	_, err = builder.prepare(t.Context(), c, "1.100.0", prepareOptions{})
 	require.ErrorContains(t, err, "stale dependency snapshot")
 	_, err = os.Stat(filepath.Join(filepath.Dir(manifest), "Cargo.lock"))
 	require.ErrorIs(t, err, os.ErrNotExist)
@@ -91,7 +90,7 @@ func TestPrepareRefreshesSnapshotOnlyAfterCargoSucceeds(t *testing.T) {
 	require.NoError(t, err)
 	c := latestFixture(t, builder)
 	fakeCargo(t, "exit 9\n")
-	_, err = builder.prepare(t.Context(), c, "1.100.0", "", true, true)
+	_, err = builder.prepare(t.Context(), c, "1.100.0", prepareOptions{updateSnapshot: true, refreshLocks: true})
 	require.Error(t, err)
 	after, err := os.ReadFile(snapshotPath)
 	require.NoError(t, err)
@@ -108,14 +107,14 @@ while [ "$#" -gt 0 ]; do
 done
 printf '# refreshed dependency graph\n' > "${manifest%/*}/Cargo.lock"
 `)
-	_, err = builder.prepare(t.Context(), c, "1.100.0", "", true, true)
+	_, err = builder.prepare(t.Context(), c, "1.100.0", prepareOptions{updateSnapshot: true, refreshLocks: true})
 	require.NoError(t, err)
 	var snapshots map[string]dependencySnapshot
 	require.NoError(t, readJSON(snapshotPath, &snapshots))
 	require.Equal(t, []string{"# refreshed dependency graph"}, snapshots[c.Name].Lock)
 	t.Setenv("PATH", t.TempDir())
 	builder.work = t.TempDir()
-	manifest, err := builder.prepare(t.Context(), c, "1.100.0", "", false, false)
+	manifest, err := builder.prepare(t.Context(), c, "1.100.0", prepareOptions{})
 	require.NoError(t, err)
 	lock, err := os.ReadFile(filepath.Join(filepath.Dir(manifest), "Cargo.lock"))
 	require.NoError(t, err)
@@ -126,7 +125,7 @@ func TestFixtureDigestTracksDependenciesAndParser(t *testing.T) {
 	builder := testBuilder(t)
 	lock := filepath.Join(builder.work, "Cargo.lock")
 	require.NoError(t, os.WriteFile(lock, []byte("first graph"), 0o644))
-	c := fixtureCase{Name: "http-1.5.0", Library: "http", Version: "1.5.0"}
+	c := fixtureCase{Name: "rustls-0.23.47", Library: "rustls", Version: "0.23.47"}
 	first, err := fixtureDigest(builder.root, c, lock)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(lock, []byte("second graph"), 0o644))
@@ -137,19 +136,4 @@ func TestFixtureDigestTracksDependenciesAndParser(t *testing.T) {
 	third, err := fixtureDigest(builder.root, c, lock)
 	require.NoError(t, err)
 	require.NotEqual(t, second, third)
-}
-
-func TestReleaseFixtureUsesItsOwnSource(t *testing.T) {
-	builder := testBuilder(t)
-	fixture := t.TempDir()
-	require.NoError(t, copyFile(filepath.Join(builder.root, fixturePath, "Cargo.toml"), filepath.Join(fixture, "Cargo.toml")))
-	const server = "fn main() { println!(\"integration fixture\"); }"
-	require.NoError(t, writeFile(filepath.Join(fixture, "src/main.rs"), []byte(server), 0o644))
-	t.Setenv("PATH", t.TempDir())
-	c := latestFixture(t, builder)
-	manifest, err := builder.prepare(t.Context(), c, "1.100.0", fixture, false, false)
-	require.NoError(t, err)
-	source, err := os.ReadFile(filepath.Join(filepath.Dir(manifest), "src/main.rs"))
-	require.NoError(t, err)
-	require.Equal(t, server, strings.TrimSpace(string(source)))
 }

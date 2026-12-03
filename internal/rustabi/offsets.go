@@ -77,7 +77,7 @@ const (
 )
 
 var (
-	rustTrackedCrates = []string{"tokio", "reqwest", "hyper", "h2", "rustls", "http", "bytes"}
+	rustTrackedCrates = []string{"rustls"}
 	// Cargo registry and vendor directories follow a separator, Bazel rules_rust
 	// repositories are named <hub>__<crate>-<version>
 	rustCrateVersion = regexp.MustCompile(
@@ -131,8 +131,8 @@ func ReadCompiler(f *elf.File) (Build, error) {
 	return b, nil
 }
 
-// ReadCrates uses cargo-auditable metadata when present, falling back to source
-// paths for binaries without it. Paths cannot establish a dependency's source or kind.
+// ReadCrates identifies Rustls versions using cargo-auditable metadata when present,
+// falling back to source paths. Paths cannot establish a dependency's source or kind.
 func ReadCrates(f *elf.File) (map[string][]string, error) {
 	crates := map[string][]string{}
 
@@ -229,7 +229,11 @@ func addAuditableCrateVersions(crates map[string][]string, compressed []byte) er
 
 var ErrUnsupportedCompiler = errors.New("unsupported Rust compiler")
 
-// CheckCompiler checks whether the database supports the build's stable rustc minor version on its architecture.
+// Earlier releases use a symbol mangling that the probe resolver does not support.
+const minSupportedRustc = "v1.97.0"
+
+// CheckCompiler checks whether the build uses a stable rustc release at or above the supported minimum.
+// Newer releases need no database entry, the database is only consulted to identify a compiler from its commit.
 func (d Database) CheckCompiler(build Build) error {
 	build = d.InferBuild(build)
 	if build.Rustc == "" {
@@ -237,14 +241,11 @@ func (d Database) CheckCompiler(build Build) error {
 	}
 
 	version := "v" + build.Rustc
-	if minor := semver.MajorMinor(version); minor != "" && semver.Prerelease(version) == "" {
-		for _, profile := range d.Profiles {
-			if profile.Arch == build.Arch && semver.MajorMinor("v"+profile.Rustc) == minor {
-				return nil
-			}
-		}
+	if !semver.IsValid(version) || semver.Prerelease(version) != "" || semver.Compare(version, minSupportedRustc) < 0 {
+		return fmt.Errorf("%w %q on %s", ErrUnsupportedCompiler, build.Rustc, build.Arch)
 	}
-	return fmt.Errorf("%w %q on %s", ErrUnsupportedCompiler, build.Rustc, build.Arch)
+
+	return nil
 }
 
 // InferBuild fills in a compiler version the binary's comment section omits.

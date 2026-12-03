@@ -20,17 +20,18 @@ import (
 )
 
 const (
-	versionsPath     = "configs/offsets/rust_versions.json"
-	dependenciesPath = "configs/offsets/rust_dependencies.json"
+	offsetsDir       = "configs/offsets"
+	versionsPath     = offsetsDir + "/rust_versions.json"
+	dependenciesPath = offsetsDir + "/rust_dependencies.json"
 	offsetsPath      = "pkg/internal/ebpf/generictracer/rust_offsets.json"
-	fixturePath      = "configs/offsets/rust"
+	fixturePath      = offsetsDir + "/rust"
 )
 
 type options struct {
-	binary, output, work, fixture string
-	toolchains, targets, cases    []string
-	update, list, offline         bool
-	force, refreshLocks           bool
+	binary, output, work       string
+	toolchains, targets, cases []string
+	update, list, offline      bool
+	force, refreshLocks        bool
 }
 
 func main() {
@@ -50,7 +51,6 @@ func parseOptions(args []string, stderr io.Writer) (options, error) {
 	flags.BoolVar(&opts.update, "update", false, "discover releases, build fixtures, and update offsets")
 	flags.BoolVar(&opts.list, "list-cases", false, "print configured toolchains and fixture cases as JSON")
 	flags.StringVar(&opts.binary, "binary", "", "inspect an existing Rust executable containing DWARF")
-	flags.StringVar(&opts.fixture, "build-fixture", "", "build one release fixture from this directory")
 	flags.StringVar(&opts.output, "output", offsetsPath, "offset database")
 	flags.StringVar(&opts.work, "work-dir", "", "directory for Cargo builds")
 	flags.Func("toolchains", "comma-separated compiler releases", func(s string) error {
@@ -72,16 +72,13 @@ func parseOptions(args []string, stderr io.Writer) (options, error) {
 		return opts, err
 	}
 	modes := 0
-	for _, enabled := range []bool{opts.update, opts.list, opts.binary != "", opts.fixture != ""} {
+	for _, enabled := range []bool{opts.update, opts.list, opts.binary != ""} {
 		if enabled {
 			modes++
 		}
 	}
 	if modes != 1 || flags.NArg() != 0 {
-		return opts, errors.New("choose one of -update, -binary <executable>, -list-cases, or -build-fixture <directory>")
-	}
-	if opts.fixture != "" && opts.work == "" {
-		return opts, errors.New("-build-fixture requires -work-dir to retain its executable")
+		return opts, errors.New("choose one of -update, -binary <executable>, or -list-cases")
 	}
 	return opts, nil
 }
@@ -112,7 +109,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return json.NewEncoder(stdout).Encode(struct {
 			releaseConfig
 			Cases []fixtureCase `json:"cases"`
-		}{versions, libraryCases(versions.Libraries)})
+		}{versions, rustlsCases(versions.Rustls)})
 	}
 	if opts.work == "" {
 		opts.work, err = os.MkdirTemp("", "obi-rust-offsets-")
@@ -127,30 +124,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	builder := cargoBuilder{root: root, work: opts.work, offline: opts.offline, log: stderr}
 	return withBuildLock(opts.work, func() error {
-		if opts.update {
-			return builder.update(ctx, versions, opts)
-		}
-		cases, err := selectCases(libraryCases(versions.Libraries), opts.cases)
-		if err != nil {
-			return err
-		}
-		if len(cases) != 1 || len(opts.toolchains) != 1 || len(opts.targets) > 1 {
-			return errors.New("-build-fixture requires one -case, one -toolchains version, and at most one target")
-		}
-		target := nativeTarget()
-		if len(opts.targets) == 1 {
-			target = opts.targets[0]
-		}
-		manifest, err := builder.prepare(ctx, cases[0], opts.toolchains[0], opts.fixture, false, opts.refreshLocks)
-		if err != nil {
-			return err
-		}
-		binary, err := builder.build(ctx, cases[0], opts.toolchains[0], target, manifest, false)
-		if err != nil {
-			return err
-		}
-		_, err = fmt.Fprintln(stdout, binary)
-		return err
+		return builder.update(ctx, versions, opts)
 	})
 }
 
@@ -159,10 +133,14 @@ func inspect(binary, output string) error {
 	if err != nil {
 		return err
 	}
-	return saveMeasurement(output, measured, "", "")
+	return saveMeasurement(output, measured, nil)
 }
 
-func saveMeasurement(output string, measured rustabi.Measurement, key, digest string) error {
+type measurementCacheEntry struct {
+	key, digest string
+}
+
+func saveMeasurement(output string, measured rustabi.Measurement, cache *measurementCacheEntry) error {
 	return withDirectoryLock(filepath.Dir(output), func() error {
 		database, err := rustabi.Load(output)
 		if err != nil {
@@ -171,11 +149,11 @@ func saveMeasurement(output string, measured rustabi.Measurement, key, digest st
 		if err := database.Add(measured); err != nil {
 			return err
 		}
-		if key != "" {
+		if cache != nil {
 			if database.Measurements == nil {
 				database.Measurements = map[string]string{}
 			}
-			database.Measurements[key] = digest
+			database.Measurements[cache.key] = cache.digest
 		}
 		return database.Write(output)
 	})

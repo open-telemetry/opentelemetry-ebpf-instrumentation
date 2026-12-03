@@ -69,15 +69,15 @@ func fixtureManifest(template string, c fixtureCase) (string, error) {
 	return manifest, nil
 }
 
-func (b *cargoBuilder) prepare(ctx context.Context, c fixtureCase, compiler, fixture string, updateSnapshot, refresh bool) (string, error) {
+type prepareOptions struct {
+	updateSnapshot bool
+	refreshLocks   bool
+}
+
+func (b *cargoBuilder) prepare(ctx context.Context, c fixtureCase, compiler string, opts prepareOptions) (string, error) {
 	project := filepath.Join(b.work, compiler, c.Name)
 	source := filepath.Join(b.root, fixturePath, "library.rs")
-	templatePath := filepath.Join(b.root, fixturePath, "Cargo.toml")
-	if fixture != "" {
-		source = filepath.Join(fixture, "src", "main.rs")
-		templatePath = filepath.Join(fixture, "Cargo.toml")
-	}
-	template, err := os.ReadFile(templatePath)
+	template, err := os.ReadFile(filepath.Join(b.root, fixturePath, "Cargo.toml"))
 	if err != nil {
 		return "", err
 	}
@@ -101,13 +101,13 @@ func (b *cargoBuilder) prepare(ctx context.Context, c fixtureCase, compiler, fix
 			return "", err
 		}
 	}
-	err = withDirectoryLock(filepath.Join(b.root, "configs/offsets"), func() error {
-		return b.prepareLock(ctx, c.Name, compiler, path, manifest, updateSnapshot, refresh)
+	err = withDirectoryLock(filepath.Join(b.root, offsetsDir), func() error {
+		return b.prepareLock(ctx, c.Name, compiler, path, manifest, opts)
 	})
 	return path, err
 }
 
-func (b *cargoBuilder) prepareLock(ctx context.Context, name, compiler, path, manifest string, updateSnapshot, refresh bool) error {
+func (b *cargoBuilder) prepareLock(ctx context.Context, name, compiler, path, manifest string, opts prepareOptions) error {
 	snapshots := map[string]dependencySnapshot{}
 	snapshotPath := filepath.Join(b.root, dependenciesPath)
 	if err := readJSON(snapshotPath, &snapshots); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -117,7 +117,7 @@ func (b *cargoBuilder) prepareLock(ctx context.Context, name, compiler, path, ma
 	recorded, found := snapshots[name]
 	lock := filepath.Join(filepath.Dir(path), "Cargo.lock")
 	matches := found && recorded.Manifest == hash
-	if refresh || (!matches && updateSnapshot) {
+	if opts.refreshLocks || (!matches && opts.updateSnapshot) {
 		if err := os.Remove(lock); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
@@ -143,7 +143,13 @@ func (b *cargoBuilder) prepareLock(ctx context.Context, name, compiler, path, ma
 	return writeFile(lock, []byte(strings.Join(recorded.Lock, "\n")+"\n"), 0o644)
 }
 
-func (b *cargoBuilder) build(ctx context.Context, c fixtureCase, compiler, target, manifest string, offsets bool) (string, error) {
+type fixtureBuild struct {
+	fixtureCase
+	compiler, target, manifest string
+}
+
+func (b *cargoBuilder) build(ctx context.Context, f fixtureBuild) (string, error) {
+	compiler, target, manifest := f.compiler, f.target, f.manifest
 	if target != amd64Target && target != arm64Target {
 		return "", fmt.Errorf("unsupported Rust target %q", target)
 	}
@@ -151,18 +157,8 @@ func (b *cargoBuilder) build(ctx context.Context, c fixtureCase, compiler, targe
 		"+" + compiler, "build", "--manifest-path", manifest,
 		"--target-dir", filepath.Join(b.work, "target"), "--locked", "--target=" + target,
 	}
-	features := c.Features
-	if features != "" {
-		args = append(args, "--features="+features)
-	}
 	if b.offline {
 		args = append(args, "--offline")
-	}
-	profile, destination := "release", "release"
-	if offsets {
-		profile, destination = "debug", "offsets"
-	} else {
-		args = append(args, "--release")
 	}
 	var env []string
 	if target != nativeTarget() {
@@ -178,6 +174,6 @@ func (b *cargoBuilder) build(ctx context.Context, c fixtureCase, compiler, targe
 	if _, err := b.command(ctx, env, "cargo", args...); err != nil {
 		return "", err
 	}
-	output := filepath.Join(b.work, compiler, c.Name, target, destination, "rustcontext")
-	return output, copyFile(filepath.Join(b.work, "target", target, profile, "rustcontext"), output)
+	output := filepath.Join(b.work, compiler, f.Name, target, "offsets", "rustls-offsets")
+	return output, copyFile(filepath.Join(b.work, "target", target, "debug", "rustls-offsets"), output)
 }

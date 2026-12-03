@@ -1,7 +1,7 @@
 # Rust runtime instrumentation
 
 OBI tracks spawned Tokio tasks on Linux amd64 and arm64 with stable rustc
-1.97.x through 1.100.x. OBI reads the compiler version from the executable.
+1.97 or later. OBI reads the compiler version from the executable.
 If the version string is absent, OBI can identify the compiler from a known
 standard-library commit. The executable must retain the Tokio function symbols
 used for poll and task creation or deallocation. Debug information is optional.
@@ -92,12 +92,15 @@ See [trace-log correlation](trace-log-correlation.md#rust-tokio-task-polls).
 
 ## Rustls offset generation
 
-The offset database measures Rustls: its plaintext reader, cipher pointers,
-plaintext and TLS output buffers, and fixed client/server connection state.
-The separate encrypted-input buffer used by Rustls 0.22+ is measured too.
+The Rustls offset database measures the plaintext reader, cipher pointers,
+input buffer for received plaintext (`received_plaintext`), TLS output buffer
+(`sendable_tls`), and fixed client/server connection state.
+`sendable_plaintext` is not measured. The separate encrypted input buffer used
+by Rustls 0.22.1+ is measured too.
 
-`make update-rust-offsets` discovers the latest four Rustls minor releases and
-Rust compiler minors, builds isolated Rustls fixtures for amd64 and arm64, and
+`make update-rust-offsets` discovers every stable patch in the latest four Rustls
+and Rust compiler minors, excluding yanked Rustls releases. It builds isolated
+Rustls fixtures for each compiler/library patch on amd64 and arm64, and
 updates `configs/offsets/rust_versions.json`, the consolidated dependency snapshot
 `configs/offsets/rust_dependencies.json`, and
 `pkg/internal/ebpf/generictracer/rust_offsets.json`.
@@ -105,7 +108,9 @@ updates `configs/offsets/rust_versions.json`, the consolidated dependency snapsh
 provides the cross compilers in a container; the scheduled CI job runs the native
 target with its build tools installed.
 
-Each library record is keyed by Rustls version, compiler and architecture.
+Each library record is keyed by the exact Rustls version, compiler patch and
+architecture. Patch releases are measured individually because private field
+layouts and function arguments can change within a minor release.
 Compiler-only entries remain available for Tokio even when Rustls offsets cannot
 be selected. Customer executables need retained probe symbols and identifiable
 versions, but do not need DWARF symbols.

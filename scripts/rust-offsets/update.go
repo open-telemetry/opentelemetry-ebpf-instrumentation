@@ -28,26 +28,24 @@ func (b *cargoBuilder) update(ctx context.Context, versions releaseConfig, opts 
 			if err != nil {
 				return err
 			}
-			compilers, err = latestToolchains(string(tags), compilers)
+			compilers, err = latestToolchains(string(tags))
 			if err != nil {
 				return err
 			}
 		}
 	}
 	if !b.offline {
-		for _, name := range slices.Sorted(maps.Keys(versions.Libraries)) {
-			releases, err := discoverLibrary(ctx, name)
-			if err != nil {
-				return err
-			}
-			versions.Libraries[name] = releases
+		releases, err := discoverLibrary(ctx, "rustls")
+		if err != nil {
+			return err
 		}
+		versions.Rustls = releases
 	}
 	targets := opts.targets
 	if len(targets) == 0 {
 		targets = versions.Targets
 	}
-	cases, err := selectCases(libraryCases(versions.Libraries), opts.cases)
+	cases, err := selectCases(rustlsCases(versions.Rustls), opts.cases)
 	if err != nil {
 		return err
 	}
@@ -55,14 +53,17 @@ func (b *cargoBuilder) update(ctx context.Context, versions releaseConfig, opts 
 		return errors.New("compiler, target, and fixture selections must not be empty")
 	}
 	active := map[string]bool{}
+	var failures []error
 	for _, compiler := range compilers {
 		if err := b.installCompiler(ctx, compiler, targets); err != nil {
-			return err
+			failures = append(failures, err)
+			continue
 		}
 		for _, c := range cases {
-			manifest, err := b.prepare(ctx, c, compiler, "", true, opts.refreshLocks)
+			manifest, err := b.prepare(ctx, c, compiler, prepareOptions{updateSnapshot: true, refreshLocks: opts.refreshLocks})
 			if err != nil {
-				return err
+				failures = append(failures, fmt.Errorf("%s %s: %w", compiler, c.Name, err))
+				continue
 			}
 			digest, err := fixtureDigest(b.root, c, filepath.Join(filepath.Dir(manifest), "Cargo.lock"))
 			if err != nil {
@@ -71,11 +72,15 @@ func (b *cargoBuilder) update(ctx context.Context, versions releaseConfig, opts 
 			for _, target := range targets {
 				key := compiler + "/" + target + "/" + c.Name
 				active[key] = true
-				if err := b.measure(ctx, c, compiler, target, manifest, opts, key, digest); err != nil {
-					return err
+				if err := b.measure(ctx, fixtureBuild{c, compiler, target, manifest}, opts, key, digest); err != nil {
+					failures = append(failures, fmt.Errorf("%s: %w", key, err))
 				}
 			}
 		}
+	}
+	// Other fixtures stay recorded, so a failing fixture does not hide a compiler's remaining profiles.
+	if err := errors.Join(failures...); err != nil {
+		return err
 	}
 	if len(opts.toolchains) == 0 && len(opts.targets) == 0 && len(opts.cases) == 0 {
 		versions.Toolchains = compilers
@@ -95,7 +100,7 @@ func (b *cargoBuilder) installCompiler(ctx context.Context, compiler string, tar
 	return err
 }
 
-func (b *cargoBuilder) measure(ctx context.Context, c fixtureCase, compiler, target, manifest string, opts options, key, digest string) error {
+func (b *cargoBuilder) measure(ctx context.Context, f fixtureBuild, opts options, key, digest string) error {
 	database, err := rustabi.Load(opts.output)
 	if err != nil {
 		return err
@@ -104,7 +109,7 @@ func (b *cargoBuilder) measure(ctx context.Context, c fixtureCase, compiler, tar
 		return nil
 	}
 	fmt.Fprintln(b.log, "Generating "+key)
-	binary, err := b.build(ctx, c, compiler, target, manifest, true)
+	binary, err := b.build(ctx, f)
 	if err != nil {
 		return err
 	}
@@ -112,7 +117,7 @@ func (b *cargoBuilder) measure(ctx context.Context, c fixtureCase, compiler, tar
 	if err != nil {
 		return err
 	}
-	return saveMeasurement(opts.output, measured, key, digest)
+	return saveMeasurement(opts.output, measured, &measurementCacheEntry{key: key, digest: digest})
 }
 
 func fixtureDigest(root string, c fixtureCase, lock string) (string, error) {
@@ -152,12 +157,25 @@ func (b *cargoBuilder) prune(output string, active map[string]bool, cases []fixt
 			return err
 		}
 		maps.DeleteFunc(database.Measurements, func(key, _ string) bool { return !active[key] })
+		database.Types = slices.DeleteFunc(database.Types, func(record rustabi.TypeOffsets) bool {
+			var target string
+			switch record.Arch {
+			case "amd64":
+				target = amd64Target
+			case "arm64":
+				target = arm64Target
+			default:
+				return true
+			}
+			key := record.Rustc + "/" + target + "/" + record.Library + "-" + record.Version
+			return !active[key]
+		})
 		return database.Write(output)
 	})
 	if err != nil {
 		return err
 	}
-	return withDirectoryLock(filepath.Join(b.root, "configs/offsets"), func() error {
+	return withDirectoryLock(filepath.Join(b.root, offsetsDir), func() error {
 		path := filepath.Join(b.root, dependenciesPath)
 		var snapshots map[string]dependencySnapshot
 		if err := readJSON(path, &snapshots); err != nil {

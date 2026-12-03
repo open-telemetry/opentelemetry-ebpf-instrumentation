@@ -52,11 +52,6 @@ const (
 	dieStruct
 	dieLeaf
 	dieMember
-	diePart
-	dieVariant
-	dieDefaultVariant
-	dieArray
-	dieSubrange
 )
 
 const (
@@ -74,11 +69,6 @@ var fixtureAbbrevs = []byte{
 	dieStruct, byte(dwarf.TagStructType), 1, byte(dwarf.AttrName), formString, byte(dwarf.AttrByteSize), formData2, 0, 0,
 	dieLeaf, byte(dwarf.TagStructType), 0, byte(dwarf.AttrName), formString, byte(dwarf.AttrByteSize), formData2, 0, 0,
 	dieMember, byte(dwarf.TagMember), 0, byte(dwarf.AttrName), formString, byte(dwarf.AttrDataMemberLoc), formData2, byte(dwarf.AttrType), formRef4, 0, 0,
-	diePart, byte(dwarf.TagVariantPart), 1, byte(dwarf.AttrDiscr), formRef4, 0, 0,
-	dieVariant, byte(dwarf.TagVariant), 1, byte(dwarf.AttrDiscrValue), formData1, 0, 0,
-	dieDefaultVariant, byte(dwarf.TagVariant), 1, 0, 0,
-	dieArray, byte(dwarf.TagArrayType), 1, byte(dwarf.AttrType), formRef4, 0, 0,
-	dieSubrange, byte(dwarf.TagSubrangeType), 0, byte(dwarf.AttrCount), formData1, 0, 0,
 	0,
 }
 
@@ -184,10 +174,58 @@ func TestInspectRequiresRustlsTypes(t *testing.T) {
 	require.ErrorContains(t, err, "rust DWARF type "+readerType+" is missing")
 }
 
+func TestInspectWithoutRustlsKeepsCompilerProfile(t *testing.T) {
+	path := rustlsFixture(t, "", func(*fixtureDWARF, dwarf.Offset, dwarf.Offset) {})
+	measured, err := Inspect(path)
+	require.NoError(t, err)
+	require.Equal(t, "1.100.0", measured.Compiler.Rustc)
+	require.Empty(t, measured.Types)
+}
+
 func TestInspectRejectsMultipleRustlsVersions(t *testing.T) {
 	path := rustlsFixture(t, "/rustls-0.23.47/src/lib.rs\x00/rustls-0.22.4/src/lib.rs", func(d *fixtureDWARF, _, pointer dwarf.Offset) {
 		d.namespace("rustls::conn::connection", func() { d.structure("Reader", 16, fixtureMember{"received_plaintext", 0, pointer}) })
 	})
 	_, err := Inspect(path)
 	require.ErrorContains(t, err, "multiple linked versions")
+}
+
+func TestMeasureConnectionBaseField(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		core      bool
+		offset    uint16
+		wantError string
+	}{
+		{"direct common state", false, 0, ""},
+		{"core at base", true, 0, ""},
+		{"relocated core", true, 8, "is not at the type base"},
+		{"core outside containing type", true, 16, "exceeds its containing type"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := rustlsFixture(t, "", func(d *fixtureDWARF, word, _ dwarf.Offset) {
+				d.namespace("fixture", func() {
+					field := fixtureMember{"common_state", 8, word}
+					if tc.core {
+						core := dwarf.Offset(len(d.info))
+						d.structure("Core", 16, field)
+						field = fixtureMember{"core", tc.offset, core}
+					}
+					d.structure("Connection", 24, field)
+				})
+			})
+			f, err := elf.Open(path)
+			require.NoError(t, err)
+			defer f.Close()
+			reader, err := newLayoutReader(f)
+			require.NoError(t, err)
+			measured, err := reader.measure(connectionMeasurement("fixture::Connection"))
+			if tc.wantError != "" {
+				require.ErrorContains(t, err, tc.wantError)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, map[string]uint32{"common": 8}, measured.Fields)
+		})
+	}
 }

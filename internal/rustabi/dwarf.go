@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // dwarf.go measures fixed library types in DWARF-enabled build fixtures.
-// Application-dependent request and channel payloads are deliberately excluded.
 
 package rustabi // import "go.opentelemetry.io/obi/internal/rustabi"
 
@@ -105,6 +104,7 @@ type measuredField struct {
 type typeMeasurement struct {
 	library, name string
 	aliases       []string
+	baseField     string // If present in the type, this field must start at offset zero.
 	fields        map[string]measuredField
 }
 
@@ -112,16 +112,16 @@ type typeMeasurement struct {
 const rustWordSize = 8
 
 var (
-	readerMeasurement = typeMeasurement{"rustls", readerType, []string{"rustls::conn::Reader"}, map[string]measuredField{
+	readerMeasurement = typeMeasurement{"rustls", readerType, []string{"rustls::conn::Reader"}, "", map[string]measuredField{
 		"buffer": {[]string{"received_plaintext"}, rustWordSize},
 	}}
-	commonMeasurement = typeMeasurement{"rustls", commonType, []string{"rustls::conn::CommonState"}, map[string]measuredField{
+	commonMeasurement = typeMeasurement{"rustls", commonType, []string{"rustls::conn::CommonState"}, "", map[string]measuredField{
 		"plaintext": {[]string{"received_plaintext"}, 0},
 		"sendable":  {[]string{"sendable_tls"}, 0},
 		"decrypter": {[]string{"record_layer.message_decrypter.pointer"}, rustWordSize},
 		"encrypter": {[]string{"record_layer.message_encrypter.pointer"}, rustWordSize},
 	}}
-	deframerMeasurement = typeMeasurement{"rustls", deframerType, []string{"rustls::msgs::deframer::DeframerVecBuffer"}, map[string]measuredField{
+	deframerMeasurement = typeMeasurement{"rustls", deframerType, []string{"rustls::msgs::deframer::DeframerVecBuffer"}, "", map[string]measuredField{
 		"ptr":  {[]string{"buf.buf.inner.ptr.pointer"}, rustWordSize},
 		"used": {[]string{"used"}, rustWordSize},
 	}}
@@ -130,7 +130,7 @@ var (
 )
 
 func connectionMeasurement(name string) typeMeasurement {
-	return typeMeasurement{"rustls", name, nil, map[string]measuredField{
+	return typeMeasurement{"rustls", name, nil, "core", map[string]measuredField{
 		"common": {[]string{"core.common_state", "common_state"}, 0},
 	}}
 }
@@ -142,6 +142,7 @@ func (r *layoutReader) entries(spec typeMeasurement) []dwarf.Offset {
 			return entries
 		}
 	}
+
 	return nil
 }
 
@@ -152,18 +153,22 @@ func (r *layoutReader) measure(spec typeMeasurement) (TypeOffsets, error) {
 		if err != nil {
 			return first, err
 		}
+
 		if t.Size() <= 0 || t.Size() > maxRustFieldOffset {
 			return first, fmt.Errorf("invalid size for %s", spec.name)
 		}
-		if spec.name == clientType || spec.name == serverType {
-			core, _, err := rustDwarfField(t, "core")
+
+		if spec.baseField != "" {
+			offset, _, err := rustDwarfField(t, spec.baseField)
 			if err != nil && !errors.Is(err, dwarfutil.ErrFieldNotFound) {
 				return first, err
 			}
-			if core != 0 {
-				return first, errors.New("rustls ConnectionCore is not at the connection base")
+
+			if offset != 0 {
+				return first, fmt.Errorf("%s.%s is not at the type base", spec.name, spec.baseField)
 			}
 		}
+
 		measured := TypeOffsets{Library: spec.library, Type: spec.name, Fields: map[string]uint32{}}
 		for field, spec := range spec.fields {
 			var offset uint32
@@ -173,29 +178,35 @@ func (r *layoutReader) measure(spec typeMeasurement) (TypeOffsets, error) {
 				if errors.Is(err, dwarfutil.ErrFieldNotFound) {
 					continue
 				}
-				if err != nil {
-					break
-				}
+
 				break
 			}
+
 			if err != nil {
 				return first, fmt.Errorf("%s %s: %w", measured.Type, field, err)
 			}
+
 			if spec.size != 0 && leaf.Size() != spec.size {
 				return first, fmt.Errorf("%s.%s has size %d, expected %d", measured.Type, field, leaf.Size(), spec.size)
 			}
+
 			if leaf.Size() < 0 || int64(offset)+leaf.Size() > t.Size() {
 				return first, fmt.Errorf("%s.%s exceeds its containing type", measured.Type, field)
 			}
+
 			measured.Fields[field] = offset
 		}
+
 		if i > 0 && !maps.Equal(first.Fields, measured.Fields) {
 			return first, fmt.Errorf("conflicting offsets for %s", spec.name)
 		}
+
 		first = measured
 	}
+
 	if first.Type == "" {
 		return first, fmt.Errorf("rust DWARF type %s is missing", spec.name)
 	}
+
 	return first, nil
 }

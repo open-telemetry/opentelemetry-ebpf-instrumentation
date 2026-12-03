@@ -22,43 +22,48 @@ func TestAddPathCrateVersions(t *testing.T) {
 	}{
 		{
 			name: "cargo registry and vendor paths",
-			data: "/root/.cargo/registry/src/index.crates.io/tokio-1.48.0/src/lib.rs " +
-				`C:\vendor\hyper-1.7.0\src\lib.rs`,
-			want: map[string][]string{"tokio": {"1.48.0"}, "hyper": {"1.7.0"}},
+			data: "/root/.cargo/registry/src/index.crates.io/rustls-0.23.47/src/lib.rs " +
+				`C:\vendor\rustls-0.22.4\src\lib.rs`,
+			want: map[string][]string{"rustls": {"0.23.47", "0.22.4"}},
 		},
 		{
 			name: "bazel repository and space separated path",
-			data: "external/rules_rust__crate_universe__bytes-1.10.1/src/lib.rs reqwest-0.12.24/src/lib.rs",
-			want: map[string][]string{"bytes": {"1.10.1"}, "reqwest": {"0.12.24"}},
+			data: "external/rules_rust__crate_universe__rustls-0.21.12/src/lib.rs rustls-0.20.9/src/lib.rs",
+			want: map[string][]string{"rustls": {"0.21.12", "0.20.9"}},
 		},
 		{
 			name: "NUL-separated relative source paths",
-			data: "\x01\x00hyper-1.7.0/src/lib.rs\x00hyper-1.8.0-rc.1/src/lib.rs\x00tokio-1.54.1/src/lib.rs\x00",
-			want: map[string][]string{"hyper": {"1.7.0", "1.8.0-rc.1"}, "tokio": {"1.54.1"}},
+			data: "\x01\x00rustls-0.22.4/src/lib.rs\x00rustls-0.23.0-rc.1/src/lib.rs\x00rustls-0.23.48/src/lib.rs\x00",
+			want: map[string][]string{"rustls": {"0.22.4", "0.23.0-rc.1", "0.23.48"}},
 		},
 		{
 			name: "multiple versions and duplicates",
-			data: "/tokio-1.48.0/src /tokio-1.48.0/src /tokio-1.47.1/src",
-			want: map[string][]string{"tokio": {"1.48.0", "1.47.1"}},
+			data: "/rustls-0.23.47/src /rustls-0.23.47/src /rustls-0.23.46/src",
+			want: map[string][]string{"rustls": {"0.23.47", "0.23.46"}},
 		},
 		{
 			name: "stable and prerelease versions",
-			data: "/vendor/hyper-1.7.0/src/lib.rs /vendor/hyper-1.8.0-rc.1/src/lib.rs /vendor/hyper-1.8.0-rc.1/src/client.rs",
-			want: map[string][]string{"hyper": {"1.7.0", "1.8.0-rc.1"}},
+			data: "/vendor/rustls-0.22.4/src/lib.rs /vendor/rustls-0.23.0-rc.1/src/lib.rs /vendor/rustls-0.23.0-rc.1/src/client.rs",
+			want: map[string][]string{"rustls": {"0.22.4", "0.23.0-rc.1"}},
 		},
 		{
 			name: "prerelease and build metadata in Windows and Bazel paths",
-			data: `C:\vendor\hyper-1.8.0-rc.1+build.7\src\lib.rs external/rules_rust__crate_universe__tokio-1.48.0+build.2/src/lib.rs`,
-			want: map[string][]string{"hyper": {"1.8.0-rc.1+build.7"}, "tokio": {"1.48.0+build.2"}},
+			data: `C:\vendor\rustls-0.23.0-rc.1+build.7\src\lib.rs external/rules_rust__crate_universe__rustls-0.23.47+build.2/src/lib.rs`,
+			want: map[string][]string{"rustls": {"0.23.0-rc.1+build.7", "0.23.47+build.2"}},
 		},
 		{
 			name: "invalid versions",
-			data: "/hyper-1.8.0-rc.01/src /hyper-1.8.0-rc..1/src /hyper-1.8.0_bad/src /hyper-1.8.0rc1/src /hyper-1.8.0+/src /hyper-01.8.0/src",
+			data: "/rustls-0.23.0-rc.01/src /rustls-0.23.0-rc..1/src /rustls-0.23.0_bad/src /rustls-0.23.0rc1/src /rustls-0.23.0+/src /rustls-00.23.0/src",
+			want: map[string][]string{},
+		},
+		{
+			name: "unrelated libraries",
+			data: "/tokio-1.48.0/src /reqwest-0.12.24/src /hyper-1.7.0/src /h2-0.4.12/src /http-1.4.0/src /bytes-1.10.1/src",
 			want: map[string][]string{},
 		},
 		{
 			name: "untracked and incomplete paths",
-			data: "/serde-1.0.228/src /tokio-1.48/src /tokio-1.48.0",
+			data: "/serde-1.0.228/src /rustls-0.23/src /rustls-0.23.47",
 			want: map[string][]string{},
 		},
 	}
@@ -82,19 +87,31 @@ func TestAddAuditableCrateVersions(t *testing.T) {
 		{
 			name: "registry runtime packages",
 			packages: []rustAuditablePackage{
-				{Name: "tokio", Version: "1.48.0", Source: jsonString("crates.io"), Kind: "runtime"},
-				{Name: "hyper", Version: "1.7.0", Source: jsonString("registry"), Kind: "runtime"},
-				{Name: "bytes", Version: "1.10.1", Source: jsonString("crates.io")},
+				{Name: "rustls", Version: "0.23.47", Source: jsonString("crates.io"), Kind: "runtime"},
+				{Name: "rustls", Version: "0.22.4", Source: jsonString("registry"), Kind: "runtime"},
+				{Name: "rustls", Version: "0.21.12", Source: jsonString("crates.io")},
 			},
-			want: map[string][]string{"tokio": {"1.48.0"}, "hyper": {"1.7.0"}, "bytes": {"1.10.1"}},
+			want: map[string][]string{"rustls": {"0.23.47", "0.22.4", "0.21.12"}},
+		},
+		{
+			name: "unrelated libraries",
+			packages: []rustAuditablePackage{
+				{Name: "tokio", Version: "1.48.0", Source: jsonString("crates.io"), Kind: "runtime"},
+				{Name: "reqwest", Version: "0.12.24", Source: jsonString("crates.io"), Kind: "runtime"},
+				{Name: "hyper", Version: "1.7.0", Source: jsonString("crates.io"), Kind: "runtime"},
+				{Name: "h2", Version: "0.4.12", Source: jsonString("crates.io"), Kind: "runtime"},
+				{Name: "http", Version: "1.4.0", Source: jsonString("crates.io"), Kind: "runtime"},
+				{Name: "bytes", Version: "1.10.1", Source: jsonString("crates.io"), Kind: "runtime"},
+			},
+			want: map[string][]string{},
 		},
 		{
 			name: "non registry and build packages",
 			packages: []rustAuditablePackage{
-				{Name: "tokio", Version: "1.48.0", Source: jsonString("git"), Kind: "runtime"},
-				{Name: "hyper", Version: "1.7.0", Source: jsonString("local"), Kind: "runtime"},
-				{Name: "bytes", Version: "1.10.1", Source: json.RawMessage(`{"Other":"unknown"}`), Kind: "runtime"},
-				{Name: "reqwest", Version: "0.12.24", Source: jsonString("crates.io"), Kind: "build"},
+				{Name: "rustls", Version: "0.23.47", Source: jsonString("git"), Kind: "runtime"},
+				{Name: "rustls", Version: "0.22.4", Source: jsonString("local"), Kind: "runtime"},
+				{Name: "rustls", Version: "0.21.12", Source: json.RawMessage(`{"Other":"unknown"}`), Kind: "runtime"},
+				{Name: "rustls", Version: "0.20.9", Source: jsonString("crates.io"), Kind: "build"},
 				{Name: "serde", Version: "1.0.228", Source: jsonString("crates.io"), Kind: "runtime"},
 			},
 			want: map[string][]string{},
@@ -102,12 +119,12 @@ func TestAddAuditableCrateVersions(t *testing.T) {
 		{
 			name: "deduplicates packages and existing path versions",
 			packages: []rustAuditablePackage{
-				{Name: "tokio", Version: "1.48.0", Source: jsonString("crates.io"), Kind: "runtime"},
-				{Name: "tokio", Version: "1.48.0", Source: jsonString("registry"), Kind: "runtime"},
-				{Name: "tokio", Version: "1.47.1", Source: jsonString("crates.io"), Kind: "runtime"},
+				{Name: "rustls", Version: "0.23.47", Source: jsonString("crates.io"), Kind: "runtime"},
+				{Name: "rustls", Version: "0.23.47", Source: jsonString("registry"), Kind: "runtime"},
+				{Name: "rustls", Version: "0.23.46", Source: jsonString("crates.io"), Kind: "runtime"},
 			},
-			initial: map[string][]string{"tokio": {"1.48.0"}},
-			want:    map[string][]string{"tokio": {"1.48.0", "1.47.1"}},
+			initial: map[string][]string{"rustls": {"0.23.47"}},
+			want:    map[string][]string{"rustls": {"0.23.47", "0.23.46"}},
 		},
 	}
 
@@ -159,13 +176,13 @@ func TestReadCratesPrefersAuditableMetadata(t *testing.T) {
 		{"object source", json.RawMessage(`{"Other":"unknown"}`), "runtime", map[string][]string{}},
 		{"build dependency", jsonString("registry"), "build", map[string][]string{}},
 		{"unknown dependency kind", jsonString("registry"), "unknown", map[string][]string{}},
-		{"runtime dependency", jsonString("registry"), "runtime", map[string][]string{"hyper": {"1.12.0"}}},
-		{"default runtime dependency", jsonString("crates.io"), "", map[string][]string{"hyper": {"1.12.0"}}},
+		{"runtime dependency", jsonString("registry"), "runtime", map[string][]string{"rustls": {"0.23.48"}}},
+		{"default runtime dependency", jsonString("crates.io"), "", map[string][]string{"rustls": {"0.23.48"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			paths := testELFSection{Name: ".rodata", Data: []byte("/vendor/hyper-1.12.0/src/lib.rs")}
+			paths := testELFSection{Name: ".rodata", Data: []byte("/vendor/rustls-0.23.48/src/lib.rs")}
 			metadata := testELFSection{Name: rustAuditableSection, Data: zlibData(t, auditableData(t,
-				rustAuditablePackage{Name: "hyper", Version: "1.12.0", Source: tc.source, Kind: tc.kind},
+				rustAuditablePackage{Name: "rustls", Version: "0.23.48", Source: tc.source, Kind: tc.kind},
 			))}
 			for _, sections := range [][]testELFSection{{paths, metadata}, {metadata, paths}} {
 				t.Run(sections[0].Name+" first", func(t *testing.T) {
@@ -189,32 +206,32 @@ func TestReadCrates(t *testing.T) {
 			name: "without optional auditable section",
 			sections: []testELFSection{
 				{Name: ".comment", Data: []byte("rustc version 1.91.1 (ed61e7d7e 2025-11-07)")},
-				{Name: ".rodata", Data: []byte("/cargo/registry/src/tokio-1.48.0/src/runtime.rs")},
+				{Name: ".rodata", Data: []byte("/cargo/registry/src/rustls-0.23.47/src/runtime.rs")},
 			},
-			want: map[string][]string{"tokio": {"1.48.0"}},
+			want: map[string][]string{"rustls": {"0.23.47"}},
 		},
 		{
 			name: "source paths retain a second prerelease dependency",
 			sections: []testELFSection{
-				{Name: ".rodata", Data: []byte("/vendor/hyper-1.7.0/src/lib.rs /vendor/hyper-1.8.0-rc.1/src/lib.rs")},
+				{Name: ".rodata", Data: []byte("/vendor/rustls-0.22.4/src/lib.rs /vendor/rustls-0.23.0-rc.1/src/lib.rs")},
 			},
-			want: map[string][]string{"hyper": {"1.7.0", "1.8.0-rc.1"}},
+			want: map[string][]string{"rustls": {"0.22.4", "0.23.0-rc.1"}},
 		},
 		{
 			name: "auditable list overrides stale and unrecorded source paths",
 			sections: []testELFSection{
-				{Name: ".rodata", Data: []byte("/cargo/registry/src/tokio-1.48.0/src/runtime.rs /vendor/hyper-1.12.0/src/lib.rs /vendor/bytes-1.12.1/src/lib.rs")},
+				{Name: ".rodata", Data: []byte("/cargo/registry/src/rustls-0.23.47/src/runtime.rs /vendor/rustls-0.23.48/src/lib.rs /vendor/rustls-0.21.13/src/lib.rs")},
 				{Name: rustAuditableSection, Data: zlibData(t, auditableData(t,
-					rustAuditablePackage{Name: "tokio", Version: "1.48.0", Source: jsonString("crates.io"), Kind: "runtime"},
-					rustAuditablePackage{Name: "hyper", Version: "1.7.0", Source: jsonString("registry"), Kind: "runtime"},
+					rustAuditablePackage{Name: "rustls", Version: "0.23.47", Source: jsonString("crates.io"), Kind: "runtime"},
+					rustAuditablePackage{Name: "rustls", Version: "0.22.4", Source: jsonString("registry"), Kind: "runtime"},
 				))},
 			},
-			want: map[string][]string{"tokio": {"1.48.0"}, "hyper": {"1.7.0"}},
+			want: map[string][]string{"rustls": {"0.23.47", "0.22.4"}},
 		},
 		{
 			name: "malformed zlib discards partial crate versions",
 			sections: []testELFSection{
-				{Name: ".rodata", Data: []byte("/cargo/tokio-1.48.0/src/runtime.rs")},
+				{Name: ".rodata", Data: []byte("/cargo/rustls-0.23.47/src/runtime.rs")},
 				{Name: rustAuditableSection, Data: []byte("not zlib")},
 			},
 			wantErr: "reading .dep-v0",
@@ -339,18 +356,16 @@ func zlibData(t *testing.T, data []byte) []byte {
 }
 
 func TestCheckCompiler(t *testing.T) {
-	// The database records one patch of each compiler minor for this binary's architecture.
-	db := Database{Profiles: []Profile{
-		{Arch: "amd64", Rustc: "1.98.1", CompilerCommit: "known"},
-		{Arch: "amd64", Rustc: "1.99.1"},
-		{Arch: "arm64", Rustc: "1.100.0"},
-	}}
+	// Profiles only identify a compiler by commit; supported releases need no profile.
+	db := Database{Profiles: []Profile{{Arch: "amd64", Rustc: "1.98.1", CompilerCommit: "known"}}}
 
 	for _, build := range []Build{
-		{Arch: "amd64", Rustc: "1.98.0"},
-		{Arch: "amd64", Rustc: "1.99.0"},
+		{Arch: "amd64", Rustc: "1.97.0"},
 		{Arch: "amd64", Rustc: "1.99.2"},
 		{Arch: "arm64", Rustc: "1.100.0"},
+		{Arch: "amd64", Rustc: "1.101.0"},
+		{Arch: "arm64", Rustc: "1.120.3"},
+		{Arch: "amd64", Rustc: "1.101.0", CompilerCommit: "unknown"},
 		{Arch: "amd64", CompilerCommit: "known"},
 	} {
 		require.NoError(t, db.CheckCompiler(build), "%+v", build)
@@ -358,9 +373,9 @@ func TestCheckCompiler(t *testing.T) {
 
 	for _, build := range []Build{
 		{Arch: "amd64", Rustc: "1.96.9"},
-		{Arch: "arm64", Rustc: "1.99.1"},
-		{Arch: "amd64", Rustc: "1.101.0", CompilerCommit: "known"},
 		{Arch: "amd64", Rustc: "1.99.0-nightly"},
+		{Arch: "amd64", Rustc: "1.101.0-beta.1"},
+		{Arch: "amd64", Rustc: "not-a-version"},
 		{Arch: "amd64", CompilerCommit: "unknown"},
 		{Arch: "arm64", CompilerCommit: "known"},
 	} {

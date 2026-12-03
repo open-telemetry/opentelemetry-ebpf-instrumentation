@@ -41,7 +41,7 @@ func TestDatabaseDeduplicatesTypeMeasurements(t *testing.T) {
 	require.NoError(t, database.Add(first))
 	require.Len(t, database.Types, 1)
 	second := sampleMeasurement()
-	second.Types[0].Version = "1.13.0"
+	second.Types[0].Version = "0.22.4"
 	require.NoError(t, database.Add(second))
 	require.Len(t, database.Profiles, 1)
 	require.Len(t, database.Types, 2)
@@ -80,27 +80,23 @@ func TestDatabaseMergesUnknownCompilerCommit(t *testing.T) {
 
 func TestDatabaseRejectsConflictingMeasurements(t *testing.T) {
 	for _, commits := range [][2]string{{"compiler", "compiler"}, {"", "compiler"}, {"compiler", ""}} {
-		for _, change := range []func(*TypeOffsets){
-			func(r *TypeOffsets) { r.Fields["buffer"]++ },
-		} {
-			var database Database
-			first := sampleMeasurement()
-			first.Compiler.CompilerCommit, first.Types[0].CompilerCommit = commits[0], commits[0]
-			require.NoError(t, database.Add(first))
-			before := database
-			before.Profiles = slices.Clone(database.Profiles)
-			before.Types = slices.Clone(database.Types)
-			conflicting := sampleMeasurement()
-			conflicting.Compiler.CompilerCommit, conflicting.Types[0].CompilerCommit = commits[1], commits[1]
-			change(&conflicting.Types[0])
-			additional := conflicting.Types[0]
-			additional.Version = "1.13.0"
-			matching := sampleMeasurement().Types[0]
-			matching.CompilerCommit = commits[1]
-			conflicting.Types = append([]TypeOffsets{additional, matching}, conflicting.Types...)
-			require.ErrorContains(t, database.Add(conflicting), "conflicting offsets")
-			require.Equal(t, before, database, "failed measurement must not add any records or fill in commits")
-		}
+		var database Database
+		first := sampleMeasurement()
+		first.Compiler.CompilerCommit, first.Types[0].CompilerCommit = commits[0], commits[0]
+		require.NoError(t, database.Add(first))
+		before := database
+		before.Profiles = slices.Clone(database.Profiles)
+		before.Types = slices.Clone(database.Types)
+		conflicting := sampleMeasurement()
+		conflicting.Compiler.CompilerCommit, conflicting.Types[0].CompilerCommit = commits[1], commits[1]
+		conflicting.Types[0].Fields["buffer"]++
+		additional := conflicting.Types[0]
+		additional.Version = "0.22.4"
+		matching := sampleMeasurement().Types[0]
+		matching.CompilerCommit = commits[1]
+		conflicting.Types = append([]TypeOffsets{additional, matching}, conflicting.Types...)
+		require.ErrorContains(t, database.Add(conflicting), "conflicting offsets")
+		require.Equal(t, before, database, "failed measurement must not add any records or fill in commits")
 	}
 }
 
@@ -128,7 +124,7 @@ func TestDatabaseChecksEveryOverlappingCompilerCommit(t *testing.T) {
 func TestDatabaseWriteDeterministic(t *testing.T) {
 	first := sampleMeasurement()
 	second := sampleMeasurement()
-	second.Types[0].Version = "1.13.0"
+	second.Types[0].Version = "0.22.4"
 	var forward, backward Database
 	for _, m := range []Measurement{first, second} {
 		require.NoError(t, forward.Add(m))

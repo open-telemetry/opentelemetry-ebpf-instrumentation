@@ -41,22 +41,22 @@ func Inspect(path string) (Measurement, error) {
 		return Measurement{}, err
 	}
 
+	result := Measurement{Compiler: Profile{Arch: build.Arch, Rustc: build.Rustc, CompilerCommit: build.CompilerCommit}}
+	if len(crates["rustls"]) == 0 {
+		return result, nil
+	}
+
 	reader, err := newLayoutReader(f)
 	if err != nil {
 		return Measurement{}, err
 	}
 
-	result := Measurement{Compiler: Profile{Arch: build.Arch, Rustc: build.Rustc, CompilerCommit: build.CompilerCommit}}
 	for _, spec := range rustlsTypes(crates["rustls"]) {
 		if len(reader.entries(spec)) == 0 {
 			return Measurement{}, fmt.Errorf("rust DWARF type %s is missing", spec.name)
 		}
 
 		versions := crates[spec.library]
-
-		if len(versions) == 0 {
-			return Measurement{}, fmt.Errorf("version missing for %s", spec.library)
-		}
 
 		// DWARF type names do not identify which crate version defines a layout.
 		if len(versions) > 1 {
@@ -95,6 +95,14 @@ func compilerCommitsMatch(first, second string) bool {
 	return first == "" || second == "" || first == second
 }
 
+func (p Profile) sameBuild(other Profile) bool {
+	return p.Arch == other.Arch && p.Rustc == other.Rustc && compilerCommitsMatch(p.CompilerCommit, other.CompilerCommit)
+}
+
+func (t TypeOffsets) compiler() Profile {
+	return Profile{Arch: t.Arch, Rustc: t.Rustc, CompilerCommit: t.CompilerCommit}
+}
+
 func (d *Database) Add(measured Measurement) error {
 	next := *d
 	next.Profiles = slices.Clone(d.Profiles)
@@ -103,8 +111,7 @@ func (d *Database) Add(measured Measurement) error {
 
 	compilerFound := false
 	for i, existing := range next.Profiles {
-		if existing.Arch != compiler.Arch || existing.Rustc != compiler.Rustc ||
-			!compilerCommitsMatch(existing.CompilerCommit, compiler.CompilerCommit) {
+		if !existing.sameBuild(compiler) {
 			continue
 		}
 		if existing.CompilerCommit == "" {
@@ -120,7 +127,7 @@ func (d *Database) Add(measured Measurement) error {
 		found := false
 		// An unknown commit can match several known commits; check all of them.
 		for i, existing := range next.Types {
-			if existing.Arch != record.Arch || existing.Rustc != record.Rustc || !compilerCommitsMatch(existing.CompilerCommit, record.CompilerCommit) ||
+			if !existing.compiler().sameBuild(record.compiler()) ||
 				existing.Library != record.Library || existing.Version != record.Version || existing.Type != record.Type {
 				continue
 			}

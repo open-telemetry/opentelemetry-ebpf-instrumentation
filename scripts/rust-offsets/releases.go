@@ -9,14 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
 
-	semver "github.com/hashicorp/go-version"
+	goversion "github.com/hashicorp/go-version"
 )
 
 const supportedMinorCount = 4
@@ -24,24 +23,20 @@ const supportedMinorCount = 4
 var stableRelease = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 
 type releaseConfig struct {
-	Toolchains []string            `json:"toolchains"`
-	Targets    []string            `json:"targets"`
-	Libraries  map[string][]string `json:"libraries"`
+	Toolchains []string `json:"toolchains"`
+	Targets    []string `json:"targets"`
+	Rustls     []string `json:"rustls"`
 }
 
 type fixtureCase struct {
-	Name     string            `json:"name"`
-	Library  string            `json:"library"`
-	Version  string            `json:"version"`
-	Features string            `json:"features"`
-	Env      map[string]string `json:"env"`
+	Name    string `json:"name"`
+	Library string `json:"library"`
+	Version string `json:"version"`
 }
 
 func (v releaseConfig) validate() error {
 	versions := slices.Clone(v.Toolchains)
-	for _, releases := range v.Libraries {
-		versions = append(versions, releases...)
-	}
+	versions = append(versions, v.Rustls...)
 	for _, version := range versions {
 		if !stableRelease.MatchString(version) {
 			return fmt.Errorf("invalid configured release %q", version)
@@ -55,34 +50,43 @@ func (v releaseConfig) validate() error {
 	return nil
 }
 
-func latestMinors(versions []string) []string {
-	minors := map[string]*semver.Version{}
+func minorOf(version string) string {
+	return version[:strings.LastIndexByte(version, '.')]
+}
+
+// latestMinorReleases retains every stable patch in the newest supported minors.
+func latestMinorReleases(versions []string) []string {
+	var releases []*goversion.Version
 	for _, text := range versions {
 		if !stableRelease.MatchString(text) {
 			continue
 		}
-		version, err := semver.NewVersion(text)
-		if err != nil {
-			continue
-		}
-		minor := text[:strings.LastIndexByte(text, '.')]
-		if previous := minors[minor]; previous == nil || previous.LessThan(version) {
-			minors[minor] = version
+		version, err := goversion.NewVersion(text)
+		if err == nil {
+			releases = append(releases, version)
 		}
 	}
-	latest := slices.Collect(maps.Values(minors))
-	slices.SortFunc(latest, func(a, b *semver.Version) int { return a.Compare(b) })
-	if len(latest) > supportedMinorCount {
-		latest = latest[len(latest)-supportedMinorCount:]
+	slices.SortFunc(releases, func(a, b *goversion.Version) int { return a.Compare(b) })
+	first, minors, previousMinor := len(releases), 0, ""
+	for first > 0 {
+		minor := minorOf(releases[first-1].String())
+		if minor != previousMinor {
+			if minors == supportedMinorCount {
+				break
+			}
+			minors++
+			previousMinor = minor
+		}
+		first--
 	}
-	result := make([]string, 0, len(latest))
-	for _, version := range latest {
+	result := make([]string, 0, len(releases)-first)
+	for _, version := range releases[first:] {
 		result = append(result, version.String())
 	}
-	return result
+	return slices.Compact(result)
 }
 
-func latestToolchains(tags string, configured []string) ([]string, error) {
+func latestToolchains(tags string) ([]string, error) {
 	var versions []string
 	for line := range strings.SplitSeq(tags, "\n") {
 		fields := strings.Fields(line)
@@ -90,31 +94,15 @@ func latestToolchains(tags string, configured []string) ([]string, error) {
 			versions = append(versions, strings.TrimPrefix(fields[1], "refs/tags/"))
 		}
 	}
-	latest := latestMinors(versions)
-	if len(latest) < supportedMinorCount {
+	latest := latestMinorReleases(versions)
+	minors := map[string]bool{}
+	for _, version := range latest {
+		minors[minorOf(version)] = true
+	}
+	if len(minors) < supportedMinorCount {
 		return nil, errors.New("rust release tags do not contain four stable compiler minors")
 	}
-	var result []string
-	for _, version := range latest {
-		minor := version[:strings.LastIndexByte(version, '.')] + "."
-		var previous []string
-		for _, old := range configured {
-			if stableRelease.MatchString(old) && strings.HasPrefix(old, minor) {
-				previous = append(previous, old)
-			}
-		}
-		slices.SortFunc(previous, func(a, b string) int {
-			x, _ := semver.NewVersion(a)
-			y, _ := semver.NewVersion(b)
-			return x.Compare(y)
-		})
-		// Replace the previous latest patch, retaining extra patches exercised by CI.
-		if len(previous) > 1 {
-			result = append(result, previous[:len(previous)-1]...)
-		}
-		result = append(result, version)
-	}
-	return result, nil
+	return latest, nil
 }
 
 func registryReleases(reader io.Reader) ([]string, error) {
@@ -136,7 +124,7 @@ func registryReleases(reader io.Reader) ([]string, error) {
 			versions = append(versions, release.Version)
 		}
 	}
-	latest := latestMinors(versions)
+	latest := latestMinorReleases(versions)
 	if len(latest) == 0 {
 		return nil, errors.New("registry index contains no stable releases")
 	}
@@ -164,10 +152,10 @@ func discoverLibrary(ctx context.Context, name string) ([]string, error) {
 	return registryReleases(response.Body)
 }
 
-func libraryCases(libraries map[string][]string) []fixtureCase {
+func rustlsCases(releases []string) []fixtureCase {
 	var cases []fixtureCase
-	for _, version := range libraries["rustls"] {
-		cases = append(cases, fixtureCase{Name: "rustls-" + version, Library: "rustls", Version: version, Env: map[string]string{}})
+	for _, version := range releases {
+		cases = append(cases, fixtureCase{Name: "rustls-" + version, Library: "rustls", Version: version})
 	}
 	return cases
 }

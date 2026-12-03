@@ -1,5 +1,5 @@
 [package]
-name = "rustcontext"
+name = "rustls-offsets"
 version = "0.1.0"
 edition = "2021"
 publish = false
@@ -12,5 +12,5 @@ strip = false
 debug = 2
 
 [[bin]]
-name = "rustcontext"
+name = "rustls-offsets"
 path = "rustls.rs"

@@ -35,7 +35,7 @@ func TestMissingOffsetsPreserveCompilerSupport(t *testing.T) {
 	for _, change := range []func(*Database, *Build){
 		func(d *Database, _ *Build) { d.Types = nil },
 		func(_ *Database, b *Build) { b.Crates = CrateVersions{"rustls": {"9.0.0"}} },
-		func(_ *Database, b *Build) { b.Rustc = "1.100.1" },
+		func(_ *Database, b *Build) { b.Rustc = "1.100.999" },
 		func(_ *Database, b *Build) { b.CompilerCommit = "other" },
 	} {
 		d, b := database, build
@@ -90,4 +90,41 @@ func TestCompilerOnlyTrackingNeedsNoLibraryOffsets(t *testing.T) {
 	config, err := SelectLayouts(Build{Arch: "amd64", Rustc: "1.99.0"}, database)
 	require.NoError(t, err)
 	require.Equal(t, &Layouts{}, config)
+}
+
+func TestRecordedRustlsPatchCoverage(t *testing.T) {
+	database, err := Load("../../pkg/internal/ebpf/generictracer/rust_offsets.json")
+	require.NoError(t, err)
+	for _, arch := range []string{"amd64", "arm64"} {
+		for _, compiler := range []string{"1.100.0", "1.100.1"} {
+			for _, version := range []string{"0.23.46", "0.23.47"} {
+				t.Run(arch+"/"+compiler+"/"+version, func(t *testing.T) {
+					build := Build{Arch: arch, Rustc: compiler, Crates: CrateVersions{"rustls": {version}}}
+					config, err := SelectLayouts(build, database)
+					require.NoError(t, err)
+					require.EqualValues(t, 1, config.Rustls)
+				})
+			}
+		}
+	}
+}
+
+func TestRecordedRustlsPatchLayoutChanges(t *testing.T) {
+	database, err := Load("../../pkg/internal/ebpf/generictracer/rust_offsets.json")
+	require.NoError(t, err)
+	for _, arch := range []string{"amd64", "arm64"} {
+		for _, tc := range []struct {
+			version   string
+			external  uint8
+			plaintext uint32
+		}{{"0.22.0", 0, 72}, {"0.22.1", 1, 72}, {"0.23.0", 1, 72}, {"0.23.47", 1, 80}} {
+			t.Run(arch+"/"+tc.version, func(t *testing.T) {
+				build := Build{Arch: arch, Rustc: "1.100.0", Crates: CrateVersions{"rustls": {tc.version}}}
+				config, err := SelectLayouts(build, database)
+				require.NoError(t, err)
+				require.Equal(t, tc.external, config.TLSExternalDeframer)
+				require.Equal(t, tc.plaintext, config.TLSPlaintext)
+			})
+		}
+	}
 }
