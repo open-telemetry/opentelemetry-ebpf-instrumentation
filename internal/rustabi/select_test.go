@@ -30,7 +30,7 @@ func TestSelectRustlsIndependentOfHTTPStack(t *testing.T) {
 	build.Crates["bytes"] = []string{"9.0.0"}
 	config, err := SelectLayouts(build, database)
 	require.NoError(t, err)
-	require.Equal(t, &Layouts{ReaderBuffer: 0, TLSCommon: 0, TLSPlaintext: 80, TLSSendable: 136, TLSDecrypter: 32, TLSEncrypter: 16, TLSDeframerPointer: 8, TLSDeframerUsed: 24, Rustls: 1, TLSExternalDeframer: 1}, config)
+	require.Equal(t, &Layouts{ReaderBuffer: 0, TLSCommon: 0, TLSPlaintext: 80, TLSSendable: 136, TLSDecrypter: 32, TLSEncrypter: 16, TLSDeframerPointer: 8, TLSDeframerUsed: 24, RustlsEnabled: 1, TLSExternalDeframer: 1}, config)
 }
 
 func TestMissingOffsetsPreserveCompilerSupport(t *testing.T) {
@@ -76,10 +76,10 @@ func TestSelectMultipleRustlsVersionsMustAgree(t *testing.T) {
 		config, err := SelectLayouts(build, database)
 		if conflict {
 			require.ErrorContains(t, err, "conflicting recorded offsets")
-			require.Zero(t, config.Rustls)
+			require.Zero(t, config.RustlsEnabled)
 		} else {
 			require.NoError(t, err)
-			require.EqualValues(t, 1, config.Rustls)
+			require.EqualValues(t, 1, config.RustlsEnabled)
 		}
 	}
 }
@@ -93,7 +93,7 @@ func TestSelectRequiresCompleteUnambiguousFeatureCoverage(t *testing.T) {
 	require.NoError(t, database.Add(measured))
 	config, err := SelectLayouts(build, database)
 	require.ErrorContains(t, err, `variant "tls12"`)
-	require.Zero(t, config.Rustls)
+	require.Zero(t, config.RustlsEnabled)
 	measured.Variant = "tls12"
 	for i := range measured.Types {
 		if measured.Types[i].Type == commonType {
@@ -103,7 +103,7 @@ func TestSelectRequiresCompleteUnambiguousFeatureCoverage(t *testing.T) {
 	require.NoError(t, database.Add(measured))
 	config, err = SelectLayouts(build, database)
 	require.ErrorIs(t, err, ErrAmbiguousRustlsFeatures)
-	require.Zero(t, config.Rustls)
+	require.Zero(t, config.RustlsEnabled)
 	require.NoError(t, database.CheckCompiler(build))
 }
 
@@ -120,7 +120,7 @@ func TestSelectRejectsInvalidFields(t *testing.T) {
 		}
 		config, err := SelectLayouts(build, database)
 		require.ErrorContains(t, err, "missing or invalid recorded")
-		require.Zero(t, config.Rustls)
+		require.Zero(t, config.RustlsEnabled)
 	}
 }
 
@@ -172,10 +172,10 @@ func TestRecordedRustlsPatchCoverage(t *testing.T) {
 				config, err := SelectLayouts(build, database)
 				if err != nil {
 					require.ErrorIs(t, err, ErrAmbiguousRustlsFeatures)
-					require.Zero(t, config.Rustls)
+					require.Zero(t, config.RustlsEnabled)
 					continue
 				}
-				require.EqualValues(t, 1, config.Rustls, "%s/%s/%s", arch, compiler, version)
+				require.EqualValues(t, 1, config.RustlsEnabled, "%s/%s/%s", arch, compiler, version)
 				require.Equal(t, usesExternalDeframer(version), config.TLSExternalDeframer == 1, "%s/%s/%s", arch, compiler, version)
 			}
 		}
@@ -263,7 +263,7 @@ func TestHasRustlsOffsetsChecksRecordedMeasurement(t *testing.T) {
 			build := Build{Arch: measured.Compiler.Arch, Rustc: measured.Compiler.Rustc, Crates: CrateVersions{"rustls": {fixtureRustlsVersion}}}
 			layouts, err := SelectLayouts(build, database)
 			require.ErrorContains(t, err, readerType)
-			require.Zero(t, layouts.Rustls)
+			require.Zero(t, layouts.RustlsEnabled)
 		})
 	}
 	compilerOnly := Database{Profiles: database.Profiles}

@@ -12,6 +12,8 @@ import (
 	"syscall"
 
 	lru "github.com/hashicorp/golang-lru/v2"
+
+	"go.opentelemetry.io/obi/internal/rustabi"
 )
 
 // Distinct Rust executables whose analysis is kept. Replicas and forked workers
@@ -34,7 +36,7 @@ type rustExecutable struct {
 	once   sync.Once
 	probes rustProbeSymbols
 	err    error
-	tls    BpfRustTlsConfigT
+	tls    BpfRustlsConfigT
 	tlsErr error
 }
 
@@ -84,5 +86,19 @@ func (e *rustExecutable) analyze(target *os.File) {
 		return
 	}
 
-	e.err = e.resolveABI(f)
+	build, err := rustabi.ReadCompiler(f)
+	if err != nil {
+		e.err = err
+		return
+	}
+	database, err := rustOffsetDatabase()
+	if err != nil {
+		e.err = err
+		return
+	}
+	if e.err = database.CheckCompiler(build); e.err != nil {
+		return
+	}
+
+	e.tls, e.tlsErr = resolveRustlsConfig(f, build, database)
 }

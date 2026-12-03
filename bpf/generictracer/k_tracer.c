@@ -16,7 +16,7 @@
 #include <common/msg_buffer.h>
 #include <common/preempt_guard.h>
 #include <common/protocol_defs.h>
-#include <common/rust_tls.h>
+#include <common/rustls.h>
 #include <common/sock_port_ns.h>
 #include <common/sockaddr.h>
 #include <common/ssl_connection.h>
@@ -517,7 +517,7 @@ int BPF_KPROBE_GUARDED(obi_kprobe_tcp_sendmsg, struct sock *sk, struct msghdr *m
         setup_connection_to_pid_mapping(id, &s_args.p_conn, orig_dport);
 
         if (size > 0) {
-            rust_tls_save_send(id, &s_args.p_conn, orig_dport);
+            rustls_save_send(id, &s_args.p_conn, orig_dport);
         }
 
         u64 *ssl = is_ssl_connection(&s_args.p_conn);
@@ -1272,9 +1272,10 @@ static __always_inline int return_recvmsg(void *ctx, struct sock *in_sock, u64 i
         cp_support_established(&info);
         setup_connection_to_pid_mapping(id, &info, orig_dport);
 
-        if (args && rust_tls_config(id)) {
+        const rustls_config_t *rustls = args ? rustls_config(id) : NULL;
+        if (rustls) {
             const iovec_iter_ctx *iov_ctx = (const iovec_iter_ctx *)&args->iovec_ctx;
-            rust_tls_save_read(id, iovec_user_buf(iov_ctx), received_len, &info, orig_dport);
+            rustls_save_read(id, rustls, iovec_user_buf(iov_ctx), received_len, &info, orig_dport);
         }
 
         u64 *ssl = is_ssl_connection(&info);

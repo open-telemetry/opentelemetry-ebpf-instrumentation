@@ -25,29 +25,17 @@ var rustOffsetDatabase = sync.OnceValues(func() (rustabi.Database, error) {
 	return database, err
 })
 
-func (e *rustExecutable) resolveABI(f *elf.File) error {
-	build, err := rustabi.ReadCompiler(f)
-	if err != nil {
-		return err
-	}
-	database, err := rustOffsetDatabase()
-	if err != nil {
-		return err
-	}
-	if err := database.CheckCompiler(build); err != nil {
-		return err
-	}
+func resolveRustlsConfig(f *elf.File, build rustabi.Build, database rustabi.Database) (BpfRustlsConfigT, error) {
 	crates, crateErr := rustabi.ReadCrates(f)
 	build.Crates = crates
 	layouts, layoutErr := rustabi.SelectLayouts(build, database)
-	e.tlsErr = errors.Join(crateErr, layoutErr)
-	if layouts != nil && e.tlsErr == nil {
-		e.tls = BpfRustTlsConfigT{
-			ReaderBuffer: layouts.ReaderBuffer, TlsCommon: layouts.TLSCommon,
-			TlsDeframerPointer: layouts.TLSDeframerPointer, TlsDeframerUsed: layouts.TLSDeframerUsed,
-			TlsPlaintext: layouts.TLSPlaintext, TlsDecrypter: layouts.TLSDecrypter, TlsEncrypter: layouts.TLSEncrypter,
-			TlsSendable: layouts.TLSSendable, Rustls: layouts.Rustls, TlsExternalDeframer: layouts.TLSExternalDeframer,
-		}
+	if err := errors.Join(crateErr, layoutErr); err != nil {
+		return BpfRustlsConfigT{}, err
 	}
-	return nil
+	return BpfRustlsConfigT{
+		ReaderBuffer: layouts.ReaderBuffer, TlsCommon: layouts.TLSCommon,
+		TlsDeframerPointer: layouts.TLSDeframerPointer, TlsDeframerUsed: layouts.TLSDeframerUsed,
+		TlsPlaintext: layouts.TLSPlaintext, TlsDecrypter: layouts.TLSDecrypter, TlsEncrypter: layouts.TLSEncrypter,
+		TlsSendable: layouts.TLSSendable, Enabled: layouts.RustlsEnabled, TlsExternalDeframer: layouts.TLSExternalDeframer,
+	}, nil
 }

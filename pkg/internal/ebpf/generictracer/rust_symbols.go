@@ -32,18 +32,18 @@ const (
 	rustTaskPublish
 	rustTaskHarnessPoll
 	rustTaskHarnessDealloc
-	rustTLSClientProcess
-	rustTLSServerProcess
-	rustTLSClientLegacyProcess
-	rustTLSServerLegacyProcess
-	rustTLSChunk
-	rustTLSConsume
-	rustTLSWrite
-	rustTLSWriteVectored
-	rustTLSRead
-	rustTLSReaderRead
-	rustTLSFlush
-	rustTLSFlushBuffer
+	rustlsClientProcess
+	rustlsServerProcess
+	rustlsClientLegacyProcess
+	rustlsServerLegacyProcess
+	rustlsChunk
+	rustlsConsume
+	rustlsWrite
+	rustlsWriteVectored
+	rustlsRead
+	rustlsReaderRead
+	rustlsFlush
+	rustlsFlushBuffer
 	rustProbeCount
 )
 
@@ -122,12 +122,12 @@ func resolveRustProbes(f *elf.File) (rustProbeSymbols, error) {
 
 func rustlsSymbolKind(name string) (rustProbeKind, bool) {
 	if name == "<rustls::vecbuf::ChunkVecBuffer>::write_to" {
-		return rustTLSFlushBuffer, true
+		return rustlsFlushBuffer, true
 	}
 
 	if name == "<rustls::conn::CommonState>::write_tls" ||
 		strings.HasPrefix(name, "<rustls::conn::ConnectionCommon<") && strings.HasSuffix(name, ">::write_tls") {
-		return rustTLSFlush, true
+		return rustlsFlush, true
 	}
 
 	if strings.HasSuffix(name, ">::process_new_packets") {
@@ -135,49 +135,49 @@ func rustlsSymbolKind(name string) (rustProbeKind, bool) {
 		server := strings.Contains(name, "rustls::server::server_conn::")
 		if strings.HasPrefix(name, "<rustls::conn::ConnectionCore<") {
 			if client {
-				return rustTLSClientProcess, true
+				return rustlsClientProcess, true
 			}
 
 			if server {
-				return rustTLSServerProcess, true
+				return rustlsServerProcess, true
 			}
 		}
 
 		if strings.HasPrefix(name, "<rustls::conn::ConnectionCommon<") {
 			if client {
-				return rustTLSClientLegacyProcess, true
+				return rustlsClientLegacyProcess, true
 			}
 
 			if server {
-				return rustTLSServerLegacyProcess, true
+				return rustlsServerLegacyProcess, true
 			}
 		}
 	}
 
 	if name == "<rustls::conn::connection::Reader>::into_first_chunk" {
-		return rustTLSChunk, true
+		return rustlsChunk, true
 	}
 
 	if name == "<rustls::vecbuf::ChunkVecBuffer>::consume_first_chunk" {
-		return rustTLSConsume, true
+		return rustlsConsume, true
 	}
 
 	if (strings.HasPrefix(name, "<rustls::conn::Reader as ") || strings.HasPrefix(name, "<rustls::conn::connection::Reader as ")) &&
 		(strings.HasSuffix(name, "::read::Read>::read") || strings.HasSuffix(name, "::Read>::read")) {
-		return rustTLSReaderRead, true
+		return rustlsReaderRead, true
 	}
 
 	if name == "<rustls::vecbuf::ChunkVecBuffer>::read" {
-		return rustTLSRead, true
+		return rustlsRead, true
 	}
 
 	if strings.HasPrefix(name, "<rustls::conn::ConnectionCommon<") {
 		if strings.HasSuffix(name, " as rustls::conn::connection::PlaintextSink>::write") || strings.HasSuffix(name, " as rustls::conn::PlaintextSink>::write") {
-			return rustTLSWrite, true
+			return rustlsWrite, true
 		}
 
 		if strings.HasSuffix(name, " as rustls::conn::connection::PlaintextSink>::write_vectored") || strings.HasSuffix(name, " as rustls::conn::PlaintextSink>::write_vectored") {
-			return rustTLSWriteVectored, true
+			return rustlsWriteVectored, true
 		}
 	}
 

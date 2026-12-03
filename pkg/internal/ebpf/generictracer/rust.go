@@ -42,7 +42,7 @@ type rustController struct {
 type rustAttachment struct {
 	links             []io.Closer
 	capabilities      BpfRustCapabilitiesT
-	tls               BpfRustTlsConfigT
+	tls               BpfRustlsConfigT
 	expectedStartTime uint64
 }
 
@@ -110,12 +110,12 @@ func (c *rustController) commit(pid app.PID, target *rustTarget, attachment rust
 
 	if err := c.publish(pid, attachment); err != nil {
 		_ = c.tracer.bpfObjects.RustCapabilities.Delete(uint32(pid))
-		_ = c.tracer.bpfObjects.RustTlsConfigs.Delete(uint32(pid))
+		_ = c.tracer.bpfObjects.RustlsConfigs.Delete(uint32(pid))
 		closeRustLinks(attachment.links)
 		cause = errors.Join(cause, err)
 	} else {
 		target.links = attachment.links
-		if attachment.tls.Rustls != 0 {
+		if attachment.tls.Enabled != 0 {
 			c.tracer.log.Info("Enabled Rustls plaintext capture", "pid", pid)
 		}
 		if attachment.capabilities.TaskContext != 0 {
@@ -131,7 +131,7 @@ func (c *rustController) commit(pid app.PID, target *rustTarget, attachment rust
 }
 
 func (c *rustController) publish(pid app.PID, attachment rustAttachment) error {
-	if attachment.capabilities.TaskContext == 0 && attachment.tls.Rustls == 0 {
+	if attachment.capabilities.TaskContext == 0 && attachment.tls.Enabled == 0 {
 		return nil
 	}
 
@@ -140,8 +140,8 @@ func (c *rustController) publish(pid app.PID, attachment rustAttachment) error {
 		return err
 	}
 
-	if attachment.tls.Rustls != 0 {
-		if err := objects.RustTlsConfigs.Put(uint32(pid), attachment.tls); err != nil {
+	if attachment.tls.Enabled != 0 {
+		if err := objects.RustlsConfigs.Put(uint32(pid), attachment.tls); err != nil {
 			return err
 		}
 	}
@@ -215,29 +215,29 @@ func (c *rustController) attach(pid app.PID, fi *exec.FileInfo) (rustAttachment,
 
 		{rustTaskDealloc, objects.ObiRustTaskDealloc, false},
 
-		{rustTLSFlush, objects.ObiRustlsFlushRet, true},
-		{rustTLSFlush, objects.ObiRustlsFlush, false},
-		{rustTLSFlushBuffer, objects.ObiRustlsFlushRet, true},
-		{rustTLSFlushBuffer, objects.ObiRustlsFlushBuffer, false},
-		{rustTLSClientProcess, objects.ObiRustlsProcessRet, true},
-		{rustTLSClientProcess, objects.ObiRustlsProcessClient, false},
-		{rustTLSServerProcess, objects.ObiRustlsProcessRet, true},
-		{rustTLSServerProcess, objects.ObiRustlsProcessServer, false},
-		{rustTLSClientLegacyProcess, objects.ObiRustlsProcessRet, true},
-		{rustTLSClientLegacyProcess, objects.ObiRustlsProcessClient, false},
-		{rustTLSServerLegacyProcess, objects.ObiRustlsProcessRet, true},
-		{rustTLSServerLegacyProcess, objects.ObiRustlsProcessServer, false},
-		{rustTLSChunk, objects.ObiRustlsFirstChunkRet, true},
-		{rustTLSChunk, objects.ObiRustlsFirstChunk, false},
-		{rustTLSConsume, objects.ObiRustlsConsume, false},
-		{rustTLSReaderRead, objects.ObiRustlsReadRet, true},
-		{rustTLSReaderRead, objects.ObiRustlsReaderRead, false},
-		{rustTLSRead, objects.ObiRustlsReadRet, true},
-		{rustTLSRead, objects.ObiRustlsRead, false},
-		{rustTLSWrite, objects.ObiRustlsWriteRet, true},
-		{rustTLSWrite, objects.ObiRustlsWrite, false},
-		{rustTLSWriteVectored, objects.ObiRustlsWriteRet, true},
-		{rustTLSWriteVectored, objects.ObiRustlsWriteVectored, false},
+		{rustlsFlush, objects.ObiRustlsFlushRet, true},
+		{rustlsFlush, objects.ObiRustlsFlush, false},
+		{rustlsFlushBuffer, objects.ObiRustlsFlushRet, true},
+		{rustlsFlushBuffer, objects.ObiRustlsFlushBuffer, false},
+		{rustlsClientProcess, objects.ObiRustlsProcessRet, true},
+		{rustlsClientProcess, objects.ObiRustlsProcess, false},
+		{rustlsServerProcess, objects.ObiRustlsProcessRet, true},
+		{rustlsServerProcess, objects.ObiRustlsProcess, false},
+		{rustlsClientLegacyProcess, objects.ObiRustlsProcessRet, true},
+		{rustlsClientLegacyProcess, objects.ObiRustlsProcess, false},
+		{rustlsServerLegacyProcess, objects.ObiRustlsProcessRet, true},
+		{rustlsServerLegacyProcess, objects.ObiRustlsProcess, false},
+		{rustlsChunk, objects.ObiRustlsFirstChunkRet, true},
+		{rustlsChunk, objects.ObiRustlsFirstChunk, false},
+		{rustlsConsume, objects.ObiRustlsConsume, false},
+		{rustlsReaderRead, objects.ObiRustlsPlainRet, true},
+		{rustlsReaderRead, objects.ObiRustlsReaderRead, false},
+		{rustlsRead, objects.ObiRustlsPlainRet, true},
+		{rustlsRead, objects.ObiRustlsRead, false},
+		{rustlsWrite, objects.ObiRustlsPlainRet, true},
+		{rustlsWrite, objects.ObiRustlsWrite, false},
+		{rustlsWriteVectored, objects.ObiRustlsPlainRet, true},
+		{rustlsWriteVectored, objects.ObiRustlsWriteVectored, false},
 
 		{rustTaskPoll, objects.ObiRustTaskPoll, false},
 	}
@@ -282,10 +282,10 @@ func (c *rustController) attach(pid app.PID, fi *exec.FileInfo) (rustAttachment,
 
 	// Binding suppresses ciphertext capture, so plaintext needs both directions.
 	if !features["tls-bind"] || !features["tls-read"] || !features["tls-write"] {
-		tls.Rustls = 0
+		tls.Enabled = 0
 	}
 
-	if capabilities.TaskContext == 0 && tls.Rustls == 0 {
+	if capabilities.TaskContext == 0 && tls.Enabled == 0 {
 		closeRustLinks(links)
 		return rustAttachment{}, errors.Join(errors.New("no usable Tokio or Rustls probes"), attachErr)
 	}
@@ -322,8 +322,8 @@ func (c *rustController) block(pid app.PID, fi *exec.FileInfo) {
 }
 
 func (c *rustController) remove(pid app.PID) {
-	if c.tracer.bpfObjects.RustTlsConfigs != nil {
-		_ = c.tracer.bpfObjects.RustTlsConfigs.Delete(uint32(pid))
+	if c.tracer.bpfObjects.RustlsConfigs != nil {
+		_ = c.tracer.bpfObjects.RustlsConfigs.Delete(uint32(pid))
 	}
 
 	if c.tracer.bpfObjects.RustCapabilities != nil {

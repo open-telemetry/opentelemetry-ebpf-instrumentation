@@ -19,7 +19,7 @@ type rustProbeGroup struct {
 	alternatives []rustProbeAlternative
 }
 
-func planRustProbes(symbols rustProbeSymbols, config BpfRustTlsConfigT) []rustProbeGroup {
+func planRustProbes(symbols rustProbeSymbols, config BpfRustlsConfigT) []rustProbeGroup {
 	var groups []rustProbeGroup
 	add := func(name, feature string, addresses map[rustProbeKind][]uint64, alternatives ...[]rustProbeKind) {
 		group := rustProbeGroup{name: name, feature: feature}
@@ -67,18 +67,18 @@ func planRustProbes(symbols rustProbeSymbols, config BpfRustTlsConfigT) []rustPr
 			append([]rustProbeKind{rustTaskSpawnPublic}, scheduling...))
 	}
 
-	if config.Rustls != 0 {
-		add("Rustls client processing", "tls-bind", addresses, []rustProbeKind{rustTLSClientProcess}, []rustProbeKind{rustTLSClientLegacyProcess})
-		add("Rustls server processing", "tls-bind", addresses, []rustProbeKind{rustTLSServerProcess}, []rustProbeKind{rustTLSServerLegacyProcess})
-		flush := [][]rustProbeKind{{rustTLSFlush}}
+	if config.Enabled != 0 {
+		add("Rustls client processing", "tls-bind", addresses, []rustProbeKind{rustlsClientProcess}, []rustProbeKind{rustlsClientLegacyProcess})
+		add("Rustls server processing", "tls-bind", addresses, []rustProbeKind{rustlsServerProcess}, []rustProbeKind{rustlsServerLegacyProcess})
+		flush := [][]rustProbeKind{{rustlsFlush}}
 		if config.TlsSendable != 0 {
-			flush = append(flush, []rustProbeKind{rustTLSFlushBuffer})
+			flush = append(flush, []rustProbeKind{rustlsFlushBuffer})
 		}
 		add("Rustls encrypted I/O binding", "tls-bind", addresses, flush...)
-		add("Rustls peek/consume", "tls-read", addresses, []rustProbeKind{rustTLSChunk, rustTLSConsume})
-		add("Rustls read", "tls-read", addresses, []rustProbeKind{rustTLSRead}, []rustProbeKind{rustTLSReaderRead})
-		add("Rustls scalar write", "tls-write", addresses, []rustProbeKind{rustTLSWrite})
-		add("Rustls vectored write", "tls-write", addresses, []rustProbeKind{rustTLSWriteVectored})
+		add("Rustls peek/consume", "tls-read", addresses, []rustProbeKind{rustlsChunk, rustlsConsume})
+		add("Rustls read", "tls-read", addresses, []rustProbeKind{rustlsRead}, []rustProbeKind{rustlsReaderRead})
+		add("Rustls scalar write", "tls-write", addresses, []rustProbeKind{rustlsWrite})
+		add("Rustls vectored write", "tls-write", addresses, []rustProbeKind{rustlsWriteVectored})
 	}
 	return groups
 }

@@ -26,7 +26,7 @@ type Layouts struct {
 	ReaderBuffer, TLSCommon                               uint32
 	TLSDeframerPointer, TLSDeframerUsed                   uint32
 	TLSPlaintext, TLSDecrypter, TLSEncrypter, TLSSendable uint32
-	Rustls, TLSExternalDeframer                           uint8
+	RustlsEnabled, TLSExternalDeframer                    uint8
 }
 
 // Profile retains compiler-only support independently of the measured library types.

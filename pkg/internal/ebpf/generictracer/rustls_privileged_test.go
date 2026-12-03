@@ -124,9 +124,9 @@ func testRustlsPlaintext(t *testing.T, binary string, currentThread, h2 bool) {
 	pid := app.PID(cmd.Process.Pid)
 	fi := rustProcessFileInfo(t, pid)
 	process.AllowPID(pid, fi.Ns(), fi)
-	var tlsConfig BpfRustTlsConfigT
-	require.NoError(t, tracer.bpfObjects.RustTlsConfigs.Lookup(uint32(pid), &tlsConfig))
-	require.EqualValues(t, 1, tlsConfig.Rustls)
+	var tlsConfig BpfRustlsConfigT
+	require.NoError(t, tracer.bpfObjects.RustlsConfigs.Lookup(uint32(pid), &tlsConfig))
+	require.EqualValues(t, 1, tlsConfig.Enabled)
 	executable, err := fi.OpenExecutable()
 	require.NoError(t, err)
 	defer executable.Close()

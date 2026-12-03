@@ -6,7 +6,7 @@
 #include <common/connection_info.h>
 #include <maps/rust_tasks.h>
 
-typedef struct rust_tls_config {
+typedef struct rustls_config {
     u32 reader_buffer;
     u32 tls_common;
     u32 tls_deframer_pointer;
@@ -15,31 +15,31 @@ typedef struct rust_tls_config {
     u32 tls_decrypter;
     u32 tls_encrypter;
     u32 tls_sendable;
-    u8 rustls;
+    u8 enabled;
     u8 tls_external_deframer;
     u8 _pad[2];
-} rust_tls_config_t;
+} rustls_config_t;
 
-typedef struct rust_tls_flush {
+typedef struct rustls_flush {
     u64 common;
     ssl_pid_connection_info_t connection;
-} rust_tls_flush_t;
+} rustls_flush_t;
 
 struct {
     __uint(type, BPF_MAP_TYPE_HASH);
     __type(key, u32);
-    __type(value, rust_tls_config_t);
+    __type(value, rustls_config_t);
     __uint(max_entries, k_max_rust_processes);
     __uint(pinning, OBI_PIN_INTERNAL);
-} rust_tls_configs SEC(".maps");
+} rustls_configs SEC(".maps");
 
 struct {
     __uint(type, BPF_MAP_TYPE_LRU_HASH);
     __type(key, u64);
-    __type(value, rust_tls_flush_t);
+    __type(value, rustls_flush_t);
     __uint(max_entries, MAX_CONCURRENT_REQUESTS);
     __uint(pinning, OBI_PIN_INTERNAL);
-} rust_tls_flushes SEC(".maps");
+} rustls_flushes SEC(".maps");
 
 struct {
     __uint(type, BPF_MAP_TYPE_LRU_HASH);
@@ -47,4 +47,4 @@ struct {
     __type(value, ssl_pid_connection_info_t);
     __uint(max_entries, MAX_CONCURRENT_TLS_CONNECTIONS);
     __uint(pinning, OBI_PIN_INTERNAL);
-} rust_tls_reads SEC(".maps");
+} rustls_reads SEC(".maps");

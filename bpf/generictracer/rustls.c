@@ -10,7 +10,7 @@
 #include <common/algorithm.h>
 #include <common/preempt_guard.h>
 #include <common/rust_abi.h>
-#include <common/rust_tls.h>
+#include <common/rustls.h>
 #include <generictracer/ssl_defs.h>
 
 enum { k_rustls_max_buffer_len = 1 << 20 };
@@ -25,7 +25,8 @@ typedef struct rustls_buffer {
     u64 data;
     u64 len;
     u8 vectors;
-    u8 _pad[7];
+    u8 read;
+    u8 _pad[6];
 } rustls_buffer_t;
 
 typedef struct rustls_reader_args {
@@ -74,20 +75,20 @@ struct {
     __uint(pinning, OBI_PIN_INTERNAL);
 } rustls_plain_args SEC(".maps");
 
-struct {
-    __uint(type, BPF_MAP_TYPE_LRU_HASH);
-    __type(key, u64);
-    __type(value, rustls_buffer_t);
-    __uint(max_entries, MAX_CONCURRENT_REQUESTS);
-    __uint(pinning, OBI_PIN_INTERNAL);
-} rustls_read_args SEC(".maps");
-
 SCRATCH_MEM_TYPED(rustls_process, rustls_process_args_t)
-SCRATCH_MEM_TYPED(rust_tls_flush, rust_tls_flush_t)
+SCRATCH_MEM_TYPED(rustls_flush, rustls_flush_t)
 
-static __always_inline bool rustls_enabled(u64 id) {
-    const rust_tls_config_t *config = rust_tls_config(id);
-    return config && config->rustls && rust_process_instrumented(id) && valid_pid(id);
+static __always_inline const rustls_config_t *rustls_enabled_config(u64 id) {
+    const rustls_config_t *config = rustls_config(id);
+    if (config && config->enabled && rust_process_instrumented(id) && valid_pid(id)) {
+        return config;
+    }
+
+    return NULL;
+}
+
+static __always_inline u32 rustls_accepted_len(u64 requested, u64 available) {
+    return min(requested, min(available, (u64)__INT_MAX__));
 }
 
 /**
@@ -131,69 +132,74 @@ static __always_inline bool rustls_anchor(u64 id, u64 common, u32 offset, rust_t
     return key->addr > k_rust_low_address_limit;
 }
 
+static __always_inline ssl_pid_connection_info_t *
+rustls_lookup_anchor(u64 id, u64 common, u32 offset) {
+    rust_task_key_t key = {};
+    if (!rustls_anchor(id, common, offset, &key)) {
+        return NULL;
+    }
+
+    return bpf_map_lookup_elem(&rustls_connections, &key);
+}
+
 // Finds the connection info associated with a Rustls CommonState.
 static __always_inline ssl_pid_connection_info_t *rustls_connection(u64 id, u64 common) {
-    const rust_tls_config_t *config = rust_tls_config(id);
+    const rustls_config_t *config = rustls_config(id);
     if (!config) {
         return NULL;
     }
 
-    rust_task_key_t key = {};
-    if (rustls_anchor(id, common, config->tls_encrypter, &key)) {
-        ssl_pid_connection_info_t *connection = bpf_map_lookup_elem(&rustls_connections, &key);
-
-        if (connection) {
-            return connection;
-        }
+    ssl_pid_connection_info_t *connection = rustls_lookup_anchor(id, common, config->tls_encrypter);
+    if (connection) {
+        return connection;
     }
 
-    if (rustls_anchor(id, common, config->tls_decrypter, &key)) {
-        ssl_pid_connection_info_t *connection = bpf_map_lookup_elem(&rustls_connections, &key);
-
-        if (connection) {
-            bpf_dbg_printk("decrypt fallback common=%llx, key=%llx", common, key.addr);
-            return connection;
-        }
+    connection = rustls_lookup_anchor(id, common, config->tls_decrypter);
+    if (connection) {
+        bpf_dbg_printk("decrypt fallback common=%llx", common);
+        return connection;
     }
 
     bpf_dbg_printk("connection missing common=%llx", common);
     return NULL;
 }
 
+static __always_inline void
+rustls_bind_anchor(u64 id, u64 common, u32 offset, const ssl_pid_connection_info_t *connection) {
+    rust_task_key_t key = {};
+    if (!rustls_anchor(id, common, offset, &key)) {
+        return;
+    }
+
+    const long result = bpf_map_update_elem(&rustls_connections, &key, connection, BPF_ANY);
+    bpf_dbg_printk("bind key=%llx, err=%ld", key.addr, result);
+    bpf_map_update_elem(&active_ssl_connections, &connection->p_conn, &key.addr, BPF_ANY);
+}
+
 // Associates a connection info with both the encrypt and decrypt Rustls cipher objects.
 static __always_inline void
 rustls_bind_connection(u64 id, u64 common, const ssl_pid_connection_info_t *connection) {
-    const rust_tls_config_t *config = rust_tls_config(id);
+    const rustls_config_t *config = rustls_config(id);
     if (!config) {
         return;
     }
 
-    rust_task_key_t key = {};
-    if (rustls_anchor(id, common, config->tls_encrypter, &key)) {
-        const long result = bpf_map_update_elem(&rustls_connections, &key, connection, BPF_ANY);
-        bpf_dbg_printk("encrypt bind key=%llx, err=%ld", key.addr, result);
-        bpf_map_update_elem(&active_ssl_connections, &connection->p_conn, &key.addr, BPF_ANY);
-    }
-
-    if (rustls_anchor(id, common, config->tls_decrypter, &key)) {
-        const long result = bpf_map_update_elem(&rustls_connections, &key, connection, BPF_ANY);
-        bpf_dbg_printk("decrypt bind key=%llx, err=%ld", key.addr, result);
-        bpf_map_update_elem(&active_ssl_connections, &connection->p_conn, &key.addr, BPF_ANY);
-    }
+    rustls_bind_anchor(id, common, config->tls_encrypter, connection);
+    rustls_bind_anchor(id, common, config->tls_decrypter, connection);
 }
 
 // We setup metadata so the generic tracer can help us associate the socket information.
-// While this entry exists, the generic tcp_sendmsg probe calls rust_tls_save_send() to record the socket being written.
+// While this entry exists, the generic tcp_sendmsg probe calls rustls_save_send() to record the socket being written.
 static __always_inline void rustls_flush_entry(u64 id, u64 common) {
-    bpf_map_delete_elem(&rust_tls_flushes, &id);
-    rust_tls_flush_t *flush = rust_tls_flush_mem();
+    bpf_map_delete_elem(&rustls_flushes, &id);
+    rustls_flush_t *flush = rustls_flush_mem();
 
-    if (flush && rustls_enabled(id)) {
+    if (flush && rustls_enabled_config(id)) {
         __builtin_memset(flush, 0, sizeof(*flush));
         flush->common = common;
 
         bpf_dbg_printk("flush enter common=%llx", common);
-        bpf_map_update_elem(&rust_tls_flushes, &id, flush, BPF_ANY);
+        bpf_map_update_elem(&rustls_flushes, &id, flush, BPF_ANY);
     }
 }
 
@@ -210,7 +216,7 @@ int GUARDED_PROG(obi_rustls_flush, struct pt_regs *, ctx) {
 SEC("uprobe/rust:rustls_flush_buffer")
 int GUARDED_PROG(obi_rustls_flush_buffer, struct pt_regs *, ctx) {
     const u64 id = bpf_get_current_pid_tgid();
-    const rust_tls_config_t *config = rust_tls_config(id);
+    const rustls_config_t *config = rustls_config(id);
 
     if (config && config->tls_sendable) {
         rustls_flush_entry(id, PT_REGS_PARM1(ctx) - config->tls_sendable);
@@ -225,7 +231,7 @@ SEC("uretprobe/rust:rustls_flush")
 int GUARDED_PROG(obi_rustls_flush_ret, struct pt_regs *, ctx) {
     (void)ctx;
     const u64 id = bpf_get_current_pid_tgid();
-    const rust_tls_flush_t *flush = bpf_map_lookup_elem(&rust_tls_flushes, &id);
+    const rustls_flush_t *flush = bpf_map_lookup_elem(&rustls_flushes, &id);
 
     // Only socket I/O performed inside this synchronous write_tls call can bind it.
     if (flush && rust_process_instrumented(id) && flush->connection.orig_dport) {
@@ -236,17 +242,17 @@ int GUARDED_PROG(obi_rustls_flush_ret, struct pt_regs *, ctx) {
         bpf_dbg_printk("flush unbound common=%llx", flush->common);
     }
 
-    bpf_map_delete_elem(&rust_tls_flushes, &id);
+    bpf_map_delete_elem(&rustls_flushes, &id);
     return 0;
 }
 
 // It tries to match a Rustls deframer against an earlier encrypted socket read.
 // After all the sanity checks we calculate the buffer end, which is the buffer ptr + used length.
-// The generic socket-receive path previously stored the connection in rust_tls_reads
+// The generic socket-receive path previously stored the connection in rustls_reads
 // under the same buffer end address key. An exact match therefore identifies the socket that supplied
 // the encrypted bytes.
 static __always_inline ssl_pid_connection_info_t *rustls_read_connection(u64 id, u64 deframer) {
-    const rust_tls_config_t *config = rust_tls_config(id);
+    const rustls_config_t *config = rustls_config(id);
     if (!config) {
         bpf_dbg_printk("deframer config missing");
         return NULL;
@@ -287,21 +293,21 @@ static __always_inline ssl_pid_connection_info_t *rustls_read_connection(u64 id,
     const rust_task_key_t key = {.pid = obi_pid(id), .addr = buffer_end};
     bpf_dbg_printk("deframer lookup end=%llx, used=%llu", key.addr, used);
 
-    return bpf_map_lookup_elem(&rust_tls_reads, &key);
+    return bpf_map_lookup_elem(&rustls_reads, &key);
 }
 
 // This starts tracking a process_new_packets call. Older Rustls versions generally depend on bindings
 // established by handshake writes, but newer versions can also recover the association from received encrypted data.
-static __always_inline void rustls_process_entry(u64 id, u64 object, u64 deframer, bool server) {
+static __always_inline void rustls_process_entry(u64 id, u64 object, u64 deframer) {
     bpf_map_delete_elem(&rustls_process_args, &id);
-    const rust_tls_config_t *config = rust_tls_config(id);
+    const rustls_config_t *config = rustls_enabled_config(id);
     rustls_process_args_t *args = rustls_process_mem();
-    if (!config || !args || !rustls_enabled(id)) {
+    if (!config || !args) {
         return;
     }
 
     args->common = object + config->tls_common;
-    bpf_dbg_printk("process common=%llx, server=%u", args->common, server);
+    bpf_dbg_printk("process common=%llx", args->common);
 
     // Older Rustls embeds this buffer at a feature-dependent offset. Its handshake
     // writes establish the cipher binding; only newer versions pass a safe pointer.
@@ -324,22 +330,12 @@ static __always_inline void rustls_process_entry(u64 id, u64 object, u64 deframe
     }
 }
 
-// At client process_new_packets entry, we match the encrypted deframer bytes to a socket
-// read or we reuse the existing cipher binding. Here we save that connection for the return hook.
-SEC("uprobe/rust:rustls_process_client")
-int GUARDED_PROG(obi_rustls_process_client, struct pt_regs *, ctx) {
-    rustls_process_entry(
-        bpf_get_current_pid_tgid(), rust_sret_arg1(ctx), rust_sret_arg2(ctx), false);
-    return 0;
-}
-
-// Sets up the same socket association above for server process_new_packets, using the
-// directly supplied deframer or existing cipher binding. Both ConnectionCore and
-// older ConnectionCommon use this hook.
-SEC("uprobe/rust:rustls_process_server")
-int GUARDED_PROG(obi_rustls_process_server, struct pt_regs *, ctx) {
-    rustls_process_entry(
-        bpf_get_current_pid_tgid(), rust_sret_arg1(ctx), rust_sret_arg2(ctx), true);
+// At process_new_packets entry, we match the encrypted deframer bytes to a socket read or
+// we reuse the existing cipher binding. Here we save that connection for the return hook.
+// Client and server, both ConnectionCore and older ConnectionCommon, use this hook.
+SEC("uprobe/rust:rustls_process")
+int GUARDED_PROG(obi_rustls_process, struct pt_regs *, ctx) {
+    rustls_process_entry(bpf_get_current_pid_tgid(), rust_sret_arg1(ctx), rust_sret_arg2(ctx));
     return 0;
 }
 
@@ -367,9 +363,9 @@ int GUARDED_PROG(obi_rustls_process_ret, struct pt_regs *, ctx) {
 SEC("uprobe/rust:rustls_first_chunk")
 int GUARDED_PROG(obi_rustls_first_chunk, struct pt_regs *, ctx) {
     const u64 id = bpf_get_current_pid_tgid();
-    const rust_tls_config_t *config = rust_tls_config(id);
+    const rustls_config_t *config = rustls_enabled_config(id);
 
-    if (!config || !rustls_enabled(id)) {
+    if (!config) {
         return 0;
     }
 
@@ -393,9 +389,8 @@ int GUARDED_PROG(obi_rustls_first_chunk, struct pt_regs *, ctx) {
 
 // This helper runs after Reader::into_first_chunk() returns. This Rust method exposes the currently
 // available decrypted bytes as a slice, but does not remove them from Rustls internal buffer.
-static __always_inline void rustls_save_peeked_buffer(u64 id,
-                                                      const rustls_reader_args_t *args,
-                                                      const rust_tls_config_t *config) {
+static __always_inline void
+rustls_save_peeked_buffer(u64 id, const rustls_reader_args_t *args, const rustls_config_t *config) {
     rustls_buffer_t buffer = {.common = args->buffer - config->tls_plaintext};
 
     const long data_read_result =
@@ -439,7 +434,7 @@ int GUARDED_PROG(obi_rustls_first_chunk_ret, struct pt_regs *, ctx) {
     (void)ctx;
     const u64 id = bpf_get_current_pid_tgid();
     const rustls_reader_args_t *args = bpf_map_lookup_elem(&rustls_reader_args, &id);
-    const rust_tls_config_t *config = rust_tls_config(id);
+    const rustls_config_t *config = rustls_config(id);
 
     if (args && config && rust_process_instrumented(id)) {
         rustls_save_peeked_buffer(id, args, config);
@@ -470,7 +465,7 @@ int GUARDED_PROG(obi_rustls_consume, struct pt_regs *, ctx) {
     }
 
     const u64 data = buffer->data;
-    const u32 amount = min((u64)PT_REGS_PARM2(ctx), min(buffer->len, (u64)__INT_MAX__));
+    const u32 amount = rustls_accepted_len(PT_REGS_PARM2(ctx), buffer->len);
     buffer->data += amount;
     buffer->len -= amount;
     bpf_dbg_printk("consume common=%llx, bytes=%u", buffer->common, amount);
@@ -488,22 +483,22 @@ int GUARDED_PROG(obi_rustls_consume, struct pt_regs *, ctx) {
 // It saves the destination buffer and capacity before Rustls copies plaintext into it.
 // It also removes any saved peek state for the same buffer, preventing stale peek data from being consumed later.
 static __always_inline void rustls_read_entry(u64 id, u64 address, u64 data, u64 len) {
-    const rust_tls_config_t *config = rust_tls_config(id);
-    bpf_map_delete_elem(&rustls_read_args, &id);
-    if (!config || !rustls_enabled(id)) {
+    bpf_map_delete_elem(&rustls_plain_args, &id);
+    const rustls_config_t *config = rustls_enabled_config(id);
+    if (!config) {
         return;
     }
 
     const rust_task_key_t key = {.pid = obi_pid(id), .addr = address};
     bpf_map_delete_elem(&rustls_read_buffers, &key);
     const rustls_buffer_t args = {
-        .common = key.addr - config->tls_plaintext, .data = data, .len = len};
+        .common = key.addr - config->tls_plaintext, .data = data, .len = len, .read = true};
 
     ssl_pid_connection_info_t *connection = rustls_connection(id, args.common);
     if (connection) {
         bpf_dbg_printk("read enter common=%llx, len=%llu", args.common, args.len);
         finish_possible_delayed_tls_http_request(&connection->p_conn);
-        bpf_map_update_elem(&rustls_read_args, &id, &args, BPF_ANY);
+        bpf_map_update_elem(&rustls_plain_args, &id, &args, BPF_ANY);
     }
 }
 
@@ -522,7 +517,7 @@ int GUARDED_PROG(obi_rustls_read, struct pt_regs *, ctx) {
 SEC("uprobe/rust:rustls_reader_read")
 int GUARDED_PROG(obi_rustls_reader_read, struct pt_regs *, ctx) {
     const u64 id = bpf_get_current_pid_tgid();
-    const rust_tls_config_t *config = rust_tls_config(id);
+    const rustls_config_t *config = rustls_config(id);
     u64 buffer = 0;
     if (config && bpf_probe_read_user(&buffer,
                                       sizeof(buffer),
@@ -536,8 +531,8 @@ int GUARDED_PROG(obi_rustls_reader_read, struct pt_regs *, ctx) {
 // IoSlice array. The actual capture waits until return so OBI can report only bytes Rustls accepted.
 static __always_inline void
 rustls_plain_entry(u64 id, u64 object, u64 data, u64 len, bool vectors) {
-    const rust_tls_config_t *config = rust_tls_config(id);
-    if (config && rustls_enabled(id)) {
+    const rustls_config_t *config = rustls_enabled_config(id);
+    if (config) {
         const rustls_buffer_t args = {
             .common = object + config->tls_common, .data = data, .len = len, .vectors = vectors};
         bpf_dbg_printk("write enter common=%llx, len=%llu, vec=%u", args.common, len, vectors);
@@ -582,59 +577,46 @@ static __noinline u32 rustls_copy_vectors(u64 address, u64 count, u64 written) {
     return read_iovec_ctx_memory(&vectors, data, min(written, (u64)k_iovec_max_len), true);
 }
 
-static __always_inline void rustls_plain_return(void *ctx, const struct pt_regs *regs, bool read) {
+// Shared return for scalar and vectored writes and for both read paths: submit only the
+// bytes Rustls accepted or copied to the generic protocol parser and clear the saved call state.
+SEC("uretprobe/rust:rustls_plain")
+int GUARDED_PROG(obi_rustls_plain_ret, struct pt_regs *, ctx) {
     const u64 id = bpf_get_current_pid_tgid();
-    void *map = read ? (void *)&rustls_read_args : (void *)&rustls_plain_args;
-    const rustls_buffer_t *saved = bpf_map_lookup_elem(map, &id);
+    const rustls_buffer_t *saved = bpf_map_lookup_elem(&rustls_plain_args, &id);
     if (!saved) {
-        return;
+        return 0;
     }
 
     const rustls_buffer_t args = *saved;
-    bpf_map_delete_elem(map, &id);
-    if (!rust_process_instrumented(id) || PT_REGS_RC(regs)) {
-        bpf_dbg_printk("IO skipped result=%llx", PT_REGS_RC(regs));
-        return;
+    bpf_map_delete_elem(&rustls_plain_args, &id);
+    if (!rust_process_instrumented(id) || PT_REGS_RC(ctx)) {
+        bpf_dbg_printk("IO skipped result=%llx", PT_REGS_RC(ctx));
+        return 0;
     }
 
     ssl_pid_connection_info_t *connection = rustls_connection(id, args.common);
     if (!connection) {
-        return;
+        return 0;
     }
 
     u64 data = args.data;
-    u32 amount = min(rust_return_word2(regs), min(args.len, (u64)__INT_MAX__));
+    u32 amount = rustls_accepted_len(rust_return_word2(ctx), args.len);
     if (args.vectors) {
         data = (u64)iovec_memory();
         if (!data) {
-            return;
+            return 0;
         }
-        amount = rustls_copy_vectors(args.data, args.len, rust_return_word2(regs));
+        amount = rustls_copy_vectors(args.data, args.len, rust_return_word2(ctx));
     }
 
-    bpf_dbg_printk("plaintext common=%llx, bytes=%u, read=%u", args.common, amount, read);
+    bpf_dbg_printk("common=%llx, bytes=%u, read=%u", args.common, amount, args.read);
     handle_buf_with_connection(ctx,
                                &connection->p_conn,
                                (void *)data,
                                amount,
                                WITH_SSL,
-                               read ? TCP_RECV : TCP_SEND,
+                               args.read ? TCP_RECV : TCP_SEND,
                                connection->orig_dport,
                                0);
-}
-
-// Shared scalar/vectored write return: submit only successfully accepted plaintext
-// to the generic protocol parser as a TLS send and clear the saved call state.
-SEC("uretprobe/rust:rustls_write")
-int GUARDED_PROG(obi_rustls_write_ret, struct pt_regs *, ctx) {
-    rustls_plain_return(ctx, ctx, false);
-    return 0;
-}
-
-// Shared ChunkVecBuffer::read and Reader::read return: submit only successfully
-// copied bytes as a TLS receive and clear the saved call state.
-SEC("uretprobe/rust:rustls_read")
-int GUARDED_PROG(obi_rustls_read_ret, struct pt_regs *, ctx) {
-    rustls_plain_return(ctx, ctx, true);
     return 0;
 }
