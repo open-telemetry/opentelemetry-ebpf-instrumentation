@@ -7,10 +7,20 @@ use hyper::{body::Incoming, Request, Response, Uri};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use std::{convert::Infallible, sync::Arc};
 use tokio::{net::TcpListener, sync::Mutex};
-use tokio_rustls::rustls::{
-    pki_types::{CertificateDer, PrivateKeyDer, ServerName},
-    ClientConfig, RootCertStore, ServerConfig,
-};
+#[cfg(feature = "rustls_020")]
+use tokio_rustls_020 as tokio_rustls;
+#[cfg(feature = "rustls_021")]
+use tokio_rustls_021 as tokio_rustls;
+#[cfg(feature = "rustls_022")]
+use tokio_rustls_022 as tokio_rustls;
+#[cfg(feature = "rustls_023")]
+use tokio_rustls_023 as tokio_rustls;
+
+#[cfg(any(feature = "rustls_022", feature = "rustls_023"))]
+use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
+#[cfg(any(feature = "rustls_020", feature = "rustls_021"))]
+use tokio_rustls::rustls::{Certificate, PrivateKey, ServerName};
+use tokio_rustls::rustls::{ClientConfig, RootCertStore, ServerConfig};
 
 enum Client {
     Http1(Mutex<hyper::client::conn::http1::SendRequest<Empty<Bytes>>>),
@@ -24,16 +34,22 @@ async fn fetch(request: Request<Incoming>, downstream: &str) {
         .get_or_init(|| async {
             let cert = std::fs::read(std::env::var("OBI_RUST_CA").unwrap()).unwrap();
             let mut roots = RootCertStore::empty();
+            #[cfg(any(feature = "rustls_020", feature = "rustls_021"))]
+            roots.add(&Certificate(cert)).unwrap();
+            #[cfg(any(feature = "rustls_022", feature = "rustls_023"))]
             roots.add(CertificateDer::from(cert)).unwrap();
-            let mut config = ClientConfig::builder()
-                .with_root_certificates(roots)
-                .with_no_client_auth();
+            let builder = ClientConfig::builder();
+            #[cfg(any(feature = "rustls_020", feature = "rustls_021"))]
+            let builder = builder.with_safe_defaults();
+            let mut config = builder.with_root_certificates(roots).with_no_client_auth();
             config.alpn_protocols = vec![alpn()];
             let socket =
                 tokio::net::TcpStream::connect((uri.host().unwrap(), uri.port_u16().unwrap()))
                     .await
                     .unwrap();
-            let name = ServerName::try_from(uri.host().unwrap().to_owned()).unwrap();
+            let name = ServerName::try_from(uri.host().unwrap())
+                .unwrap()
+                .to_owned();
             let stream = tokio_rustls::TlsConnector::from(Arc::new(config))
                 .connect(name, socket)
                 .await
@@ -100,12 +116,19 @@ async fn serve() {
     let downstream = Arc::new(std::env::args().nth(1).expect("downstream URL"));
     let cert = std::fs::read(std::env::var("OBI_RUST_CERT").unwrap()).unwrap();
     let key = std::fs::read(std::env::var("OBI_RUST_KEY").unwrap()).unwrap();
-    let mut config = ServerConfig::builder()
+    let builder = ServerConfig::builder();
+    #[cfg(any(feature = "rustls_020", feature = "rustls_021"))]
+    let builder = builder.with_safe_defaults();
+    #[cfg(any(feature = "rustls_020", feature = "rustls_021"))]
+    let (cert, key) = (Certificate(cert), PrivateKey(key));
+    #[cfg(any(feature = "rustls_022", feature = "rustls_023"))]
+    let (cert, key) = (
+        CertificateDer::from(cert),
+        PrivateKeyDer::try_from(key).unwrap(),
+    );
+    let mut config = builder
         .with_no_client_auth()
-        .with_single_cert(
-            vec![CertificateDer::from(cert)],
-            PrivateKeyDer::try_from(key).unwrap(),
-        )
+        .with_single_cert(vec![cert], key)
         .unwrap();
     config.alpn_protocols = vec![alpn()];
     let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));

@@ -189,29 +189,49 @@ func testRustlsPlaintext(t *testing.T, binary string, currentThread, h2 bool) {
 	for err := range errors {
 		require.NoError(t, err)
 	}
-	servers, clients := map[string]request.Span{}, map[string]request.Span{}
+	servers, clients := map[string][]request.Span{}, map[string][]request.Span{}
+	collect := func(batch []request.Span) {
+		for _, span := range batch {
+			if !strings.HasPrefix(span.Path, "/request/") {
+				continue
+			}
+			switch span.Type {
+			case request.EventTypeHTTP, request.EventTypeGRPC:
+				servers[span.Path] = append(servers[span.Path], span)
+			case request.EventTypeHTTPClient, request.EventTypeGRPCClient:
+				clients[span.Path] = append(clients[span.Path], span)
+			}
+		}
+	}
 	deadline := time.After(20 * time.Second)
 	for len(servers) < requests || len(clients) < requests {
 		select {
 		case batch := <-events:
-			for _, span := range batch {
-				if !strings.HasPrefix(span.Path, "/request/") {
-					continue
-				}
-				switch span.Type {
-				case request.EventTypeHTTP, request.EventTypeGRPC:
-					servers[span.Path] = span
-				case request.EventTypeHTTPClient, request.EventTypeGRPCClient:
-					clients[span.Path] = span
-				}
-			}
+			collect(batch)
 		case <-deadline:
 			t.Fatalf("missing Rustls spans: servers=%v clients=%v", servers, clients)
 		}
 	}
+	// Shutdown drains the BPF ring buffer and pending batches, including duplicates
+	// delivered after the first span for every request has already arrived.
+	stop()
+	select {
+	case <-done:
+	case <-time.After(15 * time.Second):
+		t.Fatal("Rustls tracer did not drain")
+	}
+	spans.Close()
+	for batch := range events {
+		collect(batch)
+	}
+	require.Len(t, servers, requests)
+	require.Len(t, clients, requests)
 	for i := range requests {
 		path := fmt.Sprintf("/request/%d", i)
-		for _, span := range []request.Span{servers[path], clients[path]} {
+		require.Len(t, servers[path], 1, "server spans for %s", path)
+		require.Len(t, clients[path], 1, "client spans for %s", path)
+		server, client := servers[path][0], clients[path][0]
+		for _, span := range []request.Span{server, client} {
 			require.Equal(t, "GET", span.Method, path)
 			require.Equal(t, 200, span.Status, path)
 			require.NotEqual(t, trace.TraceID{}, span.TraceID, path)
@@ -219,13 +239,19 @@ func testRustlsPlaintext(t *testing.T, binary string, currentThread, h2 bool) {
 		}
 		expected, err := trace.TraceIDFromHex(fmt.Sprintf("%032x", i+1))
 		require.NoError(t, err)
-		require.Equal(t, expected, servers[path].TraceID, path)
+		require.Equal(t, expected, server.TraceID, path)
+		require.Equal(t, "0000000000000001", server.ParentSpanID.String(), path)
 		headers, ok := received.Load(path)
 		require.True(t, ok, path)
 		if i%2 == 0 {
 			require.Empty(t, headers, "TLS capture must not insert headers")
+			require.Equal(t, trace.SpanID{}, client.ParentSpanID, "unproven pooled-client handoff: %s", path)
+			for _, captured := range servers {
+				require.NotEqual(t, captured[0].TraceID, client.TraceID, "pooled client borrowed a request trace: %s", path)
+			}
 		} else {
 			require.Equal(t, []string{parent(i)}, headers, "preserve application headers")
+			require.Equal(t, server.TraceID, client.TraceID, "application context must join the server trace: %s", path)
 		}
 	}
 }
