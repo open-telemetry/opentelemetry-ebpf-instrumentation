@@ -288,6 +288,51 @@ func TestV2ToRuntimeRejectsNegativeChannelBufferLength(t *testing.T) {
 	require.EqualError(t, err, "capture.channels.buffer_len must be greater than or equal to zero")
 }
 
+func TestV2ToRuntimeRejectsNegativeDstNamesPerSource(t *testing.T) {
+	t.Parallel()
+
+	_, err := V2ToRuntime(&schema.Extension{
+		Version: schema.SupportedVersion,
+		Capture: schema.Capture{
+			Limits: schema.CaptureLimits{DstNamesPerSource: -1},
+		},
+	})
+	require.EqualError(t, err, "capture.limits.dst_names_per_source must be greater than or equal to zero")
+}
+
+func TestV2ToRuntimeFollowNATRequiresFirstCome(t *testing.T) {
+	t.Parallel()
+
+	parse := func(strategy string) *schema.Extension {
+		_, ext, err := schema.ParseStandaloneYAML([]byte(`file_format: "1.0"
+extensions:
+  obi:
+    version: "2.0"
+    capture:
+      network:
+        capture:
+          flow_lifecycle:
+            deduplication:
+              ` + strategy + `
+              follow_nat: true
+`))
+		require.NoError(t, err)
+		return ext
+	}
+
+	got, err := V2ToRuntime(parse(""))
+	require.NoError(t, err)
+	require.True(t, got.NetworkFlows.DeduperFollowNAT)
+
+	got, err = V2ToRuntime(parse("strategy: first_come"))
+	require.NoError(t, err)
+	require.True(t, got.NetworkFlows.DeduperFollowNAT)
+
+	_, err = V2ToRuntime(parse("strategy: none"))
+	require.EqualError(t, err,
+		"capture.network.capture.flow_lifecycle.deduplication.follow_nat requires the first_come strategy")
+}
+
 // A parsed v2 document that never mentions body_size_metrics inherits the default, which
 // matches what v1 emits for the "application" bundle. Existing v2 documents keep their
 // telemetry unchanged.
@@ -1580,7 +1625,8 @@ func TestV2ToRuntimePartialCaptureSectionsPreserveDefaults(t *testing.T) {
 				MinProcessAge: schema.Duration(6 * time.Second),
 			},
 			Limits: schema.CaptureLimits{
-				MetricSpanNames: 400,
+				MetricSpanNames:   400,
+				DstNamesPerSource: 50,
 			},
 			Safety: schema.CaptureSafety{
 				EnforceSystemCapabilities: true,
@@ -1631,6 +1677,7 @@ func TestV2ToRuntimePartialCaptureSectionsPreserveDefaults(t *testing.T) {
 	require.Equal(t, 6*time.Second, got.Discovery.MinProcessAge)
 	require.Equal(t, obi.DefaultConfig.Discovery.PollInterval, got.Discovery.PollInterval)
 	require.Equal(t, 400, got.Attributes.MetricSpanNameAggregationLimit)
+	require.Equal(t, 50, got.Attributes.DstNamesPerSource)
 	require.Equal(t, obi.DefaultConfig.NetworkFlows.CacheMaxFlows, got.NetworkFlows.CacheMaxFlows)
 	require.True(t, got.EnforceSysCaps)
 

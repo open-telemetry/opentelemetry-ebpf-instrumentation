@@ -99,7 +99,7 @@ To add a new application metric, follow these guidelines:
 
 **StatsO11y** is the component responsible for calculating statistical metrics — for example, TCP RTT or failed-connection counts — across all applications running on a node, regardless of which PID triggered the event. The probes live in [bpf/statsolly](../bpf/statsolly/).
 
-In [pkg/export/attributes/attr_defs.go](../pkg/export/attributes/attr_defs.go) some `AttrReportGroup` type structures are defined for stat metrics in both the k8s and non-k8s environment: `statsAttributes` and `statsKubeAttributes`, plus `statsCIDR`, enabled when `stats.cidrs` is configured. Here too, ad hoc attributes can be added for each metric. There are attributes that default to true and others to false, but which can be enabled by the user during configuration.
+In [pkg/export/attributes/attr_defs.go](../pkg/export/attributes/attr_defs.go) some `AttrReportGroup` type structures are defined for stat metrics in both the k8s and non-k8s environment: `statsAttributes` and `statsKubeAttributes`, plus `statsCIDR`, enabled when `stats.cidrs` is configured, and `statsGeoIP`, enabled when the stats GeoIP database is configured. Here too, ad hoc attributes can be added for each metric. There are attributes that default to true and others to false, but which can be enabled by the user during configuration.
 
 ### BPF program naming convention
 
@@ -197,6 +197,10 @@ With `stats.cidrs` configured, every stat metric carries `src.cidr` and `dst.cid
 - The attributes name the IP range of a peer, not the path the bytes took. Whether traffic labeled as an external range went through a NAT gateway depends on the route tables, which OBI does not read. Ranges with a different route, such as VPC endpoints, need their own entries.
 - The peer is the address the socket is connected to. Traffic sent through a forward proxy, an egress gateway or a sidecar is classified by the address of that proxy.
 - An address that matches no entry gets an empty value. Add `0.0.0.0/0` and `::/0` entries for a complete split.
+
+#### GeoIP attributes on stat metrics
+
+With a stats GeoIP database configured (`stats.geo_ip` in Config v1, `capture.network.stats.enrichment.geo_ip` in Config v2), every stat metric carries `src.country`, `dst.country`, `src.asn` and `dst.asn`, looked up the same way as for network flows. Addresses the database does not know, such as private ranges, get empty values.
 
 ### Performance considerations
 

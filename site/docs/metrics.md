@@ -1184,7 +1184,7 @@ Total bytes observed per network flow, grouped by the configured attribute selec
 | `dst.asn` | string | `conditionally_required`: if the GeoIP database is configured | development | Autonomous System Number of the destination endpoint, from GeoIP lookup. | AS15169 |
 | `dst.cidr` | string | `conditionally_required`: if network.cidrs is configured | development | CIDR block matched against the destination IP. | 10.0.0.0/8 |
 | `dst.country` | string | `conditionally_required`: if the GeoIP database is configured | development | ISO country code of the destination endpoint, from GeoIP lookup. | US |
-| `dst.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the destination endpoint. | users-api |
+| `dst.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the destination endpoint. `~other` when the source reached the `capture.limits.dst_names_per_source` limit. | users-api |
 | `dst.port` | int | `opt_in` | development | Destination TCP/UDP port. |  |
 | `dst.zone` | string | `opt_in` | development | Zone label attached to the destination side. | us-east-1b |
 | `iface.direction` | enum | `recommended`: if flow deduplication is disabled | development | Direction of the flow relative to the interface. | ingress; egress |
@@ -1237,7 +1237,7 @@ Total packets observed per network flow, grouped by the configured attribute sel
 | `dst.asn` | string | `conditionally_required`: if the GeoIP database is configured | development | Autonomous System Number of the destination endpoint, from GeoIP lookup. | AS15169 |
 | `dst.cidr` | string | `conditionally_required`: if network.cidrs is configured | development | CIDR block matched against the destination IP. | 10.0.0.0/8 |
 | `dst.country` | string | `conditionally_required`: if the GeoIP database is configured | development | ISO country code of the destination endpoint, from GeoIP lookup. | US |
-| `dst.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the destination endpoint. | users-api |
+| `dst.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the destination endpoint. `~other` when the source reached the `capture.limits.dst_names_per_source` limit. | users-api |
 | `dst.port` | int | `opt_in` | development | Destination TCP/UDP port. |  |
 | `dst.zone` | string | `opt_in` | development | Zone label attached to the destination side. | us-east-1b |
 | `iface.direction` | enum | `recommended`: if flow deduplication is disabled | development | Direction of the flow relative to the interface. | ingress; egress |
@@ -1276,7 +1276,7 @@ Total packets observed per network flow, grouped by the configured attribute sel
 
 ## `obi.network.inter.zone.bytes`
 
-Total bytes for flows that cross a zone boundary (`src.zone` != `dst.zone`). Emitted when the `network_inter_zone` feature is enabled.
+Total bytes for flows between two different known zones (`src.zone` and `dst.zone` both set and different). Flows with a peer of unknown zone, such as an external address, are not counted. Emitted when the `network_inter_zone` feature is enabled.
 
 | Instrument | Unit | Stability |
 | --- | --- | --- |
@@ -1290,7 +1290,7 @@ Total bytes for flows that cross a zone boundary (`src.zone` != `dst.zone`). Emi
 | `dst.asn` | string | `conditionally_required`: if the GeoIP database is configured | development | Autonomous System Number of the destination endpoint, from GeoIP lookup. | AS15169 |
 | `dst.cidr` | string | `opt_in` | development | CIDR block matched against the destination IP. | 10.0.0.0/8 |
 | `dst.country` | string | `conditionally_required`: if the GeoIP database is configured | development | ISO country code of the destination endpoint, from GeoIP lookup. | US |
-| `dst.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the destination endpoint. | users-api |
+| `dst.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the destination endpoint. `~other` when the source reached the `capture.limits.dst_names_per_source` limit. | users-api |
 | `dst.port` | int | `opt_in` | development | Destination TCP/UDP port. |  |
 | `dst.zone` | string | `conditionally_required`: if availability-zone decoration is enabled | development | Zone label attached to the destination side. | us-east-1b |
 | `iface.direction` | enum | `opt_in` | development | Direction of the flow relative to the interface. | ingress; egress |
@@ -1394,8 +1394,10 @@ Count of TCP connections that failed to establish, broken down by `reason`.
 | Attribute | Type | Requirement level | Stability | Description | Examples |
 | --- | --- | --- | --- | --- | --- |
 | `dst.address` | string | `recommended` | development | Destination IP address of the flow. | 10.0.0.6 |
+| `dst.asn` | string | `conditionally_required`: if the stats GeoIP database is configured | development | Autonomous System Number of the destination endpoint, from GeoIP lookup. | AS15169 |
 | `dst.cidr` | string | `conditionally_required`: if stats.cidrs is configured | development | CIDR block matched against the destination IP. | 10.0.0.0/8 |
-| `dst.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the destination endpoint. | users-api |
+| `dst.country` | string | `conditionally_required`: if the stats GeoIP database is configured | development | ISO country code of the destination endpoint, from GeoIP lookup. | US |
+| `dst.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the destination endpoint. `~other` when the source reached the `capture.limits.dst_names_per_source` limit. | users-api |
 | `dst.port` | int | `opt_in` | development | Destination TCP/UDP port. |  |
 | `dst.zone` | string | `opt_in` | development | Zone label attached to the destination side. | us-east-1b |
 | `k8s.cluster.name` | string | `recommended`: if Kubernetes decoration is enabled | release_candidate | The name of the cluster. | opentelemetry-cluster |
@@ -1421,7 +1423,9 @@ Count of TCP connections that failed to establish, broken down by `reason`.
 | `service.peer.name` | string | `opt_in` | development | Logical name of the service on the other side of the connection. SHOULD be equal to the actual [`service.name`](/docs/resource/README.md#service) resource attribute of the remote service if any. | shoppingcart |
 | `service.peer.namespace` | string | `opt_in` | development | Logical namespace of the service on the other side of the connection. SHOULD be equal to the actual [`service.namespace`](/docs/resource/README.md#service) resource attribute of the remote service if any. | Shop |
 | `src.address` | string | `recommended` | development | Source IP address of the flow. | 10.0.0.5 |
+| `src.asn` | string | `conditionally_required`: if the stats GeoIP database is configured | development | Autonomous System Number of the source endpoint, from GeoIP lookup. | AS15169 |
 | `src.cidr` | string | `conditionally_required`: if stats.cidrs is configured | development | CIDR block matched against the source IP. | 10.0.0.0/8 |
+| `src.country` | string | `conditionally_required`: if the stats GeoIP database is configured | development | ISO country code of the source endpoint, from GeoIP lookup. | US |
 | `src.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the source endpoint. | frontend |
 | `src.port` | int | `opt_in` | development | Source TCP/UDP port. |  |
 | `src.zone` | string | `opt_in` | development | Zone label attached to the source side (e.g. cloud availability zone). | us-east-1a |
@@ -1437,8 +1441,10 @@ Count of bytes transferred at the socket layer per TCP connection, broken down b
 | Attribute | Type | Requirement level | Stability | Description | Examples |
 | --- | --- | --- | --- | --- | --- |
 | `dst.address` | string | `recommended` | development | Destination IP address of the flow. | 10.0.0.6 |
+| `dst.asn` | string | `conditionally_required`: if the stats GeoIP database is configured | development | Autonomous System Number of the destination endpoint, from GeoIP lookup. | AS15169 |
 | `dst.cidr` | string | `conditionally_required`: if stats.cidrs is configured | development | CIDR block matched against the destination IP. | 10.0.0.0/8 |
-| `dst.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the destination endpoint. | users-api |
+| `dst.country` | string | `conditionally_required`: if the stats GeoIP database is configured | development | ISO country code of the destination endpoint, from GeoIP lookup. | US |
+| `dst.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the destination endpoint. `~other` when the source reached the `capture.limits.dst_names_per_source` limit. | users-api |
 | `dst.port` | int | `opt_in` | development | Destination TCP/UDP port. |  |
 | `dst.zone` | string | `opt_in` | development | Zone label attached to the destination side. | us-east-1b |
 | `k8s.cluster.name` | string | `recommended`: if Kubernetes decoration is enabled | release_candidate | The name of the cluster. | opentelemetry-cluster |
@@ -1464,7 +1470,9 @@ Count of bytes transferred at the socket layer per TCP connection, broken down b
 | `service.peer.name` | string | `opt_in` | development | Logical name of the service on the other side of the connection. SHOULD be equal to the actual [`service.name`](/docs/resource/README.md#service) resource attribute of the remote service if any. | shoppingcart |
 | `service.peer.namespace` | string | `opt_in` | development | Logical namespace of the service on the other side of the connection. SHOULD be equal to the actual [`service.namespace`](/docs/resource/README.md#service) resource attribute of the remote service if any. | Shop |
 | `src.address` | string | `recommended` | development | Source IP address of the flow. | 10.0.0.5 |
+| `src.asn` | string | `conditionally_required`: if the stats GeoIP database is configured | development | Autonomous System Number of the source endpoint, from GeoIP lookup. | AS15169 |
 | `src.cidr` | string | `conditionally_required`: if stats.cidrs is configured | development | CIDR block matched against the source IP. | 10.0.0.0/8 |
+| `src.country` | string | `conditionally_required`: if the stats GeoIP database is configured | development | ISO country code of the source endpoint, from GeoIP lookup. | US |
 | `src.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the source endpoint. | frontend |
 | `src.port` | int | `opt_in` | development | Source TCP/UDP port. |  |
 | `src.zone` | string | `opt_in` | development | Zone label attached to the source side (e.g. cloud availability zone). | us-east-1a |
@@ -1480,8 +1488,10 @@ Count of TCP RST segments sent or received after the connection handshake. Reset
 | Attribute | Type | Requirement level | Stability | Description | Examples |
 | --- | --- | --- | --- | --- | --- |
 | `dst.address` | string | `recommended` | development | Destination IP address of the flow. | 10.0.0.6 |
+| `dst.asn` | string | `conditionally_required`: if the stats GeoIP database is configured | development | Autonomous System Number of the destination endpoint, from GeoIP lookup. | AS15169 |
 | `dst.cidr` | string | `conditionally_required`: if stats.cidrs is configured | development | CIDR block matched against the destination IP. | 10.0.0.0/8 |
-| `dst.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the destination endpoint. | users-api |
+| `dst.country` | string | `conditionally_required`: if the stats GeoIP database is configured | development | ISO country code of the destination endpoint, from GeoIP lookup. | US |
+| `dst.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the destination endpoint. `~other` when the source reached the `capture.limits.dst_names_per_source` limit. | users-api |
 | `dst.port` | int | `opt_in` | development | Destination TCP/UDP port. |  |
 | `dst.zone` | string | `opt_in` | development | Zone label attached to the destination side. | us-east-1b |
 | `k8s.cluster.name` | string | `recommended`: if Kubernetes decoration is enabled | release_candidate | The name of the cluster. | opentelemetry-cluster |
@@ -1507,7 +1517,9 @@ Count of TCP RST segments sent or received after the connection handshake. Reset
 | `service.peer.name` | string | `opt_in` | development | Logical name of the service on the other side of the connection. SHOULD be equal to the actual [`service.name`](/docs/resource/README.md#service) resource attribute of the remote service if any. | shoppingcart |
 | `service.peer.namespace` | string | `opt_in` | development | Logical namespace of the service on the other side of the connection. SHOULD be equal to the actual [`service.namespace`](/docs/resource/README.md#service) resource attribute of the remote service if any. | Shop |
 | `src.address` | string | `recommended` | development | Source IP address of the flow. | 10.0.0.5 |
+| `src.asn` | string | `conditionally_required`: if the stats GeoIP database is configured | development | Autonomous System Number of the source endpoint, from GeoIP lookup. | AS15169 |
 | `src.cidr` | string | `conditionally_required`: if stats.cidrs is configured | development | CIDR block matched against the source IP. | 10.0.0.0/8 |
+| `src.country` | string | `conditionally_required`: if the stats GeoIP database is configured | development | ISO country code of the source endpoint, from GeoIP lookup. | US |
 | `src.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the source endpoint. | frontend |
 | `src.port` | int | `opt_in` | development | Source TCP/UDP port. |  |
 | `src.zone` | string | `opt_in` | development | Zone label attached to the source side (e.g. cloud availability zone). | us-east-1a |
@@ -1523,8 +1535,10 @@ Count of TCP retransmissions observed per connection.
 | Attribute | Type | Requirement level | Stability | Description | Examples |
 | --- | --- | --- | --- | --- | --- |
 | `dst.address` | string | `recommended` | development | Destination IP address of the flow. | 10.0.0.6 |
+| `dst.asn` | string | `conditionally_required`: if the stats GeoIP database is configured | development | Autonomous System Number of the destination endpoint, from GeoIP lookup. | AS15169 |
 | `dst.cidr` | string | `conditionally_required`: if stats.cidrs is configured | development | CIDR block matched against the destination IP. | 10.0.0.0/8 |
-| `dst.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the destination endpoint. | users-api |
+| `dst.country` | string | `conditionally_required`: if the stats GeoIP database is configured | development | ISO country code of the destination endpoint, from GeoIP lookup. | US |
+| `dst.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the destination endpoint. `~other` when the source reached the `capture.limits.dst_names_per_source` limit. | users-api |
 | `dst.port` | int | `opt_in` | development | Destination TCP/UDP port. |  |
 | `dst.zone` | string | `opt_in` | development | Zone label attached to the destination side. | us-east-1b |
 | `k8s.cluster.name` | string | `recommended`: if Kubernetes decoration is enabled | release_candidate | The name of the cluster. | opentelemetry-cluster |
@@ -1548,7 +1562,9 @@ Count of TCP retransmissions observed per connection.
 | `service.peer.name` | string | `opt_in` | development | Logical name of the service on the other side of the connection. SHOULD be equal to the actual [`service.name`](/docs/resource/README.md#service) resource attribute of the remote service if any. | shoppingcart |
 | `service.peer.namespace` | string | `opt_in` | development | Logical namespace of the service on the other side of the connection. SHOULD be equal to the actual [`service.namespace`](/docs/resource/README.md#service) resource attribute of the remote service if any. | Shop |
 | `src.address` | string | `recommended` | development | Source IP address of the flow. | 10.0.0.5 |
+| `src.asn` | string | `conditionally_required`: if the stats GeoIP database is configured | development | Autonomous System Number of the source endpoint, from GeoIP lookup. | AS15169 |
 | `src.cidr` | string | `conditionally_required`: if stats.cidrs is configured | development | CIDR block matched against the source IP. | 10.0.0.0/8 |
+| `src.country` | string | `conditionally_required`: if the stats GeoIP database is configured | development | ISO country code of the source endpoint, from GeoIP lookup. | US |
 | `src.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the source endpoint. | frontend |
 | `src.port` | int | `opt_in` | development | Source TCP/UDP port. |  |
 | `src.zone` | string | `opt_in` | development | Zone label attached to the source side (e.g. cloud availability zone). | us-east-1a |
@@ -1564,8 +1580,10 @@ Smoothed round-trip time observed per TCP connection.
 | Attribute | Type | Requirement level | Stability | Description | Examples |
 | --- | --- | --- | --- | --- | --- |
 | `dst.address` | string | `recommended` | development | Destination IP address of the flow. | 10.0.0.6 |
+| `dst.asn` | string | `conditionally_required`: if the stats GeoIP database is configured | development | Autonomous System Number of the destination endpoint, from GeoIP lookup. | AS15169 |
 | `dst.cidr` | string | `conditionally_required`: if stats.cidrs is configured | development | CIDR block matched against the destination IP. | 10.0.0.0/8 |
-| `dst.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the destination endpoint. | users-api |
+| `dst.country` | string | `conditionally_required`: if the stats GeoIP database is configured | development | ISO country code of the destination endpoint, from GeoIP lookup. | US |
+| `dst.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the destination endpoint. `~other` when the source reached the `capture.limits.dst_names_per_source` limit. | users-api |
 | `dst.port` | int | `opt_in` | development | Destination TCP/UDP port. |  |
 | `dst.zone` | string | `opt_in` | development | Zone label attached to the destination side. | us-east-1b |
 | `k8s.cluster.name` | string | `recommended`: if Kubernetes decoration is enabled | release_candidate | The name of the cluster. | opentelemetry-cluster |
@@ -1590,7 +1608,9 @@ Smoothed round-trip time observed per TCP connection.
 | `service.peer.name` | string | `opt_in` | development | Logical name of the service on the other side of the connection. SHOULD be equal to the actual [`service.name`](/docs/resource/README.md#service) resource attribute of the remote service if any. | shoppingcart |
 | `service.peer.namespace` | string | `opt_in` | development | Logical namespace of the service on the other side of the connection. SHOULD be equal to the actual [`service.namespace`](/docs/resource/README.md#service) resource attribute of the remote service if any. | Shop |
 | `src.address` | string | `recommended` | development | Source IP address of the flow. | 10.0.0.5 |
+| `src.asn` | string | `conditionally_required`: if the stats GeoIP database is configured | development | Autonomous System Number of the source endpoint, from GeoIP lookup. | AS15169 |
 | `src.cidr` | string | `conditionally_required`: if stats.cidrs is configured | development | CIDR block matched against the source IP. | 10.0.0.0/8 |
+| `src.country` | string | `conditionally_required`: if the stats GeoIP database is configured | development | ISO country code of the source endpoint, from GeoIP lookup. | US |
 | `src.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the source endpoint. | frontend |
 | `src.port` | int | `opt_in` | development | Source TCP/UDP port. |  |
 | `src.zone` | string | `opt_in` | development | Zone label attached to the source side (e.g. cloud availability zone). | us-east-1a |
@@ -1606,8 +1626,10 @@ Count of TCP connections that completed the three-way handshake, broken down by 
 | Attribute | Type | Requirement level | Stability | Description | Examples |
 | --- | --- | --- | --- | --- | --- |
 | `dst.address` | string | `recommended` | development | Destination IP address of the flow. | 10.0.0.6 |
+| `dst.asn` | string | `conditionally_required`: if the stats GeoIP database is configured | development | Autonomous System Number of the destination endpoint, from GeoIP lookup. | AS15169 |
 | `dst.cidr` | string | `conditionally_required`: if stats.cidrs is configured | development | CIDR block matched against the destination IP. | 10.0.0.0/8 |
-| `dst.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the destination endpoint. | users-api |
+| `dst.country` | string | `conditionally_required`: if the stats GeoIP database is configured | development | ISO country code of the destination endpoint, from GeoIP lookup. | US |
+| `dst.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the destination endpoint. `~other` when the source reached the `capture.limits.dst_names_per_source` limit. | users-api |
 | `dst.port` | int | `opt_in` | development | Destination TCP/UDP port. |  |
 | `dst.zone` | string | `opt_in` | development | Zone label attached to the destination side. | us-east-1b |
 | `k8s.cluster.name` | string | `recommended`: if Kubernetes decoration is enabled | release_candidate | The name of the cluster. | opentelemetry-cluster |
@@ -1632,7 +1654,9 @@ Count of TCP connections that completed the three-way handshake, broken down by 
 | `service.peer.name` | string | `opt_in` | development | Logical name of the service on the other side of the connection. SHOULD be equal to the actual [`service.name`](/docs/resource/README.md#service) resource attribute of the remote service if any. | shoppingcart |
 | `service.peer.namespace` | string | `opt_in` | development | Logical namespace of the service on the other side of the connection. SHOULD be equal to the actual [`service.namespace`](/docs/resource/README.md#service) resource attribute of the remote service if any. | Shop |
 | `src.address` | string | `recommended` | development | Source IP address of the flow. | 10.0.0.5 |
+| `src.asn` | string | `conditionally_required`: if the stats GeoIP database is configured | development | Autonomous System Number of the source endpoint, from GeoIP lookup. | AS15169 |
 | `src.cidr` | string | `conditionally_required`: if stats.cidrs is configured | development | CIDR block matched against the source IP. | 10.0.0.0/8 |
+| `src.country` | string | `conditionally_required`: if the stats GeoIP database is configured | development | ISO country code of the source endpoint, from GeoIP lookup. | US |
 | `src.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the source endpoint. | frontend |
 | `src.port` | int | `opt_in` | development | Source TCP/UDP port. |  |
 | `src.zone` | string | `opt_in` | development | Zone label attached to the source side (e.g. cloud availability zone). | us-east-1a |

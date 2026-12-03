@@ -104,8 +104,19 @@ func clientSpansToPort(traces []jaeger.Trace, port int) []jaeger.Span {
 }
 
 func driveResponseObservationWorkload(t *testing.T) {
-	// Wait for OBI to observe the workload before sending the short-lived calls.
-	waitForTestComponentsRoute(t, "http://localhost:8080", "/stats")
+	start := time.Now().UnixMicro()
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		ti.DoHTTPGet(ct, "http://localhost:8080/stats", http.StatusOK)
+		for _, trace := range unobservedResponseTraces(ct) {
+			for _, span := range trace.FindByOperationNameServiceAndKind("GET /stats", "responseobservationclient", "server") {
+				if span.StartTime >= start {
+					return
+				}
+			}
+		}
+		assert.Fail(ct, "waiting for responseobservationclient to export a server span for GET /stats")
+	}, testTimeout, time.Second)
+
 	ti.DoHTTPGet(t, "http://localhost:8080/work", 200)
 	ti.DoHTTPGet(t, "http://localhost:8080/start-reuse", 200)
 }

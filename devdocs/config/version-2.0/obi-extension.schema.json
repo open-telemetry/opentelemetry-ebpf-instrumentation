@@ -714,6 +714,12 @@
               "minimum": 0,
               "default": 100,
               "description": "Maximum tracked span-name cardinality for derived metrics.\nValue must be non-negative.\nA value of `0` disables span-name limiting.\nIf omitted, `100` is used.\n"
+            },
+            "dst_names_per_source": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "description": "Maximum number of `dst.name` values per source in each network and stat metric of the OTLP and Prometheus exporters. Further names of that source are reported as `~other` until the exporter has not reported a name for twice its metrics TTL.\nValue must be non-negative.\nA value of `0` disables destination-name limiting.\nIf omitted, `0` is used.\n"
             }
           }
         },
@@ -2338,6 +2344,11 @@
                     "first_come_ttl": {
                       "type": "string",
                       "default": "0s"
+                    },
+                    "follow_nat": {
+                      "type": "boolean",
+                      "default": false,
+                      "description": "Counts flows the node translates (SNAT, Service DNAT) once by following the host's conntrack table.\nRequires the `first_come` strategy and `CAP_NET_ADMIN`.\nIf omitted, `false` is used.\n"
                     }
                   }
                 },

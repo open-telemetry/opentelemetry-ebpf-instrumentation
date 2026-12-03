@@ -119,10 +119,6 @@ func (pf *ProcessFinder) Start(ctx context.Context, opts ...ProcessFinderStartOp
 	processEvents := msgh.QueueFromConfig[[]Event[ProcessAttrs]](pf.cfg, pf.ctxInfo.Metrics, "processEvents")
 
 	var rescan ProcessWatcherRescan
-	if updates != nil {
-		rescan.TargetsChanged = updates.Changed()
-	}
-
 	if appDynamicSelector != nil {
 		rescan = ProcessWatcherRescan{
 			AddedPIDs:      appDynamicSelector.AddedPIDsNotifyContext(ctx),

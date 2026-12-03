@@ -325,6 +325,14 @@ retention (5 minutes by default). `connection_info_ttl` controls connection-info
 edge retention independently (15 minutes by default) for both OTLP and
 Prometheus exporters.
 
+`capture.limits.dst_names_per_source` bounds the `dst.name` values of each source,
+a workload name and namespace or an address, in each network and stat metric of
+the OTLP and Prometheus exporters. Once a source reaches the limit, its new
+destination names are reported as `~other`. Each exporter counts the names it
+reports, and a name stops counting when that exporter has not reported it for
+twice its metrics TTL, by which time the exporter has removed its series. The
+default, `0`, disables the limit. It only matters when `dst.name` is selected.
+
 #### Workload selection: `capture.policy` and `capture.rules`
 
 `capture.policy` defines global rule evaluation behavior, and `capture.rules` is an ordered list of workload inclusion/exclusion rules.
@@ -1196,6 +1204,19 @@ Migration writes them identically. If an authored document sets both
 `capture.network.capture.flow_lifecycle.max_tracked_flows`, they must be equal;
 each explicitly authored value must also be greater than zero. Validation
 rejects zero or divergent values instead of silently choosing one.
+
+## Network flows through address translation
+
+Packets the node rewrites (SNAT to the internet, kube-proxy Service DNAT) are
+captured before and after the rewrite, so `first_come` counts them twice.
+`capture.network.capture.flow_lifecycle.deduplication.follow_nat: true` follows
+the host's conntrack table and counts each connection once, between its real
+ends. It requires the `first_come` strategy and `CAP_NET_ADMIN`. OBI reads the
+whole table every time it collects flows (each `active_timeout`), which costs
+CPU on nodes with large tables. While the flow map is full, OBI also collects
+flows early; those collections share at most one extra read per
+`active_timeout` on average and otherwise reuse the previous read. Translation
+done in eBPF, such as Cilium's kube-proxy replacement, is not followed.
 
 ## GCE service name resolution
 
