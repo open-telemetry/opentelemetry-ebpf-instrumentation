@@ -104,13 +104,9 @@ func clientSpansToPort(traces []jaeger.Trace, port int) []jaeger.Span {
 }
 
 func driveResponseObservationWorkload(t *testing.T) {
-	for range 15 {
-		ti.DoHTTPGet(t, "http://localhost:8080/work", 200)
-		time.Sleep(500 * time.Millisecond)
-	}
-
-	// The pooled runs go last: the spans of the requests above are what prove
-	// instrumentation is attached, and traffic before that proves nothing.
+	// Wait for OBI to observe the workload before sending the short-lived calls.
+	waitForTestComponentsRoute(t, "http://localhost:8080", "/stats")
+	ti.DoHTTPGet(t, "http://localhost:8080/work", 200)
 	ti.DoHTTPGet(t, "http://localhost:8080/start-reuse", 200)
 }
 
@@ -403,6 +399,7 @@ func TestSuite_ResponseObservation(t *testing.T) {
 	compose, err := docker.ComposeSuite("docker-compose-response-observation.yml", path.Join(pathOutput, "test-suite-unobserved-response.log"))
 	require.NoError(t, err)
 	require.NoError(t, compose.Up())
+	t.Cleanup(func() { require.NoError(t, compose.Close()) })
 
 	driveResponseObservationWorkload(t)
 
@@ -425,6 +422,4 @@ func TestSuite_ResponseObservation(t *testing.T) {
 	t.Run("an unmeasured call counts on its edge without a latency", testUnmeasuredCallCountsOnItsEdgeWithoutLatency)
 	t.Run("an unmeasured call publishes no duration", testUnmeasuredCallPublishesNoDuration)
 	t.Run("an unmeasured call still publishes its request size", testUnmeasuredCallStillPublishesItsRequestSize)
-
-	require.NoError(t, compose.Close())
 }
