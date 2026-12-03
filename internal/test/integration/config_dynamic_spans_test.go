@@ -20,8 +20,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.opentelemetry.io/obi/internal/config/convert"
+	"go.opentelemetry.io/obi/internal/config/schema"
 	"go.opentelemetry.io/obi/internal/test/integration/components/docker"
 	"go.opentelemetry.io/obi/internal/test/integration/components/jaeger"
+	obiconfig "go.opentelemetry.io/obi/pkg/config"
 )
 
 const (
@@ -35,6 +38,19 @@ const (
 func TestConfigDynamicSpansReload(t *testing.T) {
 	initial, err := os.ReadFile("configs/obi-config-dynamic-spans-v2.yml")
 	require.NoError(t, err)
+	first := dynamicSpanConfig(initial, "first")
+	repeated := append(append([]byte(nil), first...), []byte("# redeliver identical dynamic spans\n")...)
+	second := dynamicSpanConfig(initial, "second")
+	for name, config := range map[string][]byte{
+		"initial":  initial,
+		"add":      first,
+		"repeated": repeated,
+		"replace":  second,
+		"clear":    initial,
+	} {
+		validateDynamicSpanConfig(t, name, config)
+	}
+
 	configDir := t.TempDir()
 	configPath := filepath.Join(configDir, "obi.yml")
 	replaceReloadConfig(t, configPath, initial)
@@ -92,20 +108,19 @@ func TestConfigDynamicSpansReload(t *testing.T) {
 	}
 
 	t.Log("add Java and Node.js function spans to the existing processes")
-	replaceReloadConfig(t, configPath, dynamicSpanConfig(initial, "first"))
+	replaceReloadConfig(t, configPath, first)
 	for _, workload := range dynamicSpanWorkloads {
 		waitDynamicSpanTrace(t, httpClient, workload, "added", map[string]int{workload.firstName: 1})
 	}
 
 	t.Log("apply the same rules again and ensure the existing wrappers do not duplicate spans")
-	repeated := append(dynamicSpanConfig(initial, "first"), []byte("# redeliver identical dynamic spans\n")...)
 	replaceReloadConfig(t, configPath, repeated)
 	for _, workload := range dynamicSpanWorkloads {
 		waitDynamicSpanTrace(t, httpClient, workload, "repeated", map[string]int{workload.firstName: 1})
 	}
 
 	t.Log("replace the configured span names while retaining each target")
-	replaceReloadConfig(t, configPath, dynamicSpanConfig(initial, "second"))
+	replaceReloadConfig(t, configPath, second)
 	for _, workload := range dynamicSpanWorkloads {
 		waitDynamicSpanTrace(t, httpClient, workload, "replaced", map[string]int{
 			workload.firstName:  0,
@@ -174,11 +189,20 @@ func dynamicSpanConfig(base []byte, version string) []byte {
 			if language == "node" {
 				function = "**/app.js:exports.selected"
 			}
-			replacement := fmt.Sprintf("open_ports: \"%s\"\n          refine:\n            spans/development:\n              - name: %s\n                on:\n                  function: %s", port, name, function)
+			replacement := fmt.Sprintf("open_ports: \"%s\"\n          refine:\n            spans/development:\n              - name: %q\n                on:\n                  function: %q", port, name, function)
 			config = strings.Replace(config, "open_ports: \""+port+"\"", replacement, 1)
 		}
 	}
 	return []byte(config)
+}
+
+func validateDynamicSpanConfig(t *testing.T, name string, data []byte) {
+	t.Helper()
+
+	doc, _, err := schema.ParseStandaloneYAML(obiconfig.ReplaceEnv(data))
+	require.NoError(t, err, "parse %s dynamic span config", name)
+	_, err = convert.DocumentToRuntime(doc)
+	require.NoError(t, err, "import %s dynamic span config", name)
 }
 
 func waitDynamicSpanTrace(t *testing.T, httpClient *http.Client, workload dynamicSpanWorkload, marker string, expected map[string]int) {
