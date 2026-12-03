@@ -364,12 +364,9 @@ runtime behavior. Unsupported resource detectors and options, resource schema
 URLs, and resource attributes are rejected rather than ignored. A recognized broken v2
 document is never retried as v1.
 
-Migration leaves `resource.detection/development` absent to preserve automatic
-cloud detection. An explicit detection block instead enables only its named
-detectors; an empty block disables optional resource detection. This development
-section can change incompatibly in minor releases. Detectors for OBI's own
-process or container are rejected. See
-[Cloud resource detection](config-v2.md#cloud-resource-detection).
+Migration leaves `resource.detection/development` absent, so automatic cloud
+detection stays enabled. To change the detector selection, see
+[Resource detection](config-v2.md#resource-detection).
 
 The generated document contains defaults represented by the current v2 model.
 There is no promise that a hand-minimized document will have the same behavior,

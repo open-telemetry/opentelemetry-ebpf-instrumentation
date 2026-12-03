@@ -152,7 +152,7 @@ OBI adopts the standard declarative fields incrementally. For the first stable v
 | Declarative section | Stable v2 behavior |
 | --- | --- |
 | `file_format` | Required and restricted to `"1.0"`. |
-| `resource` | Partial: string `host.name`, `host.id`, `service.name`, and `service.namespace` attributes are imported. Shared resource detectors can be selected through `detection/development` as described in [Cloud resource detection](#cloud-resource-detection). Other attributes, unsupported detectors and options, and schema URLs are rejected. |
+| `resource` | Partial: string `host.name`, `host.id`, `service.name`, and `service.namespace` attributes are imported. Shared resource detectors can be selected through `detection/development` as described in [Resource detection](#resource-detection). Other attributes, unsupported detectors and options, and schema URLs are rejected. |
 | `tracer_provider.sampler` | Partial: `always_on`, `always_off`, `trace_id_ratio_based`, and simple `parent_based` roots that use those samplers. |
 | `tracer_provider.processors` | Partial: one batch processor with one OTLP exporter. Automatic migration emits gRPC; the gated standalone importer in [#2682](https://github.com/open-telemetry/opentelemetry-ebpf-instrumentation/pull/2682) also accepts HTTP/protobuf, HTTP/JSON, and declarative exporter headers. |
 | `meter_provider.readers` | Partial: at most one periodic OTLP reader and one Prometheus development pull reader. Automatic migration emits OTLP/gRPC; the gated standalone importer in [#2682](https://github.com/open-telemetry/opentelemetry-ebpf-instrumentation/pull/2682) also accepts OTLP/HTTP and declarative exporter headers. |
@@ -1259,18 +1259,9 @@ flows early; those collections share at most one extra read per
 `active_timeout` on average and otherwise reuse the previous read. Translation
 done in eBPF, such as Cilium's kube-proxy replacement, is not followed.
 
-## Cloud resource detection
+## Resource detection
 
-Use the standard `resource.detection/development.detectors` section to select
-resource detectors shared by instrumented applications.
-
-This section is experimental. Its configuration shape, supported detectors,
-and behavior may change incompatibly in minor releases, as allowed for
-explicitly documented development surfaces in [VERSIONING.md](../../../VERSIONING.md).
-This exception does not relax guarantees for stable telemetry or the existing
-automatic detection behavior when the section is absent.
-
-For example:
+Select detectors under `resource.detection/development.detectors`:
 
 ```yaml
 file_format: "1.0"
@@ -1284,49 +1275,37 @@ extensions:
     version: "2.0"
 ```
 
-OBI uses the pinned Go [`autodetect` registry](https://pkg.go.dev/go.opentelemetry.io/contrib/detectors/autodetect@v0.19.0).
-Supported shared-resource detectors include `aws.ec2`, `aws.ecs`, `aws.eks`,
-`aws.elasticbeanstalk`, `azure.vm`, `gcp`, `hetzner`, `ibmcloud.vpc`, `vultr`,
-`k8sapi`, `kubeadm`, `openshift`, `host`, `host.id`, `os.type`, and `os.description`.
-The built-in `host` detector includes host and OS detection, matching `otelconf`.
-Each list entry names one detector with empty options. Unknown names,
-detector-specific options, and `detection/development.attributes` filtering are
-rejected. When detectors provide overlapping metadata, later entries take precedence.
+| Configuration | Behavior |
+| --- | --- |
+| Omit `detection/development`, or set it to `null` | Use OBI's automatic cloud detection. |
+| Set `detection/development: {}` | Disable optional resource detection. |
+| Provide a nonempty `detectors` list | Run only the listed detectors. Later entries take precedence when attributes overlap. |
 
-Detectors for OBI's own process, container, or serverless workload are rejected:
-`process`, `process.*`, `service`, `container`, `docker`, `telemetry.sdk`,
-`aws.lambda`, and `azure.container_apps`. Their identity does not describe every
-instrumented application. Additional registry detectors contribute only `cloud.*`,
-`host.*`, `os.*`, and `k8s.cluster.*` attributes. The existing EC2, ECS, Azure VM,
-and GCP adapters retain their metadata handling and resolver data. Detected
-Kubernetes cluster names are reused by enrichment without a second lookup.
+OBI supports these detector names with empty options: `aws.ec2`, `aws.ecs`,
+`aws.eks`, `aws.elasticbeanstalk`, `azure.vm`, `gcp`, `hetzner`, `ibmcloud.vpc`,
+`vultr`, `k8sapi`, `kubeadm`, `openshift`, `host`, `host.id`, `os.type`, and
+`os.description`. The built-in `host` detector includes OS detection.
 
-An explicit detection block enables only the listed detectors. An empty block
-(`detection/development: {}`), or an omitted, null, or empty `detectors` list
-within that block, disables optional resource detection, including cloud
-cluster-name lookup. Newly supported detectors require explicit selection.
+The `container`, `process`, and `service` detectors are unsupported because
+they describe the OBI agent rather than the instrumented applications. OBI also
+rejects unknown names, nonempty detector options, and
+`detection/development.attributes` filtering.
 
-When the entire `resource.detection/development` block is absent or null, OBI
-preserves its existing automatic cloud detection behavior for compatibility.
-Local and Kubernetes metadata and explicit host ID overrides remain active
-regardless of the cloud detector selection.
+Except for `aws.ec2`, `aws.ecs`, `azure.vm`, and `gcp`, detectors contribute only
+`cloud.*`, `host.*`, `os.*`, and `k8s.cluster.*` attributes.
 
-`service_name.sources` selects service-name resolvers independently of metadata
-detection. A resolver can use detected metadata or an explicitly configured
-scope. With detection disabled, supply `cloud.cluster_name` and `cloud.region`
-for ECS, `cloud.route53.hosted_zone_ids` for Route53, `service_name.gce.project_id`
-and `service_name.gce.zone` for GCE, or `service_name.azure.subscription_id` and
-`service_name.azure.resource_group` for Azure. The `cloud` paths here are under
-`enrich.enrichers`; the `service_name` paths are under `enrich`.
+This section is experimental and may change incompatibly in minor
+releases. See [VERSIONING.md](../../../VERSIONING.md).
 
-For example, resolve names from specified Route53 zones without cloud metadata
-detection:
+Cloud service-name resolution uses
+`extensions.obi.enrich.service_name.sources`. Resolvers need cloud API
+credentials and either detected metadata or a configured scope. For example,
+use Route53 without resource detection:
 
 ```yaml
 file_format: "1.0"
 resource:
-  detection/development:
-    detectors: []
+  detection/development: {}
 extensions:
   obi:
     version: "2.0"
@@ -1338,11 +1317,6 @@ extensions:
       service_name:
         sources: [route53]
 ```
-
-Cloud API credentials and permissions are still required. Resolvers without
-detected metadata or configured scope remain inactive. If the available scope
-is incomplete, initialization logs the missing inputs. Selecting a resolver
-does not enable an excluded detector.
 
 ## GCE service name resolution
 
