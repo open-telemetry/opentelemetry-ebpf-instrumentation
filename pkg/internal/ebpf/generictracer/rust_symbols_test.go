@@ -23,6 +23,8 @@ func TestRustSymbolSelection(t *testing.T) {
 		"<rustls::vecbuf::ChunkVecBuffer>::consume_first_chunk":                                                    rustlsConsume,
 		"<rustls::vecbuf::ChunkVecBuffer>::write_to":                                                               rustlsFlushBuffer,
 		"<rustls::conn::CommonState>::write_tls":                                                                   rustlsFlush,
+		"<rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>>::write_tls":           rustlsFlushConnection,
+		"<rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>>::write_tls":           rustlsFlushConnection,
 		"<tokio::runtime::scheduler::multi_thread::handle::Handle>::schedule_local":                                rustTaskScheduleLocal,
 		"tokio::runtime::task::raw::poll::<T, S>":                                                                  rustTaskPoll,
 		"<tokio::runtime::task::core::Cell<T, S>>::new":                                                            rustTaskNew,

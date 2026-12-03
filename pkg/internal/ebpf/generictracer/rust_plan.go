@@ -70,7 +70,7 @@ func planRustProbes(symbols rustProbeSymbols, config BpfRustlsConfigT) []rustPro
 	if config.Enabled != 0 {
 		add("Rustls client processing", "tls-bind", addresses, []rustProbeKind{rustlsClientProcess}, []rustProbeKind{rustlsClientLegacyProcess})
 		add("Rustls server processing", "tls-bind", addresses, []rustProbeKind{rustlsServerProcess}, []rustProbeKind{rustlsServerLegacyProcess})
-		flush := [][]rustProbeKind{{rustlsFlush}}
+		flush := [][]rustProbeKind{{rustlsFlushConnection}, {rustlsFlush}}
 		if config.TlsSendable != 0 {
 			flush = append(flush, []rustProbeKind{rustlsFlushBuffer})
 		}

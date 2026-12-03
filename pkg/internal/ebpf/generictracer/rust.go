@@ -217,6 +217,8 @@ func (c *rustController) attach(pid app.PID, fi *exec.FileInfo) (rustAttachment,
 
 		{rustlsFlush, objects.ObiRustlsFlushRet, true},
 		{rustlsFlush, objects.ObiRustlsFlush, false},
+		{rustlsFlushConnection, objects.ObiRustlsFlushRet, true},
+		{rustlsFlushConnection, objects.ObiRustlsFlushConnection, false},
 		{rustlsFlushBuffer, objects.ObiRustlsFlushRet, true},
 		{rustlsFlushBuffer, objects.ObiRustlsFlushBuffer, false},
 		{rustlsClientProcess, objects.ObiRustlsProcessRet, true},

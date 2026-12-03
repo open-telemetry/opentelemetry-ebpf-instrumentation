@@ -211,6 +211,20 @@ int GUARDED_PROG(obi_rustls_flush, struct pt_regs *, ctx) {
     return 0;
 }
 
+// ConnectionCommon::write_tls receives the enclosing connection, unlike
+// CommonState::write_tls in Rustls 0.20.
+SEC("uprobe/rust:rustls_flush_connection")
+int GUARDED_PROG(obi_rustls_flush_connection, struct pt_regs *, ctx) {
+    const u64 id = bpf_get_current_pid_tgid();
+    const rustls_config_t *config = rustls_config(id);
+
+    if (config) {
+        rustls_flush_entry(id, PT_REGS_PARM1(ctx) + config->tls_common);
+    }
+
+    return 0;
+}
+
 // Covers inlined write_tls calls through ChunkVecBuffer::write_to. Recovers the
 // CommonState from the TLS buffer before tracking socket sends.
 SEC("uprobe/rust:rustls_flush_buffer")
@@ -225,7 +239,7 @@ int GUARDED_PROG(obi_rustls_flush_buffer, struct pt_regs *, ctx) {
     return 0;
 }
 
-// Shared return hook for both flush entries: binds the socket observed during the
+// Shared return hook for all flush entries: binds the socket observed during the
 // flush to the current cipher objects, then discards the per-thread flush scope.
 SEC("uretprobe/rust:rustls_flush")
 int GUARDED_PROG(obi_rustls_flush_ret, struct pt_regs *, ctx) {

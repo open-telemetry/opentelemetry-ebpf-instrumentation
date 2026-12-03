@@ -73,3 +73,25 @@ func TestRustlsProbeFallbacks(t *testing.T) {
 		require.True(t, l.closed, "close incomplete probe pairs before attaching the fallback")
 	}
 }
+
+func TestRustlsFlushReceivers(t *testing.T) {
+	for name, kind := range map[string]rustProbeKind{
+		"<rustls::conn::CommonState>::write_tls":                                                         rustlsFlush,
+		"<rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>>::write_tls": rustlsFlushConnection,
+		"<rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>>::write_tls": rustlsFlushConnection,
+	} {
+		t.Run(name, func(t *testing.T) {
+			actual, ok := rustSymbolKind(name)
+			require.True(t, ok)
+			var symbols rustProbeSymbols
+			symbols.addresses[actual] = []uint64{1}
+			symbols.addresses[rustlsFlushBuffer] = []uint64{2}
+			groups := planRustProbes(symbols, BpfRustlsConfigT{Enabled: 1, TlsCommon: 64, TlsSendable: 32})
+			require.Len(t, groups, 1)
+			require.Equal(t, []rustProbeAlternative{
+				{kind: {1}},
+				{rustlsFlushBuffer: {2}},
+			}, groups[0].alternatives)
+		})
+	}
+}

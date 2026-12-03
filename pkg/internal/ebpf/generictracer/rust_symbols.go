@@ -43,6 +43,7 @@ const (
 	rustlsRead
 	rustlsReaderRead
 	rustlsFlush
+	rustlsFlushConnection
 	rustlsFlushBuffer
 	rustProbeCount
 )
@@ -125,9 +126,11 @@ func rustlsSymbolKind(name string) (rustProbeKind, bool) {
 		return rustlsFlushBuffer, true
 	}
 
-	if name == "<rustls::conn::CommonState>::write_tls" ||
-		strings.HasPrefix(name, "<rustls::conn::ConnectionCommon<") && strings.HasSuffix(name, ">::write_tls") {
+	if name == "<rustls::conn::CommonState>::write_tls" {
 		return rustlsFlush, true
+	}
+	if strings.HasPrefix(name, "<rustls::conn::ConnectionCommon<") && strings.HasSuffix(name, ">::write_tls") {
+		return rustlsFlushConnection, true
 	}
 
 	if strings.HasSuffix(name, ">::process_new_packets") {
