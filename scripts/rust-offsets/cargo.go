@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -30,6 +31,7 @@ const (
 )
 
 type cargoBuilder struct {
+	snapshots   map[string]dependencySnapshot
 	cleanBuilds bool
 	root, work  string
 	offline     bool
@@ -51,7 +53,7 @@ func (b *cargoBuilder) command(ctx context.Context, env []string, name string, a
 	command.Stderr = b.log
 	output, err := command.Output()
 	if err != nil {
-		return nil, fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), errors.Join(err, ctx.Err()))
+		return output, fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), errors.Join(err, ctx.Err()))
 	}
 	return output, nil
 }
@@ -138,17 +140,33 @@ func (b *cargoBuilder) prepare(ctx context.Context, c fixtureCase, compiler stri
 	return path, err
 }
 
-func (b *cargoBuilder) prepareLock(ctx context.Context, name, compiler, path, manifest string, opts prepareOptions) error {
+func readSnapshots(root string) (map[string]dependencySnapshot, error) {
 	snapshots := map[string]dependencySnapshot{}
-	snapshotPath := filepath.Join(b.root, dependenciesPath)
-	if err := readJSON(snapshotPath, &snapshots); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+	err := readJSON(filepath.Join(root, dependenciesPath), &snapshots)
+	if errors.Is(err, os.ErrNotExist) {
+		err = nil
+	}
+	return snapshots, err
+}
+
+func (b *cargoBuilder) prepareLock(ctx context.Context, name, compiler, path, manifest string, opts prepareOptions) error {
+	if b.snapshots == nil {
+		var err error
+		b.snapshots, err = readSnapshots(b.root)
+		if err != nil {
+			return err
+		}
 	}
 	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(manifest)))
-	recorded, found := snapshots[name]
+	recorded, found := b.snapshots[name]
 	lock := filepath.Join(filepath.Dir(path), "Cargo.lock")
 	matches := found && recorded.Manifest == hash
 	if opts.refreshLocks || (!matches && opts.updateSnapshot) {
+		// prepare holds the directory lock; reload before merging another writer's snapshots.
+		snapshots, err := readSnapshots(b.root)
+		if err != nil {
+			return err
+		}
 		if err := os.Remove(lock); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
@@ -166,7 +184,11 @@ func (b *cargoBuilder) prepareLock(ctx context.Context, name, compiler, path, ma
 		snapshots[name] = dependencySnapshot{
 			Lock: strings.Split(strings.TrimSuffix(string(data), "\n"), "\n"), Manifest: hash,
 		}
-		return rustabi.WriteJSON(snapshotPath, snapshots)
+		if err := rustabi.WriteJSON(filepath.Join(b.root, dependenciesPath), snapshots); err != nil {
+			return err
+		}
+		b.snapshots = snapshots
+		return nil
 	}
 	if !matches {
 		return fmt.Errorf("missing or stale dependency snapshot for %s; run make update-rust-offsets", name)
@@ -175,32 +197,23 @@ func (b *cargoBuilder) prepareLock(ctx context.Context, name, compiler, path, ma
 }
 
 type fixtureBuild struct {
-	fixtureCase
-	compiler, target, manifest string
+	compiler, manifest string
+	targets            []string
 }
 
-func (b *cargoBuilder) build(ctx context.Context, f fixtureBuild) (string, error) {
-	compiler, target, manifest := f.compiler, f.target, f.manifest
-	if target != amd64Target && target != arm64Target {
-		return "", fmt.Errorf("unsupported Rust target %q", target)
+func (b *cargoBuilder) build(ctx context.Context, f fixtureBuild) (map[string]string, error) {
+	if len(f.targets) == 0 {
+		return nil, errors.New("no Rust build targets selected")
 	}
-	if b.cleanBuilds {
-		// Keep compiled dependencies, but remove Rustls variants already measured.
-		_, err := b.command(ctx, nil, "cargo", "+"+compiler, "clean", "--manifest-path", manifest,
-			"--target-dir", filepath.Join(b.work, "target"), "--target="+target, "--package", "rustls", "--package", "rustls-offsets")
-		if err != nil {
-			return "", err
+	var targetArgs, env []string
+	for _, target := range f.targets {
+		if target != amd64Target && target != arm64Target {
+			return nil, fmt.Errorf("unsupported Rust target %q", target)
 		}
-	}
-	args := []string{
-		"+" + compiler, "build", "--manifest-path", manifest,
-		"--target-dir", filepath.Join(b.work, "target"), "--locked", "--target=" + target,
-	}
-	if b.offline {
-		args = append(args, "--offline")
-	}
-	var env []string
-	if target != nativeTarget() {
+		targetArgs = append(targetArgs, "--target="+target)
+		if target == nativeTarget() {
+			continue
+		}
 		linker := "aarch64-linux-gnu-gcc"
 		if target == amd64Target {
 			linker = "x86_64-linux-gnu-gcc"
@@ -210,8 +223,57 @@ func (b *cargoBuilder) build(ctx context.Context, f fixtureBuild) (string, error
 			env = append(env, name+"="+linker, "CC_"+strings.ReplaceAll(target, "-", "_")+"="+linker)
 		}
 	}
-	if _, err := b.command(ctx, env, "cargo", args...); err != nil {
-		return "", err
+	if b.cleanBuilds {
+		args := []string{
+			"+" + f.compiler, "clean", "--manifest-path", f.manifest,
+			"--target-dir", filepath.Join(b.work, "target"), "--package", "rustls", "--package", "rustls-offsets",
+		}
+		args = append(args, targetArgs...)
+		if _, err := b.command(ctx, nil, "cargo", args...); err != nil {
+			return nil, err
+		}
 	}
-	return filepath.Join(b.work, "target", target, "debug", "rustls-offsets"), nil
+	args := []string{
+		"+" + f.compiler, "build", "--manifest-path", f.manifest,
+		"--target-dir", filepath.Join(b.work, "target"), "--locked", "--keep-going", "--message-format=json-render-diagnostics",
+	}
+	args = append(args, targetArgs...)
+	if b.offline {
+		args = append(args, "--offline")
+	}
+	output, buildErr := b.command(ctx, env, "cargo", args...)
+	binaries, parseErr := cargoBinaries(output, b.work, "debug", f.targets)
+	if buildErr == nil && parseErr == nil {
+		for _, target := range f.targets {
+			if binaries[target] == "" {
+				buildErr = errors.Join(buildErr, fmt.Errorf("cargo did not report a fixture executable for %s", target))
+			}
+		}
+	}
+
+	return binaries, errors.Join(buildErr, parseErr)
+}
+
+// Only Cargo-reported artifacts are eligible: a failed target can leave an old executable behind.
+func cargoBinaries(output []byte, work, profile string, targets []string) (map[string]string, error) {
+	binaries := map[string]string{}
+	for line := range bytes.SplitSeq(output, []byte{'\n'}) {
+		if len(line) == 0 || line[0] != '{' {
+			continue
+		}
+		var message struct{ Reason, Executable string }
+		if err := json.Unmarshal(line, &message); err != nil {
+			return binaries, fmt.Errorf("decode Cargo artifact: %w", err)
+		}
+		if message.Reason != "compiler-artifact" || message.Executable == "" {
+			continue
+		}
+		for _, target := range targets {
+			expected := filepath.Join(work, "target", target, profile, "rustls-offsets")
+			if filepath.Clean(message.Executable) == expected {
+				binaries[target] = expected
+			}
+		}
+	}
+	return binaries, nil
 }

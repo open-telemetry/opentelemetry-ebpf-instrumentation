@@ -5,6 +5,8 @@ package main
 
 import (
 	"context"
+	"debug/elf"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"os"
@@ -33,7 +35,8 @@ func TestConcurrentMeasurementsPreserveCompilerSupport(t *testing.T) {
 			m := measured
 			m.Compiler.CompilerCommit = fmt.Sprintf("compiler-%d", i)
 			m.Types = slices.Clone(m.Types)
-			results <- saveMeasurement(path, m, &measurementCacheEntry{path: path + ".cache.json", key: m.Compiler.CompilerCommit, digest: "measured"})
+			_, err := saveMeasurement(path, m)
+			results <- err
 		}()
 	}
 	for range writers {
@@ -44,9 +47,6 @@ func TestConcurrentMeasurementsPreserveCompilerSupport(t *testing.T) {
 	require.Contains(t, database.Profiles, compilerOnly)
 	require.Len(t, database.Profiles, writers+1)
 	require.Len(t, database.Types, len(measured.Types))
-	cache, err := loadMeasurementCache(path, path+".cache.json")
-	require.NoError(t, err)
-	require.Len(t, cache.Measurements, writers)
 	encoded, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.NotContains(t, string(encoded), "measurements")
@@ -56,11 +56,13 @@ func TestFailedMeasurementPreservesDatabase(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "offsets.json")
 	measured, err := rustabi.Inspect("../../internal/rustabi/testdata/rustls/rustls.elf")
 	require.NoError(t, err)
-	require.NoError(t, saveMeasurement(path, measured, &measurementCacheEntry{path: path + ".cache.json", key: "existing", digest: "digest"}))
+	_, err = saveMeasurement(path, measured)
+	require.NoError(t, err)
 	before, err := os.ReadFile(path)
 	require.NoError(t, err)
 	measured.Types[0].Fields["buffer"]++
-	require.ErrorContains(t, saveMeasurement(path, measured, &measurementCacheEntry{path: path + ".cache.json", key: "new", digest: "digest"}), "conflicting offsets")
+	_, err = saveMeasurement(path, measured)
+	require.ErrorContains(t, err, "conflicting offsets")
 	after, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.Equal(t, before, after)
@@ -70,24 +72,6 @@ func TestFailedMeasurementPreservesDatabase(t *testing.T) {
 	require.Equal(t, before, after)
 }
 
-func TestCachedMeasurementSkipsCargoUnlessForced(t *testing.T) {
-	builder := testBuilder(t)
-	fakeCargo(t, "exit 11\n")
-	path := filepath.Join(t.TempDir(), "offsets.json")
-	database := rustabi.Database{}
-	require.NoError(t, database.Write(path))
-	require.NoError(t, writeMeasurementCache(path, path+".cache.json", measurementCache{Measurements: map[string]string{"existing": "digest"}}))
-	c := fixtureCase{Name: "rustls-0.23.47-minimal", Library: "rustls", Version: "0.23.47", Variant: "minimal"}
-	opts := options{output: path, cache: path + ".cache.json"}
-	cache, err := loadMeasurementCache(opts.output, opts.cache)
-	require.NoError(t, err)
-	require.Equal(t, "digest", cache.Measurements["existing"])
-	require.NoError(t, os.Remove(opts.cache), "cache hits must use the loaded digests")
-	require.NoError(t, builder.measure(t.Context(), fixtureBuild{c, "1.100.0", amd64Target, "unused"}, opts, cache, "existing", "digest"))
-	opts.force = true
-	require.ErrorContains(t, builder.measure(t.Context(), fixtureBuild{c, "1.100.0", amd64Target, "unused"}, opts, cache, "existing", "digest"), "cargo")
-}
-
 func TestBuildDirectoryCanContainDatabase(t *testing.T) {
 	work := t.TempDir()
 	measured, err := rustabi.Inspect("../../internal/rustabi/testdata/rustls/rustls.elf")
@@ -95,7 +79,8 @@ func TestBuildDirectoryCanContainDatabase(t *testing.T) {
 	result := make(chan error, 1)
 	go func() {
 		result <- withBuildLock(work, func() error {
-			return saveMeasurement(filepath.Join(work, "offsets.json"), measured, nil)
+			_, err := saveMeasurement(filepath.Join(work, "offsets.json"), measured)
+			return err
 		})
 	}()
 	select {
@@ -109,21 +94,12 @@ func TestBuildDirectoryCanContainDatabase(t *testing.T) {
 func TestPruneRemovesObsoleteTypeRecords(t *testing.T) {
 	builder := cargoBuilder{root: t.TempDir()}
 	path := filepath.Join(builder.root, "offsets.json")
-	cachePath := path + ".cache.json"
 	active := map[string]bool{
 		amd64Target + "/rustls-0.23.47-minimal": true,
 		arm64Target + "/rustls-0.23.47-minimal": true,
 		amd64Target + "/rustls-0.20.0-minimal":  true,
 	}
 	database := rustabi.Database{Profiles: []rustabi.Profile{{Arch: "amd64", Rustc: "1.95.0", CompilerCommit: "compiler-only"}}}
-	cache := measurementCache{Measurements: map[string]string{}}
-	expectedMeasurements := map[string]string{}
-	for key := range active {
-		cache.Measurements[key] = "current digest"
-		expectedMeasurements[key] = "current digest"
-	}
-	cache.Measurements["1.96.0/"+amd64Target+"/rustls-0.23.47-minimal"] = "old compiler"
-	cache.Measurements["1.100.0/"+amd64Target+"/rustls-0.19.0-minimal"] = "old library"
 	for _, tc := range []struct {
 		arch, compiler, version string
 		keep                    bool
@@ -148,7 +124,6 @@ func TestPruneRemovesObsoleteTypeRecords(t *testing.T) {
 	}
 	require.NoError(t, database.Write(path))
 	profiles := slices.Clone(database.Profiles)
-	require.NoError(t, writeMeasurementCache(path, cachePath, cache))
 	snapshotPath := filepath.Join(builder.root, dependenciesPath)
 	snapshots := map[string]dependencySnapshot{
 		"rustls-0.23.47-minimal": {Manifest: "current", Lock: []string{"current dependencies"}},
@@ -160,7 +135,7 @@ func TestPruneRemovesObsoleteTypeRecords(t *testing.T) {
 		{Name: "rustls-0.23.47-minimal", Library: "rustls", Version: "0.23.47", Variant: "minimal"},
 		{Name: "rustls-0.20.0-minimal", Library: "rustls", Version: "0.20.0", Variant: "minimal"},
 	}
-	require.NoError(t, builder.prune(path, cachePath, active, cases))
+	require.NoError(t, builder.prune(path, active, cases))
 	database, err := rustabi.Load(path)
 	require.NoError(t, err)
 	require.ElementsMatch(t, profiles, database.Profiles)
@@ -175,50 +150,10 @@ func TestPruneRemovesObsoleteTypeRecords(t *testing.T) {
 		}
 	}
 	require.Equal(t, active, remaining)
-	cache, err = loadMeasurementCache(path, cachePath)
-	require.NoError(t, err)
-	require.Equal(t, expectedMeasurements, cache.Measurements)
 	var remainingSnapshots map[string]dependencySnapshot
 	require.NoError(t, readJSON(snapshotPath, &remainingSnapshots))
 	delete(snapshots, "rustls-0.19.0-minimal")
 	require.Equal(t, snapshots, remainingSnapshots)
-}
-
-func TestMeasurementCacheCannotOutliveItsDatabase(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "offsets.json")
-	cachePath := path + ".cache.json"
-	database := rustabi.Database{Profiles: []rustabi.Profile{{Arch: "amd64", Rustc: "1.100.0"}}}
-	require.NoError(t, database.Write(path))
-	require.NoError(t, writeMeasurementCache(path, cachePath, measurementCache{Measurements: map[string]string{"fixture": "digest"}}))
-	cache, err := loadMeasurementCache(path, cachePath)
-	require.NoError(t, err)
-	require.Len(t, cache.Measurements, 1)
-	database.Profiles = nil
-	require.NoError(t, database.Write(path))
-	cache, err = loadMeasurementCache(path, cachePath)
-	require.NoError(t, err)
-	require.Empty(t, cache.Measurements)
-	require.NoError(t, os.Remove(path))
-	cache, err = loadMeasurementCache(path, cachePath)
-	require.NoError(t, err)
-	require.Empty(t, cache.Measurements)
-}
-
-func TestFailedMeasurementDoesNotAdvanceCache(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "offsets.json")
-	cachePath := path + ".cache.json"
-	measured, err := rustabi.Inspect("../../internal/rustabi/testdata/rustls/rustls.elf")
-	require.NoError(t, err)
-	entry := &measurementCacheEntry{path: cachePath, key: "fixture", digest: "first"}
-	require.NoError(t, saveMeasurement(path, measured, entry))
-	before, err := os.ReadFile(cachePath)
-	require.NoError(t, err)
-	entry.digest = "changed"
-	measured.Types[0].Fields["buffer"]++
-	require.ErrorContains(t, saveMeasurement(path, measured, entry), "conflicting offsets")
-	after, err := os.ReadFile(cachePath)
-	require.NoError(t, err)
-	require.Equal(t, before, after)
 }
 
 type cancelOnMeasurement struct{ cancel context.CancelFunc }
@@ -233,10 +168,9 @@ func (w cancelOnMeasurement) Write(p []byte) (int, error) {
 func TestInterruptedUpdateResumesCompletedMeasurements(t *testing.T) {
 	builder := testBuilder(t)
 	builder.cleanBuilds = true
-	fixture, err := filepath.Abs("../../internal/rustabi/testdata/rustls/rustls.elf")
-	require.NoError(t, err)
+	fixtures := fixtureBinaries(t)
 	calls := filepath.Join(t.TempDir(), "cargo-calls")
-	t.Setenv("RUST_TEST_ELF", fixture)
+	t.Setenv("RUST_TEST_FIXTURES", fixtures)
 	t.Setenv("RUST_TEST_CALLS", calls)
 	fakeCargo(t, `
 if [ "$2" = clean ]; then
@@ -245,11 +179,12 @@ if [ "$2" = clean ]; then
     exit 0
 fi
 test "$2" = build
+targets=""
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --manifest-path) shift; manifest="$1" ;;
         --target-dir) shift; target_dir="$1" ;;
-        --target=*) target="${1#--target=}" ;;
+        --target=*) targets="$targets ${1#--target=}" ;;
     esac
     shift
 done
@@ -257,24 +192,31 @@ test -f "$manifest"
 test -f "${manifest%/*}/Cargo.lock"
 test -f "${manifest%/*}/src/main.rs"
 printf 'build\n' >> "$RUST_TEST_CALLS"
-mkdir -p "$target_dir/$target/debug"
-cp "$RUST_TEST_ELF" "$target_dir/$target/debug/rustls-offsets"
+for target in $targets; do
+    mkdir -p "$target_dir/$target/debug"
+    binary="$target_dir/$target/debug/rustls-offsets"
+    cp "$RUST_TEST_FIXTURES/$target" "$binary"
+    printf '{"reason":"compiler-artifact","executable":"%s"}\n' "$binary"
+done
 `)
 	versions := releaseConfig{Toolchains: []string{"1.100.0"}, Targets: []string{amd64Target, arm64Target}, Rustls: []string{"0.23.47"}}
-	opts := options{output: filepath.Join(builder.root, offsetsPath), cache: filepath.Join(builder.root, measurementsPath)}
+	opts := options{output: filepath.Join(builder.root, offsetsPath)}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	builder.log = cancelOnMeasurement{cancel}
 	require.ErrorIs(t, builder.update(ctx, versions, opts), context.Canceled)
-	cache, err := loadMeasurementCache(opts.output, opts.cache)
+	database, err := rustabi.Load(opts.output)
 	require.NoError(t, err)
-	require.Len(t, cache.Measurements, 1)
+	require.True(t, database.HasRustlsOffsets("amd64", "0.23.47", "minimal"))
+	require.True(t, database.HasRustlsOffsets("arm64", "0.23.47", "minimal"))
+	require.False(t, database.HasRustlsOffsets("amd64", "0.23.47", "tls12"))
 	require.NoDirExists(t, filepath.Join(builder.work, "1.100.0", "rustls-0.23.47-minimal"))
 	builder.log = io.Discard
 	require.NoError(t, builder.update(t.Context(), versions, opts))
-	cache, err = loadMeasurementCache(opts.output, opts.cache)
+	database, err = rustabi.Load(opts.output)
 	require.NoError(t, err)
-	require.Len(t, cache.Measurements, 4)
+	require.True(t, database.HasRustlsOffsets("amd64", "0.23.47", "tls12"))
+	require.True(t, database.HasRustlsOffsets("arm64", "0.23.47", "tls12"))
 	projects, err := filepath.Glob(filepath.Join(builder.work, "1.100.0", "rustls-*"))
 	require.NoError(t, err)
 	require.Empty(t, projects)
@@ -283,12 +225,12 @@ cp "$RUST_TEST_ELF" "$target_dir/$target/debug/rustls-offsets"
 	}
 	versions.Toolchains = []string{"1.101.0"}
 	require.NoError(t, builder.update(t.Context(), versions, opts))
-	cache, err = loadMeasurementCache(opts.output, opts.cache)
+	database, err = rustabi.Load(opts.output)
 	require.NoError(t, err)
-	require.Len(t, cache.Measurements, 4, "compiler upgrades must reuse existing measurements")
+	require.True(t, database.HasRustlsOffsets("amd64", "0.23.47", "tls12"))
 	built, err := os.ReadFile(calls)
 	require.NoError(t, err)
-	require.Equal(t, strings.Repeat("clean\nbuild\n", 4), string(built), "resume must skip the first successful measurement")
+	require.Equal(t, strings.Repeat("clean\nbuild\n", 2), string(built), "resume must skip the first successful measurement")
 }
 
 func TestCancellationStopsCargoChildren(t *testing.T) {
@@ -307,26 +249,6 @@ func TestCancellationStopsCargoChildren(t *testing.T) {
 	}
 }
 
-func BenchmarkCachedMeasurement(b *testing.B) {
-	path := filepath.Join(b.TempDir(), "offsets.json")
-	opts := options{output: path, cache: path + ".cache.json"}
-	database := rustabi.Database{}
-	require.NoError(b, database.Write(path))
-	cache := measurementCache{Measurements: map[string]string{}}
-	const cachedMeasurements = 1168
-	for i := range cachedMeasurements {
-		cache.Measurements[fmt.Sprintf("fixture-%d", i)] = "digest"
-	}
-	require.NoError(b, writeMeasurementCache(opts.output, opts.cache, cache))
-	builder := cargoBuilder{}
-	b.ReportAllocs()
-	for b.Loop() {
-		if err := builder.measure(b.Context(), fixtureBuild{}, opts, cache, "fixture-0", "digest"); err != nil {
-			b.Fatal(err)
-		}
-	}
-}
-
 func TestUpdateFixtureCleanup(t *testing.T) {
 	for _, clean := range []bool{false, true} {
 		t.Run(fmt.Sprintf("clean=%t", clean), func(t *testing.T) {
@@ -338,25 +260,19 @@ func TestUpdateFixtureCleanup(t *testing.T) {
 			var versions releaseConfig
 			require.NoError(t, readJSON(filepath.Join(builder.root, versionsPath), &versions))
 			opts := options{
-				output: filepath.Join(builder.root, offsetsPath), cache: filepath.Join(builder.root, measurementsPath),
+				output:     filepath.Join(builder.root, offsetsPath),
 				toolchains: []string{compiler}, targets: []string{amd64Target, arm64Target}, cases: []string{c.Name},
 			}
 			manifest, err := builder.prepare(t.Context(), c, compiler, prepareOptions{})
 			require.NoError(t, err)
-			digest, err := fixtureDigest(builder.root, c, filepath.Join(filepath.Dir(manifest), "Cargo.lock"))
+			require.NoError(t, copyFile(filepath.Join("../..", offsetsPath), opts.output))
+			before, err := os.ReadFile(opts.output)
 			require.NoError(t, err)
-			database := rustabi.Database{}
-			require.NoError(t, database.Write(opts.output))
-			cache := measurementCache{Measurements: map[string]string{}}
-			for _, target := range opts.targets {
-				cache.Measurements[measurementKey(target, c.Name)] = digest
-			}
-			require.NoError(t, writeMeasurementCache(opts.output, opts.cache, cache))
 			for _, tc := range []struct {
 				name                string
 				force, refreshLocks bool
 			}{
-				{name: "cache hit"},
+				{name: "already measured"},
 				{name: "build failure", force: true},
 				{name: "preparation failure", refreshLocks: true},
 			} {
@@ -374,9 +290,9 @@ func TestUpdateFixtureCleanup(t *testing.T) {
 					} else {
 						require.DirExists(t, project)
 					}
-					saved, err := loadMeasurementCache(opts.output, opts.cache)
+					saved, err := os.ReadFile(opts.output)
 					require.NoError(t, err)
-					require.Equal(t, cache.Measurements, saved.Measurements)
+					require.Equal(t, before, saved)
 				})
 			}
 		})
@@ -388,4 +304,99 @@ func TestOfflineUpdateSelectsNewestCompiler(t *testing.T) {
 	selected, err := builder.selectCompilers(t.Context(), []string{"1.100.0", "1.97.1", "1.99.0", "1.100.1"}, options{})
 	require.NoError(t, err)
 	require.Equal(t, []string{"1.100.1"}, selected)
+}
+
+func TestRecordedOffsetsSkipFixtureAndSourceChanges(t *testing.T) {
+	builder := testBuilder(t)
+	fakeCargo(t, "exit 11\n")
+	c := latestFixture(t, builder)
+	const compiler = "1.100.1"
+	var versions releaseConfig
+	require.NoError(t, readJSON(filepath.Join(builder.root, versionsPath), &versions))
+	opts := options{output: filepath.Join(builder.root, offsetsPath), toolchains: []string{compiler}, cases: []string{c.Name}}
+	require.NoError(t, copyFile(filepath.Join("../..", offsetsPath), opts.output))
+	// Completion comes from the database; fixture/source files are not needed to skip it.
+	require.NoError(t, os.RemoveAll(filepath.Join(builder.root, fixturePath)))
+	projectRoot := filepath.Join(builder.work, compiler)
+	require.NoError(t, os.RemoveAll(projectRoot))
+	require.NoError(t, os.WriteFile(projectRoot, []byte("no fixture directory can be created here"), 0o644))
+	require.NoError(t, builder.update(t.Context(), versions, opts))
+	require.FileExists(t, projectRoot)
+}
+
+func TestPartialBuildSavesOnlyReportedTargets(t *testing.T) {
+	builder := testBuilder(t)
+	c := fixtureCase{Name: "rustls-0.23.47-minimal", Library: "rustls", Version: "0.23.47", Variant: "minimal"}
+	var versions releaseConfig
+	require.NoError(t, readJSON(filepath.Join(builder.root, versionsPath), &versions))
+	opts := options{output: filepath.Join(builder.root, offsetsPath), cases: []string{c.Name}}
+	fixtures := fixtureBinaries(t)
+	for _, target := range versions.Targets {
+		// A previous fixture's binary must not count as a successful build.
+		require.NoError(t, copyFile(filepath.Join(fixtures, target), filepath.Join(builder.work, "target", target, "debug", "rustls-offsets")))
+	}
+	calls := filepath.Join(t.TempDir(), "targets")
+	t.Setenv("RUST_TEST_CALLS", calls)
+	t.Setenv("RUST_TEST_COMPLETED", amd64Target)
+	t.Setenv("RUST_TEST_EXIT", "11")
+	fakeCargo(t, `
+test "$2" = build
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --target-dir) shift; target_dir="$1" ;;
+        --target=*) printf '%s\n' "${1#--target=}" >> "$RUST_TEST_CALLS" ;;
+    esac
+    shift
+done
+printf '{"reason":"compiler-artifact","executable":"%s"}\n' "$target_dir/$RUST_TEST_COMPLETED/debug/rustls-offsets"
+exit "$RUST_TEST_EXIT"
+`)
+	require.ErrorContains(t, builder.update(t.Context(), versions, opts), "exit status 11")
+	database, err := rustabi.Load(opts.output)
+	require.NoError(t, err)
+	require.True(t, database.HasRustlsOffsets("amd64", c.Version, c.Variant))
+	require.False(t, database.HasRustlsOffsets("arm64", c.Version, c.Variant))
+	built, err := os.ReadFile(calls)
+	require.NoError(t, err)
+	require.Equal(t, strings.Join(versions.Targets, "\n")+"\n", string(built))
+
+	require.NoError(t, os.Remove(calls))
+	t.Setenv("RUST_TEST_COMPLETED", arm64Target)
+	t.Setenv("RUST_TEST_EXIT", "0")
+	require.NoError(t, builder.update(t.Context(), versions, opts))
+	database, err = rustabi.Load(opts.output)
+	require.NoError(t, err)
+	require.True(t, database.HasRustlsOffsets("amd64", c.Version, c.Variant))
+	require.True(t, database.HasRustlsOffsets("arm64", c.Version, c.Variant))
+	built, err = os.ReadFile(calls)
+	require.NoError(t, err)
+	require.Equal(t, arm64Target+"\n", string(built), "resume must build only the missing target")
+}
+
+func BenchmarkCachedUpdate(b *testing.B) {
+	builder := testBuilder(b)
+	builder.cleanBuilds = true
+	var versions releaseConfig
+	require.NoError(b, readJSON(filepath.Join(builder.root, versionsPath), &versions))
+	opts := options{output: filepath.Join(builder.root, offsetsPath)}
+	require.NoError(b, copyFile(filepath.Join("../..", offsetsPath), opts.output))
+	b.Setenv("PATH", b.TempDir())
+	b.ReportAllocs()
+	for b.Loop() {
+		require.NoError(b, builder.update(b.Context(), versions, opts))
+	}
+}
+
+func fixtureBinaries(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile("../../internal/rustabi/testdata/rustls/rustls.elf")
+	require.NoError(t, err)
+	dir := t.TempDir()
+	// Only the architecture tag changes: these tests exercise updater bookkeeping.
+	machineOffset := len(elf.Header64{}.Ident) + binary.Size(elf.Header64{}.Type)
+	for target, machine := range map[string]elf.Machine{amd64Target: elf.EM_X86_64, arm64Target: elf.EM_AARCH64} {
+		binary.LittleEndian.PutUint16(data[machineOffset:], uint16(machine))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, target), data, 0o644))
+	}
+	return dir
 }

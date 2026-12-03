@@ -24,18 +24,17 @@ const (
 	offsetsDir       = "configs/offsets"
 	versionsPath     = offsetsDir + "/rust_versions.json"
 	dependenciesPath = offsetsDir + "/rust_dependencies.json"
-	measurementsPath = offsetsDir + "/rust_measurements.json"
 	offsetsPath      = "pkg/internal/ebpf/generictracer/rust_offsets.json"
 	fixturePath      = offsetsDir + "/rust"
 )
 
 type options struct {
-	maxDuration                          time.Duration
-	cleanBuilds                          bool
-	binary, output, work, cache, variant string
-	toolchains, targets, cases           []string
-	update, list, offline                bool
-	force, refreshLocks                  bool
+	maxDuration                   time.Duration
+	cleanBuilds                   bool
+	binary, output, work, variant string
+	toolchains, targets, cases    []string
+	update, list, offline         bool
+	force, refreshLocks           bool
 }
 
 func main() {
@@ -56,7 +55,6 @@ func parseOptions(args []string, stderr io.Writer) (options, error) {
 	flags.BoolVar(&opts.list, "list-cases", false, "print configured toolchains and fixture cases as JSON")
 	flags.StringVar(&opts.binary, "binary", "", "inspect an existing Rust executable containing DWARF")
 	flags.StringVar(&opts.output, "output", offsetsPath, "offset database")
-	flags.StringVar(&opts.cache, "cache", measurementsPath, "generator measurement cache (not embedded)")
 	flags.StringVar(&opts.variant, "variant", "", "known Rustls feature variant for -binary (otherwise unclassified)")
 	flags.StringVar(&opts.work, "work-dir", "", "directory for Cargo builds")
 	flags.Func("toolchains", "comma-separated compiler releases", func(s string) error {
@@ -74,7 +72,7 @@ func parseOptions(args []string, stderr io.Writer) (options, error) {
 	flags.BoolVar(&opts.offline, "offline", false, "use installed compilers and cached Cargo dependencies")
 	flags.DurationVar(&opts.maxDuration, "max-duration", 0, "stop after this duration, preserving completed measurements (0 means unlimited)")
 	flags.BoolVar(&opts.cleanBuilds, "clean-builds", false, "discard Rustls build artifacts and generated fixture directories to bound disk use")
-	flags.BoolVar(&opts.force, "force", false, "remeasure cached fixtures")
+	flags.BoolVar(&opts.force, "force", false, "remeasure recorded fixtures")
 	flags.BoolVar(&opts.refreshLocks, "refresh-locks", false, "refresh dependency snapshots")
 	if err := flags.Parse(args); err != nil {
 		return opts, err
@@ -150,36 +148,22 @@ func inspect(binary, output, variant string) error {
 		return err
 	}
 	measured.Variant = variant
-	return saveMeasurement(output, measured, nil)
+	_, err = saveMeasurement(output, measured)
+	return err
 }
 
-type measurementCacheEntry struct {
-	path, key, digest string
-}
-
-func saveMeasurement(output string, measured rustabi.Measurement, cache *measurementCacheEntry) error {
-	return withDirectoryLock(filepath.Dir(output), func() error {
-		database, err := rustabi.Load(output)
+func saveMeasurement(output string, measured rustabi.Measurement) (rustabi.Database, error) {
+	var database rustabi.Database
+	err := withDirectoryLock(filepath.Dir(output), func() error {
+		var err error
+		database, err = rustabi.Load(output)
 		if err != nil {
 			return err
 		}
 		if err := database.Add(measured); err != nil {
 			return err
 		}
-		var cached measurementCache
-		if cache != nil {
-			cached, err = loadMeasurementCache(output, cache.path)
-			if err != nil {
-				return err
-			}
-		}
-		if err := database.Write(output); err != nil {
-			return err
-		}
-		if cache != nil {
-			cached.Measurements[cache.key] = cache.digest
-			return writeMeasurementCache(output, cache.path, cached)
-		}
-		return nil
+		return database.Write(output)
 	})
+	return database, err
 }

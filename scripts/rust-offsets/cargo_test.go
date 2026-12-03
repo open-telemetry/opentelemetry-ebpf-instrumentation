@@ -16,13 +16,13 @@ import (
 	"go.opentelemetry.io/obi/internal/rustabi"
 )
 
-func testBuilder(t *testing.T) cargoBuilder {
-	t.Helper()
-	root := t.TempDir()
-	for _, path := range []string{versionsPath, dependenciesPath, fixturePath + "/Cargo.toml", fixturePath + "/library.rs", "scripts/rust-offsets/cargo.go"} {
-		require.NoError(t, copyFile(filepath.Join("../..", path), filepath.Join(root, path)))
+func testBuilder(tb testing.TB) cargoBuilder {
+	tb.Helper()
+	root := tb.TempDir()
+	for _, path := range []string{versionsPath, dependenciesPath, fixturePath + "/Cargo.toml", fixturePath + "/library.rs"} {
+		require.NoError(tb, copyFile(filepath.Join("../..", path), filepath.Join(root, path)))
 	}
-	return cargoBuilder{root: root, work: t.TempDir(), offline: true, log: io.Discard}
+	return cargoBuilder{root: root, work: tb.TempDir(), offline: true, log: io.Discard}
 }
 
 func latestFixture(t *testing.T, builder cargoBuilder) fixtureCase {
@@ -123,35 +123,36 @@ printf '# refreshed dependency graph\n' > "${manifest%/*}/Cargo.lock"
 	require.Equal(t, "# refreshed dependency graph\n", string(lock))
 }
 
-func TestFixtureDigestTracksDependenciesAndParser(t *testing.T) {
-	builder := testBuilder(t)
-	lock := filepath.Join(builder.work, "Cargo.lock")
-	require.NoError(t, os.WriteFile(lock, []byte("first graph"), 0o644))
-	c := fixtureCase{Name: "rustls-0.23.47-minimal", Library: "rustls", Version: "0.23.47", Variant: "minimal"}
-	first, err := fixtureDigest(builder.root, c, lock)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(lock, []byte("second graph"), 0o644))
-	second, err := fixtureDigest(builder.root, c, lock)
-	require.NoError(t, err)
-	require.NotEqual(t, first, second)
-	require.NoError(t, rustabi.WriteFile(filepath.Join(builder.root, "internal/rustabi/dwarf.go"), []byte("changed parser"), 0o644))
-	third, err := fixtureDigest(builder.root, c, lock)
-	require.NoError(t, err)
-	require.NotEqual(t, second, third)
-}
-
-func TestFixtureDigestIgnoresCommentsAndUnrelatedCommands(t *testing.T) {
+func TestPrepareCachesSnapshotsAndReloadsBeforeSaving(t *testing.T) {
 	builder := testBuilder(t)
 	c := latestFixture(t, builder)
-	lock := filepath.Join(builder.work, "Cargo.lock")
-	require.NoError(t, os.WriteFile(lock, []byte("dependencies"), 0o644))
-	parser := filepath.Join(builder.root, "internal/rustabi/dwarf.go")
-	require.NoError(t, rustabi.WriteFile(parser, []byte("package rustabi\nconst offset = 8\n"), 0o644))
-	first, err := fixtureDigest(builder.root, c, lock)
+	manifest, err := builder.prepare(t.Context(), c, "1.100.1", prepareOptions{})
 	require.NoError(t, err)
-	require.NoError(t, rustabi.WriteFile(parser, []byte("// Documentation change.\npackage rustabi\nconst offset=8 // explanation\n"), 0o644))
-	require.NoError(t, rustabi.WriteFile(filepath.Join(builder.root, "scripts/rust-offsets/main.go"), []byte("package main\nfunc main() {}\n"), 0o644))
-	second, err := fixtureDigest(builder.root, c, lock)
+	snapshotPath := filepath.Join(builder.root, dependenciesPath)
+	var snapshots map[string]dependencySnapshot
+	require.NoError(t, readJSON(snapshotPath, &snapshots))
+	require.NoError(t, os.Remove(snapshotPath))
+	_, err = builder.prepare(t.Context(), c, "1.100.1", prepareOptions{})
+	require.NoError(t, err, "cached snapshots must not be reread for each fixture")
+
+	concurrent := dependencySnapshot{Manifest: "another writer", Lock: []string{"preserve this snapshot"}}
+	snapshots["concurrent"] = concurrent
+	require.NoError(t, rustabi.WriteJSON(snapshotPath, snapshots))
+	fakeCargo(t, `
+test "$2" = generate-lockfile
+while [ "$#" -gt 0 ]; do
+    if [ "$1" = --manifest-path ]; then shift; manifest="$1"; fi
+    shift
+done
+printf '# refreshed\n' > "${manifest%/*}/Cargo.lock"
+`)
+	_, err = builder.prepare(t.Context(), c, "1.100.1", prepareOptions{updateSnapshot: true, refreshLocks: true})
 	require.NoError(t, err)
-	require.Equal(t, first, second)
+	var saved map[string]dependencySnapshot
+	require.NoError(t, readJSON(snapshotPath, &saved))
+	require.Equal(t, concurrent, saved["concurrent"])
+	require.Equal(t, []string{"# refreshed"}, saved[c.Name].Lock)
+	lock, err := os.ReadFile(filepath.Join(filepath.Dir(manifest), "Cargo.lock"))
+	require.NoError(t, err)
+	require.Equal(t, "# refreshed\n", string(lock))
 }

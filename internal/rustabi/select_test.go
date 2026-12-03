@@ -5,6 +5,7 @@ package rustabi
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"slices"
 	"testing"
@@ -233,4 +234,38 @@ func TestSelectRustlsOffsetsIndependentOfCompiler(t *testing.T) {
 		require.NoError(t, err, version)
 		require.Equal(t, expected, actual)
 	}
+}
+
+func TestHasRustlsOffsetsChecksRecordedMeasurement(t *testing.T) {
+	measured, err := Inspect("testdata/rustls/rustls.elf")
+	require.NoError(t, err)
+	measured.Variant = "minimal"
+	var database Database
+	require.NoError(t, database.Add(measured))
+	require.True(t, database.HasRustlsOffsets("amd64", "0.23.47", "minimal"))
+	require.False(t, database.HasRustlsOffsets("arm64", "0.23.47", "minimal"))
+	require.False(t, database.HasRustlsOffsets("amd64", "0.23.48", "minimal"))
+	require.False(t, database.HasRustlsOffsets("amd64", "0.23.47", "tls12"))
+
+	for _, fieldMissing := range []bool{false, true} {
+		t.Run(fmt.Sprintf("missing_field=%t", fieldMissing), func(t *testing.T) {
+			measured, err := Inspect("testdata/rustls/rustls.elf")
+			require.NoError(t, err)
+			measured.Variant = "minimal"
+			if fieldMissing {
+				delete(measured.Types[0].Fields, "buffer")
+			} else {
+				measured.Types = measured.Types[1:]
+			}
+			var database Database
+			addFeatureVariants(t, &database, measured)
+			require.True(t, database.HasRustlsOffsets("amd64", "0.23.47", "minimal"))
+			build := Build{Arch: measured.Compiler.Arch, Rustc: measured.Compiler.Rustc, Crates: CrateVersions{"rustls": {"0.23.47"}}}
+			layouts, err := SelectLayouts(build, database)
+			require.ErrorContains(t, err, readerType)
+			require.Zero(t, layouts.Rustls)
+		})
+	}
+	compilerOnly := Database{Profiles: database.Profiles}
+	require.False(t, compilerOnly.HasRustlsOffsets("amd64", "0.23.47", "minimal"))
 }

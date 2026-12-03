@@ -40,7 +40,6 @@ jobs:
         path: |
           configs/offsets/rust_versions.json
           configs/offsets/rust_dependencies.json
-          configs/offsets/rust_measurements.json
           pkg/internal/ebpf/generictracer/rust_offsets.json
         key: rust-offsets-v1-${{ hashFiles('configs/offsets/rust_*.json', 'pkg/internal/ebpf/generictracer/rust_offsets.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
         restore-keys: |
@@ -72,7 +71,6 @@ jobs:
         path: |
           configs/offsets/rust_versions.json
           configs/offsets/rust_dependencies.json
-          configs/offsets/rust_measurements.json
           pkg/internal/ebpf/generictracer/rust_offsets.json
     - name: "Save Cargo dependencies"
       if: always() && steps.cargo-cache.outcome == 'success'
@@ -92,7 +90,6 @@ jobs:
           ${{ runner.temp }}/rust-offsets.log
           configs/offsets/rust_versions.json
           configs/offsets/rust_dependencies.json
-          configs/offsets/rust_measurements.json
           pkg/internal/ebpf/generictracer/rust_offsets.json
     - name: "Update Go and Python offsets"
       run: make update-go-offsets update-python-offsets

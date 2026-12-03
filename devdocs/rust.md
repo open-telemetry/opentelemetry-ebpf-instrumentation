@@ -103,9 +103,9 @@ minors, excluding yanked releases, and the latest stable Rust compiler. It measu
 each Rustls version and feature variant once on amd64 and arm64 using that compiler,
 and updates `configs/offsets/rust_versions.json`, the consolidated dependency snapshot
 `configs/offsets/rust_dependencies.json`, and
-`pkg/internal/ebpf/generictracer/rust_offsets.json`. Generator cache digests are
-stored separately in `configs/offsets/rust_measurements.json` and are not embedded
-in OBI.
+`pkg/internal/ebpf/generictracer/rust_offsets.json`. The updater reads that database
+once and skips architecture/version/feature combinations already recorded.
+Runtime selection checks that the offsets it needs are available before using them. No separate measurement cache is needed.
 `make update-offsets` includes this target. `make docker-update-rust-offsets`
 provides the cross compilers in a container; the scheduled CI job runs the native
 target with its build tools installed.
@@ -115,17 +115,17 @@ baseline restores that checkpoint and skips completed cases; incomplete updates
 do not open a PR or prune the database. Logs include measurement timings.
 `-clean-builds` bounds disk use by removing previous Rustls build products and
 each generated fixture directory after its target measurements finish, including
-cache hits and failed or cancelled measurements. Dependency snapshots and saved
+already measured cases and failed or cancelled measurements. Dependency snapshots and saved
 measurements remain available for the next run.
-The measurement digest hashes fixture inputs and relevant Go code tokens, so
-comments, formatting, and unrelated command changes do not trigger rebuilds.
+Generator source changes do not trigger rebuilds. Use `-force` to remeasure
+recorded cases after an extractor or fixture correction; combine it with `-case`
+and `-targets` to limit the work. `-refresh-locks` also remeasures selected cases.
 
 The database stores each distinct type layout once. Runtime offset selection uses
 architecture, Rustls version, and feature coverage independently of the compiler
 version. Compiler records retain measurement provenance and identify executables
 that retain only a compiler commit. Stable Rust 1.97+ support is checked separately.
-The measurement cache also ignores compiler versions, so a compiler upgrade alone
-does not rebuild existing measurements. Rustls patch releases are measured
+A compiler upgrade alone does not rebuild existing measurements. Rustls patch releases are measured
 individually because their private layouts can change within a minor release.
 Conflicting measurements for the same architecture, library version, and feature
 variant are rejected, including conflicts measured with different compilers.

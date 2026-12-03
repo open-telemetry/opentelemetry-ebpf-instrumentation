@@ -93,6 +93,21 @@ func Load(path string) (Database, error) {
 	return database, database.validateReferences()
 }
 
+// HasRustlsOffsets checks for a recorded measurement; selection validates the fields before use.
+func (d Database) HasRustlsOffsets(arch, version, variant string) bool {
+	for _, entry := range d.Libraries {
+		if entry.Library != "rustls" || entry.Variant != variant || !slices.Contains(entry.Versions, version) {
+			continue
+		}
+		for _, build := range entry.Builds {
+			if d.Profiles[build].Arch == arch {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func compilerCommitsMatch(first, second string) bool {
 	return first == "" || second == "" || first == second
 }
@@ -113,9 +128,11 @@ func (d *Database) Add(measured Measurement) error {
 			if existing.CompilerCommit == "" {
 				next.Profiles[i].CompilerCommit = measured.Compiler.CompilerCommit
 			}
+
 			builds = append(builds, i)
 		}
 	}
+
 	if len(builds) == 0 {
 		builds = append(builds, len(next.Profiles))
 		next.Profiles = append(next.Profiles, measured.Compiler)
@@ -128,14 +145,17 @@ func (d *Database) Add(measured Measurement) error {
 		index := slices.IndexFunc(next.Types, func(existing TypeLayout) bool {
 			return existing.Type == layout.Type && maps.Equal(existing.Fields, layout.Fields)
 		})
+
 		if index < 0 {
 			index = len(next.Types)
 			layout.Fields = maps.Clone(layout.Fields)
 			next.Types = append(next.Types, layout)
 		}
+
 		key := libraryVersion{record.Library, record.Version}
 		groups[key] = append(groups[key], index)
 	}
+
 	for key, types := range groups {
 		slices.Sort(types)
 		entry := LibraryOffsets{Library: key.library, Versions: []string{key.version}, Variant: measured.Variant, Builds: builds, Types: types}
@@ -143,9 +163,11 @@ func (d *Database) Add(measured Measurement) error {
 			return err
 		}
 	}
+
 	if err := next.compact(); err != nil {
 		return err
 	}
+
 	*d = next
 	return nil
 }
@@ -157,16 +179,19 @@ func (d *Database) addLibrary(entry LibraryOffsets, compiler Profile) error {
 		if existing.Library != entry.Library || existing.Variant != entry.Variant || !slices.Contains(existing.Versions, version) {
 			continue
 		}
+
 		if slices.Equal(existing.Types, entry.Types) {
 			matching = i
 			continue
 		}
+
 		for _, build := range existing.Builds {
 			if d.Profiles[build].Arch == compiler.Arch {
 				return fmt.Errorf("conflicting offsets for %s %s variant %q on %s", entry.Library, version, entry.Variant, compiler.Arch)
 			}
 		}
 	}
+
 	if matching >= 0 {
 		existing := d.Libraries[matching]
 		entry.Builds = append(slices.Clone(existing.Builds), entry.Builds...)
@@ -175,10 +200,13 @@ func (d *Database) addLibrary(entry LibraryOffsets, compiler Profile) error {
 		if slices.Equal(entry.Builds, existing.Builds) {
 			return nil
 		}
+
 		// Extend only the measured version; the others have not been built with this compiler.
 		d.Libraries[matching].Versions = slices.DeleteFunc(slices.Clone(existing.Versions), func(v string) bool { return v == version })
 	}
+
 	d.Libraries = append(d.Libraries, entry)
+
 	return nil
 }
 
@@ -190,12 +218,14 @@ func reorder[T any](values []T) ([]T, map[int]int) {
 		order[i] = i
 		keys[i], _ = json.Marshal(values[i])
 	}
+
 	slices.SortFunc(order, func(i, j int) int { return bytes.Compare(keys[i], keys[j]) })
 	result := make([]T, len(values))
 	indices := make(map[int]int, len(values))
 	for next, old := range order {
 		result[next], indices[old] = values[old], next
 	}
+
 	return result, indices
 }
 
@@ -203,6 +233,7 @@ func (d *Database) compact() error {
 	if err := d.validateReferences(); err != nil {
 		return err
 	}
+
 	profiles, buildIDs := reorder(d.Profiles)
 	// Drop layouts that lost their last library reference during pruning.
 	used := map[int]bool{}
@@ -213,6 +244,7 @@ func (d *Database) compact() error {
 			}
 		}
 	}
+
 	var layouts []TypeLayout
 	oldIDs := map[int]int{}
 	for index, layout := range d.Types {
@@ -221,6 +253,7 @@ func (d *Database) compact() error {
 			layouts = append(layouts, layout)
 		}
 	}
+
 	layouts, sortedIDs := reorder(layouts)
 	var entries []LibraryOffsets
 	groups := map[string]int{}
@@ -228,34 +261,42 @@ func (d *Database) compact() error {
 		if len(entry.Versions) == 0 || len(entry.Builds) == 0 {
 			continue
 		}
+
 		entry.Builds = slices.Clone(entry.Builds)
 		entry.Types = slices.Clone(entry.Types)
 		for i, old := range entry.Builds {
 			entry.Builds[i] = buildIDs[old]
 		}
+
 		for i, old := range entry.Types {
 			entry.Types[i] = sortedIDs[oldIDs[old]]
 		}
+
 		slices.Sort(entry.Builds)
 		slices.Sort(entry.Types)
 		versions := entry.Versions
 		entry.Versions = nil
 		encoded, _ := json.Marshal(entry)
 		key := string(encoded)
+
 		index, found := groups[key]
 		if !found {
 			index = len(entries)
 			groups[key] = index
 			entries = append(entries, entry)
 		}
+
 		entries[index].Versions = append(entries[index].Versions, versions...)
 	}
+
 	for i := range entries {
 		slices.Sort(entries[i].Versions)
 		entries[i].Versions = slices.Compact(entries[i].Versions)
 	}
+
 	entries, _ = reorder(entries)
 	d.Profiles, d.Types, d.Libraries = profiles, layouts, entries
+
 	return nil
 }
 
@@ -266,12 +307,14 @@ func (d Database) validateReferences() error {
 				return fmt.Errorf("invalid Rust compiler index %d", index)
 			}
 		}
+
 		for _, index := range entry.Types {
 			if index < 0 || index >= len(d.Types) {
 				return fmt.Errorf("invalid Rust type layout index %d", index)
 			}
 		}
 	}
+
 	return nil
 }
 
@@ -279,6 +322,7 @@ func (d *Database) Write(path string) error {
 	if err := d.compact(); err != nil {
 		return err
 	}
+
 	return WriteJSON(path, d)
 }
 

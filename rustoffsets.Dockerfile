@@ -30,7 +30,6 @@ COPY scripts/rust-offsets/ scripts/rust-offsets/
 COPY configs/offsets/rust/ configs/offsets/rust/
 COPY configs/offsets/rust_versions.json configs/offsets/rust_versions.json
 COPY configs/offsets/rust_dependencies.json configs/offsets/rust_dependencies.json
-COPY configs/offsets/rust_measurements.json configs/offsets/rust_measurements.json
 COPY pkg/internal/ebpf/generictracer/rust_offsets.json pkg/internal/ebpf/generictracer/rust_offsets.json
 
 ARG TARGETARCH
@@ -48,5 +47,4 @@ RUN --mount=type=cache,id=rust-offsets-rustup-${TARGETARCH},target=/usr/local/ru
 FROM scratch AS export
 COPY --from=updater /src/configs/offsets/rust_versions.json /configs/offsets/rust_versions.json
 COPY --from=updater /src/configs/offsets/rust_dependencies.json /configs/offsets/rust_dependencies.json
-COPY --from=updater /src/configs/offsets/rust_measurements.json /configs/offsets/rust_measurements.json
 COPY --from=updater /src/pkg/internal/ebpf/generictracer/rust_offsets.json /pkg/internal/ebpf/generictracer/rust_offsets.json
