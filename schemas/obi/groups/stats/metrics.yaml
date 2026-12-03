@@ -32,6 +32,18 @@ metrics:
       - ref: dst.cidr
         requirement_level:
           conditionally_required: if stats.cidrs is configured
+      - ref: src.asn
+        requirement_level:
+          conditionally_required: if the stats GeoIP database is configured
+      - ref: dst.asn
+        requirement_level:
+          conditionally_required: if the stats GeoIP database is configured
+      - ref: src.country
+        requirement_level:
+          conditionally_required: if the stats GeoIP database is configured
+      - ref: dst.country
+        requirement_level:
+          conditionally_required: if the stats GeoIP database is configured
       - ref: k8s.cluster.name
         requirement_level:
           recommended: if Kubernetes decoration is enabled
@@ -112,6 +124,18 @@ metrics:
       - ref: dst.cidr
         requirement_level:
           conditionally_required: if stats.cidrs is configured
+      - ref: src.asn
+        requirement_level:
+          conditionally_required: if the stats GeoIP database is configured
+      - ref: dst.asn
+        requirement_level:
+          conditionally_required: if the stats GeoIP database is configured
+      - ref: src.country
+        requirement_level:
+          conditionally_required: if the stats GeoIP database is configured
+      - ref: dst.country
+        requirement_level:
+          conditionally_required: if the stats GeoIP database is configured
       - ref: k8s.cluster.name
         requirement_level:
           recommended: if Kubernetes decoration is enabled
@@ -191,6 +215,18 @@ metrics:
       - ref: dst.cidr
         requirement_level:
           conditionally_required: if stats.cidrs is configured
+      - ref: src.asn
+        requirement_level:
+          conditionally_required: if the stats GeoIP database is configured
+      - ref: dst.asn
+        requirement_level:
+          conditionally_required: if the stats GeoIP database is configured
+      - ref: src.country
+        requirement_level:
+          conditionally_required: if the stats GeoIP database is configured
+      - ref: dst.country
+        requirement_level:
+          conditionally_required: if the stats GeoIP database is configured
       - ref: network.io.direction
         requirement_level: recommended
       - ref: network.tcp.handshake.role
@@ -276,6 +312,18 @@ metrics:
       - ref: dst.cidr
         requirement_level:
           conditionally_required: if stats.cidrs is configured
+      - ref: src.asn
+        requirement_level:
+          conditionally_required: if the stats GeoIP database is configured
+      - ref: dst.asn
+        requirement_level:
+          conditionally_required: if the stats GeoIP database is configured
+      - ref: src.country
+        requirement_level:
+          conditionally_required: if the stats GeoIP database is configured
+      - ref: dst.country
+        requirement_level:
+          conditionally_required: if the stats GeoIP database is configured
       - ref: reason
         requirement_level: opt_in
       - ref: network.tcp.handshake.role
@@ -359,6 +407,18 @@ metrics:
       - ref: dst.cidr
         requirement_level:
           conditionally_required: if stats.cidrs is configured
+      - ref: src.asn
+        requirement_level:
+          conditionally_required: if the stats GeoIP database is configured
+      - ref: dst.asn
+        requirement_level:
+          conditionally_required: if the stats GeoIP database is configured
+      - ref: src.country
+        requirement_level:
+          conditionally_required: if the stats GeoIP database is configured
+      - ref: dst.country
+        requirement_level:
+          conditionally_required: if the stats GeoIP database is configured
       - ref: network.tcp.handshake.role
         requirement_level: opt_in
       - ref: k8s.cluster.name
@@ -442,6 +502,18 @@ metrics:
       - ref: dst.cidr
         requirement_level:
           conditionally_required: if stats.cidrs is configured
+      - ref: src.asn
+        requirement_level:
+          conditionally_required: if the stats GeoIP database is configured
+      - ref: dst.asn
+        requirement_level:
+          conditionally_required: if the stats GeoIP database is configured
+      - ref: src.country
+        requirement_level:
+          conditionally_required: if the stats GeoIP database is configured
+      - ref: dst.country
+        requirement_level:
+          conditionally_required: if the stats GeoIP database is configured
       - ref: network.io.direction
         requirement_level: recommended
       - ref: network.tcp.reset.cause

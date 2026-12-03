@@ -22,6 +22,9 @@ services:
       - SHUTDOWN_TARGET_ADDRESS=testserver:8083
       - READ_SHUTDOWN_TARGET_ADDRESS=testserver:8084
       - HOLD_TARGET_ADDRESS=testserver:8080
+      - HOLD_START_DELAY=${STAT_HOLD_START_DELAY:-0s}
+      - REUSE_FIRST_TARGET_ADDRESS=testserver:8080
+      - REUSE_SECOND_TARGET_ADDRESS=testserver:8081
       - START_DELAY=${STAT_CLIENT_START_DELAY:-0s}
 
   testclient-retransmit:
@@ -77,7 +80,7 @@ services:
 
   # OpenTelemetry Collector
   otelcol:
-    image: otel/opentelemetry-collector-contrib:0.165.0@sha256:e40d61f10c9a617cca1ffd1be4d7e2b3a4b0f0001798ff07e58cabe82e618cea
+    image: otel/opentelemetry-collector-contrib:0.166.0@sha256:3e18fe04181de50bdd72e23ad4a4d6214b54351e63d496f1c58127cc4541ad7f
     container_name: otel-col
     deploy:
       resources:

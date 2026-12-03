@@ -177,6 +177,33 @@ func testStatMetricsTCPIoGo(t *testing.T) {
 	}
 }
 
+// The client's hold connection sends "hold probe\n" (11 bytes) once and never closes, so only a
+// sweep of tcp_io_accum exports it. Every other connection to 8080 sends "Hello World N\n" and closes.
+func testStatMetricsTCPIoIdleGo(t *testing.T) {
+	pq := promtest.Client{HostPort: prometheusHostPort}
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		results, err := pq.Query(`obi_stat_tcp_io_bytes_total{dst_port="8080",network_io_direction="transmit"} == 11`)
+		require.NoError(ct, err)
+		enoughPromResults(ct, results)
+	}, testTimeout, 100*time.Millisecond)
+}
+
+// The client's reuse socket sends 211 bytes to 8080, disconnects with connect(AF_UNSPEC), then
+// connects to 8081 and sends 223 bytes without closing. Each connection must report its own bytes
+// under its own destination port.
+func testStatMetricsTCPIoSocketReuseGo(t *testing.T) {
+	pq := promtest.Client{HostPort: prometheusHostPort}
+	for dstPort, sent := range map[string]string{"8080": "211", "8081": "223"} {
+		t.Run("dst_port="+dstPort, func(t *testing.T) {
+			require.EventuallyWithT(t, func(ct *assert.CollectT) {
+				results, err := pq.Query(`obi_stat_tcp_io_bytes_total{dst_port="` + dstPort + `",network_io_direction="transmit"} == ` + sent)
+				require.NoError(ct, err)
+				enoughPromResults(ct, results)
+			}, testTimeout, 100*time.Millisecond)
+		})
+	}
+}
+
 func testStatMetricsTCPIoRoleGo(t *testing.T) {
 	pq := promtest.Client{HostPort: prometheusHostPort}
 	for _, direction := range []string{"transmit", "receive"} {

@@ -117,6 +117,24 @@ section empty once drained.
   For forward proxies, the parsed URL scheme can describe the upstream request rather than
   the client-to-proxy transport.
 
+- Echo versions >= v4.13.4 (v4) and >= v5.0.0 (v5) now supply declared route templates from their built-in
+  routers, including group prefixes and wildcard syntax, when Go route harvesting
+  is enabled.
+  Server span names and `http.route` values (including Prometheus `http_route`
+  labels) can change from inferred paths or outer ServeMux matches to Echo
+  templates, aggregating IDs under the same route. Raw `url.path` is unchanged.
+  Explicit route configuration and disabled-harvesting behavior are unchanged.
+  This adds instrumentation coverage in a v1 minor release under `VERSIONING.md`
+  and the correctness-fix allowance in `TELEMETRY.md`; no telemetry identifiers
+  are renamed, so no schema transformation is required. Custom v5 routers are not
+  included.
+  Route harvesting requires the Echo context to reference the captured incoming
+  request. Replacing that request before routing retains the outer-router or
+  unmatched-route fallback instead of harvesting Echo's template. Auxiliary
+  lookups on separate requests, before or after routing, do not replace its route.
+  Offsets are tracked through v4.16.6 and v5.4.7; runtime integration coverage is
+  currently at v4.13.4 and v5.0.0.
+
 - HTTP metrics support `network.protocol.version` (`network_protocol_version` in
   Prometheus). It is opt-in on the stable duration metrics to preserve existing series,
   and enabled by default on the development body-size metrics. Select it through
@@ -197,6 +215,12 @@ section empty once drained.
   hosts with context propagation enabled, in both OTLP and Prometheus. Kernel TLS sends are
   counted too, and on kernels before 6.5 every sendpage path: `sendfile()`, splice, and
   in-kernel senders such as NFS, NVMe/TCP, iSCSI, Ceph and ESP-in-TCP.
+- `obi.stat.tcp.io` (`obi_stat_tcp_io_bytes_total` in Prometheus) reports the bytes of every
+  open connection every 10 seconds. Before, a socket's bytes were exported every 10 send or
+  receive calls or when it closed: an idle keep-alive connection reported nothing until it
+  closed, and a busy one within a few seconds. Idle connections now report earlier, busy ones
+  up to about 10 seconds later. For connections that close normally, totals are unchanged, in
+  both OTLP and Prometheus.
 - A worker that takes jobs off a Redis queue outside a request gets one trace per job, rooted
   at the fetch that took it, instead of a trace per call. Spans and metrics are unchanged; the
   client spans of a job gain a parent. A Config v2 rule turns it off with
@@ -217,6 +241,14 @@ section empty once drained.
   Explicit and Kubernetes namespaces take precedence.
 - Docker preserves automatically detected service namespaces, including Node.js and Deno package scopes,
   when it assigns a container or Compose service name.
+- With a stats GeoIP database configured, the stat metrics carry `src.country`, `dst.country`,
+  `src.asn` and `dst.asn` (`src_country`, `dst_country`, `src_asn`, `dst_asn` in Prometheus)
+  by default. Deployments that configured it only for `filter.stats` get the attributes too.
+  `attributes.select` can exclude them.
+- `obi.network.inter.zone.bytes` (`obi_network_inter_zone_bytes_total`) no longer counts
+  flows where either peer has no known zone, such as traffic to external addresses. Those
+  series, with an empty `src.zone` or `dst.zone`, disappear; their bytes are still in
+  `obi.network.flow.bytes`.
 
 ## Hosting notes
 

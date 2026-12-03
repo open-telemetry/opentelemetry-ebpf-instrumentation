@@ -17,11 +17,6 @@ enum stat_type : u8 {
     k_stat_type_tcp_reset = 6,
 };
 
-// batch size used in tcp io metric
-enum {
-    k_tcp_io_batch_size = 10,
-};
-
 enum tcp_handshake_role : u8 {
     role_unknown = 0,
     role_client = 1,

@@ -16,7 +16,8 @@ import (
 func TestStat_GoStatMetrics(t *testing.T) {
 	compose, err := docker.ComposeSuite("docker-compose-go-stat-metrics.yml", path.Join(pathOutput, "test-suite-go-stat-metrics.log"))
 	require.NoError(t, err)
-	compose.Env = append(compose.Env, `TEST_SERVICE_PORTS=8381:8080`, `OTEL_EBPF_CONFIG_SUFFIX=-go-stat-metrics`, `PROM_CONFIG_SUFFIX=-promscrape-otel`)
+	// the hold connection sends after OBI attached; the other client traffic starts at once
+	compose.Env = append(compose.Env, `TEST_SERVICE_PORTS=8381:8080`, `OTEL_EBPF_CONFIG_SUFFIX=-go-stat-metrics`, `PROM_CONFIG_SUFFIX=-promscrape-otel`, `STAT_HOLD_START_DELAY=30s`)
 	require.NoError(t, compose.Up())
 	t.Run("Go Stat Metrics TCP RTT tests", testStatMetricsTCPRttGo)
 	t.Run("Go Stat Metrics TCP RTT role after shutdown tests", testStatMetricsTCPRttRoleAfterShutdownGo)
@@ -25,7 +26,11 @@ func TestStat_GoStatMetrics(t *testing.T) {
 	t.Run("Go Stat Metrics TCP Retransmits tests", testStatMetricsTCPRetransmitsGo)
 	t.Run("Go Stat Metrics TCP IO tests", testStatMetricsTCPIoGo)
 	t.Run("Go Stat Metrics TCP IO role tests", testStatMetricsTCPIoRoleGo)
+	// Before the subtests that wait for a sweep: the client opens connections meanwhile, and weaver
+	// gets every series again each second, too many to check in time. They add no new signal.
 	runWeaverValidation(t)
+	t.Run("Go Stat Metrics TCP IO idle connection tests", testStatMetricsTCPIoIdleGo)
+	t.Run("Go Stat Metrics TCP IO socket reuse tests", testStatMetricsTCPIoSocketReuseGo)
 	require.NoError(t, compose.Close())
 }
 
@@ -43,6 +48,8 @@ func TestStat_GoStatMetricsContextPropagation(t *testing.T) {
 		}, testTimeout, cpPollInterval)
 	})
 	t.Run("Go Stat Metrics TCP IO tests", testStatMetricsTCPIoGo)
+	// the start delay makes the hold connection send after OBI attached
+	t.Run("Go Stat Metrics TCP IO idle connection tests", testStatMetricsTCPIoIdleGo)
 	runWeaverValidation(t)
 	require.NoError(t, compose.Close())
 }

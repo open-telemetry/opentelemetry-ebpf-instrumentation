@@ -27,6 +27,7 @@ const (
 	wireParentNone wireParent = iota
 	wireParentServer
 	wireParentThread
+	wireParentCopy
 )
 
 const wireParentH2ConnID = 77
@@ -42,6 +43,7 @@ func TestWireParentResolution(t *testing.T) {
 			name                                         string
 			indexed, ambiguous, ended, future, forwarded bool
 			sameTrace, hasWire, invalidTrace             bool
+			copied, deadCopy                             bool
 			tokioThread                                  *BpfRustThreadStateT
 			clientContext                                uint8
 			parent                                       wireParent
@@ -57,6 +59,8 @@ func TestWireParentResolution(t *testing.T) {
 			{name: "hyper_handoff_uses_thread", tokioThread: polling, parent: wireParentThread},
 			{name: "tokio_between_polls_rejects_thread", tokioThread: betweenPolls},
 			{name: "tokio_client_without_parent_rejects_thread", tokioThread: polling, clientContext: 1},
+			{name: "tokio_copy_parents_call", tokioThread: polling, copied: true, parent: wireParentCopy},
+			{name: "tokio_dead_copy_rejects_thread", tokioThread: polling, copied: true, deadCopy: true},
 			{name: "hyper_handoff_prefers_wire_parent", tokioThread: polling, indexed: true, hasWire: true, parent: wireParentServer},
 			{name: "no_wire_keeps_thread_lookup", indexed: true, parent: wireParentThread},
 			{name: "invalid_wire_clears_inferred_parent", indexed: true, sameTrace: true, hasWire: true, invalidTrace: true, parent: wireParentNone},
@@ -125,6 +129,16 @@ func TestWireParentResolution(t *testing.T) {
 					pidTgid := uint64(pid)<<32 | uint64(key.P_key.Tid)
 					require.NoError(t, objects.RustThreads.Update(pidTgid, test.tokioThread, ebpf.UpdateAny))
 				}
+				copied := BpfTpInfoPidT{Tp: tp, Pid: pid, Valid: 1, ReqType: ebpfcommon.EventTypeHTTPRequest, ResponseSent: 1}
+				copy(copied.Tp.SpanId[:], bytes.Repeat([]byte{0x66}, 8))
+				if test.copied {
+					// A dead copy must stop the lookup, not fall back to the thread.
+					if test.deadCopy {
+						copied.Valid = 0
+					}
+					task := BpfRustTaskKeyT{Addr: test.tokioThread.Tasks[0], Pid: pid}
+					require.NoError(t, objects.RustTasks.Update(task, copied, ebpf.UpdateAny))
+				}
 				headers := "GET / HTTP/1.1\r\nHost: localhost\r\n"
 				wireTrace := tp.TraceId
 				if test.invalidTrace {
@@ -150,6 +164,7 @@ func TestWireParentResolution(t *testing.T) {
 				wantParent := map[wireParent][8]byte{
 					wireParentServer: tp.SpanId,
 					wireParentThread: thread.Tp.SpanId,
+					wireParentCopy:   copied.Tp.SpanId,
 				}[test.parent]
 				require.Equal(t, wantParent, client.Tp.ParentId)
 
@@ -157,7 +172,11 @@ func TestWireParentResolution(t *testing.T) {
 					if test.parent == wireParentNone {
 						require.NotEqual(t, thread.Tp.TraceId, client.Tp.TraceId)
 					} else {
-						require.Equal(t, thread.Tp.TraceId, client.Tp.TraceId)
+						wantTrace := map[wireParent][16]byte{
+							wireParentThread: thread.Tp.TraceId,
+							wireParentCopy:   copied.Tp.TraceId,
+						}[test.parent]
+						require.Equal(t, wantTrace, client.Tp.TraceId)
 					}
 					return
 				}
