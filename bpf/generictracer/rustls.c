@@ -309,10 +309,11 @@ static __always_inline void rustls_process_entry(u64 id, u64 object, u64 deframe
     args->common = object + config->tls_common;
     bpf_dbg_printk("process common=%llx", args->common);
 
-    // Older Rustls embeds this buffer at a feature-dependent offset. Its handshake
-    // writes establish the cipher binding; only newer versions pass a safe pointer.
+    // Only ConnectionCore in 0.22.1+ receives the deframer as an argument. Older Rustls
+    // embeds it at a feature-dependent offset, so it and the ConnectionCommon wrapper
+    // rely on the cipher binding that handshake writes establish.
     ssl_pid_connection_info_t *connection = NULL;
-    if (config->tls_external_deframer) {
+    if (config->tls_external_deframer && deframer) {
         connection = rustls_read_connection(id, deframer);
     }
 
@@ -330,12 +331,20 @@ static __always_inline void rustls_process_entry(u64 id, u64 object, u64 deframe
     }
 }
 
-// At process_new_packets entry, we match the encrypted deframer bytes to a socket read or
-// we reuse the existing cipher binding. Here we save that connection for the return hook.
-// Client and server, both ConnectionCore and older ConnectionCommon, use this hook.
+// At ConnectionCore::process_new_packets entry, we match the encrypted deframer bytes to a
+// socket read or we reuse the existing cipher binding. Here we save that connection for the
+// return hook.
 SEC("uprobe/rust:rustls_process")
 int GUARDED_PROG(obi_rustls_process, struct pt_regs *, ctx) {
     rustls_process_entry(bpf_get_current_pid_tgid(), rust_sret_arg1(ctx), rust_sret_arg2(ctx));
+    return 0;
+}
+
+// ConnectionCommon::process_new_packets takes no deframer argument, so this entry
+// reuses only the existing cipher binding.
+SEC("uprobe/rust:rustls_process_legacy")
+int GUARDED_PROG(obi_rustls_process_legacy, struct pt_regs *, ctx) {
+    rustls_process_entry(bpf_get_current_pid_tgid(), rust_sret_arg1(ctx), 0);
     return 0;
 }
 
