@@ -25,11 +25,13 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/hashicorp/golang-lru/v2/simplelru"
 
 	attr "go.opentelemetry.io/obi/pkg/export/attributes/names"
 	ikube "go.opentelemetry.io/obi/pkg/internal/kube"
+	"go.opentelemetry.io/obi/pkg/internal/netns"
 	"go.opentelemetry.io/obi/pkg/internal/pipe"
 	"go.opentelemetry.io/obi/pkg/kube"
 	"go.opentelemetry.io/obi/pkg/kube/kubecache/informer"
@@ -104,6 +106,8 @@ type decorator struct {
 	alreadyLoggedIPs *simplelru.LRU[string, struct{}]
 	store            *kube.Store
 	clusterName      string
+	// host addresses, which the Node object might not list (e.g. IPv6 on an IPv4 cluster)
+	hostIPs []string
 }
 
 func (n *decorator) transform(a *pipe.CommonAttrs) bool {
@@ -121,6 +125,9 @@ func (n *decorator) transform(a *pipe.CommonAttrs) bool {
 // decorate the item with Kube metadata. Returns false if there is no metadata found for such IP
 func (n *decorator) decorate(a *pipe.CommonAttrs, prefix, ip string) bool {
 	cachedObj := n.store.ObjectMetaByIP(ip)
+	if cachedObj == nil {
+		cachedObj = n.hostNode(ip)
+	}
 	if cachedObj == nil {
 		if n.log.Enabled(context.TODO(), slog.LevelDebug) {
 			// avoid spoofing the debug logs with the same message for each item whose IP can't be decorated
@@ -171,6 +178,19 @@ func (n *decorator) decorate(a *pipe.CommonAttrs, prefix, ip string) bool {
 	return true
 }
 
+// hostNode finds the local Node through another host address that the Node object lists
+func (n *decorator) hostNode(ip string) *ikube.CachedObjMeta {
+	if !slices.Contains(n.hostIPs, ip) {
+		return nil
+	}
+	for _, hostIP := range n.hostIPs {
+		if obj := n.store.ObjectMetaByIP(hostIP); obj != nil && obj.Meta.Kind == "Node" {
+			return obj
+		}
+	}
+	return nil
+}
+
 func (n *decorator) nodeLabels(a *pipe.CommonAttrs, prefix string, meta *informer.ObjectMeta) {
 	var nodeLabels map[string]string
 	// add any other ownership label (they might be several, e.g. replicaset and deployment)
@@ -206,6 +226,10 @@ func newDecorator(ctx context.Context, cfg *transform.KubernetesDecorator, provi
 		log:         log(),
 		clusterName: transform.KubeClusterNameWithMetadataProvider(ctx, cfg, provider),
 		store:       store,
+	}
+	if nt.hostIPs, err = netns.HostIPs(); err != nil {
+		nt.log.Info("can't list the host addresses. Node addresses missing from the Node object won't be decorated",
+			"error", err)
 	}
 	if nt.log.Enabled(ctx, slog.LevelDebug) {
 		var err error

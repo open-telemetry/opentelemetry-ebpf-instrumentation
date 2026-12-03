@@ -223,3 +223,57 @@ func TestTransform_SrcAndDstPods(t *testing.T) {
 	assert.Equal(t, "backend", a.Metadata[attr.ServicePeerName])
 	assert.Equal(t, "api", a.Metadata[attr.ServicePeerNamespace])
 }
+
+func TestDecorate_HostAddressUsesLocalNode(t *testing.T) {
+	notifier := &fakeNotifier{}
+	store := kube.NewStore(notifier, kube.ResourceLabels{}, nil, imetrics.NoopReporter{})
+
+	_ = store.On(&informer.Event{Type: informer.EventType_CREATED, Resource: &informer.ObjectMeta{
+		Name:   "worker-node",
+		Ips:    []string{"10.0.1.1"},
+		Kind:   "Node",
+		Labels: map[string]string{cloudZoneLabel: "us-east-2a"},
+	}})
+	_ = store.On(&informer.Event{Type: informer.EventType_CREATED, Resource: &informer.ObjectMeta{
+		Name:      "web-pod",
+		Namespace: "web",
+		Ips:       []string{"10.0.0.10"},
+		Kind:      "Pod",
+		Pod:       &informer.PodInfo{},
+	}})
+
+	dec := newTestDecorator(t, store)
+	dec.hostIPs = []string{"10.0.0.10", "10.0.1.1", "2600:1f18::5"}
+	a := &pipe.CommonAttrs{
+		SrcAddr: ipAddr("2600:1f18::5"),
+		DstAddr: ipAddr("2600:1f18::99"),
+	}
+
+	assert.False(t, dec.transform(a))
+
+	assert.Equal(t, "worker-node", a.Metadata[attr.Name(attrPrefixSrc+attrSuffixName)])
+	assert.Equal(t, "Node", a.Metadata[attr.Name(attrPrefixSrc+attrSuffixType)])
+	assert.Equal(t, "us-east-2a", a.SrcZone)
+	assert.Empty(t, a.Metadata[attr.Name(attrPrefixDst+attrSuffixName)])
+}
+
+func TestDecorate_HostAddressWithoutKnownNode(t *testing.T) {
+	notifier := &fakeNotifier{}
+	store := kube.NewStore(notifier, kube.ResourceLabels{}, nil, imetrics.NoopReporter{})
+
+	_ = store.On(&informer.Event{Type: informer.EventType_CREATED, Resource: &informer.ObjectMeta{
+		Name:      "obi-pod",
+		Namespace: "obi",
+		Ips:       []string{"10.0.0.10"},
+		Kind:      "Pod",
+		Pod:       &informer.PodInfo{},
+	}})
+
+	// addresses of a Pod network namespace, where no address belongs to a Node
+	dec := newTestDecorator(t, store)
+	dec.hostIPs = []string{"10.0.0.10", "2600:1f18::5"}
+	a := &pipe.CommonAttrs{Metadata: map[attr.Name]string{}}
+
+	assert.False(t, dec.decorate(a, attrPrefixSrc, "2600:1f18::5"))
+	assert.Empty(t, a.Metadata[attr.Name(attrPrefixSrc+attrSuffixName)])
+}

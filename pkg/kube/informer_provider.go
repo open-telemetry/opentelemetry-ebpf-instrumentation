@@ -8,19 +8,23 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 	"text/template"
 	"time"
 
+	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
 	"go.opentelemetry.io/obi/pkg/export/imetrics"
+	"go.opentelemetry.io/obi/pkg/internal/netns"
 	"go.opentelemetry.io/obi/pkg/kube/kubecache"
 	"go.opentelemetry.io/obi/pkg/kube/kubecache/meta"
 	"go.opentelemetry.io/obi/pkg/kube/kubeflags"
@@ -269,6 +273,9 @@ func checkLocalHostNameWithNodeName(
 	}
 	switch len(submatches) {
 	case 0:
+		if nodeName, ok := nodeByAddress(log, nodes.Items, podHostName); ok {
+			return nodeName, nil
+		}
 		log.Warn("could not get any node name corresponding to the OBI pod."+
 			" This could involve missing or incorrect Kubernetes metadata", "hostName", podHostName)
 	case 1:
@@ -281,6 +288,39 @@ func checkLocalHostNameWithNodeName(
 	}
 
 	return podHostName, nil
+}
+
+// hostIPs is injectable for testing
+var hostIPs = netns.HostIPs
+
+// EKS Auto Mode names Nodes after the instance ID, so the hostname only appears among the Node addresses
+func nodeByAddress(log *slog.Logger, nodes []v1.Node, hostName string) (string, bool) {
+	if name, ok := nodeWithAddress(nodes, func(addr v1.NodeAddress) bool {
+		name := strings.ToLower(addr.Address)
+		return (addr.Type == v1.NodeHostName || addr.Type == v1.NodeInternalDNS) &&
+			(name == hostName || strings.HasPrefix(name, hostName+"."))
+	}); ok {
+		return name, true
+	}
+
+	localIPs, err := hostIPs()
+	if err != nil {
+		log.Debug("can't list the host addresses to find the local node", "error", err)
+		return "", false
+	}
+	return nodeWithAddress(nodes, func(addr v1.NodeAddress) bool {
+		ip := net.ParseIP(addr.Address)
+		return ip != nil && slices.Contains(localIPs, ip.String())
+	})
+}
+
+func nodeWithAddress(nodes []v1.Node, match func(v1.NodeAddress) bool) (string, bool) {
+	for i := range nodes {
+		if slices.ContainsFunc(nodes[i].Status.Addresses, match) {
+			return nodes[i].Name, true
+		}
+	}
+	return "", false
 }
 
 // initLocalInformers initializes an informer client that directly connects to the Node Kube API
