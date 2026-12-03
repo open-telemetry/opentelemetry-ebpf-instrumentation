@@ -4,7 +4,6 @@
 package otel
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -14,9 +13,11 @@ import (
 	"go.opentelemetry.io/otel/sdk/instrumentation"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 
+	"go.opentelemetry.io/obi/pkg/export"
 	"go.opentelemetry.io/obi/pkg/export/attributes"
 	otelmetric "go.opentelemetry.io/obi/pkg/export/otel/metric"
 	"go.opentelemetry.io/obi/pkg/export/otel/otelcfg"
+	"go.opentelemetry.io/obi/pkg/export/otel/perapp"
 	"go.opentelemetry.io/obi/pkg/internal/pipe"
 	"go.opentelemetry.io/obi/pkg/internal/pipe/dstlimit"
 	"go.opentelemetry.io/obi/pkg/internal/statsolly/ebpf"
@@ -57,7 +58,37 @@ func TestStatHistogramView_ExplicitUsesBuckets(t *testing.T) {
 }
 
 func TestStatMetricsLimitDstNames(t *testing.T) {
-	defer otelcfg.RestoreEnvAfterExecution()()
+	me, input := startLimitedStatExporter(t)
+
+	input.Send([]*ebpf.Stat{
+		{CommonAttrs: pipe.CommonAttrs{SrcName: "svc-a", DstName: "svc-b"}, TCPRtt: &ebpf.TCPRtt{SrttUs: 100}},
+		{CommonAttrs: pipe.CommonAttrs{SrcName: "svc-a", DstName: "svc-c"}, TCPRtt: &ebpf.TCPRtt{SrttUs: 200}},
+	})
+
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		assert.ElementsMatch(ct, []string{"svc-b", dstlimit.OtherName}, dstNames(me.tcpRtt.entries.All()))
+	}, 5*time.Second, 10*time.Millisecond)
+}
+
+func TestStatMetricsCountOnlyReportedDstNames(t *testing.T) {
+	me, input := startLimitedStatExporter(t)
+
+	input.Send([]*ebpf.Stat{
+		// tcp io does not report dst.name, so its destinations take no name slot
+		{CommonAttrs: pipe.CommonAttrs{SrcName: "svc-a", DstName: "svc-x"}, TCPIo: &ebpf.TCPIo{Bytes: 100}},
+		{CommonAttrs: pipe.CommonAttrs{SrcName: "svc-a", DstName: "svc-b"}, TCPRtt: &ebpf.TCPRtt{SrttUs: 200}},
+	})
+
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		assert.ElementsMatch(ct, []string{"svc-b"}, dstNames(me.tcpRtt.entries.All()))
+		assert.Len(ct, me.tcpIo.entries.All(), 1)
+	}, 5*time.Second, 10*time.Millisecond)
+}
+
+// startLimitedStatExporter runs a stat exporter that reports one destination name per source,
+// with dst.name selected for tcp rtt but not for tcp io.
+func startLimitedStatExporter(t *testing.T) (*statMetricsExporter, *msg.Queue[[]*ebpf.Stat]) {
+	t.Cleanup(otelcfg.RestoreEnvAfterExecution())
 	mcfg := &otelcfg.MetricsConfig{
 		MetricsEndpoint:   "http://foo",
 		Interval:          10 * time.Millisecond,
@@ -70,25 +101,15 @@ func TestStatMetricsLimitDstNames(t *testing.T) {
 	}, &StatMetricsConfig{
 		SelectorCfg: &attributes.SelectorConfig{
 			SelectionCfg: map[attributes.Section]attributes.InclusionLists{
-				attributes.StatTCPIo.Section: {Include: []string{"src.name", "dst.name"}},
+				attributes.StatTCPRtt.Section: {Include: []string{"src.name", "dst.name"}},
+				attributes.StatTCPIo.Section:  {Include: []string{"src.name"}},
 			},
 		},
 		Metrics:           mcfg,
-		CommonCfg:         &mpConfig,
+		CommonCfg:         &perapp.GlobalMetricsConfig{Features: export.FeatureStatsTCPRtt | export.FeatureStatsTCPIo},
 		DstNamesPerSource: 1,
 	}, input)
 	require.NoError(t, err)
-
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	go me.Do(ctx)
-
-	input.Send([]*ebpf.Stat{
-		{CommonAttrs: pipe.CommonAttrs{SrcName: "svc-a", DstName: "svc-b"}, TCPIo: &ebpf.TCPIo{Bytes: 100}},
-		{CommonAttrs: pipe.CommonAttrs{SrcName: "svc-a", DstName: "svc-c"}, TCPIo: &ebpf.TCPIo{Bytes: 200}},
-	})
-
-	require.EventuallyWithT(t, func(ct *assert.CollectT) {
-		assert.ElementsMatch(ct, []string{"svc-b", dstlimit.OtherName}, dstNames(me.tcpIo.entries.All()))
-	}, 5*time.Second, 10*time.Millisecond)
+	go me.Do(t.Context())
+	return me, input
 }

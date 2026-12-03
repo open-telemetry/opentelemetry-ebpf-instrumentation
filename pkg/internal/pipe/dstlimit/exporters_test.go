@@ -62,9 +62,10 @@ func (m *otlpMetric) Remove(_ context.Context, opts ...metric.RemoveOption) {
 	delete(m.live, removed.Equivalent())
 }
 
-func (m *otlpMetric) report(r *record) {
+func (m *otlpMetric) report(r *record) bool {
 	_, set := m.expirer.ForRecord(r)
 	m.live[set.Equivalent()] = set
+	return true
 }
 
 // limitedNames returns, per source, the destination names that count towards the limit.
@@ -90,8 +91,9 @@ func newPromMetric(clock *fakeClock) *promMetric {
 	return &promMetric{expirer: prom.NewExpirer[prometheus.Counter](vec.MetricVec, clock.Now, ttl)}
 }
 
-func (m *promMetric) report(r *record) {
+func (m *promMetric) report(r *record) bool {
 	m.expirer.WithLabelValues(r.attrs.SrcName, r.attrs.DstName).Metric.Inc()
+	return true
 }
 
 // scrape returns, per source, the scraped destination names that count towards the limit.
@@ -157,24 +159,22 @@ func TestExportersStayWithinLimit(t *testing.T) {
 			}
 		}
 
-		otlpLimiter.Export(batch, func(r *record) {
+		otlpLimiter.Export(batch, func(r *record) bool {
 			elapse(time.Second)
 			if r.rtt {
-				otlpRtt.report(r)
-			} else {
-				otlpIo.report(r)
+				return otlpRtt.report(r)
 			}
+			return otlpIo.report(r)
 		})
 		assertWithinLimit(t, step, otlpRtt.limitedNames())
 		assertWithinLimit(t, step, otlpIo.limitedNames())
 
-		promLimiter.Export(batch, func(r *record) {
+		promLimiter.Export(batch, func(r *record) bool {
 			elapse(time.Second)
 			if r.rtt {
-				promRtt.report(r)
-			} else {
-				promIo.report(r)
+				return promRtt.report(r)
 			}
+			return promIo.report(r)
 		})
 		if rnd.IntN(3) == 0 {
 			assertWithinLimit(t, step, promRtt.scrape(t))

@@ -7,10 +7,12 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/prometheus/client_golang/prometheus"
 
 	"go.opentelemetry.io/obi/pkg/export/attributes"
+	attr "go.opentelemetry.io/obi/pkg/export/attributes/names"
 	"go.opentelemetry.io/obi/pkg/export/connector"
 	"go.opentelemetry.io/obi/pkg/export/otel/perapp"
 	"go.opentelemetry.io/obi/pkg/internal/netolly/ebpf"
@@ -157,34 +159,44 @@ func (r *netMetricsReporter) reportMetrics(ctx context.Context) {
 
 func (r *netMetricsReporter) collectMetrics(_ context.Context) {
 	for flows := range r.input {
-		r.dstNames.Export(flows, func(flow *ebpf.Record) {
-			r.observeFlowBytes(flow)
-			r.observeInterZone(flow)
-			r.observeFlowPackets(flow)
+		r.dstNames.Export(flows, func(flow *ebpf.Record) bool {
+			reported := r.observeFlowBytes(flow)
+			reported = r.observeInterZone(flow) || reported
+			return r.observeFlowPackets(flow) || reported
 		})
 	}
 }
 
-func (r *netMetricsReporter) observeFlowBytes(flow *ebpf.Record) {
+// reportsDstName returns whether a metric with these labels reports the destination name.
+func reportsDstName[T any](labels []attributes.Field[T, string]) bool {
+	return slices.ContainsFunc(labels, func(label attributes.Field[T, string]) bool {
+		return label.ExposedName == attr.DstName.Prom()
+	})
+}
+
+func (r *netMetricsReporter) observeFlowBytes(flow *ebpf.Record) bool {
 	if r.flowBytes == nil {
-		return
+		return false
 	}
 	r.flowBytes.WithLabelValues(labelValues(flow, r.flowAttrs)...).
 		Metric.Add(float64(flow.Metrics.Bytes))
+	return reportsDstName(r.flowAttrs)
 }
 
-func (r *netMetricsReporter) observeInterZone(flow *ebpf.Record) {
+func (r *netMetricsReporter) observeInterZone(flow *ebpf.Record) bool {
 	if r.interZone == nil || !flow.CrossesZones() {
-		return
+		return false
 	}
 	r.interZone.WithLabelValues(labelValues(flow, r.interZoneAttrs)...).
 		Metric.Add(float64(flow.Metrics.Bytes))
+	return reportsDstName(r.interZoneAttrs)
 }
 
-func (r *netMetricsReporter) observeFlowPackets(flow *ebpf.Record) {
+func (r *netMetricsReporter) observeFlowPackets(flow *ebpf.Record) bool {
 	if r.flowPackets == nil {
-		return
+		return false
 	}
 	r.flowPackets.WithLabelValues(labelValues(flow, r.flowPacketsAttrs)...).
 		Metric.Add(float64(flow.Metrics.Packets))
+	return reportsDstName(r.flowPacketsAttrs)
 }

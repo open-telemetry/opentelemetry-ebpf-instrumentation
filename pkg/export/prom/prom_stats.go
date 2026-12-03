@@ -211,61 +211,67 @@ func (r *statMetricsReporter) reportMetrics(ctx context.Context) {
 
 func (r *statMetricsReporter) collectMetrics(_ context.Context) {
 	for stats := range r.input {
-		r.dstNames.Export(stats, func(stat *ebpf.Stat) {
-			r.observeTCPRtt(stat)
-			r.observeTCPFailedConnections(stat)
-			r.observeTCPSuccessfulConnections(stat)
-			r.observeTCPRetransmits(stat)
-			r.observeTCPIo(stat)
-			r.observeTCPResets(stat)
+		r.dstNames.Export(stats, func(stat *ebpf.Stat) bool {
+			reported := r.observeTCPRtt(stat)
+			reported = r.observeTCPFailedConnections(stat) || reported
+			reported = r.observeTCPSuccessfulConnections(stat) || reported
+			reported = r.observeTCPRetransmits(stat) || reported
+			reported = r.observeTCPIo(stat) || reported
+			return r.observeTCPResets(stat) || reported
 		})
 	}
 }
 
-func (r *statMetricsReporter) observeTCPRtt(stat *ebpf.Stat) {
+func (r *statMetricsReporter) observeTCPRtt(stat *ebpf.Stat) bool {
 	if r.tcpRtt == nil || stat.TCPRtt == nil {
-		return
+		return false
 	}
 	r.tcpRtt.WithLabelValues(labelValues(stat, r.tcpRttAttrs)...).
 		Metric.Observe(float64(stat.TCPRtt.SrttUs) / 1_000_000.0)
+	return reportsDstName(r.tcpRttAttrs)
 }
 
-func (r *statMetricsReporter) observeTCPFailedConnections(stat *ebpf.Stat) {
+func (r *statMetricsReporter) observeTCPFailedConnections(stat *ebpf.Stat) bool {
 	if r.tcpFailedConnections == nil || stat.TCPFailedConnection == nil {
-		return
+		return false
 	}
 	r.tcpFailedConnections.WithLabelValues(labelValues(stat, r.tcpFailedConnectionsAttrs)...).
 		Metric.Add(1)
+	return reportsDstName(r.tcpFailedConnectionsAttrs)
 }
 
-func (r *statMetricsReporter) observeTCPSuccessfulConnections(stat *ebpf.Stat) {
+func (r *statMetricsReporter) observeTCPSuccessfulConnections(stat *ebpf.Stat) bool {
 	if r.tcpSuccessfulConnections == nil || stat.TCPSuccessfulConnection == nil {
-		return
+		return false
 	}
 	r.tcpSuccessfulConnections.WithLabelValues(labelValues(stat, r.tcpSuccessfulConnectionsAttrs)...).
 		Metric.Add(1)
+	return reportsDstName(r.tcpSuccessfulConnectionsAttrs)
 }
 
-func (r *statMetricsReporter) observeTCPRetransmits(stat *ebpf.Stat) {
+func (r *statMetricsReporter) observeTCPRetransmits(stat *ebpf.Stat) bool {
 	if r.tcpRetransmits == nil || !stat.TCPRetransmit {
-		return
+		return false
 	}
 	r.tcpRetransmits.WithLabelValues(labelValues(stat, r.tcpRetransmitsAttrs)...).
 		Metric.Add(1)
+	return reportsDstName(r.tcpRetransmitsAttrs)
 }
 
-func (r *statMetricsReporter) observeTCPIo(stat *ebpf.Stat) {
+func (r *statMetricsReporter) observeTCPIo(stat *ebpf.Stat) bool {
 	if r.tcpIo == nil || stat.TCPIo == nil {
-		return
+		return false
 	}
 	r.tcpIo.WithLabelValues(labelValues(stat, r.tcpIoAttrs)...).
 		Metric.Add(float64(stat.TCPIo.Bytes))
+	return reportsDstName(r.tcpIoAttrs)
 }
 
-func (r *statMetricsReporter) observeTCPResets(stat *ebpf.Stat) {
+func (r *statMetricsReporter) observeTCPResets(stat *ebpf.Stat) bool {
 	if r.tcpResets == nil || stat.TCPReset == nil {
-		return
+		return false
 	}
 	r.tcpResets.WithLabelValues(labelValues(stat, r.tcpResetsAttrs)...).
 		Metric.Add(1)
+	return reportsDstName(r.tcpResetsAttrs)
 }

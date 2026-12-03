@@ -266,31 +266,9 @@ func TestDo(t *testing.T) {
 }
 
 func TestDoLimitsDstNames(t *testing.T) {
-	defer otelcfg.RestoreEnvAfterExecution()()
-	mcfg := &otelcfg.MetricsConfig{
-		MetricsEndpoint:   "http://foo",
-		Interval:          10 * time.Millisecond,
-		ReportersCacheLen: 100,
-		TTL:               5 * time.Minute,
-	}
-	input := msg.NewQueue[[]*ebpf.Record](msg.ChannelBufferLen(10))
-	me, err := newMetricsExporter(t.Context(), &global.ContextInfo{
-		OTELMetricsExporter: &otelcfg.MetricsExporterInstancer{Cfg: mcfg},
-	}, &NetMetricsConfig{
-		SelectorCfg: &attributes.SelectorConfig{
-			SelectionCfg: map[attributes.Section]attributes.InclusionLists{
-				attributes.NetworkFlow.Section: {Include: []string{"src.name", "dst.name"}},
-			},
-		},
-		Metrics:           mcfg,
-		CommonCfg:         &mpConfig,
-		DstNamesPerSource: 1,
-	}, input)
-	require.NoError(t, err)
-
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	go me.Do(ctx)
+	me, input := startLimitedNetExporter(t, export.FeatureNetwork, attributes.Selection{
+		attributes.NetworkFlow.Section: {Include: []string{"src.name", "dst.name"}},
+	})
 
 	batch := []*ebpf.Record{
 		{CommonAttrs: pipe.CommonAttrs{SrcName: "svc-a", DstName: "svc-b"}, Metrics: ebpf.NetFlowMetrics{Bytes: 100}},
@@ -303,6 +281,53 @@ func TestDoLimitsDstNames(t *testing.T) {
 	}, 5*time.Second, 10*time.Millisecond)
 	// other exporters read the same records
 	assert.Equal(t, "svc-c", batch[1].CommonAttrs.DstName)
+}
+
+func TestDoLimitsInterZoneDstNames(t *testing.T) {
+	me, input := startLimitedNetExporter(t, export.FeatureNetworkInterZone, attributes.Selection{
+		attributes.NetworkInterZone.Section: {Include: []string{"src.name", "dst.name"}},
+	})
+
+	input.Send([]*ebpf.Record{
+		// the inter-zone metric does not report a same-zone flow, so it takes no name slot
+		{
+			CommonAttrs: pipe.CommonAttrs{SrcName: "svc-a", DstName: "svc-x", SrcZone: "us-east-1a", DstZone: "us-east-1a"},
+			Metrics:     ebpf.NetFlowMetrics{Bytes: 100},
+		},
+		{
+			CommonAttrs: pipe.CommonAttrs{SrcName: "svc-a", DstName: "svc-b", SrcZone: "us-east-1a", DstZone: "us-east-1b"},
+			Metrics:     ebpf.NetFlowMetrics{Bytes: 200},
+		},
+	})
+
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		assert.ElementsMatch(ct, []string{"svc-b"}, dstNames(me.interZoneBytes.entries.All()))
+	}, 5*time.Second, 10*time.Millisecond)
+}
+
+// startLimitedNetExporter runs a network exporter that reports one destination name per source.
+func startLimitedNetExporter(
+	t *testing.T, features export.Features, selection attributes.Selection,
+) (*netMetricsExporter, *msg.Queue[[]*ebpf.Record]) {
+	t.Cleanup(otelcfg.RestoreEnvAfterExecution())
+	mcfg := &otelcfg.MetricsConfig{
+		MetricsEndpoint:   "http://foo",
+		Interval:          10 * time.Millisecond,
+		ReportersCacheLen: 100,
+		TTL:               5 * time.Minute,
+	}
+	input := msg.NewQueue[[]*ebpf.Record](msg.ChannelBufferLen(10))
+	me, err := newMetricsExporter(t.Context(), &global.ContextInfo{
+		OTELMetricsExporter: &otelcfg.MetricsExporterInstancer{Cfg: mcfg},
+	}, &NetMetricsConfig{
+		SelectorCfg:       &attributes.SelectorConfig{SelectionCfg: selection},
+		Metrics:           mcfg,
+		CommonCfg:         &perapp.GlobalMetricsConfig{Features: features},
+		DstNamesPerSource: 1,
+	}, input)
+	require.NoError(t, err)
+	go me.Do(t.Context())
+	return me, input
 }
 
 func dstNames(series []attribute.Set) []string {

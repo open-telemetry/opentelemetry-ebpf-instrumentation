@@ -264,31 +264,39 @@ func newStatMetricsExporter(
 func (me *statMetricsExporter) Do(ctx context.Context) {
 	defer me.shutdown(ctx)
 	for i := range me.in {
-		me.dstNames.Export(i, func(v *ebpf.Stat) {
+		me.dstNames.Export(i, func(v *ebpf.Stat) bool {
+			reported := false
 			if me.tcpRtt != nil && v.TCPRtt != nil {
 				tcpRtt, attrs := me.tcpRtt.ForRecord(v)
 				tcpRtt.Record(ctx, float64(v.TCPRtt.SrttUs)/1_000_000.0, metric2.WithAttributeSet(attrs))
+				reported = reported || reportsDstName(attrs)
 			}
 			if me.tcpFailedConnections != nil && v.TCPFailedConnection != nil {
 				tcpFailedConnections, attrs := me.tcpFailedConnections.ForRecord(v)
 				tcpFailedConnections.Add(ctx, 1, metric2.WithAttributeSet(attrs))
+				reported = reported || reportsDstName(attrs)
 			}
 			if me.tcpSuccessfulConnections != nil && v.TCPSuccessfulConnection != nil {
 				tcpSuccessfulConnections, attrs := me.tcpSuccessfulConnections.ForRecord(v)
 				tcpSuccessfulConnections.Add(ctx, 1, metric2.WithAttributeSet(attrs))
+				reported = reported || reportsDstName(attrs)
 			}
 			if me.tcpRetransmits != nil && v.TCPRetransmit {
 				tcpRetransmits, attrs := me.tcpRetransmits.ForRecord(v)
 				tcpRetransmits.Add(ctx, 1, metric2.WithAttributeSet(attrs))
+				reported = reported || reportsDstName(attrs)
 			}
 			if me.tcpIo != nil && v.TCPIo != nil {
 				tcpIo, attrs := me.tcpIo.ForRecord(v)
 				tcpIo.Add(ctx, int64(v.TCPIo.Bytes), metric2.WithAttributeSet(attrs))
+				reported = reported || reportsDstName(attrs)
 			}
 			if me.tcpResets != nil && v.TCPReset != nil {
 				tcpResets, attrs := me.tcpResets.ForRecord(v)
 				tcpResets.Add(ctx, 1, metric2.WithAttributeSet(attrs))
+				reported = reported || reportsDstName(attrs)
 			}
+			return reported
 		})
 	}
 }

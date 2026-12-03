@@ -30,7 +30,10 @@ func flow(namespace, src, dst string) *pipe.CommonAttrs {
 // exportedNames returns the destination names that the limiter passes to the exporter.
 func exportedNames(l *Limiter[pipe.CommonAttrs], batch ...*pipe.CommonAttrs) []string {
 	var names []string
-	l.Export(batch, func(a *pipe.CommonAttrs) { names = append(names, a.DstName) })
+	l.Export(batch, func(a *pipe.CommonAttrs) bool {
+		names = append(names, a.DstName)
+		return true
+	})
 	return names
 }
 
@@ -66,7 +69,10 @@ func TestLimiterCopiesLimitedRecords(t *testing.T) {
 	// other exporters read the same batch, so the limiter must not modify it
 	batch := []*pipe.CommonAttrs{flow("shop", "cart", "db"), flow("shop", "cart", "cache")}
 	var exported []*pipe.CommonAttrs
-	l.Export(batch, func(a *pipe.CommonAttrs) { exported = append(exported, a) })
+	l.Export(batch, func(a *pipe.CommonAttrs) bool {
+		exported = append(exported, a)
+		return true
+	})
 
 	assert.Same(t, batch[0], exported[0])
 	assert.NotSame(t, batch[1], exported[1])
@@ -82,7 +88,10 @@ func TestLimiterExpiry(t *testing.T) {
 	at := func(d time.Duration) { clock.now = start.Add(d) }
 
 	// the exporter takes 10 s to report db, and the name counts from then
-	l.Export([]*pipe.CommonAttrs{flow("shop", "cart", "db")}, func(*pipe.CommonAttrs) { at(10 * time.Second) })
+	l.Export([]*pipe.CommonAttrs{flow("shop", "cart", "db")}, func(*pipe.CommonAttrs) bool {
+		at(10 * time.Second)
+		return true
+	})
 
 	// the exporter can still keep the series of db up to twice the TTL after reporting it
 	for _, d := range []time.Duration{time.Minute, 2 * time.Minute} {
@@ -95,6 +104,35 @@ func TestLimiterExpiry(t *testing.T) {
 	assert.Equal(t, []string{"cache"}, exportedNames(l, flow("shop", "cart", "cache")))
 	assert.Len(t, l.sources, 1)
 	assert.NotContains(t, l.sources[source{namespace: "shop", name: "cart"}], "db")
+}
+
+func TestLimiterCountsReportedNames(t *testing.T) {
+	start := time.Now()
+	clock := &fakeClock{now: start}
+	l := New(1, time.Minute, identity, clock.Now)
+
+	// the exporter reports the destination name of the flows towards db only
+	export := func(a *pipe.CommonAttrs) bool { return a.DstName == "db" }
+	exported := func(batch ...*pipe.CommonAttrs) []string {
+		var names []string
+		l.Export(batch, func(a *pipe.CommonAttrs) bool {
+			names = append(names, a.DstName)
+			return export(a)
+		})
+		return names
+	}
+
+	// unreported names take no slot
+	assert.Equal(t, []string{"cache", "cache", "db", OtherName},
+		exported(flow("shop", "cart", "cache"), flow("shop", "cart", "cache"), flow("shop", "cart", "db"), flow("shop", "cart", "cache")))
+
+	// unreported records of a counted name do not keep its slot
+	export = func(*pipe.CommonAttrs) bool { return false }
+	for _, d := range []time.Duration{time.Minute, 2 * time.Minute} {
+		clock.now = start.Add(d)
+		assert.Equal(t, []string{"db"}, exported(flow("shop", "cart", "db")), d)
+	}
+	assert.Empty(t, l.sources)
 }
 
 func TestLimiterWithoutTTL(t *testing.T) {
@@ -113,6 +151,9 @@ func TestLimiterDisabled(t *testing.T) {
 
 	batch := []*pipe.CommonAttrs{flow("shop", "cart", "db"), flow("shop", "cart", "cache")}
 	var exported []*pipe.CommonAttrs
-	l.Export(batch, func(a *pipe.CommonAttrs) { exported = append(exported, a) })
+	l.Export(batch, func(a *pipe.CommonAttrs) bool {
+		exported = append(exported, a)
+		return true
+	})
 	assert.Equal(t, batch, exported)
 }

@@ -25,6 +25,8 @@ type Limiter[R any] struct {
 	lastExpiry time.Time
 	// last time the exporter reported each destination name, per source
 	sources map[source]map[string]time.Time
+	// attributes of the records whose destination name the exporter reported in the current batch
+	reported []*pipe.CommonAttrs
 }
 
 type source struct {
@@ -47,9 +49,11 @@ func New[R any](limit int, ttl time.Duration, attrs func(*R) *pipe.CommonAttrs, 
 	}
 }
 
-// Export passes every record of the batch to export. A record whose source is above the limit
-// is passed as a copy reporting OtherName, because the batch is shared with other exporters.
-func (l *Limiter[R]) Export(batch []*R, export func(*R)) {
+// Export passes every record of the batch to export, which returns whether it updated a series
+// that reports the destination name. Only those names count towards the limit. A record whose
+// source is above the limit is passed as a copy reporting OtherName, because the batch is shared
+// with other exporters.
+func (l *Limiter[R]) Export(batch []*R, export func(*R) bool) {
 	if l == nil {
 		for _, record := range batch {
 			export(record)
@@ -60,31 +64,31 @@ func (l *Limiter[R]) Export(batch []*R, export func(*R)) {
 	now := l.clock()
 	l.expire(now)
 	for _, record := range batch {
-		export(l.apply(record, now))
+		a := l.attrs(record)
+		limited := l.limited(record, a)
+		if export(limited) && limited == record && a.DstName != "" {
+			l.reserve(a, now)
+			l.reported = append(l.reported, a)
+		}
 	}
 
 	// read after the exporter updated the series, so that a name never expires before them
-	exported := l.clock()
-	for _, record := range batch {
-		l.reported(l.attrs(record), exported)
+	reportedAt := l.clock()
+	for _, a := range l.reported {
+		l.sources[sourceOf(a)][a.DstName] = reportedAt
 	}
+	clear(l.reported)
+	l.reported = l.reported[:0]
 }
 
-func (l *Limiter[R]) apply(record *R, now time.Time) *R {
-	a := l.attrs(record)
+// limited returns the record itself when its source can report its destination name, or a copy
+// that reports OtherName.
+func (l *Limiter[R]) limited(record *R, a *pipe.CommonAttrs) *R {
 	if a.DstName == "" {
 		return record
 	}
-
-	src := sourceOf(a)
-	names, ok := l.sources[src]
-	if !ok {
-		names = map[string]time.Time{}
-		l.sources[src] = names
-	}
-
-	if _, seen := names[a.DstName]; seen || len(names) < l.limit {
-		names[a.DstName] = now
+	names := l.sources[sourceOf(a)]
+	if _, reserved := names[a.DstName]; reserved || len(names) < l.limit {
 		return record
 	}
 
@@ -93,11 +97,14 @@ func (l *Limiter[R]) apply(record *R, now time.Time) *R {
 	return &limited
 }
 
-func (l *Limiter[R]) reported(a *pipe.CommonAttrs, at time.Time) {
-	names := l.sources[sourceOf(a)]
-	if _, ok := names[a.DstName]; ok {
-		names[a.DstName] = at
+func (l *Limiter[R]) reserve(a *pipe.CommonAttrs, now time.Time) {
+	src := sourceOf(a)
+	names, ok := l.sources[src]
+	if !ok {
+		names = map[string]time.Time{}
+		l.sources[src] = names
 	}
+	names[a.DstName] = now
 }
 
 func (l *Limiter[R]) expire(now time.Time) {

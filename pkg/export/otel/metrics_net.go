@@ -208,21 +208,30 @@ func newMetricsExporter(
 func (me *netMetricsExporter) Do(ctx context.Context) {
 	defer me.shutdown(ctx)
 	for i := range me.in {
-		me.dstNames.Export(i, func(v *ebpf.Record) {
+		me.dstNames.Export(i, func(v *ebpf.Record) bool {
+			reported := false
 			if me.flowBytes != nil {
 				flowBytes, attrs := me.flowBytes.ForRecord(v)
 				flowBytes.Add(ctx, int64(v.Metrics.Bytes), metric2.WithAttributeSet(attrs))
+				reported = reported || reportsDstName(attrs)
 			}
 			if me.interZoneBytes != nil && v.CrossesZones() {
 				izBytes, attrs := me.interZoneBytes.ForRecord(v)
 				izBytes.Add(ctx, int64(v.Metrics.Bytes), metric2.WithAttributeSet(attrs))
+				reported = reported || reportsDstName(attrs)
 			}
 			if me.flowPackets != nil {
 				flowPackets, attrs := me.flowPackets.ForRecord(v)
 				flowPackets.Add(ctx, int64(v.Metrics.Packets), metric2.WithAttributeSet(attrs))
+				reported = reported || reportsDstName(attrs)
 			}
+			return reported
 		})
 	}
+}
+
+func reportsDstName(attrs attribute.Set) bool {
+	return attrs.HasValue(attr.DstName.OTEL())
 }
 
 func (me *netMetricsExporter) shutdown(ctx context.Context) {
