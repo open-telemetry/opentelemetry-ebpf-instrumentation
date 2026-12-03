@@ -104,6 +104,7 @@ func TestRuntimeToV2DefaultConfig(t *testing.T) {
 		string(protocolDNS),
 		string(protocolGPU),
 		string(protocolAerospike),
+		string(protocolISO8583),
 	}, keys(ext.Capture.Instrumentation))
 
 	require.Equal(t, true, value(t, ext.Capture.Runtimes, "go", "enabled"))
@@ -1040,6 +1041,21 @@ func TestRuntimeToV2RequestPhaseSpansRoundTrip(t *testing.T) {
 			require.Equal(t, tt.httpDisabled, got.Traces.DisableHTTPRequestPhaseSpans)
 		})
 	}
+}
+
+func TestRuntimeToV2ISO8583TraceWildcard(t *testing.T) {
+	cfg := obi.DefaultConfig
+	cfg.Traces.Instrumentations = []instrumentations.Instrumentation{instrumentations.InstrumentationALL}
+	_, ext := RuntimeToV2(&cfg)
+	iso := ext.Capture.Instrumentation.ISO8583.Enabled
+	require.True(t, iso.Traces)
+	require.False(t, iso.Metrics)
+
+	got, err := V2ToRuntime(ext)
+	require.NoError(t, err)
+	require.True(t, instrumentations.NewInstrumentationSelection(got.Traces.Instrumentations).ISO8583Enabled())
+	require.False(t, instrumentations.NewMetricInstrumentationSelection(got.OTELMetrics.Instrumentations).ISO8583Enabled())
+	require.False(t, instrumentations.NewMetricInstrumentationSelection(got.Prometheus.Instrumentations).ISO8583Enabled())
 }
 
 func TestRuntimeToV2MetricInstrumentationsUseEnabledExporters(t *testing.T) {

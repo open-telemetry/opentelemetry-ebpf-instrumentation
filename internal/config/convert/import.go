@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
+	_ "time/tzdata" // The standalone scratch image has no system zoneinfo.
 	"unicode/utf8"
 
 	"go.opentelemetry.io/obi/internal/config/schema"
@@ -109,6 +111,13 @@ func V2ToRuntime(src *schema.Extension) (*obi.Config, error) {
 	src = &normalized
 
 	cfg := runtimeConfigDefaults()
+	if iso := src.Capture.Instrumentation.ISO8583; iso != nil && iso.TransmissionTimezone != "" && iso.TransmissionTimezone != "UTC" {
+		zone, err := time.LoadLocation(iso.TransmissionTimezone)
+		if err != nil {
+			return nil, fmt.Errorf("capture.instrumentation.iso8583.transmission_timezone: %w", err)
+		}
+		cfg.EBPF.ISO8583TransmissionLocation = zone
+	}
 	cfg.Attributes.UseV2Selection = true
 	applyV2Capture(&cfg, src, policy, complete)
 	if cfg.NetworkFlows.DeduperFollowNAT && cfg.NetworkFlows.Deduper != string(schema.DeduplicationStrategyFirstCome) {
@@ -1286,14 +1295,13 @@ func applyPartialV2Engine(cfg *obi.Config, engine schema.CaptureEngine) {
 }
 
 func instrumentationWithDefaults(instrumentation schema.Instrumentation) schema.Instrumentation {
-	if !completeInstrumentationWithoutAerospike(instrumentation) || instrumentation.Aerospike != nil {
+	if !completeInstrumentationWithoutAerospike(instrumentation) {
 		return instrumentation
 	}
-
-	aerospike := schema.AerospikeInstrumentation{
-		Enabled: schema.ProtocolEnablement{Traces: true, Metrics: true},
+	enabled := schema.ProtocolEnablement{Traces: true, Metrics: true}
+	if instrumentation.Aerospike == nil {
+		instrumentation.Aerospike = &schema.AerospikeInstrumentation{Enabled: enabled}
 	}
-	instrumentation.Aerospike = &aerospike
 	return instrumentation
 }
 
@@ -1716,17 +1724,14 @@ func applySignalEnablement(
 	signal string,
 	complete bool,
 ) []instrumentations.Instrumentation {
-	selected := map[instrumentations.Instrumentation]bool{}
-	hadWildcard := false
-	for _, instr := range current {
-		if instr == instrumentations.InstrumentationALL {
-			hadWildcard = true
-			for _, candidate := range runtimeInstrumentations {
-				selected[candidate] = true
-			}
-			continue
-		}
-		selected[instr] = true
+	newSelection := instrumentations.NewInstrumentationSelection
+	if signal == "metrics" {
+		newSelection = instrumentations.NewMetricInstrumentationSelection
+	}
+	currentSelection := newSelection(current)
+	selected := make(map[instrumentations.Instrumentation]bool, len(runtimeInstrumentations))
+	for _, candidate := range runtimeInstrumentations {
+		selected[candidate] = currentSelection.Enabled(candidate)
 	}
 
 	for _, mapping := range protocolMappings {
@@ -1738,22 +1743,19 @@ func applySignalEnablement(
 		selected[mapping.instr] = enabled
 	}
 
-	allEnabled := true
-	for _, candidate := range runtimeInstrumentations {
-		if !selected[candidate] {
-			allEnabled = false
-			break
-		}
-	}
-	if hadWildcard && allEnabled {
-		return []instrumentations.Instrumentation{instrumentations.InstrumentationALL}
-	}
-
 	out := make([]instrumentations.Instrumentation, 0, len(runtimeInstrumentations))
+	wildcardSelection := newSelection([]instrumentations.Instrumentation{instrumentations.InstrumentationALL})
+	matchesWildcard := slices.Contains(current, instrumentations.InstrumentationALL)
 	for _, candidate := range runtimeInstrumentations {
 		if selected[candidate] {
 			out = append(out, candidate)
 		}
+		if selected[candidate] != wildcardSelection.Enabled(candidate) {
+			matchesWildcard = false
+		}
+	}
+	if matchesWildcard {
+		return []instrumentations.Instrumentation{instrumentations.InstrumentationALL}
 	}
 	return out
 }
@@ -2498,10 +2500,8 @@ func applyV2MetricsEnablement(cfg *obi.Config, src *schema.Extension, complete b
 		return nil
 	}
 
-	appMetricsEnabled, appConfigured := appMetricsEnablement(
-		src.Capture.Instrumentation,
-		complete || completeInstrumentation(src.Capture.Instrumentation),
-	)
+	instrumentation := src.Capture.Instrumentation
+	appMetricsEnabled, appConfigured := appMetricsEnablement(instrumentation, complete || completeInstrumentation(instrumentation))
 	networkConfigured := complete || !zeroValue(src.Capture.Network.Capture)
 	networkMetricsEnabled := src.Capture.Network.Capture.Enabled
 	statsFeatures, statsConfigured := statsMetricsEnablement(src.Capture.Network.Stats)
@@ -2698,6 +2698,11 @@ func protocolEnablement(instrumentation schema.Instrumentation, name protocolNam
 		return instrumentation.DNS.Enabled, false
 	case protocolGPU:
 		return instrumentation.GPU.Enabled, false
+	case protocolISO8583:
+		if instrumentation.ISO8583 != nil {
+			return instrumentation.ISO8583.Enabled, true
+		}
+		return schema.ProtocolEnablement{}, false
 	case protocolAerospike:
 		if instrumentation.Aerospike != nil {
 			return instrumentation.Aerospike.Enabled, true
@@ -2728,6 +2733,11 @@ func protocolFilters(instrumentation schema.Instrumentation, name protocolName) 
 		return instrumentation.DNS.Filters
 	case protocolGPU:
 		return instrumentation.GPU.Filters
+	case protocolISO8583:
+		if instrumentation.ISO8583 != nil {
+			return instrumentation.ISO8583.Filters
+		}
+		return schema.SignalFilters{}
 	case protocolAerospike:
 		if instrumentation.Aerospike != nil {
 			return instrumentation.Aerospike.Filters

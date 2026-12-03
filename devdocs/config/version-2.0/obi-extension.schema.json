@@ -2095,6 +2095,27 @@
             },
             "filters": {}
           }
+        },
+        "iso8583": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Userspace ISO 8583 decoding is enabled when either signal is explicitly selected.",
+          "properties": {
+            "enabled": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "traces": {"type": "boolean", "default": false},
+                "metrics": {"type": "boolean", "default": false}
+              }
+            },
+            "filters": {"$ref": "#/$defs/SignalFilters"},
+            "transmission_timezone": {
+              "type": "string",
+              "default": "UTC",
+              "description": "IANA timezone of the transmission timestamp echoed in field 7."
+            }
+          }
         }
       },
       "default": {
@@ -2168,6 +2189,14 @@
             "metrics": true
           },
           "filters": {}
+        },
+        "iso8583": {
+          "enabled": {
+            "traces": false,
+            "metrics": false
+          },
+          "filters": {},
+          "transmission_timezone": "UTC"
         }
       }
     },

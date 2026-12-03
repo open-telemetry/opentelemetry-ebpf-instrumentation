@@ -451,6 +451,8 @@ func TestCachedPeerProtocolMetricsEligibility(t *testing.T) {
 		{name: "all protocol metrics enabled", selection: &all, event: request.EventTypeHTTPClient, listeners: true, suppressed: true},
 		{name: "HTTP metrics disabled", selection: &grpc, event: request.EventTypeHTTPClient, listeners: true},
 		{name: "gRPC metrics enabled", selection: &grpc, event: request.EventTypeGRPCClient, listeners: true, suppressed: true},
+		{name: "ISO 8583 metrics enabled", selection: &all, event: request.EventTypeISO8583Client, listeners: true, suppressed: true},
+		{name: "ISO 8583 metrics disabled", selection: &grpc, event: request.EventTypeISO8583Client, listeners: true},
 		{name: "all protocol metrics disabled", selection: &none, event: request.EventTypeHTTPClient, listeners: true},
 		{name: "HTTP hostname fallback", selection: &grpc, event: request.EventTypeHTTPClient},
 	} {
@@ -478,6 +480,8 @@ func TestCachedPeerProtocolMetricsEligibility(t *testing.T) {
 			}
 			agent.Decorate(&span, now)
 			require.Equal(t, test.suppressed, request.IgnoreServiceGraphClientCount(&span))
+			tracker := otel.NewPidServiceTracker()
+			require.Equal(t, !test.suppressed, otel.ClientSpanToUninstrumentedService(&tracker, &span))
 		})
 	}
 }

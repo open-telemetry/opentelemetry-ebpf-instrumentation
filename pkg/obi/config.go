@@ -485,6 +485,13 @@ type Config struct {
 	HealthCheck HealthCheckConfig `yaml:"health_check"`
 }
 
+// InstrumentationSelection includes protocols selected for traces or metrics.
+func (c *Config) InstrumentationSelection() instrumentations.InstrumentationSelection {
+	return instrumentations.NewInstrumentationSelection(c.Traces.Instrumentations) |
+		instrumentations.NewMetricInstrumentationSelection(c.OTELMetrics.Instrumentations) |
+		instrumentations.NewMetricInstrumentationSelection(c.Prometheus.Instrumentations)
+}
+
 // JoinMetricsConfig returns a combination of the base and per-application metrics config.
 // It is used to initialize resources that should be available if they are enabled
 // for any possible service match. Per-service features still decide whether each
@@ -535,6 +542,11 @@ func (c *Config) UnmarshalMap(raw map[string]any) error {
 	if raw == nil {
 		return nil
 	}
+
+	// The map decoder reuses slice storage. A receiver can share these lists with DefaultConfig.
+	c.Traces.Instrumentations = slices.Clone(c.Traces.Instrumentations)
+	c.OTELMetrics.Instrumentations = slices.Clone(c.OTELMetrics.Instrumentations)
+	c.Prometheus.Instrumentations = slices.Clone(c.Prometheus.Instrumentations)
 
 	dec, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
 		TagName:          "yaml",
