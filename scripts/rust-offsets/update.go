@@ -111,6 +111,10 @@ func (b *cargoBuilder) measureAll(ctx context.Context, compilers, targets []stri
 			failures = append(failures, err)
 			continue
 		}
+		if err := b.recordCompiler(ctx, compiler, targets, opts.output, &database); err != nil {
+			failures = append(failures, err)
+			continue
+		}
 
 		for _, c := range cases {
 			if err := ctx.Err(); err != nil {
@@ -183,6 +187,47 @@ func (b *cargoBuilder) installCompiler(ctx context.Context, compiler string, tar
 	}
 	_, err := b.command(ctx, nil, "rustup", "toolchain", "install", compiler, "--profile", "minimal", "--target", strings.Join(targets, ","))
 	return err
+}
+
+func (b *cargoBuilder) recordCompiler(ctx context.Context, compiler string, targets []string, output string, database *rustabi.Database) error {
+	metadata, err := b.command(ctx, nil, "rustc", "+"+compiler, "-vV")
+	if err != nil {
+		return err
+	}
+
+	var profile rustabi.Profile
+	for line := range strings.SplitSeq(string(metadata), "\n") {
+		key, value, _ := strings.Cut(line, ": ")
+		switch key {
+		case "release":
+			profile.Rustc = strings.TrimSpace(value)
+		case "commit-hash":
+			profile.CompilerCommit = strings.TrimSpace(value)
+		}
+	}
+
+	if profile.Rustc == "" || profile.CompilerCommit == "" || profile.CompilerCommit == "unknown" {
+		return fmt.Errorf("rustc %s did not report its release and commit hash", compiler)
+	}
+
+	for _, target := range targets {
+		switch target {
+		case amd64Target:
+			profile.Arch = "amd64"
+		case arm64Target:
+			profile.Arch = "arm64"
+		default:
+			return fmt.Errorf("unsupported Rust target %q", target)
+		}
+
+		saved, err := saveMeasurement(output, rustabi.Measurement{Compiler: profile})
+		if err != nil {
+			return err
+		}
+		*database = saved
+	}
+
+	return nil
 }
 
 func (b *cargoBuilder) measure(binary, variant, output string, database *rustabi.Database, key string) error {

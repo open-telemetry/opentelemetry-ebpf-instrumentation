@@ -167,6 +167,7 @@ func (w cancelOnMeasurement) Write(p []byte) (int, error) {
 
 func TestInterruptedUpdateResumesCompletedMeasurements(t *testing.T) {
 	builder := testBuilder(t)
+	fakeRustc(t, "1.100.0", "0ef1bc386059596dada8fb65b50425aab2ea637a")
 	builder.cleanBuilds = true
 	fixtures := fixtureBinaries(t)
 	calls := filepath.Join(t.TempDir(), "cargo-calls")
@@ -224,13 +225,34 @@ done
 		require.FileExists(t, filepath.Join(builder.work, "target", target, "debug", "rustls-offsets"))
 	}
 	versions.Toolchains = []string{"1.101.0"}
+	const newCommit = "0123456789abcdef0123456789abcdef01234567"
+	fakeRustc(t, versions.Toolchains[0], newCommit)
 	require.NoError(t, builder.update(t.Context(), versions, opts))
 	database, err = rustabi.Load(opts.output)
 	require.NoError(t, err)
-	require.True(t, database.HasRustlsOffsets("amd64", "0.23.47", "tls12"))
+	for _, arch := range []string{"amd64", "arm64"} {
+		require.Contains(t, database.Profiles, rustabi.Profile{Arch: arch, Rustc: "1.101.0", CompilerCommit: newCommit})
+		build := rustabi.Build{Arch: arch, CompilerCommit: newCommit}
+		require.Equal(t, "1.101.0", database.InferBuild(build).Rustc)
+		require.NoError(t, database.CheckCompiler(build))
+		require.True(t, database.HasRustlsOffsets(arch, "0.23.47", "tls12"))
+	}
 	built, err := os.ReadFile(calls)
 	require.NoError(t, err)
 	require.Equal(t, strings.Repeat("clean\nbuild\n", 2), string(built), "resume must skip the first successful measurement")
+}
+
+func fakeRustc(tb testing.TB, version, commit string) {
+	tb.Helper()
+	bin := tb.TempDir()
+	body := fmt.Sprintf(`#!/bin/sh
+set -eu
+test "$1" = '+%s'
+test "$2" = '-vV'
+printf 'release: %s\ncommit-hash: %s\n'
+`, version, version, commit)
+	require.NoError(tb, os.WriteFile(filepath.Join(bin, "rustc"), []byte(body), 0o755))
+	tb.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
 func TestCancellationStopsCargoChildren(t *testing.T) {
@@ -253,6 +275,7 @@ func TestUpdateFixtureCleanup(t *testing.T) {
 	for _, clean := range []bool{false, true} {
 		t.Run(fmt.Sprintf("clean=%t", clean), func(t *testing.T) {
 			builder := testBuilder(t)
+			fakeRustc(t, "1.100.0", "0ef1bc386059596dada8fb65b50425aab2ea637a")
 			builder.cleanBuilds = clean
 			fakeCargo(t, "exit 11\n")
 			c := latestFixture(t, builder)
@@ -308,6 +331,7 @@ func TestOfflineUpdateSelectsNewestCompiler(t *testing.T) {
 
 func TestRecordedOffsetsSkipFixtureAndSourceChanges(t *testing.T) {
 	builder := testBuilder(t)
+	fakeRustc(t, "1.100.1", "20ddd01716a87c0fcf06ae4752d85a4abc15bcdf")
 	fakeCargo(t, "exit 11\n")
 	c := latestFixture(t, builder)
 	const compiler = "1.100.1"
@@ -326,6 +350,7 @@ func TestRecordedOffsetsSkipFixtureAndSourceChanges(t *testing.T) {
 
 func TestPartialBuildSavesOnlyReportedTargets(t *testing.T) {
 	builder := testBuilder(t)
+	fakeRustc(t, "1.100.1", "20ddd01716a87c0fcf06ae4752d85a4abc15bcdf")
 	c := fixtureCase{Name: "rustls-0.23.47-minimal", Library: "rustls", Version: "0.23.47", Variant: "minimal"}
 	var versions releaseConfig
 	require.NoError(t, readJSON(filepath.Join(builder.root, versionsPath), &versions))
@@ -381,6 +406,7 @@ func BenchmarkCachedUpdate(b *testing.B) {
 	opts := options{output: filepath.Join(builder.root, offsetsPath)}
 	require.NoError(b, copyFile(filepath.Join("../..", offsetsPath), opts.output))
 	b.Setenv("PATH", b.TempDir())
+	fakeRustc(b, "1.100.1", "20ddd01716a87c0fcf06ae4752d85a4abc15bcdf")
 	b.ReportAllocs()
 	for b.Loop() {
 		require.NoError(b, builder.update(b.Context(), versions, opts))
