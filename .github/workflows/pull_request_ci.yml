@@ -1,29 +1,57 @@
 name: PR CI
-run-name: "PR CI for #${{ github.event.pull_request.number }}"
 
-on:
-  pull_request:
-    branches: [main, release-*]
-    types: [opened, synchronize, reopened, ready_for_review]
+on: # zizmor: ignore[dangerous-triggers] only reads workflow metadata and publishes checks; never checks out PR code
+  workflow_run:
+    workflows:
+      - PR checks
+      - Lint
+      - Unit tests
+      - Unit tests (privileged)
+      - BPF unit tests
+      - Build test
+      - Integration tests
+      - Integration tests K8S
+      - OATS tests
+      - Integration tests VM
+      - Java Agent CI
+      - Node.js Span Bridge CI
+      - GitHub Actions Security Analysis with zizmor 🌈
+      - Markdown
+      - Go Trace API example
+      - Store Demo Architecture
+    types: [in_progress, completed]
 
-permissions:
-  actions: read
-  checks: read
-  contents: read
-
-concurrency:
-  group: pr-ci-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+permissions: {}
 
 jobs:
-  required-checks:
-    name: Required checks
+  aggregate:
+    name: Aggregate workflows
+    if: github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 185
+    permissions:
+      actions: read
+      checks: write
+      contents: read
+    concurrency:
+      group: pr-ci-${{ github.event.workflow_run.head_sha }}
+      cancel-in-progress: true
     steps:
+      - name: Mark required checks as pending
+        id: check
+        uses: LouisBrunner/checks-action@937cbbcde3259005b50746dc91cde29098aac2ff # v3.1.0
+        with:
+          token: ${{ github.token }}
+          sha: ${{ github.event.workflow_run.head_sha }}
+          name: Required checks
+          status: in_progress
+          details_url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
       - name: Wait for required workflows
         uses: int128/wait-for-workflows-action@759e64d7d1638c9c36e9ab9d57f625e14cfae027 # v1.113.0
         with:
+          sha: ${{ github.event.workflow_run.head_sha }}
+          filter-workflow-events: pull_request
           initial-delay-seconds: 60
           period-seconds: 60
           fail-fast: false
@@ -44,3 +72,11 @@ jobs:
             Markdown
             Go Trace API example
             Store Demo Architecture
+
+      - name: Publish required check result
+        if: ${{ always() && steps.check.outputs.check_id != '' }}
+        uses: LouisBrunner/checks-action@937cbbcde3259005b50746dc91cde29098aac2ff # v3.1.0
+        with:
+          token: ${{ github.token }}
+          check_id: ${{ steps.check.outputs.check_id }}
+          conclusion: ${{ job.status }}
