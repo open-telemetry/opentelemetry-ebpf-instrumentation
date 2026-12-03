@@ -833,7 +833,7 @@ func TestCriteriaRescanPreservesProcessExits(t *testing.T) {
 	require.Len(t, acc.snapshot(before, false), 2)
 	acc.rescanProcesses()
 	fetchPorts, forceRescan := acc.pollRequirements()
-	require.True(t, fetchPorts)
+	require.False(t, fetchPorts)
 	after := map[app.PID]ProcessAttrs{20: before[20]}
 	events := acc.snapshot(after, forceRescan)
 	changes := map[app.PID]WatchEventType{}
@@ -894,6 +894,7 @@ func TestCriteriaRefreshRescanReconcilesTrackedProcess(t *testing.T) {
 			require.NoError(t, matcher.refresh(t.Context(), services.CriteriaUpdate{
 				Context: t.Context(), Include: FindingCriteria(next), Exclude: ExcludingCriteria(next),
 			}))
+			acc.criteriaUpdates = services.NewCriteriaUpdatesWithSampler(matcher.Criteria, matcher.ExcludeCriteria, nil)
 			retained := matcher.ProcessHistory[20]
 			require.Contains(t, matcher.ProcessHistory, app.PID(10))
 			require.Equal(t, tc.previousPorts, matcher.observed[10].process.OpenPorts)
@@ -956,7 +957,9 @@ func TestCriteriaRefreshRetainsEstablishedPortMatch(t *testing.T) {
 			acc := pollAccounter{
 				cfg: initial, pids: map[app.PID]ProcessAttrs{}, pidPorts: map[pidPort]ProcessAttrs{},
 				executableReady: func(app.PID) (string, bool) { return "/srv/app", true },
+				findingCriteria: matcher.Criteria,
 			}
+			acc.refreshPortCriteria()
 			rescan := func(ports ...uint32) []Event[ProcessMatch] {
 				acc.rescanProcesses()
 				fetchPorts, forceRescan := acc.pollRequirements()
@@ -1150,7 +1153,9 @@ func TestCriteriaRefreshRetainsOrphanedChild(t *testing.T) {
 				acc := pollAccounter{
 					cfg: initial, pids: map[app.PID]ProcessAttrs{}, pidPorts: map[pidPort]ProcessAttrs{},
 					executableReady: func(app.PID) (string, bool) { return "/srv/app", true },
+					findingCriteria: matcher.Criteria,
 				}
+				acc.refreshPortCriteria()
 				processes := map[app.PID]ProcessAttrs{10: {pid: 10, openPorts: []uint32{9090}}}
 				require.Len(t, matcher.filter(acc.snapshot(processes, false)), 1)
 				processes[20] = ProcessAttrs{pid: 20}
