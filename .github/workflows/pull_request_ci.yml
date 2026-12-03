@@ -1,4 +1,5 @@
 name: PR CI
+run-name: "PR CI for #${{ github.event.pull_request.number }}"
 
 on:
   pull_request:
