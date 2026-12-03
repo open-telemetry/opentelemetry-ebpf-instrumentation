@@ -1,7 +1,7 @@
 // Copyright The OpenTelemetry Authors
 // SPDX-License-Identifier: Apache-2.0
 
-// offsets.go defines the build identities, offset profiles, and database schema.
+// offsets.go defines the build identities, library type records, and database schema.
 // It identifies compiler and crate versions from ELF metadata: compiler comments,
 // source paths, and cargo-auditable dependency lists.
 
@@ -23,62 +23,48 @@ import (
 )
 
 type Layouts struct {
-	VecPtr           uint32
-	VecLen           uint32
-	VecCap           uint32
-	RequestHeaders   uint32
-	HeaderEntries    uint32
-	HeaderCount      uint32
-	BucketSize       uint32
-	NamePtr          uint32
-	NameLen          uint32
-	ValuePtr         uint32
-	ValueLen         uint32
-	ListHead         uint32
-	ListIndex        uint32
-	SlotMask         uint32
-	MessageTxTag     uint32
-	MessageTxSome    uint32
-	MessageTxPointer uint32
-	MessageRxTag     uint32
-	MessageRxSome    uint32
-	MessageRxPointer uint32
-	MessageRxHeaders uint32
-	HTTP1            uint8 `json:"Http1"`
-	Inject           uint8
-	Message          uint8
+	VecPtr, VecLen, VecCap                 uint32
+	HeaderEntries, HeaderCount, BucketSize uint32
+	NamePtr, NameLen, ValuePtr, ValueLen   uint32
+	HTTP1                                  uint8 `json:"Http1"`
+	Inject                                 uint8
 }
 
-type MessageLayout struct {
-	ListHead  uint32
-	ListIndex uint32
-	SlotMask  uint32
-	TxTag     uint32
-	TxSome    uint32
-	TxPointer uint32
-	RxTag     uint32
-	RxSome    uint32
-	RxPointer uint32
-	RxHeaders uint32
-	Request   bool `json:",omitempty"`
-}
-
-// CrateVersions records the versions of tracked crates seen together in one executable.
-type CrateVersions map[string][]string
-
+// Profile retains compiler identities independently of protocol measurements.
+// Profile retains compiler-only support independently of the measured library types.
 type Profile struct {
 	Arch           string
 	Rustc          string
-	CrateSets      []CrateVersions `json:",omitempty"`
-	Config         Layouts
-	Channels       map[string]MessageLayout
 	CompilerCommit string `json:",omitempty"`
+}
+
+// TypeOffsets describes one fixed type for one library release and compiler.
+type TypeOffsets struct {
+	Arch           string
+	Rustc          string
+	CompilerCommit string `json:",omitempty"`
+	Library        string
+	Version        string
+	Type           string
+	Size           uint32
+	Fields         map[string]uint32
+	// Size of the Bytes values embedded in a header bucket.
+	BytesSize uint32 `json:",omitempty"`
+}
+
+type Measurement struct {
+	Compiler Profile
+	Types    []TypeOffsets
 }
 
 type Database struct {
 	Profiles     []Profile         `json:"profiles"`
+	Types        []TypeOffsets     `json:"types,omitempty"`
 	Measurements map[string]string `json:"measurements,omitempty"`
 }
+
+// CrateVersions is the set of linked releases discovered in executable metadata.
+type CrateVersions map[string][]string
 
 type Build struct {
 	Arch           string
@@ -130,6 +116,7 @@ func ReadCompiler(f *elf.File) (Build, error) {
 		if !hasRustSourcePaths(section) {
 			continue
 		}
+
 		data, err := section.Data()
 		if err != nil {
 			readErr = err
@@ -144,9 +131,11 @@ func ReadCompiler(f *elf.File) (Build, error) {
 			b.CompilerCommit = string(commit[1])
 		}
 	}
+
 	if b.Rustc == "" && b.CompilerCommit == "" {
 		return b, readErr
 	}
+
 	return b, nil
 }
 
@@ -169,6 +158,7 @@ func ReadCrates(f *elf.File) (map[string][]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("reading %s: %w", section.Name, err)
 		}
+
 		if section.Name == rustAuditableSection {
 			if err := addAuditableCrateVersions(crates, data); err != nil {
 				return nil, fmt.Errorf("reading %s: %w", section.Name, err)
@@ -177,24 +167,12 @@ func ReadCrates(f *elf.File) (map[string][]string, error) {
 			addPathCrateVersions(crates, data)
 		}
 	}
+
 	return crates, nil
 }
 
 func hasRustSourcePaths(section *elf.Section) bool {
 	return section.Name == ".comment" || strings.HasPrefix(section.Name, ".rodata")
-}
-
-// ReadCrates records each version once. ELF section order can differ between builds.
-func sameVersions(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for _, version := range a {
-		if !slices.Contains(b, version) {
-			return false
-		}
-	}
-	return true
 }
 
 func addCrateVersion(crates map[string][]string, name, version string) {
@@ -276,6 +254,7 @@ func (d Database) CheckCompiler(build Build) error {
 			}
 		}
 	}
+
 	return fmt.Errorf("%w %q on %s", ErrUnsupportedCompiler, build.Rustc, build.Arch)
 }
 

@@ -4,85 +4,111 @@
 package rustabi
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
 
+func sampleMeasurement() Measurement {
+	return Measurement{
+		Compiler: Profile{Arch: "amd64", Rustc: "1.100.0", CompilerCommit: "compiler"},
+		Types:    []TypeOffsets{{Arch: "amd64", Rustc: "1.100.0", CompilerCommit: "compiler", Library: "bytes", Version: "1.12.1", Type: bytesType, Size: 32, Fields: map[string]uint32{"ptr": 8, "len": 16}}},
+	}
+}
+
 func TestDatabaseRoundTripFromCompilerOnlyJSON(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "rust-offsets.json")
-	legacy := []byte(`{
-  "profiles": [
-    {
-      "Arch": "amd64",
-      "Rustc": "1.99.0",
-      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4"
-    }
-  ]
-}
-`)
-	require.NoError(t, os.WriteFile(path, legacy, 0o600))
-
+	require.NoError(t, os.WriteFile(path, []byte(`{"profiles":[{"Arch":"arm64","Rustc":"1.97.1","CompilerCommit":"older"}]}`), 0o600))
 	database, err := Load(path)
 	require.NoError(t, err)
-	require.Equal(t, Database{Profiles: []Profile{{
-		Arch: "amd64", Rustc: "1.99.0", CompilerCommit: "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
-	}}}, database)
-
-	profile := Profile{
-		Arch: "arm64", Rustc: "1.100.0",
-		CrateSets: []CrateVersions{{"tokio": {"1.48.0"}, "hyper": {"1.7.0"}}},
-		Config:    Layouts{VecPtr: 8, VecLen: 16, HTTP1: 1},
-		Channels: map[string]MessageLayout{
-			"hyper::client::dispatch::Envelope<Request>": {ListHead: 8, TxPointer: 24, Request: true},
-		},
-		CompilerCommit: "0ef1bc386059596dada8fb65b50425aab2ea637a",
-	}
-	database.Add(profile)
+	require.NoError(t, database.Add(sampleMeasurement()))
 	require.NoError(t, database.Write(path))
-
 	reloaded, err := Load(path)
 	require.NoError(t, err)
 	require.Equal(t, database, reloaded)
-	require.Contains(t, reloaded.Profiles, Profile{
-		Arch: "amd64", Rustc: "1.99.0", CompilerCommit: "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
-	})
-	require.Contains(t, reloaded.Profiles, profile)
+	require.NoError(t, reloaded.CheckCompiler(Build{Arch: "arm64", Rustc: "1.97.0"}))
+	require.Len(t, reloaded.Profiles, 2)
 }
 
-func TestDatabaseWriteDeterministicForReorderedCrateSets(t *testing.T) {
-	first := CrateVersions{"hyper": {"1.7.0"}, "tokio": {"0.2.25", "1.48.0"}}
-	second := CrateVersions{"hyper": {"1.8.0"}, "tokio": {"1.49.0"}}
-	reorderedFirst := CrateVersions{"tokio": {"1.48.0", "0.2.25"}, "hyper": {"1.7.0"}}
-	reorderedSecond := CrateVersions{"tokio": {"1.49.0"}, "hyper": {"1.8.0"}}
-	compilerOnly := Profile{Arch: "amd64", Rustc: "1.99.0", CompilerCommit: "compiler"}
-	measured := Profile{
-		Arch: "amd64", Rustc: "1.100.0", Config: Layouts{VecPtr: 8},
-		Channels: map[string]MessageLayout{"envelope": {TxTag: 16}},
+func TestDatabaseDeduplicatesTypeMeasurements(t *testing.T) {
+	var database Database
+	first := sampleMeasurement()
+	require.NoError(t, database.Add(first))
+	require.NoError(t, database.Add(first))
+	require.Len(t, database.Types, 1)
+	second := sampleMeasurement()
+	second.Types[0].Version = "1.13.0"
+	require.NoError(t, database.Add(second))
+	require.Len(t, database.Profiles, 1)
+	require.Len(t, database.Types, 2)
+}
+
+func TestDatabaseRejectsConflictingMeasurements(t *testing.T) {
+	for _, change := range []func(*TypeOffsets){
+		func(r *TypeOffsets) { r.Size++ },
+		func(r *TypeOffsets) { r.BytesSize++ },
+		func(r *TypeOffsets) { r.Fields["ptr"]++ },
+	} {
+		var database Database
+		require.NoError(t, database.Add(sampleMeasurement()))
+		before := database
+		before.Types = slices.Clone(database.Types)
+		conflicting := sampleMeasurement()
+		change(&conflicting.Types[0])
+		additional := conflicting.Types[0]
+		additional.Version = "1.13.0"
+		conflicting.Types = append([]TypeOffsets{additional}, conflicting.Types...)
+		require.ErrorContains(t, database.Add(conflicting), "conflicting offsets")
+		require.Equal(t, before, database, "failed measurement must not add any records")
 	}
+}
 
+func TestDatabaseWriteDeterministic(t *testing.T) {
+	first := sampleMeasurement()
+	second := sampleMeasurement()
+	second.Types[0].Version = "1.13.0"
+	var forward, backward Database
+	for _, m := range []Measurement{first, second} {
+		require.NoError(t, forward.Add(m))
+	}
+	for _, m := range []Measurement{second, first} {
+		require.NoError(t, backward.Add(m))
+	}
 	dir := t.TempDir()
-	firstPath := filepath.Join(dir, "first.json")
-	secondPath := filepath.Join(dir, "second.json")
-	var firstDB Database
-	firstDB.Add(compilerOnly)
-	measured.CrateSets = []CrateVersions{first, second}
-	firstDB.Add(measured)
-	require.NoError(t, firstDB.Write(firstPath))
-
-	var secondDB Database
-	measured.CrateSets = []CrateVersions{reorderedSecond, reorderedFirst}
-	secondDB.Add(measured)
-	secondDB.Add(compilerOnly)
-	require.NoError(t, secondDB.Write(secondPath))
-
-	firstOutput, err := os.ReadFile(firstPath)
+	a, b := filepath.Join(dir, "first.json"), filepath.Join(dir, "second.json")
+	require.NoError(t, forward.Write(a))
+	require.NoError(t, backward.Write(b))
+	x, err := os.ReadFile(a)
 	require.NoError(t, err)
-	secondOutput, err := os.ReadFile(secondPath)
+	y, err := os.ReadFile(b)
 	require.NoError(t, err)
-	require.Equal(t, firstOutput, secondOutput)
+	require.Equal(t, x, y)
+}
+
+func TestDatabasePreservesCompilerCommits(t *testing.T) {
+	var database Database
+	for _, commit := range []string{"", "first", "second", "first"} {
+		m := sampleMeasurement()
+		m.Compiler.CompilerCommit = commit
+		m.Types[0].CompilerCommit = commit
+		require.NoError(t, database.Add(m))
+	}
+	path := filepath.Join(t.TempDir(), "offsets.json")
+	require.NoError(t, database.Write(path))
+	reloaded, err := Load(path)
+	require.NoError(t, err)
+	require.Len(t, reloaded.Profiles, 3)
+	require.Len(t, reloaded.Types, 3)
+	for _, commit := range []string{"first", "second"} {
+		build := Build{Arch: "amd64", CompilerCommit: commit}
+		require.Equal(t, "1.100.0", reloaded.InferBuild(build).Rustc)
+		require.NoError(t, reloaded.CheckCompiler(build))
+	}
+	require.True(t, maps.Equal(database.Types[0].Fields, reloaded.Types[0].Fields))
 }
 
 func TestDatabaseRenameFailurePreservesDestination(t *testing.T) {
@@ -105,54 +131,19 @@ func TestDatabaseRenameFailurePreservesDestination(t *testing.T) {
 	require.Empty(t, temporary)
 }
 
-func TestDatabasePreservesCrateSets(t *testing.T) {
-	first := CrateVersions{"hyper": {"1.7.0"}, "tokio": {"0.2.25", "1.48.0"}}
-	second := CrateVersions{"hyper": {"1.8.0"}, "tokio": {"1.49.0"}}
-	reordered := CrateVersions{"hyper": {"1.7.0"}, "tokio": {"1.48.0", "0.2.25"}}
-
-	var db Database
-	for _, crates := range []CrateVersions{first, second, reordered} {
-		db.Add(Profile{Arch: "amd64", Rustc: "1.99.0", Config: Layouts{VecPtr: 8}, CrateSets: []CrateVersions{crates}})
-	}
-	require.Len(t, db.Profiles, 1)
-	require.ElementsMatch(t, []CrateVersions{first, second}, db.Profiles[0].CrateSets)
-}
-
-func TestDatabasePreservesCompilerCommits(t *testing.T) {
-	for _, tc := range []struct {
-		name, first, second string
-		profiles            int
-	}{
-		{"different commits", "first", "second", 2},
-		{"same commit", "first", "first", 1},
-		{"fill missing commit", "", "second", 1},
-		{"keep known commit", "first", "", 1},
-		{"both commits missing", "", "", 1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var database Database
-			for _, commit := range []string{tc.first, tc.second} {
-				database.Add(Profile{
-					Arch: "amd64", Rustc: "1.99.0", CompilerCommit: commit,
-					Config: Layouts{VecPtr: 8},
-				})
-			}
-			require.Len(t, database.Profiles, tc.profiles)
-
-			path := filepath.Join(t.TempDir(), "offsets.json")
-			require.NoError(t, database.Write(path))
-			reloaded, err := Load(path)
-			require.NoError(t, err)
-			require.Equal(t, database, reloaded)
-
-			for _, commit := range []string{tc.first, tc.second} {
-				if commit == "" {
-					continue
-				}
-				build := Build{Arch: "amd64", CompilerCommit: commit}
-				require.Equal(t, "1.99.0", reloaded.InferBuild(build).Rustc)
-				require.NoError(t, reloaded.CheckCompiler(build))
-			}
-		})
+func TestDatabasePreservesBucketBytesSize(t *testing.T) {
+	measured, err := Inspect("testdata/http1/http1.elf")
+	require.NoError(t, err)
+	var database Database
+	require.NoError(t, database.Add(measured))
+	path := filepath.Join(t.TempDir(), "offsets.json")
+	require.NoError(t, database.Write(path))
+	reloaded, err := Load(path)
+	require.NoError(t, err)
+	require.Equal(t, database, reloaded)
+	for _, record := range reloaded.Types {
+		if record.Type == bucketType {
+			require.EqualValues(t, 32, record.BytesSize)
+		}
 	}
 }

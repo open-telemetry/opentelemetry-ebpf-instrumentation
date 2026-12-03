@@ -5,6 +5,7 @@ package rustabi
 
 import (
 	"debug/dwarf"
+	"debug/elf"
 	"encoding/binary"
 	"os"
 	"path/filepath"
@@ -17,112 +18,67 @@ import (
 const fixtureEnvelope = "hyper::client::dispatch::Envelope<Request>"
 
 func TestInspectRustcHTTP1(t *testing.T) {
-	profile, err := Inspect("testdata/http1/http1.elf")
+	measured, err := Inspect("testdata/http1/http1.elf")
 	require.NoError(t, err)
-	require.Equal(t, "1.100.0", profile.Rustc)
-	require.Equal(t, "amd64", profile.Arch)
-	require.Equal(t, []CrateVersions{{
-		"hyper": {"1.12.0"},
-		"tokio": {"1.54.1"},
-		"http":  {"1.5.0"},
-		"bytes": {"1.12.1"},
-	}}, profile.CrateSets)
+	require.Equal(t, "1.100.0", measured.Compiler.Rustc)
+	require.Equal(t, "amd64", measured.Compiler.Arch)
 
-	// Byte offsets from rustc's -Zprint-type-sizes for the pinned fixture.
-	require.Equal(t, Layouts{
-		VecPtr: 8, VecLen: 16, VecCap: 0, RequestHeaders: 0,
-		HeaderEntries: 32, HeaderCount: 40, BucketSize: 104,
-		NamePtr: 72, NameLen: 80, ValuePtr: 32, ValueLen: 40, HTTP1: 1,
-	}, profile.Config)
-
-	const body = "hyper::body::incoming::Incoming"
-	const envelope = "hyper::client::dispatch::Envelope<http::request::Request<" + body + ">, http::response::Response<" + body + ">>"
-	require.Equal(t, map[string]MessageLayout{
-		envelope: {
-			ListHead: 0, ListIndex: 16, SlotMask: 31,
-			TxTag: 248, TxSome: 256, TxPointer: 264,
-			RxTag: 248, RxSome: 256, RxPointer: 264, RxHeaders: 0, Request: true,
-		},
-		"hyper::client::dispatch::Envelope<http::request::Request<rust_layouts::AlignedBody>, http::response::Response<" + body + ">>": {
-			ListHead: 0, ListIndex: 16, SlotMask: 31,
-			TxTag: 320, TxSome: 328, TxPointer: 336,
-			RxTag: 320, RxSome: 328, RxPointer: 336, RxHeaders: 64, Request: false,
-		},
-	}, profile.Channels)
-}
-
-func TestInspectLayouts(t *testing.T) {
-	for _, tc := range []struct {
-		name                         string
-		tagged                       bool
-		txSome, txPtr, rxSome, rxPtr uint32
-	}{
-		{"sender with niche-optimized inner Option", false, 0, 80, 0, 88},
-		{"explicitly tagged Option of sender", true, 80, 88, 88, 96},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			path := inspectFixture(t, standardFixtureLayout(callbackFixture{tagged: tc.tagged, noRetryOffset: 8}))
-			p, err := Inspect(path)
-			require.NoError(t, err)
-			require.Equal(t, Layouts{
-				VecPtr: 16, VecLen: 0, VecCap: 8, RequestHeaders: 16,
-				HeaderEntries: 24, HeaderCount: 8, BucketSize: 88,
-				NamePtr: 32, NameLen: 24, ValuePtr: 72, ValueLen: 64, HTTP1: 1,
-			}, p.Config)
-			require.Equal(t, map[string]MessageLayout{
-				fixtureEnvelope: {
-					ListHead: 8, ListIndex: 16, SlotMask: 31,
-					TxTag: 72, TxSome: tc.txSome, TxPointer: tc.txPtr,
-					RxTag: 80, RxSome: tc.rxSome, RxPointer: tc.rxPtr, RxHeaders: 32, Request: true,
-				},
-			}, p.Channels)
-		})
+	// Measured from the pinned rustc fixture, including its aligned application body.
+	require.Len(t, measured.Types, 4)
+	expected := map[string]TypeOffsets{
+		vecType:       {Library: "rustc", Version: "1.100.0", Size: 24, Fields: map[string]uint32{"ptr": 8, "len": 16, "cap": 0}},
+		bytesType:     {Library: "bytes", Version: "1.12.1", Size: 32, Fields: map[string]uint32{"ptr": 8, "len": 16}},
+		headerMapType: {Library: "http", Version: "1.5.0", Size: 96, Fields: map[string]uint32{"ptr": 32, "len": 40}},
+		bucketType:    {Library: "http", Version: "1.5.0", Size: 104, BytesSize: 32, Fields: map[string]uint32{"name": 64, "value": 24}},
+	}
+	for _, record := range measured.Types {
+		want, ok := expected[record.Type]
+		require.True(t, ok, "unexpected type %s", record.Type)
+		want.Type = record.Type
+		want.Arch, want.Rustc, want.CompilerCommit = measured.Compiler.Arch, measured.Compiler.Rustc, measured.Compiler.CompilerCommit
+		require.Equal(t, want, record)
 	}
 }
 
-func TestInspectRejectsInvalidCallback(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		callback callbackFixture
-		wantErr  string
-	}{
-		{"missing NoRetry sender", callbackFixture{missingNoRetrySender: true, noRetryOffset: 8}, "rust callback NoRetry sender"},
-		{"inner field outside sender", callbackFixture{senderInnerOffset: 12, noRetryOffset: 8}, `field "inner" exceeds its containing type`},
-		{"different sender pointer locations", callbackFixture{noRetryOffset: 16}, "rust callback variants"},
-		{"different option tags with the same pointer", callbackFixture{tagged: true, noRetryOffset: 8, noRetryTag: 16}, "rust callback variants"},
+func TestInspectIgnoresApplicationLayouts(t *testing.T) {
+	original := standardFixtureLayout(callbackFixture{noRetryOffset: 8})
+	want, err := Inspect(inspectFixture(t, original))
+	require.NoError(t, err)
+	require.Len(t, want.Types, 4)
+	for _, change := range []func(*fixtureLayout){
+		func(l *fixtureLayout) { l.requestHead = 0 },
+		func(l *fixtureLayout) { l.callback.tagged = true },
+		func(l *fixtureLayout) { l.callback.missingNoRetrySender = true },
+		func(l *fixtureLayout) { l.omitPoll = true },
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			p, err := Inspect(inspectFixture(t, standardFixtureLayout(tc.callback)))
-			require.ErrorContains(t, err, tc.wantErr)
-			require.Equal(t, Profile{}, p)
-		})
+		other := original
+		change(&other)
+		got, err := Inspect(inspectFixture(t, original, other))
+		require.NoError(t, err)
+		require.Equal(t, want, got)
 	}
 }
 
 func TestInspectDuplicateDefinitions(t *testing.T) {
-	cb := callbackFixture{noRetryOffset: 8}
-	want, err := Inspect(inspectFixture(t, standardFixtureLayout(cb)))
+	original := standardFixtureLayout(callbackFixture{noRetryOffset: 8})
+	want, err := Inspect(inspectFixture(t, original))
 	require.NoError(t, err)
 	for _, tc := range []struct {
-		name    string
-		change  func(*fixtureLayout)
-		wantErr string
+		name     string
+		change   func(*fixtureLayout)
+		conflict bool
 	}{
-		{"equivalent bucket offsets", func(l *fixtureLayout) { l.bucketKey, l.customBytes = 16, 0 }, ""},
-		{"request headers", func(l *fixtureLayout) { l.requestHead = 0 }, "RequestHeaders: 16 and 8"},
-		{"bucket stride", func(l *fixtureLayout) { l.bucketSize = 96 }, "BucketSize: 88 and 96"},
-		{"custom header name", func(l *fixtureLayout) { l.customBytes = 0 }, "NamePtr: 32 and 24"},
-		{"channel callback", func(l *fixtureLayout) { l.callback.tagged = true }, "TxSome: 0 and 80"},
+		{"equivalent bucket offsets", func(l *fixtureLayout) { l.bucketKey, l.customBytes = 16, 0 }, false},
+		{"bucket stride", func(l *fixtureLayout) { l.bucketSize = 96 }, true},
+		{"custom header name", func(l *fixtureLayout) { l.customBytes = 0 }, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			original := standardFixtureLayout(cb)
 			other := original
 			tc.change(&other)
-			// Identical first and last definitions expose readers that skip the middle one.
 			got, err := Inspect(inspectFixture(t, original, other, original))
-			if tc.wantErr != "" {
-				require.ErrorContains(t, err, tc.wantErr)
-				require.Equal(t, Profile{}, got)
+			if tc.conflict {
+				require.ErrorContains(t, err, "conflicting offsets for "+bucketType)
+				require.Equal(t, Measurement{}, got)
 				return
 			}
 			require.NoError(t, err)
@@ -131,19 +87,9 @@ func TestInspectDuplicateDefinitions(t *testing.T) {
 	}
 }
 
-func TestInspectSkipsEnvelopeWithoutPoll(t *testing.T) {
-	first := standardFixtureLayout(callbackFixture{noRetryOffset: 8})
-	first.omitPoll = true
-	other := first
-	other.callback.tagged = true
-
-	p, err := Inspect(inspectFixture(t, first, other))
-	require.NoError(t, err)
-	require.Empty(t, p.Channels)
-	require.EqualValues(t, 1, p.Config.HTTP1)
-}
-
 type fixtureLayout struct {
+	nameBytesNamespace, valueBytesNamespace         string
+	valueBytesSize                                  uint16
 	omitPoll                                        bool
 	callback                                        callbackFixture
 	requestHead, bucketSize, bucketKey, customBytes uint16
@@ -180,6 +126,7 @@ func inspectFixture(t *testing.T, layouts ...fixtureLayout) string {
 	binary.LittleEndian.PutUint32(d.info, uint32(len(d.info)-4))
 	image := testELFImage(t, []testELFSection{
 		{Name: ".comment", Data: []byte("rustc version 1.99.0 (fixture)")},
+		{Name: ".rodata", Data: []byte("/http-1.5.0/src/lib.rs\x00/bytes-1.12.1/src/lib.rs")},
 		{Name: ".debug_abbrev", Data: fixtureAbbrevs},
 		{Name: ".debug_info", Data: d.info},
 	})
@@ -196,8 +143,30 @@ func (d *fixtureDWARF) httpRequest(word, pointer, nonNull dwarf.Offset, layout f
 	d.namespace("alloc::vec", func() {
 		vec = d.structure("Vec<u8, alloc::alloc::Global>", 24, fixtureMember{"len", 0, word}, fixtureMember{"buf", 8, buf})
 	})
-	bytes := d.structure("Bytes", 16, fixtureMember{"len", 0, word}, fixtureMember{"ptr", 8, pointer})
-	customBytes := d.structure("CustomBytes", 16, fixtureMember{"bytes", 0, bytes})
+	var bytes dwarf.Offset
+	d.namespace("bytes::bytes", func() {
+		bytes = d.structure("Bytes", 16, fixtureMember{"len", 0, word}, fixtureMember{"ptr", 8, pointer})
+	})
+	nameBytes, valueBytes := bytes, bytes
+	valueBytesSize := uint16(16)
+	if layout.nameBytesNamespace != "" {
+		d.namespace(layout.nameBytesNamespace, func() {
+			nameBytes = d.structure("Bytes", 16, fixtureMember{"len", 0, word}, fixtureMember{"ptr", 8, pointer})
+		})
+	}
+	if layout.valueBytesNamespace != "" || layout.valueBytesSize != 0 {
+		namespace := layout.valueBytesNamespace
+		if namespace == "" {
+			namespace = "bytes::bytes"
+		}
+		if layout.valueBytesSize != 0 {
+			valueBytesSize = layout.valueBytesSize
+		}
+		d.namespace(namespace, func() {
+			valueBytes = d.structure("Bytes", valueBytesSize, fixtureMember{"len", 0, word}, fixtureMember{"ptr", 8, pointer})
+		})
+	}
+	customBytes := d.structure("CustomBytes", 16, fixtureMember{"bytes", 0, nameBytes})
 	customName := d.structure("Custom", 24, fixtureMember{"__0", layout.customBytes, customBytes})
 	custom := d.structure("Custom", 24, fixtureMember{"__0", 0, customName})
 	var repr, headers, request dwarf.Offset
@@ -205,7 +174,7 @@ func (d *fixtureDWARF) httpRequest(word, pointer, nonNull dwarf.Offset, layout f
 		repr = d.enum("Repr<http::header::name::Custom>", 32, 24, word, fixtureVariant{"Standard", 0, word}, fixtureVariant{"Custom", 1, custom})
 	})
 	key := d.structure("HeaderName", 40, fixtureMember{"inner", 8, repr})
-	value := d.structure("HeaderValue", 24, fixtureMember{"inner", 8, bytes})
+	value := d.structure("HeaderValue", 8+valueBytesSize, fixtureMember{"inner", 8, valueBytes})
 	d.namespace("http::header::map", func() {
 		headers = d.structure("HeaderMap<http::header::value::HeaderValue>", 32, fixtureMember{"entries", 8, vec})
 		d.structure("Bucket<http::header::value::HeaderValue>", layout.bucketSize, fixtureMember{"key", layout.bucketKey, key}, fixtureMember{"value", 56, value})
@@ -391,4 +360,28 @@ func (d *fixtureDWARF) option(name string, size, tag uint16, tagType dwarf.Offse
 	none := d.structure("None", size)
 	some := d.structure("Some", size, fixtureMember{"__0", payloadOffset, payload})
 	return d.enum(name, size, tag, tagType, fixtureVariant{"None", noneValue, none}, fixtureVariant{"Some", someValue, some})
+}
+
+func TestMeasureBucketValidatesEmbeddedBytes(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		change    func(*fixtureLayout)
+		wantError string
+	}{
+		{"name from another namespace", func(l *fixtureLayout) { l.nameBytesNamespace = "other::bytes" }, "expected " + bytesType},
+		{"value from another namespace", func(l *fixtureLayout) { l.valueBytesNamespace = "other::bytes" }, "expected " + bytesType},
+		{"different name and value sizes", func(l *fixtureLayout) { l.valueBytesSize = 24 }, "different Bytes sizes"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			layout := standardFixtureLayout(callbackFixture{noRetryOffset: 8})
+			tc.change(&layout)
+			f, err := elf.Open(inspectFixture(t, layout))
+			require.NoError(t, err)
+			defer f.Close()
+			reader, err := newLayoutReader(f)
+			require.NoError(t, err)
+			_, err = reader.measure(bucketMeasurement)
+			require.ErrorContains(t, err, tc.wantError)
+		})
+	}
 }
