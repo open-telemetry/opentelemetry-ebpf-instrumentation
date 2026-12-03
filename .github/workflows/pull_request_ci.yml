@@ -3,6 +3,7 @@ name: PR CI
 on: # zizmor: ignore[dangerous-triggers] only reads workflow metadata and publishes checks; never checks out PR code
   workflow_run:
     workflows:
+      - PR CI trigger
       - PR checks
       - Lint
       - Unit tests
@@ -51,6 +52,7 @@ jobs:
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         env:
           REQUIRED_WORKFLOWS: |
+            PR CI trigger
             PR checks
             Lint
             Unit tests
