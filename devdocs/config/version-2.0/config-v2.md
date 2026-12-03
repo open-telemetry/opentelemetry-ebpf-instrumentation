@@ -325,6 +325,14 @@ retention (5 minutes by default). `connection_info_ttl` controls connection-info
 edge retention independently (15 minutes by default) for both OTLP and
 Prometheus exporters.
 
+`capture.limits.dst_names_per_source` bounds the `dst.name` values of each source,
+a workload name and namespace or an address, in each network and stat metric of
+the OTLP and Prometheus exporters. Once a source reaches the limit, its new
+destination names are reported as `~other`. Each exporter counts the names it
+reports, and a name stops counting when that exporter has not reported it for
+twice its metrics TTL, by which time the exporter has removed its series. The
+default, `0`, disables the limit. It only matters when `dst.name` is selected.
+
 #### Workload selection: `capture.policy` and `capture.rules`
 
 `capture.policy` defines global rule evaluation behavior, and `capture.rules` is an ordered list of workload inclusion/exclusion rules.

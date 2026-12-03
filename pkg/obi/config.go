@@ -729,6 +729,11 @@ type Attributes struct {
 	// If the value <= 0, it is disabled.
 	MetricSpanNameAggregationLimit int `yaml:"metric_span_names_limit" env:"OTEL_EBPF_METRIC_SPAN_NAMES_LIMIT"`
 
+	// DstNamesPerSource bounds the dst.name values of each source in the network and stat metrics
+	// of the OTLP and Prometheus exporters.
+	// It is set only by config v2. If the value <= 0, it is disabled.
+	DstNamesPerSource int `yaml:"-" env:"-"`
+
 	// SensitiveQueryParams controls which query-parameter keys are redacted in url.full and url.query.
 	SensitiveQueryParams attributes.SensitiveQueryParamsConfig `yaml:"sensitive_query_params"`
 

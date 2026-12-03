@@ -241,6 +241,14 @@ section empty once drained.
   Explicit and Kubernetes namespaces take precedence.
 - Docker preserves automatically detected service namespaces, including Node.js and Deno package scopes,
   when it assigns a container or Compose service name.
+- With a stats GeoIP database configured, the stat metrics carry `src.country`, `dst.country`,
+  `src.asn` and `dst.asn` (`src_country`, `dst_country`, `src_asn`, `dst_asn` in Prometheus)
+  by default. Deployments that configured it only for `filter.stats` get the attributes too.
+  `attributes.select` can exclude them.
+- `obi.network.inter.zone.bytes` (`obi_network_inter_zone_bytes_total`) no longer counts
+  flows where either peer has no known zone, such as traffic to external addresses. Those
+  series, with an empty `src.zone` or `dst.zone`, disappear; their bytes are still in
+  `obi.network.flow.bytes`.
 
 ## Hosting notes
 

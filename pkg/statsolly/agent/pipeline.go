@@ -107,15 +107,17 @@ func (s *Stats) buildPipeline(ctx, readerCtx context.Context) (*swarm.Runner, er
 	// Not all the nodes are mandatory here. Is the responsibility of each Provider function to decide
 	// whether each node is going to be instantiated or just ignored.
 	swi.Add(otel.StatMetricsExporterProvider(s.ctxInfo, &otel.StatMetricsConfig{
-		Metrics:     &s.cfg.OTELMetrics,
-		SelectorCfg: selectorCfg,
-		CommonCfg:   &s.cfg.Metrics,
+		Metrics:           &s.cfg.OTELMetrics,
+		SelectorCfg:       selectorCfg,
+		CommonCfg:         &s.cfg.Metrics,
+		DstNamesPerSource: s.cfg.Attributes.DstNamesPerSource,
 	}, filteredStats), swarm.WithID("OTelExporter"))
 
 	swi.Add(prom.StatsPrometheusEndpoint(s.ctxInfo, &prom.StatsPrometheusConfig{
-		Config:      &s.cfg.Prometheus,
-		SelectorCfg: selectorCfg,
-		CommonCfg:   &s.cfg.Metrics,
+		Config:            &s.cfg.Prometheus,
+		SelectorCfg:       selectorCfg,
+		CommonCfg:         &s.cfg.Metrics,
+		DstNamesPerSource: s.cfg.Attributes.DstNamesPerSource,
 	}, filteredStats), swarm.WithID("PrometheusExporter"))
 
 	swi.Add(swarm.DirectInstance(export.StatPrinterProvider(s.cfg.Stats.Print, filteredStats)),

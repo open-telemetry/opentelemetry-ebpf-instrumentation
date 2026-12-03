@@ -65,6 +65,12 @@ func (r *Record) SetIfIndexUnset() {
 	r.NetAttrs.IfIndex = InterfaceUnset
 }
 
+// CrossesZones reports whether both ends have a known zone and the zones differ.
+func (r *Record) CrossesZones() bool {
+	src, dst := r.CommonAttrs.SrcZone, r.CommonAttrs.DstZone
+	return src != "" && dst != "" && src != dst
+}
+
 func NewRecord(
 	key NetFlowId,
 	metrics NetFlowMetrics,

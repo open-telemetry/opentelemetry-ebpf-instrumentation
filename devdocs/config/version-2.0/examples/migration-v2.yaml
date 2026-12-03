@@ -413,6 +413,7 @@ extensions:
             limits:
                 network_packets: 5000
                 metric_span_names: 100
+                dst_names_per_source: 0
             engine:
                 debug:
                     bpf: false
