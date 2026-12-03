@@ -1,0 +1,83 @@
+name: Refresh PR CI
+
+on: # zizmor: ignore[dangerous-triggers] only queries run metadata and reruns the existing PR gate; no checkout or execution of PR code
+  workflow_run:
+    workflows:
+      - PR CI
+      - PR checks
+      - Lint
+      - Unit tests
+      - Unit tests (privileged)
+      - BPF unit tests
+      - Build test
+      - Integration tests
+      - Integration tests K8S
+      - OATS tests
+      - Integration tests VM
+      - Java Agent CI
+      - Node.js Span Bridge CI
+      - GitHub Actions Security Analysis with zizmor 🌈
+      - Markdown
+      - Go Trace API example
+      - Store Demo Architecture
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: refresh-pr-ci-${{ github.event.workflow_run.head_repository.id }}-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      (github.event.workflow_run.run_attempt > 1 || github.event.workflow_run.name == 'PR CI')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      pull-requests: read
+    steps:
+      - name: Refresh the gate for the current PR revision
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: |
+            const source = context.payload.workflow_run;
+            const pulls = await github.paginate(github.rest.pulls.list, {
+              ...context.repo,
+              state: 'open',
+              head: `${source.head_repository.owner.login}:${source.head_branch}`,
+              per_page: 100,
+            });
+            if (!pulls.some(pr =>
+              pr.head.repo?.id === source.head_repository.id &&
+              pr.head.sha === source.head_sha &&
+              (pr.base.ref === 'main' || pr.base.ref.startsWith('release-'))
+            )) {
+              return;
+            }
+
+            const runs = await github.paginate(github.rest.actions.listWorkflowRunsForRepo, {
+              ...context.repo,
+              event: 'pull_request',
+              head_sha: source.head_sha,
+              per_page: 100,
+            });
+            const revisionRuns = runs.filter(run => run.head_repository.id === source.head_repository.id);
+            const gate = revisionRuns
+              .filter(run => run.path === '.github/workflows/pull_request_ci.yml')
+              .sort((a, b) => b.id - a.id)[0];
+            if (!gate || gate.status !== 'completed') {
+              return;
+            }
+
+            // A retry can finish while the gate is still exiting with its old result.
+            // Recheck on gate completion too, using the attempt start to avoid a loop.
+            const hasNewRetry = revisionRuns.some(run =>
+              run.id !== gate.id && run.run_attempt > 1 && run.status === 'completed' &&
+              new Date(run.updated_at) > new Date(gate.run_started_at)
+            );
+            if (hasNewRetry) {
+              await github.rest.actions.reRunWorkflow({...context.repo, run_id: gate.id});
+            }
