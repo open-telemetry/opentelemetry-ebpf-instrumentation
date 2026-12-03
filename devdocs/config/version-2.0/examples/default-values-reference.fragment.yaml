@@ -531,6 +531,7 @@ extensions:
               # Dedup strategy for multi-interface duplicate flows.
               strategy: first_come
               first_come_ttl: 0s
+              follow_nat: false
             # Packet sampling rate (0 means disabled/default behavior).
             sampling: 0
             # How to assign client/server ports when connection initiator is unknown.
@@ -598,6 +599,7 @@ extensions:
       limits:
         network_packets: 5000
         metric_span_names: 100
+        dst_names_per_source: 0
 
       # engine controls eBPF engine internals.
       engine:

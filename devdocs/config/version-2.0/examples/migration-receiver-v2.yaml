@@ -322,6 +322,7 @@ network:
             deduplication:
                 strategy: first_come
                 first_come_ttl: 0s
+                follow_nat: false
             sampling: 0
             guess_ports: disable
         interface_discovery:
@@ -381,6 +382,7 @@ metrics:
 limits:
     network_packets: 5000
     metric_span_names: 100
+    dst_names_per_source: 0
 engine:
     debug:
         bpf: false
