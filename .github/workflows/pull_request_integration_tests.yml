@@ -700,6 +700,7 @@ jobs:
 
   bpf-metrics-aggregate:
     name: Aggregate eBPF metrics (PoC)
+    continue-on-error: true
     needs: [test]
     # Run after the matrix completes, including when shards fail, but skip
     # entirely if the matrix was cancelled or skipped (nothing to aggregate).
