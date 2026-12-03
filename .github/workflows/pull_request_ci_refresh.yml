@@ -50,11 +50,12 @@ jobs:
               head: `${source.head_repository.owner.login}:${source.head_branch}`,
               per_page: 100,
             });
-            if (!pulls.some(pr =>
+            const matchingPulls = pulls.filter(pr =>
               pr.head.repo?.id === source.head_repository.id &&
               pr.head.sha === source.head_sha &&
               (pr.base.ref === 'main' || pr.base.ref.startsWith('release-'))
-            )) {
+            );
+            if (matchingPulls.length === 0) {
               return;
             }
 
@@ -64,20 +65,33 @@ jobs:
               head_sha: source.head_sha,
               per_page: 100,
             });
-            const revisionRuns = runs.filter(run => run.head_repository.id === source.head_repository.id);
-            const gate = revisionRuns
-              .filter(run => run.path === '.github/workflows/pull_request_ci.yml')
-              .sort((a, b) => b.id - a.id)[0];
-            if (!gate || gate.status !== 'completed') {
-              return;
-            }
-
-            // A retry can finish while the gate is still exiting with its old result.
-            // Recheck on gate completion too, using the attempt start to avoid a loop.
-            const hasNewRetry = revisionRuns.some(run =>
-              run.id !== gate.id && run.run_attempt > 1 && run.status === 'completed' &&
-              new Date(run.updated_at) > new Date(gate.run_started_at)
+            const revisionRuns = runs.filter(run =>
+              run.head_repository.id === source.head_repository.id &&
+              run.head_branch === source.head_branch
             );
-            if (hasNewRetry) {
-              await github.rest.actions.reRunWorkflow({...context.repo, run_id: gate.id});
+            const gatePath = '.github/workflows/pull_request_ci.yml';
+            const gates = revisionRuns
+              .filter(run => run.path === gatePath)
+              .sort((a, b) => b.id - a.id);
+            const retries = revisionRuns.filter(run =>
+              run.path !== gatePath && run.run_attempt > 1 && run.status === 'completed'
+            );
+            const refreshedGates = new Set();
+            for (const pr of matchingPulls) {
+              // Fork runs can omit pull_requests; the gate's run-name retains its PR number.
+              const gate = gates.find(run =>
+                run.display_title.startsWith('PR CI for #')
+                  ? run.display_title === `PR CI for #${pr.number}`
+                  : run.pull_requests?.some(pull => pull.number === pr.number)
+              );
+              if (!gate || gate.status !== 'completed' || refreshedGates.has(gate.id)) {
+                continue;
+              }
+
+              // A retry can finish while the gate is still exiting with its old result.
+              // Recheck on gate completion too, using the attempt start to avoid a loop.
+              if (retries.some(run => new Date(run.updated_at) > new Date(gate.run_started_at))) {
+                await github.rest.actions.reRunWorkflow({...context.repo, run_id: gate.id});
+                refreshedGates.add(gate.id);
+              }
             }
