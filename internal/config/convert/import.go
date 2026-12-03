@@ -111,6 +111,9 @@ func V2ToRuntime(src *schema.Extension) (*obi.Config, error) {
 	cfg := runtimeConfigDefaults()
 	cfg.Attributes.UseV2Selection = true
 	applyV2Capture(&cfg, src, policy, complete)
+	if cfg.NetworkFlows.DeduperFollowNAT && cfg.NetworkFlows.Deduper != string(schema.DeduplicationStrategyFirstCome) {
+		return nil, errors.New("capture.network.capture.flow_lifecycle.deduplication.follow_nat requires the first_come strategy")
+	}
 	applyV2Standalone(&cfg, src, complete)
 	if err := applyV2PeerMetadata(&cfg, src.Enrich, complete); err != nil {
 		return nil, err
@@ -1786,6 +1789,7 @@ func applyFullV2NetworkCapture(cfg *obi.Config, capture schema.NetworkCapture) {
 	cfg.NetworkFlows.CacheActiveTimeout = capture.FlowLifecycle.ActiveTimeout.TimeDuration()
 	cfg.NetworkFlows.Deduper = string(capture.FlowLifecycle.Deduplication.Strategy)
 	cfg.NetworkFlows.DeduperFCTTL = capture.FlowLifecycle.Deduplication.FirstComeTTL.TimeDuration()
+	cfg.NetworkFlows.DeduperFollowNAT = capture.FlowLifecycle.Deduplication.FollowNAT
 	cfg.NetworkFlows.Sampling = capture.FlowLifecycle.Sampling
 	cfg.NetworkFlows.GuessPorts = capture.FlowLifecycle.GuessPorts
 	cfg.NetworkFlows.ListenInterfaces = string(capture.InterfaceDiscovery.Mode)
@@ -1845,6 +1849,9 @@ func applyPartialV2NetworkCapture(cfg *obi.Config, capture schema.NetworkCapture
 	}
 	if !zeroValue(capture.FlowLifecycle.Deduplication.FirstComeTTL) {
 		cfg.NetworkFlows.DeduperFCTTL = capture.FlowLifecycle.Deduplication.FirstComeTTL.TimeDuration()
+	}
+	if capture.FlowLifecycle.Deduplication.FollowNAT {
+		cfg.NetworkFlows.DeduperFollowNAT = true
 	}
 	if capture.FlowLifecycle.Sampling != 0 {
 		cfg.NetworkFlows.Sampling = capture.FlowLifecycle.Sampling

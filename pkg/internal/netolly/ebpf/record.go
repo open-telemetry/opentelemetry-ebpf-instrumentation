@@ -71,6 +71,18 @@ func (r *Record) CrossesZones() bool {
 	return src != "" && dst != "" && src != dst
 }
 
+// SetEndpoints replaces the addresses and ports in the flow ID too, so deduplication compares the new ones.
+func (r *Record) SetEndpoints(src, dst pipe.IPAddr, srcPort, dstPort uint16) {
+	r.id.SrcIp.In6U.U6Addr8 = src
+	r.id.DstIp.In6U.U6Addr8 = dst
+	r.id.SrcPort = srcPort
+	r.id.DstPort = dstPort
+	r.CommonAttrs.SrcAddr = src
+	r.CommonAttrs.DstAddr = dst
+	r.CommonAttrs.SrcPort = srcPort
+	r.CommonAttrs.DstPort = dstPort
+}
+
 func NewRecord(
 	key NetFlowId,
 	metrics NetFlowMetrics,

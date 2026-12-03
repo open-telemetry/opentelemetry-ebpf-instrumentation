@@ -338,6 +338,7 @@ func captureNetwork(cfg *obi.Config) schema.CaptureNetwork {
 				Deduplication: schema.Deduplication{
 					Strategy:     schema.DeduplicationStrategy(cfg.NetworkFlows.Deduper),
 					FirstComeTTL: schema.Duration(cfg.NetworkFlows.DeduperFCTTL),
+					FollowNAT:    cfg.NetworkFlows.DeduperFollowNAT,
 				},
 				Sampling:   cfg.NetworkFlows.Sampling,
 				GuessPorts: cfg.NetworkFlows.GuessPorts,
