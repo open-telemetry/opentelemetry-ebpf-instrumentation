@@ -587,7 +587,7 @@ int GUARDED_PROG(obi_rustls_write_vectored, struct pt_regs *, ctx) {
     return 0;
 }
 
-static __noinline u32 rustls_copy_vectors(u64 address, u64 count, u64 written) {
+static __always_inline u32 rustls_copy_vectors(u64 address, u64 count, u64 written) {
     unsigned char *data = iovec_memory();
     if (!data) {
         return 0;
