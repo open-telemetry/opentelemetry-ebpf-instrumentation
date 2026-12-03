@@ -1278,8 +1278,12 @@ extensions:
 | Configuration | Behavior |
 | --- | --- |
 | Omit `detection/development`, or set it to `null` | Use OBI's automatic cloud detection. |
-| Set `detection/development: {}` | Disable optional resource detection. |
+| Set `detection/development: {}`, or set its `detectors` to `[]` or `null` | Disable optional resource detection. |
 | Provide a nonempty `detectors` list | Run only the listed detectors. Later entries take precedence when attributes overlap. |
+
+The [OTel schema](https://github.com/open-telemetry/opentelemetry-configuration/blob/49c531f78f86b85e220ec23c5be1a925254f0f9d/schema/resource.yaml)
+requires a nonempty array when `detectors` is present. Use
+`detection/development: {}` when validating an empty selection against that schema.
 
 OBI supports these detector names with empty options: `aws.ec2`, `aws.ecs`,
 `aws.eks`, `aws.elasticbeanstalk`, `azure.vm`, `gcp`, `hetzner`, `ibmcloud.vpc`,
