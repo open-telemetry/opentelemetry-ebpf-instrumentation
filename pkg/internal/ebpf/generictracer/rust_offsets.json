@@ -70,5 +70,2169 @@
       "Rustc": "1.99.1",
       "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67"
     }
-  ]
+  ],
+  "types": [
+    {
+      "Arch": "amd64",
+      "Rustc": "1.100.0",
+      "CompilerCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 72,
+        "sendable": 168
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.100.0",
+      "CompilerCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.100.0",
+      "CompilerCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.100.0",
+      "CompilerCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.100.0",
+      "CompilerCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 72,
+        "sendable": 168
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.100.0",
+      "CompilerCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.100.0",
+      "CompilerCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.100.0",
+      "CompilerCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.100.0",
+      "CompilerCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 72,
+        "sendable": 168
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.100.0",
+      "CompilerCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.100.0",
+      "CompilerCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.100.0",
+      "CompilerCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.100.0",
+      "CompilerCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::msgs::deframer::buffers::DeframerVecBuffer",
+      "Fields": {
+        "ptr": 8,
+        "used": 24
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.100.0",
+      "CompilerCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 80,
+        "sendable": 136
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.100.0",
+      "CompilerCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.100.0",
+      "CompilerCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.100.0",
+      "CompilerCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.100.0",
+      "CompilerCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::msgs::deframer::buffers::DeframerVecBuffer",
+      "Fields": {
+        "ptr": 8,
+        "used": 24
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.97.1",
+      "CompilerCommit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 72,
+        "sendable": 168
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.97.1",
+      "CompilerCommit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.97.1",
+      "CompilerCommit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.97.1",
+      "CompilerCommit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.97.1",
+      "CompilerCommit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 72,
+        "sendable": 168
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.97.1",
+      "CompilerCommit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.97.1",
+      "CompilerCommit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.97.1",
+      "CompilerCommit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.97.1",
+      "CompilerCommit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 72,
+        "sendable": 168
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.97.1",
+      "CompilerCommit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.97.1",
+      "CompilerCommit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.97.1",
+      "CompilerCommit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.97.1",
+      "CompilerCommit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::msgs::deframer::buffers::DeframerVecBuffer",
+      "Fields": {
+        "ptr": 8,
+        "used": 24
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.97.1",
+      "CompilerCommit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 80,
+        "sendable": 136
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.97.1",
+      "CompilerCommit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.97.1",
+      "CompilerCommit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.97.1",
+      "CompilerCommit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.97.1",
+      "CompilerCommit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::msgs::deframer::buffers::DeframerVecBuffer",
+      "Fields": {
+        "ptr": 8,
+        "used": 24
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.98.1",
+      "CompilerCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 72,
+        "sendable": 168
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.98.1",
+      "CompilerCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.98.1",
+      "CompilerCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.98.1",
+      "CompilerCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.98.1",
+      "CompilerCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 72,
+        "sendable": 168
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.98.1",
+      "CompilerCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.98.1",
+      "CompilerCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.98.1",
+      "CompilerCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.98.1",
+      "CompilerCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 72,
+        "sendable": 168
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.98.1",
+      "CompilerCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.98.1",
+      "CompilerCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.98.1",
+      "CompilerCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.98.1",
+      "CompilerCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::msgs::deframer::buffers::DeframerVecBuffer",
+      "Fields": {
+        "ptr": 8,
+        "used": 24
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.98.1",
+      "CompilerCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 80,
+        "sendable": 136
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.98.1",
+      "CompilerCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.98.1",
+      "CompilerCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.98.1",
+      "CompilerCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.98.1",
+      "CompilerCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::msgs::deframer::buffers::DeframerVecBuffer",
+      "Fields": {
+        "ptr": 8,
+        "used": 24
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.99.0",
+      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 72,
+        "sendable": 168
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.99.0",
+      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.99.0",
+      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.99.0",
+      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.99.0",
+      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 72,
+        "sendable": 168
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.99.0",
+      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.99.0",
+      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.99.0",
+      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.99.0",
+      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 72,
+        "sendable": 168
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.99.0",
+      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.99.0",
+      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.99.0",
+      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.99.0",
+      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::msgs::deframer::buffers::DeframerVecBuffer",
+      "Fields": {
+        "ptr": 8,
+        "used": 24
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.99.0",
+      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 80,
+        "sendable": 136
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.99.0",
+      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.99.0",
+      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.99.0",
+      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.99.0",
+      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::msgs::deframer::buffers::DeframerVecBuffer",
+      "Fields": {
+        "ptr": 8,
+        "used": 24
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.99.1",
+      "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 72,
+        "sendable": 168
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.99.1",
+      "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.99.1",
+      "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.99.1",
+      "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.99.1",
+      "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 72,
+        "sendable": 168
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.99.1",
+      "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.99.1",
+      "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.99.1",
+      "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.99.1",
+      "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 72,
+        "sendable": 168
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.99.1",
+      "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.99.1",
+      "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.99.1",
+      "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.99.1",
+      "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::msgs::deframer::buffers::DeframerVecBuffer",
+      "Fields": {
+        "ptr": 8,
+        "used": 24
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.99.1",
+      "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 80,
+        "sendable": 136
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.99.1",
+      "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.99.1",
+      "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.99.1",
+      "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "amd64",
+      "Rustc": "1.99.1",
+      "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::msgs::deframer::buffers::DeframerVecBuffer",
+      "Fields": {
+        "ptr": 8,
+        "used": 24
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.100.0",
+      "CompilerCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 72,
+        "sendable": 168
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.100.0",
+      "CompilerCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.100.0",
+      "CompilerCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.100.0",
+      "CompilerCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.100.0",
+      "CompilerCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 72,
+        "sendable": 168
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.100.0",
+      "CompilerCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.100.0",
+      "CompilerCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.100.0",
+      "CompilerCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.100.0",
+      "CompilerCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 72,
+        "sendable": 168
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.100.0",
+      "CompilerCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.100.0",
+      "CompilerCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.100.0",
+      "CompilerCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.100.0",
+      "CompilerCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::msgs::deframer::buffers::DeframerVecBuffer",
+      "Fields": {
+        "ptr": 8,
+        "used": 24
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.100.0",
+      "CompilerCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 80,
+        "sendable": 136
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.100.0",
+      "CompilerCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.100.0",
+      "CompilerCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.100.0",
+      "CompilerCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.100.0",
+      "CompilerCommit": "0ef1bc386059596dada8fb65b50425aab2ea637a",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::msgs::deframer::buffers::DeframerVecBuffer",
+      "Fields": {
+        "ptr": 8,
+        "used": 24
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.97.1",
+      "CompilerCommit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 72,
+        "sendable": 168
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.97.1",
+      "CompilerCommit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.97.1",
+      "CompilerCommit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.97.1",
+      "CompilerCommit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.97.1",
+      "CompilerCommit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 72,
+        "sendable": 168
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.97.1",
+      "CompilerCommit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.97.1",
+      "CompilerCommit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.97.1",
+      "CompilerCommit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.97.1",
+      "CompilerCommit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 72,
+        "sendable": 168
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.97.1",
+      "CompilerCommit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.97.1",
+      "CompilerCommit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.97.1",
+      "CompilerCommit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.97.1",
+      "CompilerCommit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::msgs::deframer::buffers::DeframerVecBuffer",
+      "Fields": {
+        "ptr": 8,
+        "used": 24
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.97.1",
+      "CompilerCommit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 80,
+        "sendable": 136
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.97.1",
+      "CompilerCommit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.97.1",
+      "CompilerCommit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.97.1",
+      "CompilerCommit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.97.1",
+      "CompilerCommit": "8bab26f4f68e0e26f0bb7960be334d5b520ea452",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::msgs::deframer::buffers::DeframerVecBuffer",
+      "Fields": {
+        "ptr": 8,
+        "used": 24
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.98.1",
+      "CompilerCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 72,
+        "sendable": 168
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.98.1",
+      "CompilerCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.98.1",
+      "CompilerCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.98.1",
+      "CompilerCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.98.1",
+      "CompilerCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 72,
+        "sendable": 168
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.98.1",
+      "CompilerCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.98.1",
+      "CompilerCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.98.1",
+      "CompilerCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.98.1",
+      "CompilerCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 72,
+        "sendable": 168
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.98.1",
+      "CompilerCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.98.1",
+      "CompilerCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.98.1",
+      "CompilerCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.98.1",
+      "CompilerCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::msgs::deframer::buffers::DeframerVecBuffer",
+      "Fields": {
+        "ptr": 8,
+        "used": 24
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.98.1",
+      "CompilerCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 80,
+        "sendable": 136
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.98.1",
+      "CompilerCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.98.1",
+      "CompilerCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.98.1",
+      "CompilerCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.98.1",
+      "CompilerCommit": "48a229ceaefd4985c50990b14116b6d856af0985",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::msgs::deframer::buffers::DeframerVecBuffer",
+      "Fields": {
+        "ptr": 8,
+        "used": 24
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.99.0",
+      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 72,
+        "sendable": 168
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.99.0",
+      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.99.0",
+      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.99.0",
+      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.99.0",
+      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 72,
+        "sendable": 168
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.99.0",
+      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.99.0",
+      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.99.0",
+      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.99.0",
+      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 72,
+        "sendable": 168
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.99.0",
+      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.99.0",
+      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.99.0",
+      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.99.0",
+      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::msgs::deframer::buffers::DeframerVecBuffer",
+      "Fields": {
+        "ptr": 8,
+        "used": 24
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.99.0",
+      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 80,
+        "sendable": 136
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.99.0",
+      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.99.0",
+      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.99.0",
+      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.99.0",
+      "CompilerCommit": "b940084d7eb6a299eb4bfeb8e34901bc051e7ac4",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::msgs::deframer::buffers::DeframerVecBuffer",
+      "Fields": {
+        "ptr": 8,
+        "used": 24
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.99.1",
+      "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 72,
+        "sendable": 168
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.99.1",
+      "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.99.1",
+      "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.99.1",
+      "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "Library": "rustls",
+      "Version": "0.20.9",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.99.1",
+      "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 72,
+        "sendable": 168
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.99.1",
+      "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.99.1",
+      "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.99.1",
+      "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "Library": "rustls",
+      "Version": "0.21.12",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.99.1",
+      "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 72,
+        "sendable": 168
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.99.1",
+      "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.99.1",
+      "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.99.1",
+      "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.99.1",
+      "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "Library": "rustls",
+      "Version": "0.22.4",
+      "Type": "rustls::msgs::deframer::buffers::DeframerVecBuffer",
+      "Fields": {
+        "ptr": 8,
+        "used": 24
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.99.1",
+      "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::common_state::CommonState",
+      "Fields": {
+        "decrypter": 32,
+        "encrypter": 16,
+        "plaintext": 80,
+        "sendable": 136
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.99.1",
+      "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.99.1",
+      "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>",
+      "Fields": {
+        "common": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.99.1",
+      "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::conn::connection::Reader",
+      "Fields": {
+        "buffer": 0
+      }
+    },
+    {
+      "Arch": "arm64",
+      "Rustc": "1.99.1",
+      "CompilerCommit": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+      "Library": "rustls",
+      "Version": "0.23.47",
+      "Type": "rustls::msgs::deframer::buffers::DeframerVecBuffer",
+      "Fields": {
+        "ptr": 8,
+        "used": 24
+      }
+    }
+  ],
+  "measurements": {
+    "1.100.0/aarch64-unknown-linux-gnu/rustls-0.20.9": "992a42adf78e0ae67f687bf8fe7c6baf7a24858f4a46f21488eba2de84da16b2",
+    "1.100.0/aarch64-unknown-linux-gnu/rustls-0.21.12": "f3cd6675c8b9e5e8e24208b52079e9901010af9b59a259b2018e02822097140a",
+    "1.100.0/aarch64-unknown-linux-gnu/rustls-0.22.4": "6ff37b8701db2201849a3e0742aa2c57d900cb9f979566b80498273503f5735b",
+    "1.100.0/aarch64-unknown-linux-gnu/rustls-0.23.47": "3244f7b687630c8a5fc10e4333852cd7622931e3a41ec6fc776fd668c38eca26",
+    "1.100.0/x86_64-unknown-linux-gnu/rustls-0.20.9": "992a42adf78e0ae67f687bf8fe7c6baf7a24858f4a46f21488eba2de84da16b2",
+    "1.100.0/x86_64-unknown-linux-gnu/rustls-0.21.12": "f3cd6675c8b9e5e8e24208b52079e9901010af9b59a259b2018e02822097140a",
+    "1.100.0/x86_64-unknown-linux-gnu/rustls-0.22.4": "6ff37b8701db2201849a3e0742aa2c57d900cb9f979566b80498273503f5735b",
+    "1.100.0/x86_64-unknown-linux-gnu/rustls-0.23.47": "3244f7b687630c8a5fc10e4333852cd7622931e3a41ec6fc776fd668c38eca26",
+    "1.97.1/aarch64-unknown-linux-gnu/rustls-0.20.9": "992a42adf78e0ae67f687bf8fe7c6baf7a24858f4a46f21488eba2de84da16b2",
+    "1.97.1/aarch64-unknown-linux-gnu/rustls-0.21.12": "f3cd6675c8b9e5e8e24208b52079e9901010af9b59a259b2018e02822097140a",
+    "1.97.1/aarch64-unknown-linux-gnu/rustls-0.22.4": "6ff37b8701db2201849a3e0742aa2c57d900cb9f979566b80498273503f5735b",
+    "1.97.1/aarch64-unknown-linux-gnu/rustls-0.23.47": "3244f7b687630c8a5fc10e4333852cd7622931e3a41ec6fc776fd668c38eca26",
+    "1.97.1/x86_64-unknown-linux-gnu/rustls-0.20.9": "992a42adf78e0ae67f687bf8fe7c6baf7a24858f4a46f21488eba2de84da16b2",
+    "1.97.1/x86_64-unknown-linux-gnu/rustls-0.21.12": "f3cd6675c8b9e5e8e24208b52079e9901010af9b59a259b2018e02822097140a",
+    "1.97.1/x86_64-unknown-linux-gnu/rustls-0.22.4": "6ff37b8701db2201849a3e0742aa2c57d900cb9f979566b80498273503f5735b",
+    "1.97.1/x86_64-unknown-linux-gnu/rustls-0.23.47": "3244f7b687630c8a5fc10e4333852cd7622931e3a41ec6fc776fd668c38eca26",
+    "1.98.1/aarch64-unknown-linux-gnu/rustls-0.20.9": "992a42adf78e0ae67f687bf8fe7c6baf7a24858f4a46f21488eba2de84da16b2",
+    "1.98.1/aarch64-unknown-linux-gnu/rustls-0.21.12": "f3cd6675c8b9e5e8e24208b52079e9901010af9b59a259b2018e02822097140a",
+    "1.98.1/aarch64-unknown-linux-gnu/rustls-0.22.4": "6ff37b8701db2201849a3e0742aa2c57d900cb9f979566b80498273503f5735b",
+    "1.98.1/aarch64-unknown-linux-gnu/rustls-0.23.47": "3244f7b687630c8a5fc10e4333852cd7622931e3a41ec6fc776fd668c38eca26",
+    "1.98.1/x86_64-unknown-linux-gnu/rustls-0.20.9": "992a42adf78e0ae67f687bf8fe7c6baf7a24858f4a46f21488eba2de84da16b2",
+    "1.98.1/x86_64-unknown-linux-gnu/rustls-0.21.12": "f3cd6675c8b9e5e8e24208b52079e9901010af9b59a259b2018e02822097140a",
+    "1.98.1/x86_64-unknown-linux-gnu/rustls-0.22.4": "6ff37b8701db2201849a3e0742aa2c57d900cb9f979566b80498273503f5735b",
+    "1.98.1/x86_64-unknown-linux-gnu/rustls-0.23.47": "3244f7b687630c8a5fc10e4333852cd7622931e3a41ec6fc776fd668c38eca26",
+    "1.99.0/aarch64-unknown-linux-gnu/rustls-0.20.9": "992a42adf78e0ae67f687bf8fe7c6baf7a24858f4a46f21488eba2de84da16b2",
+    "1.99.0/aarch64-unknown-linux-gnu/rustls-0.21.12": "f3cd6675c8b9e5e8e24208b52079e9901010af9b59a259b2018e02822097140a",
+    "1.99.0/aarch64-unknown-linux-gnu/rustls-0.22.4": "6ff37b8701db2201849a3e0742aa2c57d900cb9f979566b80498273503f5735b",
+    "1.99.0/aarch64-unknown-linux-gnu/rustls-0.23.47": "3244f7b687630c8a5fc10e4333852cd7622931e3a41ec6fc776fd668c38eca26",
+    "1.99.0/x86_64-unknown-linux-gnu/rustls-0.20.9": "992a42adf78e0ae67f687bf8fe7c6baf7a24858f4a46f21488eba2de84da16b2",
+    "1.99.0/x86_64-unknown-linux-gnu/rustls-0.21.12": "f3cd6675c8b9e5e8e24208b52079e9901010af9b59a259b2018e02822097140a",
+    "1.99.0/x86_64-unknown-linux-gnu/rustls-0.22.4": "6ff37b8701db2201849a3e0742aa2c57d900cb9f979566b80498273503f5735b",
+    "1.99.0/x86_64-unknown-linux-gnu/rustls-0.23.47": "3244f7b687630c8a5fc10e4333852cd7622931e3a41ec6fc776fd668c38eca26",
+    "1.99.1/aarch64-unknown-linux-gnu/rustls-0.20.9": "992a42adf78e0ae67f687bf8fe7c6baf7a24858f4a46f21488eba2de84da16b2",
+    "1.99.1/aarch64-unknown-linux-gnu/rustls-0.21.12": "f3cd6675c8b9e5e8e24208b52079e9901010af9b59a259b2018e02822097140a",
+    "1.99.1/aarch64-unknown-linux-gnu/rustls-0.22.4": "6ff37b8701db2201849a3e0742aa2c57d900cb9f979566b80498273503f5735b",
+    "1.99.1/aarch64-unknown-linux-gnu/rustls-0.23.47": "3244f7b687630c8a5fc10e4333852cd7622931e3a41ec6fc776fd668c38eca26",
+    "1.99.1/x86_64-unknown-linux-gnu/rustls-0.20.9": "992a42adf78e0ae67f687bf8fe7c6baf7a24858f4a46f21488eba2de84da16b2",
+    "1.99.1/x86_64-unknown-linux-gnu/rustls-0.21.12": "f3cd6675c8b9e5e8e24208b52079e9901010af9b59a259b2018e02822097140a",
+    "1.99.1/x86_64-unknown-linux-gnu/rustls-0.22.4": "6ff37b8701db2201849a3e0742aa2c57d900cb9f979566b80498273503f5735b",
+    "1.99.1/x86_64-unknown-linux-gnu/rustls-0.23.47": "3244f7b687630c8a5fc10e4333852cd7622931e3a41ec6fc776fd668c38eca26"
+  }
 }

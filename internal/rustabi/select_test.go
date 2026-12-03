@@ -12,68 +12,37 @@ import (
 
 func measuredDatabase(t *testing.T) (Database, Build) {
 	t.Helper()
-	measured, err := Inspect("testdata/http1/http1.elf")
+	measured, err := Inspect("testdata/rustls/rustls.elf")
 	require.NoError(t, err)
 	var database Database
 	require.NoError(t, database.Add(measured))
-	return database, Build{Arch: measured.Compiler.Arch, Rustc: measured.Compiler.Rustc, Crates: map[string][]string{"http": {"1.5.0"}, "bytes": {"1.12.1"}}}
+	return database, Build{Arch: measured.Compiler.Arch, Rustc: measured.Compiler.Rustc, Crates: CrateVersions{"rustls": {"0.23.47"}}}
 }
 
-func TestSelectCompatibleLibraryVersions(t *testing.T) {
+func TestSelectRustlsIndependentOfHTTPStack(t *testing.T) {
 	database, build := measuredDatabase(t)
-	// Different versions can be combined when the embedded Bytes size remains compatible.
-	for i := range database.Types {
-		record := &database.Types[i]
-		if record.Library == "http" {
-			record.Version = "1.6.0"
-		}
-		if record.Library == "bytes" {
-			record.Version = "1.13.0"
-		}
-	}
-	build.Crates = map[string][]string{"http": {"1.6.0"}, "bytes": {"1.13.0"}, "tokio": {"1.55.0"}, "hyper": {"1.13.0"}, "reqwest": {"0.14.0"}}
+	build.Crates["tokio"] = []string{"9.0.0"}
+	build.Crates["http"] = []string{"9.0.0"}
+	build.Crates["hyper"] = []string{"9.0.0"}
+	build.Crates["bytes"] = []string{"9.0.0"}
 	config, err := SelectLayouts(build, database)
 	require.NoError(t, err)
-	require.Equal(t, &Layouts{VecPtr: 8, VecLen: 16, VecCap: 0, HeaderEntries: 32, HeaderCount: 40, BucketSize: 104, NamePtr: 72, NameLen: 80, ValuePtr: 32, ValueLen: 40, HTTP1: 1}, config)
-}
-
-func TestSelectMultipleLinkedVersions(t *testing.T) {
-	database, build := measuredDatabase(t)
-	for _, original := range database.Types {
-		if original.Library != "bytes" {
-			continue
-		}
-		alternate := original
-		alternate.Version = "1.13.0"
-		alternate.Fields = maps.Clone(original.Fields)
-		database.Types = append(database.Types, alternate)
-	}
-	build.Crates["bytes"] = []string{"1.12.1", "1.13.0"}
-	config, err := SelectLayouts(build, database)
-	require.NoError(t, err)
-	require.EqualValues(t, 1, config.HTTP1)
-	database.Types[len(database.Types)-1].Fields["ptr"] = 0
-	config, err = SelectLayouts(build, database)
-	require.ErrorContains(t, err, "conflicting recorded offsets")
-	require.Zero(t, config.HTTP1)
-	require.EqualValues(t, 8, config.VecPtr)
+	require.Equal(t, &Layouts{ReaderBuffer: 0, TLSCommon: 0, TLSPlaintext: 80, TLSSendable: 136, TLSDecrypter: 32, TLSEncrypter: 16, TLSDeframerPointer: 8, TLSDeframerUsed: 24, Rustls: 1, TLSExternalDeframer: 1}, config)
 }
 
 func TestMissingOffsetsPreserveCompilerSupport(t *testing.T) {
 	database, build := measuredDatabase(t)
 	for _, change := range []func(*Database, *Build){
 		func(d *Database, _ *Build) { d.Types = nil },
-		func(_ *Database, b *Build) { b.Crates["bytes"] = []string{"9.0.0"} },
+		func(_ *Database, b *Build) { b.Crates = CrateVersions{"rustls": {"9.0.0"}} },
 		func(_ *Database, b *Build) { b.Rustc = "1.100.1" },
-		func(_ *Database, b *Build) { b.CompilerCommit = "another compiler" },
+		func(_ *Database, b *Build) { b.CompilerCommit = "other" },
 	} {
 		d, b := database, build
-		b.Crates = maps.Clone(build.Crates)
 		change(&d, &b)
 		config, err := SelectLayouts(b, d)
 		require.Error(t, err)
-		require.NotNil(t, config)
-		require.Zero(t, config.HTTP1)
+		require.Equal(t, &Layouts{}, config)
 		require.NoError(t, d.CheckCompiler(b))
 	}
 	build.Rustc = "1.96.0"
@@ -82,16 +51,38 @@ func TestMissingOffsetsPreserveCompilerSupport(t *testing.T) {
 	require.Nil(t, config)
 }
 
-func TestSelectRejectsIncompleteRecords(t *testing.T) {
+func TestSelectMultipleRustlsVersionsMustAgree(t *testing.T) {
 	database, build := measuredDatabase(t)
-	for _, record := range database.Types {
-		if record.Library == "bytes" {
-			delete(record.Fields, "ptr")
-		}
+	for _, r := range database.Types {
+		r.Version = "0.23.48"
+		r.Fields = maps.Clone(r.Fields)
+		database.Types = append(database.Types, r)
 	}
+	build.Crates["rustls"] = []string{"0.23.47", "0.23.48"}
 	config, err := SelectLayouts(build, database)
-	require.ErrorContains(t, err, "missing or invalid recorded")
-	require.Zero(t, config.HTTP1)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, config.Rustls)
+	database.Types[len(database.Types)-1].Fields["used"]++
+	config, err = SelectLayouts(build, database)
+	require.ErrorContains(t, err, "conflicting recorded offsets")
+	require.Zero(t, config.Rustls)
+}
+
+func TestSelectRejectsInvalidFields(t *testing.T) {
+	for _, change := range []func(map[string]uint32){
+		func(fields map[string]uint32) { delete(fields, "buffer") },
+		func(fields map[string]uint32) { fields["buffer"] = maxRustFieldOffset },
+	} {
+		database, build := measuredDatabase(t)
+		for _, record := range database.Types {
+			if record.Type == readerType {
+				change(record.Fields)
+			}
+		}
+		config, err := SelectLayouts(build, database)
+		require.ErrorContains(t, err, "missing or invalid recorded")
+		require.Zero(t, config.Rustls)
+	}
 }
 
 func TestCompilerOnlyTrackingNeedsNoLibraryOffsets(t *testing.T) {
@@ -99,57 +90,4 @@ func TestCompilerOnlyTrackingNeedsNoLibraryOffsets(t *testing.T) {
 	config, err := SelectLayouts(Build{Arch: "amd64", Rustc: "1.99.0"}, database)
 	require.NoError(t, err)
 	require.Equal(t, &Layouts{}, config)
-}
-
-func TestSelectRejectsIncompatibleBytesSize(t *testing.T) {
-	for _, size := range []uint32{40, 24} {
-		database, build := measuredDatabase(t)
-		for i := range database.Types {
-			record := &database.Types[i]
-			if record.Type == bytesType {
-				record.Version = "1.13.0"
-				record.Size = size
-				record.Fields["ptr"] = 16
-				if size == 40 {
-					record.Fields["len"] = 24
-				} else {
-					record.Fields["len"] = 8
-				}
-			}
-		}
-		build.Crates["bytes"] = []string{"1.13.0"}
-		config, err := SelectLayouts(build, database)
-		require.Error(t, err, "must reject Bytes size %d; selected %+v", size, config)
-		require.NotNil(t, config)
-		require.Zero(t, config.HTTP1)
-		require.NoError(t, database.CheckCompiler(build))
-	}
-}
-
-func TestSelectRejectsUnknownBucketBytesSize(t *testing.T) {
-	database, build := measuredDatabase(t)
-	for i := range database.Types {
-		if database.Types[i].Type == bucketType {
-			database.Types[i].BytesSize = 0
-		}
-	}
-	config, err := SelectLayouts(build, database)
-	require.ErrorContains(t, err, "header bucket requires Bytes size")
-	require.NotNil(t, config)
-	require.Zero(t, config.HTTP1)
-	require.NoError(t, database.CheckCompiler(build))
-}
-
-func TestSelectRejectsConflictingBucketBytesSizes(t *testing.T) {
-	database, build := measuredDatabase(t)
-	for _, record := range database.Types {
-		if record.Type == bucketType {
-			record.BytesSize++
-			database.Types = append(database.Types, record)
-			break
-		}
-	}
-	config, err := SelectLayouts(build, database)
-	require.ErrorContains(t, err, "conflicting recorded offsets")
-	require.Zero(t, config.HTTP1)
 }

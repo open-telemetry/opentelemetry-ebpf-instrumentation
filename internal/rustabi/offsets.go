@@ -23,14 +23,12 @@ import (
 )
 
 type Layouts struct {
-	VecPtr, VecLen, VecCap                 uint32
-	HeaderEntries, HeaderCount, BucketSize uint32
-	NamePtr, NameLen, ValuePtr, ValueLen   uint32
-	HTTP1                                  uint8 `json:"Http1"`
-	Inject                                 uint8
+	ReaderBuffer, TLSCommon                               uint32
+	TLSDeframerPointer, TLSDeframerUsed                   uint32
+	TLSPlaintext, TLSDecrypter, TLSEncrypter, TLSSendable uint32
+	Rustls, TLSExternalDeframer                           uint8
 }
 
-// Profile retains compiler identities independently of protocol measurements.
 // Profile retains compiler-only support independently of the measured library types.
 type Profile struct {
 	Arch           string
@@ -46,10 +44,7 @@ type TypeOffsets struct {
 	Library        string
 	Version        string
 	Type           string
-	Size           uint32
 	Fields         map[string]uint32
-	// Size of the Bytes values embedded in a header bucket.
-	BytesSize uint32 `json:",omitempty"`
 }
 
 type Measurement struct {
@@ -116,7 +111,6 @@ func ReadCompiler(f *elf.File) (Build, error) {
 		if !hasRustSourcePaths(section) {
 			continue
 		}
-
 		data, err := section.Data()
 		if err != nil {
 			readErr = err
@@ -131,11 +125,9 @@ func ReadCompiler(f *elf.File) (Build, error) {
 			b.CompilerCommit = string(commit[1])
 		}
 	}
-
 	if b.Rustc == "" && b.CompilerCommit == "" {
 		return b, readErr
 	}
-
 	return b, nil
 }
 
@@ -158,7 +150,6 @@ func ReadCrates(f *elf.File) (map[string][]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("reading %s: %w", section.Name, err)
 		}
-
 		if section.Name == rustAuditableSection {
 			if err := addAuditableCrateVersions(crates, data); err != nil {
 				return nil, fmt.Errorf("reading %s: %w", section.Name, err)
@@ -167,7 +158,6 @@ func ReadCrates(f *elf.File) (map[string][]string, error) {
 			addPathCrateVersions(crates, data)
 		}
 	}
-
 	return crates, nil
 }
 
@@ -254,7 +244,6 @@ func (d Database) CheckCompiler(build Build) error {
 			}
 		}
 	}
-
 	return fmt.Errorf("%w %q on %s", ErrUnsupportedCompiler, build.Rustc, build.Arch)
 }
 

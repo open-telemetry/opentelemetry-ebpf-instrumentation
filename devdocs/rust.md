@@ -89,3 +89,23 @@ with the same context. OBI looks up the context when the write occurs, so a
 logger that queues records for a dedicated writer thread loses the originating
 task’s context.
 See [trace-log correlation](trace-log-correlation.md#rust-tokio-task-polls).
+
+## Rustls offset generation
+
+The offset database measures Rustls: its plaintext reader, cipher pointers,
+plaintext and TLS output buffers, and fixed client/server connection state.
+The separate encrypted-input buffer used by Rustls 0.22+ is measured too.
+
+`make update-rust-offsets` discovers the latest four Rustls minor releases and
+Rust compiler minors, builds isolated Rustls fixtures for amd64 and arm64, and
+updates `configs/offsets/rust_versions.json`, the consolidated dependency snapshot
+`configs/offsets/rust_dependencies.json`, and
+`pkg/internal/ebpf/generictracer/rust_offsets.json`.
+`make update-offsets` includes this target. `make docker-update-rust-offsets`
+provides the cross compilers in a container; the scheduled CI job runs the native
+target with its build tools installed.
+
+Each library record is keyed by Rustls version, compiler and architecture.
+Compiler-only entries remain available for Tokio even when Rustls offsets cannot
+be selected. Customer executables need retained probe symbols and identifiable
+versions, but do not need DWARF symbols.

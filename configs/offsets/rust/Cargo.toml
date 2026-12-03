@@ -1,0 +1,12 @@
+[package]
+name = "rustcontext"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+rustls = { version = "0.23", default-features = false }
+
+[profile.dev]
+strip = false
+debug = 2

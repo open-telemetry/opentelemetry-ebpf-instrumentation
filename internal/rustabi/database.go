@@ -47,9 +47,20 @@ func Inspect(path string) (Measurement, error) {
 	}
 
 	result := Measurement{Compiler: Profile{Arch: build.Arch, Rustc: build.Rustc, CompilerCommit: build.CompilerCommit}}
-	for _, spec := range measuredTypes {
-		if len(reader.typeEntryOffsets[spec.name]) == 0 {
-			continue
+	for _, spec := range rustlsTypes(crates["rustls"]) {
+		if len(reader.entries(spec)) == 0 {
+			return Measurement{}, fmt.Errorf("rust DWARF type %s is missing", spec.name)
+		}
+
+		versions := crates[spec.library]
+
+		if len(versions) == 0 {
+			return Measurement{}, fmt.Errorf("version missing for %s", spec.library)
+		}
+
+		// DWARF type names do not identify which crate version defines a layout.
+		if len(versions) > 1 {
+			return Measurement{}, fmt.Errorf("cannot measure %s: multiple linked versions %v", spec.library, versions)
 		}
 
 		record, err := reader.measure(spec)
@@ -57,20 +68,9 @@ func Inspect(path string) (Measurement, error) {
 			return Measurement{}, err
 		}
 
-		versions := crates[spec.library]
-		if spec.library == "rustc" {
-			versions = []string{build.Rustc}
-		}
-
-		if len(versions) == 0 {
-			return Measurement{}, fmt.Errorf("version missing for %s", spec.library)
-		}
-
-		for _, version := range versions {
-			record.Arch, record.Rustc, record.CompilerCommit = build.Arch, build.Rustc, build.CompilerCommit
-			record.Version = version
-			result.Types = append(result.Types, record)
-		}
+		record.Arch, record.Rustc, record.CompilerCommit = build.Arch, build.Rustc, build.CompilerCommit
+		record.Version = versions[0]
+		result.Types = append(result.Types, record)
 	}
 
 	return result, nil
@@ -78,7 +78,6 @@ func Inspect(path string) (Measurement, error) {
 
 func Load(path string) (Database, error) {
 	var database Database
-
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return database, nil
@@ -89,8 +88,11 @@ func Load(path string) (Database, error) {
 	}
 
 	err = json.Unmarshal(data, &database)
-
 	return database, err
+}
+
+func compilerCommitsMatch(first, second string) bool {
+	return first == "" || second == "" || first == second
 }
 
 func (d *Database) Add(measured Measurement) error {
@@ -99,25 +101,39 @@ func (d *Database) Add(measured Measurement) error {
 	next.Types = slices.Clone(d.Types)
 	compiler := measured.Compiler
 
-	if !slices.Contains(next.Profiles, compiler) {
+	compilerFound := false
+	for i, existing := range next.Profiles {
+		if existing.Arch != compiler.Arch || existing.Rustc != compiler.Rustc ||
+			!compilerCommitsMatch(existing.CompilerCommit, compiler.CompilerCommit) {
+			continue
+		}
+		if existing.CompilerCommit == "" {
+			next.Profiles[i].CompilerCommit = compiler.CompilerCommit
+		}
+		compilerFound = true
+	}
+	if !compilerFound {
 		next.Profiles = append(next.Profiles, compiler)
 	}
 
 	for _, record := range measured.Types {
 		found := false
-		for _, existing := range next.Types {
-			if existing.Arch != record.Arch || existing.Rustc != record.Rustc || existing.CompilerCommit != record.CompilerCommit ||
+		// An unknown commit can match several known commits; check all of them.
+		for i, existing := range next.Types {
+			if existing.Arch != record.Arch || existing.Rustc != record.Rustc || !compilerCommitsMatch(existing.CompilerCommit, record.CompilerCommit) ||
 				existing.Library != record.Library || existing.Version != record.Version || existing.Type != record.Type {
 				continue
 			}
 
-			if existing.Size != record.Size || existing.BytesSize != record.BytesSize || !maps.Equal(existing.Fields, record.Fields) {
+			if !maps.Equal(existing.Fields, record.Fields) {
 				return fmt.Errorf("conflicting offsets for %s %s %s on rustc %s/%s",
 					record.Library, record.Version, record.Type, record.Rustc, record.Arch)
 			}
 
+			if existing.CompilerCommit == "" {
+				next.Types[i].CompilerCommit = record.CompilerCommit
+			}
 			found = true
-			break
 		}
 
 		if !found {
@@ -133,7 +149,6 @@ func (d *Database) Add(measured Measurement) error {
 func compareJSON[T any](a, b T) int {
 	x, _ := json.Marshal(a)
 	y, _ := json.Marshal(b)
-
 	return bytes.Compare(x, y)
 }
 

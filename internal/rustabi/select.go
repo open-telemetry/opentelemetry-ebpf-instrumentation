@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+
+	"golang.org/x/mod/semver"
 )
 
 // SelectLayouts selects each library's offsets for this compiler and architecture.
@@ -19,50 +21,47 @@ func SelectLayouts(build Build, database Database) (*Layouts, error) {
 	if err := database.CheckCompiler(build); err != nil {
 		return nil, err
 	}
-
-	var config Layouts
-	if len(build.Crates["http"]) == 0 {
-		return &config, nil
+	if len(build.Crates["rustls"]) == 0 {
+		return &Layouts{}, nil
 	}
-
-	vector, vectorErr := selectType(build, database, vectorMeasurement)
-	if vectorErr == nil {
-		config.VecPtr, config.VecLen, config.VecCap = vector.Fields["ptr"], vector.Fields["len"], vector.Fields["cap"]
-	}
-
-	bytes, bytesErr := selectType(build, database, bytesMeasurement)
-	headers, headerErr := selectType(build, database, headersMeasurement)
-	bucket, bucketErr := selectType(build, database, bucketMeasurement)
-	if err := errors.Join(vectorErr, bytesErr, headerErr, bucketErr); err != nil {
-		return &config, err
-	}
-
-	if bucket.BytesSize != bytes.Size {
-		return &config, fmt.Errorf("header bucket requires Bytes size %d, selected %d", bucket.BytesSize, bytes.Size)
-	}
-
-	config.HeaderEntries = headers.Fields["ptr"]
-	config.HeaderCount = headers.Fields["len"]
-	config.BucketSize = bucket.Size
-	config.NamePtr = bucket.Fields["name"] + bytes.Fields["ptr"]
-	config.NameLen = bucket.Fields["name"] + bytes.Fields["len"]
-	config.ValuePtr = bucket.Fields["value"] + bytes.Fields["ptr"]
-	config.ValueLen = bucket.Fields["value"] + bytes.Fields["len"]
-	for _, offset := range []uint32{config.NamePtr, config.NameLen, config.ValuePtr, config.ValueLen} {
-		if uint64(offset)+rustWordSize > uint64(config.BucketSize) {
-			return &Layouts{VecPtr: config.VecPtr, VecLen: config.VecLen, VecCap: config.VecCap}, errors.New("recorded header fields exceed bucket size")
+	records := map[string]TypeOffsets{}
+	for _, spec := range rustlsTypes(build.Crates["rustls"]) {
+		record, err := selectType(build, database, spec)
+		if err != nil {
+			return &Layouts{}, err
 		}
+		records[spec.name] = record
+	}
+	reader, common := records[readerType], records[commonType]
+	client, server := records[clientType], records[serverType]
+	if client.Fields["common"] != server.Fields["common"] {
+		return &Layouts{}, errors.New("rustls client and server CommonState offsets differ")
+	}
+	config := Layouts{
+		ReaderBuffer: reader.Fields["buffer"], TLSCommon: client.Fields["common"],
+		TLSPlaintext: common.Fields["plaintext"], TLSSendable: common.Fields["sendable"],
+		TLSDecrypter: common.Fields["decrypter"], TLSEncrypter: common.Fields["encrypter"], Rustls: 1,
+	}
+	for _, version := range build.Crates["rustls"] {
+		external := uint8(0)
+		if semver.Compare("v"+version, "v0.22.0") >= 0 {
+			external = 1
+		}
+		if version != build.Crates["rustls"][0] && external != config.TLSExternalDeframer {
+			return &Layouts{}, errors.New("linked Rustls versions use different deframer arguments")
+		}
+		config.TLSExternalDeframer = external
+	}
+	if config.TLSExternalDeframer != 0 {
+		deframer := records[deframerType]
+		config.TLSDeframerPointer, config.TLSDeframerUsed = deframer.Fields["ptr"], deframer.Fields["used"]
 	}
 
-	config.HTTP1 = 1
 	return &config, nil
 }
 
 func selectType(build Build, database Database, spec typeMeasurement) (TypeOffsets, error) {
 	versions := build.Crates[spec.library]
-	if spec.library == "rustc" {
-		versions = []string{build.Rustc}
-	}
 
 	if len(versions) == 0 {
 		return TypeOffsets{}, fmt.Errorf("cannot identify %s version", spec.library)
@@ -76,7 +75,7 @@ func selectType(build Build, database Database, spec typeMeasurement) (TypeOffse
 				continue
 			}
 
-			if build.CompilerCommit != "" && record.CompilerCommit != "" && record.CompilerCommit != build.CompilerCommit {
+			if !compilerCommitsMatch(build.CompilerCommit, record.CompilerCommit) {
 				continue
 			}
 
@@ -84,7 +83,7 @@ func selectType(build Build, database Database, spec typeMeasurement) (TypeOffse
 				return TypeOffsets{}, err
 			}
 
-			if selected.Type != "" && (selected.Size != record.Size || selected.BytesSize != record.BytesSize || !maps.Equal(selected.Fields, record.Fields)) {
+			if selected.Type != "" && !maps.Equal(selected.Fields, record.Fields) {
 				return TypeOffsets{}, fmt.Errorf("conflicting recorded offsets for %s", spec.name)
 			}
 
@@ -101,16 +100,22 @@ func selectType(build Build, database Database, spec typeMeasurement) (TypeOffse
 }
 
 func validateType(record TypeOffsets, spec typeMeasurement) error {
-	if record.Size == 0 || record.Size > maxRustFieldOffset {
-		return fmt.Errorf("invalid recorded size for %s", record.Type)
-	}
-
-	for field, spec := range spec.fields {
+	for field := range spec.fields {
 		offset, ok := record.Fields[field]
-		if !ok || offset >= record.Size || uint64(offset)+uint64(spec.size) > uint64(record.Size) {
+		if !ok || offset > maxRustFieldOffset-rustWordSize {
 			return fmt.Errorf("missing or invalid recorded %s.%s offset", record.Type, field)
 		}
 	}
 
 	return nil
+}
+
+func rustlsTypes(versions []string) []typeMeasurement {
+	specs := []typeMeasurement{readerMeasurement, commonMeasurement, clientMeasurement, serverMeasurement}
+	for _, version := range versions {
+		if semver.Compare("v"+version, "v0.22.0") >= 0 {
+			return append(specs, deframerMeasurement)
+		}
+	}
+	return specs
 }
