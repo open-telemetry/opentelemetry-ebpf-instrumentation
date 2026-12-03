@@ -447,7 +447,6 @@ up-down counters, and keeps the highest value of gauges.
 ### Limitations
 
 - The GPU usage of a process is only reported for NVIDIA GPUs.
-- GPUs split with MIG are reported as whole devices.
 - NVML does not report utilization per process on every GPU. Where it does
   not, `process.gpu.utilization` is omitted.
 - The NVIDIA GPUs are listed when the helper starts. A GPU added later is
@@ -455,6 +454,42 @@ up-down counters, and keeps the highest value of gauges.
   found another one is not reported until OBI restarts.
 - An OpenTelemetry Collector receiver built from OBI sources that do not hold
   the helper reports no NVIDIA metrics.
+
+#### Shared GPUs
+
+OBI reports the devices the drivers expose and attributes the work it sees to
+the processes it instruments. It does not know how a GPU was divided among
+workloads, so no way of sharing a GPU is reported as such.
+
+- **MIG.** OBI lists the parent devices, so a GPU split into instances is
+  reported as one device and the instances are invisible. NVML reports no
+  utilization at all while MIG is enabled, neither for the device nor per
+  process, so only memory, power, temperature and the error counters are left,
+  and they cover the whole GPU.
+- **Time-slicing.** The processes that share a time-sliced GPU are still
+  reported one by one, but the device metrics belong to the whole GPU and
+  cannot be divided among them, and nothing says how many replicas the device
+  was advertised as, or which share a pod was promised.
+- **MPS.** The MPS server owns the CUDA context and runs the work of its
+  clients, so NVML attributes the memory and the utilization to
+  `nvidia-cuda-mps-server` rather than to the client processes. OBI does not
+  instrument that server and does not use the MPS-specific NVML queries, so
+  the usage of the clients is missing.
+- **vGPU.** A guest sees whatever the hypervisor exposes, usually fewer
+  metrics than the physical GPU reports, and OBI does not use the host-side
+  vGPU queries that attribute usage to each guest.
+- **Fractional schedulers**, such as KAI Scheduler and HAMi. The fraction a
+  pod was given lives in the scheduler and in the annotations it writes, which
+  OBI does not read, so the usage of a process has nothing to be compared
+  against.
+- **Kubernetes allocations.** OBI does not report the GPU requests and limits
+  of a container (`nvidia.com/gpu`, `amd.com/gpu`, `gpu.intel.com/i915`), nor
+  the resource claims of dynamic resource allocation, so usage cannot be
+  compared with what was allocated.
+- **AMD and Intel partitioning.** Compute and memory partitions, such as the
+  SPX, CPX and NPS modes of AMD, and SR-IOV virtual functions are reported as
+  the devices the driver exposes, without saying which partition or function a
+  device is.
 
 ## Testing without a GPU
 
