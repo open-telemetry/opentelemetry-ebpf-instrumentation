@@ -62,6 +62,12 @@ func TestResourceDetectionRoundTrip(t *testing.T) {
 				require.Nil(t, exported.Resource.DetectionDevelopment)
 			} else {
 				require.NotNil(t, exported.Resource.DetectionDevelopment)
+				for i, source := range doc.Resource.DetectionDevelopment.Detectors {
+					if source.AdditionalProperties == nil {
+						require.Nil(t, exported.Resource.DetectionDevelopment.Detectors[i].AdditionalProperties,
+							"export must preserve upstream typed detector fields")
+					}
+				}
 			}
 			data, err := yaml.Marshal(exported)
 			require.NoError(t, err)
