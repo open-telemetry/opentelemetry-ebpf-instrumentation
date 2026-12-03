@@ -111,6 +111,15 @@
   ],
   "packageRules": [
     {
+      "description": "Maintain the store demo cart service's NuGet dependency lock",
+      "matchManagers": ["nuget"],
+      "matchFileNames": ["examples/store-demo/app/src/cartservice/src/cartservice.csproj"],
+      "rangeStrategy": "bump",
+      "lockFileMaintenance": {
+        "enabled": true
+      }
+    },
+    {
       "description": "Run `go mod tidy` and rewrite import paths on any Go module update",
       "matchManagers": ["gomod"],
       "postUpdateOptions": ["gomodTidy", "gomodUpdateImportPaths"]

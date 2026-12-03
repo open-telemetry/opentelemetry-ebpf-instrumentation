@@ -16,8 +16,11 @@
 FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0.403-noble@sha256:de4fe90a98845d75910b9769662465c84de1a934665c431279d1382b2bddc02b AS builder
 ARG TARGETARCH
 WORKDIR /app
-COPY cartservice.csproj .
+COPY cartservice.csproj packages.lock.json ./
 RUN dotnet restore cartservice.csproj \
+    --locked-mode \
+    -p:PublishSingleFile=true \
+    -p:SelfContained=true \
     -a $TARGETARCH
 # Grpc.Tools' bundled linux_arm64/protoc segfaults under dotnet publish (grpc/grpc#38538).
 # Use the distro protoc instead; Grpc.Tools' grpc_csharp_plugin is kept for codegen.
@@ -27,10 +30,10 @@ RUN apt-get update \
 ENV Protobuf_ProtocFullPath=/usr/bin/protoc
 COPY . .
 RUN dotnet publish cartservice.csproj \
+    --no-restore \
     -p:PublishSingleFile=true \
     -a $TARGETARCH \
     --self-contained true \
-    -p:PublishTrimmed=true \
     -p:TrimMode=full \
     -c release \
     -o /cartservice
