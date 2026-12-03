@@ -5,14 +5,29 @@ package metadata // import "go.opentelemetry.io/obi/pkg/metadata"
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"time"
 )
 
+// CloudDetector identifies a cloud metadata detector.
+type CloudDetector string
+
+const (
+	// CloudDetectorAzureVM selects Azure VM metadata detection.
+	CloudDetectorAzureVM CloudDetector = "azure_vm"
+	// CloudDetectorGCP selects Google Cloud metadata detection.
+	CloudDetectorGCP CloudDetector = "gcp"
+	// CloudDetectorEC2 selects EC2 metadata detection.
+	CloudDetectorEC2 CloudDetector = "ec2"
+	// CloudDetectorECS selects ECS metadata detection.
+	CloudDetectorECS CloudDetector = "ecs"
+)
+
 // CloudMetadataConfig configures overrides for detected cloud metadata.
 type CloudMetadataConfig struct {
-	// DetectionEnabled controls startup cloud metadata detection through Config v2.
-	DetectionEnabled bool `yaml:"-" env:"-"`
+	// Detectors limits cloud detection through Config v2. Nil selects all detectors.
+	Detectors []CloudDetector `yaml:"-" env:"-" jsonschema:"-" validate:"-"`
 	// ClusterName overrides automatic cluster detection.
 	ClusterName string `yaml:"cluster_name" env:"OTEL_EBPF_CLUSTER_NAME"`
 	// Region overrides automatic region detection.
@@ -22,6 +37,11 @@ type CloudMetadataConfig struct {
 
 	// Route53 provides configuration for Route53 metadata extraction
 	Route53 Route53MetadataConfig `yaml:"route53"`
+}
+
+// Detects reports whether the specified cloud metadata detector is enabled.
+func (c CloudMetadataConfig) Detects(detector CloudDetector) bool {
+	return c.Detectors == nil || slices.Contains(c.Detectors, detector)
 }
 
 // Route53MetadataConfig maps A/AAAA records to fully qualified names.

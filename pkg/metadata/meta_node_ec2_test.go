@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"sync/atomic"
 	"testing"
 
 	"github.com/aws/smithy-go/logging"
@@ -176,6 +177,58 @@ func TestEC2VPCID(t *testing.T) {
 			node.merge(NodeMeta{EC2VPCID: id})
 			node.merge(NodeMeta{HostID: "overridden"})
 			require.Equal(t, id, node.EC2VPCID)
+		})
+	}
+}
+
+func TestNewNodeMetaEC2DetectorSelection(t *testing.T) {
+	requests := atomic.Int32{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/latest/api/token":
+			w.Header().Set("X-aws-ec2-metadata-token-ttl-seconds", "21600")
+			fmt.Fprint(w, "token")
+		case "/latest/dynamic/instance-identity/document":
+			requests.Add(1)
+			fmt.Fprint(w, `{"region":"us-east-1","instanceId":"i-test"}`)
+		case "/latest/meta-data/hostname":
+			fmt.Fprint(w, "ec2-test-host")
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	t.Setenv("AWS_CONFIG_FILE", t.TempDir()+"/config")
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", t.TempDir()+"/credentials")
+	t.Setenv("AWS_PROFILE", "")
+	t.Setenv("AWS_DEFAULT_PROFILE", "")
+	t.Setenv("AWS_EC2_METADATA_SERVICE_ENDPOINT", server.URL)
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "false")
+	t.Setenv("ECS_CONTAINER_METADATA_URI_V4", "")
+	t.Setenv("ECS_CONTAINER_METADATA_URI", "")
+
+	for _, tc := range []struct {
+		name     string
+		config   CloudMetadataConfig
+		wantsEC2 bool
+	}{
+		{"EC2 only", CloudMetadataConfig{Detectors: []CloudDetector{CloudDetectorEC2}}, true},
+		{"ECS only", CloudMetadataConfig{Detectors: []CloudDetector{CloudDetectorECS}}, false},
+		{"empty detector list", CloudMetadataConfig{Detectors: []CloudDetector{}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requests.Store(0)
+			node := NewNodeMetaWithMetadataProvider(t.Context(), "host-override", &MetadataProvider{
+				CloudMetadata: tc.config,
+			}, DefaultRetryConfig)
+
+			if tc.wantsEC2 {
+				assert.Positive(t, requests.Load())
+				assert.True(t, node.Features.Has(ClusterEC2))
+			} else {
+				assert.Zero(t, requests.Load())
+			}
 		})
 	}
 }

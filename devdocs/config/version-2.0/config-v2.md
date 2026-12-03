@@ -1195,6 +1195,27 @@ Migration writes them identically. If an authored document sets both
 each explicitly authored value must also be greater than zero. Validation
 rejects zero or divergent values instead of silently choosing one.
 
+## Cloud metadata detection
+
+Config v2 can limit cloud metadata detection to selected providers:
+
+```yaml
+extensions:
+  obi:
+    version: "2.0"
+    enrich:
+      enrichers:
+        cloud:
+          detection:
+            detectors: [ec2, ecs]
+```
+
+The supported detectors are `azure_vm`, `gcp`, `ec2`, and `ecs`. Omitting
+`detectors` runs all four. Setting `detectors: []` runs none.
+
+The default `ecs` and `route53` service name sources require the ECS and EC2
+detectors, respectively. Explicit cloud sources must match selected detectors.
+
 ## GCE service name resolution
 
 Standalone Config v2 enables service name resolution from zonal Google Compute

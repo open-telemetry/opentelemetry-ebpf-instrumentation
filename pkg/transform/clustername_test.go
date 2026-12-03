@@ -113,7 +113,7 @@ func TestFetchClusterNameOpenShiftWithCloudDetectionDisabled(t *testing.T) {
 
 	name := fetchClusterName(t.Context(), &metadata.MetadataProvider{
 		K8sInformer:   mp,
-		CloudMetadata: CloudMetadataConfig{DetectionEnabled: false},
+		CloudMetadata: CloudMetadataConfig{Detectors: []metadata.CloudDetector{}},
 	})
 
 	assert.Equal(t, "my-cluster", name)
@@ -149,18 +149,32 @@ func TestFetchClusterNameCloudDetection(t *testing.T) {
 
 	tests := []struct {
 		name             string
-		enabled          bool
+		detectors        []metadata.CloudDetector
 		expectedRequests int32
 	}{
 		{
-			name:             "disabled",
-			enabled:          false,
+			name:             "omitted list",
+			expectedRequests: 2,
+		},
+		{
+			name:             "GCP only",
+			detectors:        []metadata.CloudDetector{metadata.CloudDetectorGCP},
+			expectedRequests: 1,
+		},
+		{
+			name:             "Azure VM only",
+			detectors:        []metadata.CloudDetector{metadata.CloudDetectorAzureVM},
+			expectedRequests: 1,
+		},
+		{
+			name:             "EC2 and ECS",
+			detectors:        []metadata.CloudDetector{metadata.CloudDetectorEC2, metadata.CloudDetectorECS},
 			expectedRequests: 0,
 		},
 		{
-			name:             "enabled",
-			enabled:          true,
-			expectedRequests: 2,
+			name:             "explicitly empty",
+			detectors:        []metadata.CloudDetector{},
+			expectedRequests: 0,
 		},
 	}
 
@@ -174,7 +188,7 @@ func TestFetchClusterNameCloudDetection(t *testing.T) {
 
 			name := fetchClusterName(t.Context(), &metadata.MetadataProvider{
 				K8sInformer:   mp,
-				CloudMetadata: CloudMetadataConfig{DetectionEnabled: tt.enabled},
+				CloudMetadata: CloudMetadataConfig{Detectors: tt.detectors},
 			})
 
 			assert.Empty(t, name)
@@ -189,7 +203,7 @@ func TestKubeClusterNameConfiguredWithCloudDetectionDisabled(t *testing.T) {
 	}
 
 	name := KubeClusterNameWithMetadataProvider(t.Context(), cfg, &metadata.MetadataProvider{
-		CloudMetadata: CloudMetadataConfig{DetectionEnabled: false},
+		CloudMetadata: CloudMetadataConfig{Detectors: []metadata.CloudDetector{}},
 	})
 
 	assert.Equal(t, "configured-cluster", name)

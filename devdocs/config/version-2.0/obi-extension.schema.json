@@ -2480,10 +2480,18 @@
                   "type": "object",
                   "additionalProperties": false,
                   "properties": {
-                    "enabled": {
-                      "type": "boolean",
-                      "default": true,
-                      "description": "Enable cloud metadata detection at startup.\nIf false, Azure VM, GCP, EC2, and ECS detection is skipped.\nIf omitted, true is used.\n"
+                    "detectors": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "azure_vm",
+                          "gcp",
+                          "ec2",
+                          "ecs"
+                        ]
+                      },
+                      "description": "Cloud metadata detectors to run at startup.\nIf omitted, all four detectors run. An empty list runs none.\n"
                     }
                   }
                 },

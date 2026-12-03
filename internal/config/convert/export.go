@@ -698,7 +698,7 @@ func enrich(cfg *obi.Config) *schema.Enrich {
 			},
 			Cloud: schema.CloudEnricher{
 				Detection: schema.CloudDetection{
-					Enabled: &cfg.CloudMetadata.DetectionEnabled,
+					Detectors: cloudDetectors(cfg.CloudMetadata.Detectors),
 				},
 				ClusterName:     cfg.CloudMetadata.ClusterName,
 				Region:          cfg.CloudMetadata.Region,

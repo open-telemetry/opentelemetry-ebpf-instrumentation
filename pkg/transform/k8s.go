@@ -110,8 +110,7 @@ func KubeDecoratorProvider(
 	input, output *msg.Queue[[]request.Span],
 ) swarm.InstanceFunc {
 	return KubeDecoratorProviderWithMetadataProvider(&metadata.MetadataProvider{
-		K8sInformer:   ctxInfo.K8sInformer,
-		CloudMetadata: metadata.CloudMetadataConfig{DetectionEnabled: true},
+		K8sInformer: ctxInfo.K8sInformer,
 	}, cfg, input, output)
 }
 
@@ -147,8 +146,7 @@ func KubeProcessEventDecoratorProvider(
 	input, output *msg.Queue[exec.ProcessEvent],
 ) swarm.InstanceFunc {
 	return KubeProcessEventDecoratorProviderWithMetadataProvider(&metadata.MetadataProvider{
-		K8sInformer:   ctxInfo.K8sInformer,
-		CloudMetadata: metadata.CloudMetadataConfig{DetectionEnabled: true},
+		K8sInformer: ctxInfo.K8sInformer,
 	}, cfg, input, output)
 }
 
@@ -554,8 +552,7 @@ func OwnerLabelName(kind string) attr.Name {
 
 func KubeClusterName(ctx context.Context, cfg *KubernetesDecorator, k8sInformer *kube.MetadataProvider) string {
 	return KubeClusterNameWithMetadataProvider(ctx, cfg, &metadata.MetadataProvider{
-		K8sInformer:   k8sInformer,
-		CloudMetadata: metadata.CloudMetadataConfig{DetectionEnabled: true},
+		K8sInformer: k8sInformer,
 	})
 }
 
