@@ -99,18 +99,45 @@ input buffer for received plaintext (`received_plaintext`), TLS output buffer
 by Rustls 0.22.1+ is measured too.
 
 `make update-rust-offsets` discovers every stable patch in the latest four Rustls
-and Rust compiler minors, excluding yanked Rustls releases. It builds isolated
-Rustls fixtures for each compiler/library patch on amd64 and arm64, and
-updates `configs/offsets/rust_versions.json`, the consolidated dependency snapshot
+minors, excluding yanked releases, and the latest stable Rust compiler. It measures
+each Rustls version and feature variant once on amd64 and arm64 using that compiler,
+and updates `configs/offsets/rust_versions.json`, the consolidated dependency snapshot
 `configs/offsets/rust_dependencies.json`, and
-`pkg/internal/ebpf/generictracer/rust_offsets.json`.
+`pkg/internal/ebpf/generictracer/rust_offsets.json`. Generator cache digests are
+stored separately in `configs/offsets/rust_measurements.json` and are not embedded
+in OBI.
 `make update-offsets` includes this target. `make docker-update-rust-offsets`
 provides the cross compilers in a container; the scheduled CI job runs the native
 target with its build tools installed.
+The CI update has a four-hour generation budget and saves completed measurements
+and Cargo dependencies even after failure. A later run on the same checked-in
+baseline restores that checkpoint and skips completed cases; incomplete updates
+do not open a PR or prune the database. Logs include measurement timings.
+`-clean-builds` bounds disk use by removing previous Rustls build products and
+each generated fixture directory after its target measurements finish, including
+cache hits and failed or cancelled measurements. Dependency snapshots and saved
+measurements remain available for the next run.
+The measurement digest hashes fixture inputs and relevant Go code tokens, so
+comments, formatting, and unrelated command changes do not trigger rebuilds.
 
-Each library record is keyed by the exact Rustls version, compiler patch and
-architecture. Patch releases are measured individually because private field
-layouts and function arguments can change within a minor release.
+The database stores each distinct type layout once. Runtime offset selection uses
+architecture, Rustls version, and feature coverage independently of the compiler
+version. Compiler records retain measurement provenance and identify executables
+that retain only a compiler commit. Stable Rust 1.97+ support is checked separately.
+The measurement cache also ignores compiler versions, so a compiler upgrade alone
+does not rebuild existing measurements. Rustls patch releases are measured
+individually because their private layouts can change within a minor release.
+Conflicting measurements for the same architecture, library version, and feature
+variant are rejected, including conflicts measured with different compilers.
+
+The fixtures measure combinations of `tls12`, `quic` (before 0.22), and
+`secret_extraction` (0.20.7 through 0.21). `std` is required for the buffered
+reader in 0.23. New Rustls minors require an audit of feature-dependent fields.
+Selection requires complete variant coverage and matching offsets across all
+variants: executable source paths and cargo-auditable dependency versions do not
+identify Cargo features. Ambiguous layouts disable Rustls private-layout probes;
+Tokio tracking and generic tracing remain available.
+
 Compiler-only entries remain available for Tokio even when Rustls offsets cannot
 be selected. Customer executables need retained probe symbols and identifiable
 versions, but do not need DWARF symbols.

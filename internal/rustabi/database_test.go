@@ -4,6 +4,7 @@
 package rustabi
 
 import (
+	"encoding/json"
 	"maps"
 	"os"
 	"path/filepath"
@@ -15,8 +16,9 @@ import (
 
 func sampleMeasurement() Measurement {
 	return Measurement{
+		Variant:  "minimal",
 		Compiler: Profile{Arch: "amd64", Rustc: "1.100.0", CompilerCommit: "compiler"},
-		Types:    []TypeOffsets{{Arch: "amd64", Rustc: "1.100.0", CompilerCommit: "compiler", Library: "rustls", Version: "0.23.47", Type: readerType, Fields: map[string]uint32{"buffer": 0}}},
+		Types:    []TypeOffsets{{Library: "rustls", Version: "0.23.47", Type: readerType, Fields: map[string]uint32{"buffer": 0}}},
 	}
 }
 
@@ -44,7 +46,8 @@ func TestDatabaseDeduplicatesTypeMeasurements(t *testing.T) {
 	second.Types[0].Version = "0.22.4"
 	require.NoError(t, database.Add(second))
 	require.Len(t, database.Profiles, 1)
-	require.Len(t, database.Types, 2)
+	require.Len(t, database.Types, 1)
+	require.Equal(t, []string{"0.22.4", "0.23.47"}, database.Libraries[0].Versions)
 }
 
 func TestDatabaseMergesUnknownCompilerCommit(t *testing.T) {
@@ -60,19 +63,17 @@ func TestDatabaseMergesUnknownCompilerCommit(t *testing.T) {
 			for _, commit := range []string{tc.first, tc.second} {
 				m := sampleMeasurement()
 				m.Compiler.CompilerCommit = commit
-				m.Types[0].CompilerCommit = commit
 				require.NoError(t, database.Add(m))
 			}
 			want := sampleMeasurement()
 			want.Compiler.CompilerCommit = tc.want
-			want.Types[0].CompilerCommit = tc.want
 			require.Equal(t, []Profile{want.Compiler}, database.Profiles)
-			require.Equal(t, want.Types, database.Types)
+			require.Equal(t, []TypeLayout{{Type: readerType, Fields: want.Types[0].Fields}}, database.Types)
 			for _, commit := range []string{tc.first, tc.second} {
 				build := Build{Arch: "amd64", Rustc: "1.100.0", CompilerCommit: commit, Crates: CrateVersions{"rustls": {"0.23.47"}}}
-				selected, err := selectType(build, database, readerMeasurement)
+				selected, err := selectVariantType(build, database, readerMeasurement, "0.23.47", "minimal")
 				require.NoError(t, err)
-				require.Equal(t, want.Types[0], selected)
+				require.Equal(t, TypeLayout{Type: readerType, Fields: want.Types[0].Fields}, selected)
 			}
 		})
 	}
@@ -82,42 +83,36 @@ func TestDatabaseRejectsConflictingMeasurements(t *testing.T) {
 	for _, commits := range [][2]string{{"compiler", "compiler"}, {"", "compiler"}, {"compiler", ""}} {
 		var database Database
 		first := sampleMeasurement()
-		first.Compiler.CompilerCommit, first.Types[0].CompilerCommit = commits[0], commits[0]
+		first.Compiler.CompilerCommit = commits[0]
 		require.NoError(t, database.Add(first))
 		before := database
 		before.Profiles = slices.Clone(database.Profiles)
 		before.Types = slices.Clone(database.Types)
 		conflicting := sampleMeasurement()
-		conflicting.Compiler.CompilerCommit, conflicting.Types[0].CompilerCommit = commits[1], commits[1]
+		conflicting.Compiler.CompilerCommit = commits[1]
 		conflicting.Types[0].Fields["buffer"]++
 		additional := conflicting.Types[0]
 		additional.Version = "0.22.4"
 		matching := sampleMeasurement().Types[0]
-		matching.CompilerCommit = commits[1]
 		conflicting.Types = append([]TypeOffsets{additional, matching}, conflicting.Types...)
 		require.ErrorContains(t, database.Add(conflicting), "conflicting offsets")
 		require.Equal(t, before, database, "failed measurement must not add any records or fill in commits")
 	}
 }
 
-func TestDatabaseChecksEveryOverlappingCompilerCommit(t *testing.T) {
-	for _, commits := range [][]string{{"first", "second"}, {"second", "first"}} {
+func TestDatabaseRejectsCompilerDependentLayouts(t *testing.T) {
+	for _, compiler := range []Profile{
+		{Arch: "amd64", Rustc: "1.100.0", CompilerCommit: "different commit"},
+		{Arch: "amd64", Rustc: "1.101.0", CompilerCommit: "new compiler"},
+	} {
 		var database Database
-		for _, commit := range commits {
-			m := sampleMeasurement()
-			m.Compiler.CompilerCommit, m.Types[0].CompilerCommit = commit, commit
-			if commit == "second" {
-				m.Types[0].Fields["buffer"] = 8
-			}
-			require.NoError(t, database.Add(m))
-		}
-		before := database
-		before.Profiles = slices.Clone(database.Profiles)
-		before.Types = slices.Clone(database.Types)
-		unknown := sampleMeasurement()
-		unknown.Compiler.CompilerCommit, unknown.Types[0].CompilerCommit = "", ""
-		require.ErrorContains(t, database.Add(unknown), "conflicting offsets")
-		require.Equal(t, before, database)
+		first := sampleMeasurement()
+		require.NoError(t, database.Add(first))
+		second := sampleMeasurement()
+		second.Compiler = compiler
+		second.Types[0].Fields["buffer"]++
+		require.ErrorContains(t, database.Add(second), "conflicting offsets")
+		require.Equal(t, []Profile{first.Compiler}, database.Profiles)
 	}
 }
 
@@ -148,7 +143,6 @@ func TestDatabasePreservesCompilerCommits(t *testing.T) {
 	for _, commit := range []string{"", "first", "second", "first", ""} {
 		m := sampleMeasurement()
 		m.Compiler.CompilerCommit = commit
-		m.Types[0].CompilerCommit = commit
 		require.NoError(t, database.Add(m))
 	}
 	path := filepath.Join(t.TempDir(), "offsets.json")
@@ -156,7 +150,8 @@ func TestDatabasePreservesCompilerCommits(t *testing.T) {
 	reloaded, err := Load(path)
 	require.NoError(t, err)
 	require.Len(t, reloaded.Profiles, 2)
-	require.Len(t, reloaded.Types, 2)
+	require.Len(t, reloaded.Types, 1)
+	require.Len(t, reloaded.Libraries[0].Builds, 2)
 	for _, commit := range []string{"first", "second"} {
 		build := Build{Arch: "amd64", CompilerCommit: commit}
 		require.Equal(t, "1.100.0", reloaded.InferBuild(build).Rustc)
@@ -183,4 +178,116 @@ func TestDatabaseRenameFailurePreservesDestination(t *testing.T) {
 	temporary, globErr := filepath.Glob(filepath.Join(dir, ".rust-offsets-*"))
 	require.NoError(t, globErr)
 	require.Empty(t, temporary)
+}
+
+func TestSharedLayoutsPreserveArchitectureVersionPairs(t *testing.T) {
+	var database Database
+	first := sampleMeasurement()
+	second := sampleMeasurement()
+	second.Compiler.Arch = "arm64"
+	second.Types[0].Version = "0.22.4"
+	for _, measurement := range []Measurement{first, second} {
+		require.NoError(t, database.Add(measurement))
+	}
+	require.Len(t, database.Types, 1)
+	build := Build{Arch: "amd64", Rustc: "1.100.0"}
+	_, err := selectVariantType(build, database, readerMeasurement, "0.22.4", "minimal")
+	require.ErrorContains(t, err, "no recorded offsets")
+	build.Arch = "arm64"
+	_, err = selectVariantType(build, database, readerMeasurement, "0.23.47", "minimal")
+	require.ErrorContains(t, err, "no recorded offsets")
+
+	// Once both builds have measured both versions, they can share one index entry.
+	first.Compiler.Arch = "arm64"
+	second.Compiler.Arch = "amd64"
+	for _, measurement := range []Measurement{first, second} {
+		require.NoError(t, database.Add(measurement))
+	}
+	require.Len(t, database.Types, 1)
+	require.Len(t, database.Libraries, 1)
+	require.Len(t, database.Libraries[0].Builds, 2)
+	require.Len(t, database.Libraries[0].Versions, 2)
+
+	// A new compiler reuses offsets already measured on its architecture.
+	first.Compiler.Rustc = "1.101.0"
+	require.NoError(t, database.Add(first))
+	build.Rustc = "1.101.0"
+	_, err = selectVariantType(build, database, readerMeasurement, "0.23.47", "minimal")
+	require.NoError(t, err)
+	_, err = selectVariantType(build, database, readerMeasurement, "0.22.4", "minimal")
+	require.NoError(t, err)
+}
+
+func TestArchitectureLayoutsRemainDistinct(t *testing.T) {
+	first, second := sampleMeasurement(), sampleMeasurement()
+	second.Compiler.Rustc = "1.101.0"
+	second.Compiler.Arch = "arm64"
+	second.Types[0].Fields["buffer"] = 16
+	var database Database
+	require.NoError(t, database.Add(first))
+	require.NoError(t, database.Add(second))
+	for _, measurement := range []Measurement{first, second} {
+		build := Build{Arch: measurement.Compiler.Arch, Rustc: measurement.Compiler.Rustc}
+		layout, err := selectVariantType(build, database, readerMeasurement, "0.23.47", "minimal")
+		require.NoError(t, err)
+		require.Equal(t, measurement.Types[0].Fields, layout.Fields)
+	}
+}
+
+func TestCompactDatabaseRejectsInvalidReferences(t *testing.T) {
+	for _, entry := range []LibraryOffsets{{Builds: []int{-1}}, {Types: []int{1}}} {
+		database := Database{Libraries: []LibraryOffsets{entry}}
+		path := filepath.Join(t.TempDir(), "offsets.json")
+		require.ErrorContains(t, database.Write(path), "invalid Rust")
+		require.NoError(t, WriteJSON(path, database))
+		_, err := Load(path)
+		require.ErrorContains(t, err, "invalid Rust")
+	}
+}
+
+type countedJSONValue struct {
+	value     int
+	encodings *int
+}
+
+func (v countedJSONValue) MarshalJSON() ([]byte, error) {
+	*v.encodings++
+	return json.Marshal(v.value)
+}
+
+func TestReorderEncodesEachRecordOnce(t *testing.T) {
+	encodings := 0
+	values := []countedJSONValue{{2, &encodings}, {10, &encodings}, {1, &encodings}}
+	sorted, indices := reorder(values)
+	require.Equal(t, len(values), encodings)
+	// Preserve JSON's lexical order, including numeric fields.
+	require.Equal(t, []countedJSONValue{values[2], values[1], values[0]}, sorted)
+	require.Equal(t, map[int]int{0: 2, 1: 1, 2: 0}, indices)
+	require.Equal(t, 2, values[0].value, "reordering must not mutate the input")
+}
+
+func TestDatabaseWritePreservesGeneratedJSON(t *testing.T) {
+	source := "../../pkg/internal/ebpf/generictracer/rust_offsets.json"
+	expected, err := os.ReadFile(source)
+	require.NoError(t, err)
+	database, err := Load(source)
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "offsets.json")
+	require.NoError(t, database.Write(path))
+	actual, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, expected, actual)
+}
+
+func BenchmarkDatabaseWrite(b *testing.B) {
+	database, err := Load("../../pkg/internal/ebpf/generictracer/rust_offsets.json")
+	require.NoError(b, err)
+	path := filepath.Join(b.TempDir(), "offsets.json")
+	require.NoError(b, database.Write(path))
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := database.Write(path); err != nil {
+			b.Fatal(err)
+		}
+	}
 }

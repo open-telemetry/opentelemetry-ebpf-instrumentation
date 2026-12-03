@@ -16,6 +16,8 @@ import (
 	"time"
 
 	goversion "github.com/hashicorp/go-version"
+
+	"go.opentelemetry.io/obi/internal/rustabi"
 )
 
 const supportedMinorCount = 4
@@ -32,6 +34,7 @@ type fixtureCase struct {
 	Name    string `json:"name"`
 	Library string `json:"library"`
 	Version string `json:"version"`
+	Variant string `json:"variant"`
 }
 
 func (v releaseConfig) validate() error {
@@ -95,14 +98,10 @@ func latestToolchains(tags string) ([]string, error) {
 		}
 	}
 	latest := latestMinorReleases(versions)
-	minors := map[string]bool{}
-	for _, version := range latest {
-		minors[minorOf(version)] = true
+	if len(latest) == 0 {
+		return nil, errors.New("rust release tags contain no stable compiler releases")
 	}
-	if len(minors) < supportedMinorCount {
-		return nil, errors.New("rust release tags do not contain four stable compiler minors")
-	}
-	return latest, nil
+	return latest[len(latest)-1:], nil
 }
 
 func registryReleases(reader io.Reader) ([]string, error) {
@@ -155,7 +154,14 @@ func discoverLibrary(ctx context.Context, name string) ([]string, error) {
 func rustlsCases(releases []string) []fixtureCase {
 	var cases []fixtureCase
 	for _, version := range releases {
-		cases = append(cases, fixtureCase{Name: "rustls-" + version, Library: "rustls", Version: version})
+		variants := rustabi.RustlsFeatureVariants(version)
+		if len(variants) == 0 {
+			// Keep an explicit failing case so a new minor cannot silently disappear.
+			variants = []string{"unaudited"}
+		}
+		for _, variant := range variants {
+			cases = append(cases, fixtureCase{Name: "rustls-" + version + "-" + variant, Library: "rustls", Version: version, Variant: variant})
+		}
 	}
 	return cases
 }

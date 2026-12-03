@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -68,7 +69,6 @@ func Inspect(path string) (Measurement, error) {
 			return Measurement{}, err
 		}
 
-		record.Arch, record.Rustc, record.CompilerCommit = build.Arch, build.Rustc, build.CompilerCommit
 		record.Version = versions[0]
 		result.Types = append(result.Types, record)
 	}
@@ -87,8 +87,10 @@ func Load(path string) (Database, error) {
 		return database, err
 	}
 
-	err = json.Unmarshal(data, &database)
-	return database, err
+	if err := json.Unmarshal(data, &database); err != nil {
+		return database, err
+	}
+	return database, database.validateReferences()
 }
 
 func compilerCommitsMatch(first, second string) bool {
@@ -99,76 +101,204 @@ func (p Profile) sameBuild(other Profile) bool {
 	return p.Arch == other.Arch && p.Rustc == other.Rustc && compilerCommitsMatch(p.CompilerCommit, other.CompilerCommit)
 }
 
-func (t TypeOffsets) compiler() Profile {
-	return Profile{Arch: t.Arch, Rustc: t.Rustc, CompilerCommit: t.CompilerCommit}
-}
-
 func (d *Database) Add(measured Measurement) error {
 	next := *d
 	next.Profiles = slices.Clone(d.Profiles)
 	next.Types = slices.Clone(d.Types)
-	compiler := measured.Compiler
+	next.Libraries = slices.Clone(d.Libraries)
 
-	compilerFound := false
+	var builds []int
 	for i, existing := range next.Profiles {
-		if !existing.sameBuild(compiler) {
-			continue
-		}
-		if existing.CompilerCommit == "" {
-			next.Profiles[i].CompilerCommit = compiler.CompilerCommit
-		}
-		compilerFound = true
-	}
-	if !compilerFound {
-		next.Profiles = append(next.Profiles, compiler)
-	}
-
-	for _, record := range measured.Types {
-		found := false
-		// An unknown commit can match several known commits; check all of them.
-		for i, existing := range next.Types {
-			if !existing.compiler().sameBuild(record.compiler()) ||
-				existing.Library != record.Library || existing.Version != record.Version || existing.Type != record.Type {
-				continue
-			}
-
-			if !maps.Equal(existing.Fields, record.Fields) {
-				return fmt.Errorf("conflicting offsets for %s %s %s on rustc %s/%s",
-					record.Library, record.Version, record.Type, record.Rustc, record.Arch)
-			}
-
+		if existing.sameBuild(measured.Compiler) {
 			if existing.CompilerCommit == "" {
-				next.Types[i].CompilerCommit = record.CompilerCommit
+				next.Profiles[i].CompilerCommit = measured.Compiler.CompilerCommit
 			}
-			found = true
-		}
-
-		if !found {
-			next.Types = append(next.Types, record)
+			builds = append(builds, i)
 		}
 	}
+	if len(builds) == 0 {
+		builds = append(builds, len(next.Profiles))
+		next.Profiles = append(next.Profiles, measured.Compiler)
+	}
 
+	type libraryVersion struct{ library, version string }
+	groups := map[libraryVersion][]int{}
+	for _, record := range measured.Types {
+		layout := TypeLayout{Type: record.Type, Fields: record.Fields}
+		index := slices.IndexFunc(next.Types, func(existing TypeLayout) bool {
+			return existing.Type == layout.Type && maps.Equal(existing.Fields, layout.Fields)
+		})
+		if index < 0 {
+			index = len(next.Types)
+			layout.Fields = maps.Clone(layout.Fields)
+			next.Types = append(next.Types, layout)
+		}
+		key := libraryVersion{record.Library, record.Version}
+		groups[key] = append(groups[key], index)
+	}
+	for key, types := range groups {
+		slices.Sort(types)
+		entry := LibraryOffsets{Library: key.library, Versions: []string{key.version}, Variant: measured.Variant, Builds: builds, Types: types}
+		if err := next.addLibrary(entry, measured.Compiler); err != nil {
+			return err
+		}
+	}
+	if err := next.compact(); err != nil {
+		return err
+	}
 	*d = next
-
 	return nil
 }
 
-func compareJSON[T any](a, b T) int {
-	x, _ := json.Marshal(a)
-	y, _ := json.Marshal(b)
-	return bytes.Compare(x, y)
+func (d *Database) addLibrary(entry LibraryOffsets, compiler Profile) error {
+	version := entry.Versions[0]
+	matching := -1
+	for i, existing := range d.Libraries {
+		if existing.Library != entry.Library || existing.Variant != entry.Variant || !slices.Contains(existing.Versions, version) {
+			continue
+		}
+		if slices.Equal(existing.Types, entry.Types) {
+			matching = i
+			continue
+		}
+		for _, build := range existing.Builds {
+			if d.Profiles[build].Arch == compiler.Arch {
+				return fmt.Errorf("conflicting offsets for %s %s variant %q on %s", entry.Library, version, entry.Variant, compiler.Arch)
+			}
+		}
+	}
+	if matching >= 0 {
+		existing := d.Libraries[matching]
+		entry.Builds = append(slices.Clone(existing.Builds), entry.Builds...)
+		slices.Sort(entry.Builds)
+		entry.Builds = slices.Compact(entry.Builds)
+		if slices.Equal(entry.Builds, existing.Builds) {
+			return nil
+		}
+		// Extend only the measured version; the others have not been built with this compiler.
+		d.Libraries[matching].Versions = slices.DeleteFunc(slices.Clone(existing.Versions), func(v string) bool { return v == version })
+	}
+	d.Libraries = append(d.Libraries, entry)
+	return nil
+}
+
+// reorder sorts shared records and returns the old-to-new index mapping.
+func reorder[T any](values []T) ([]T, map[int]int) {
+	order := make([]int, len(values))
+	keys := make([][]byte, len(values))
+	for i := range order {
+		order[i] = i
+		keys[i], _ = json.Marshal(values[i])
+	}
+	slices.SortFunc(order, func(i, j int) int { return bytes.Compare(keys[i], keys[j]) })
+	result := make([]T, len(values))
+	indices := make(map[int]int, len(values))
+	for next, old := range order {
+		result[next], indices[old] = values[old], next
+	}
+	return result, indices
+}
+
+func (d *Database) compact() error {
+	if err := d.validateReferences(); err != nil {
+		return err
+	}
+	profiles, buildIDs := reorder(d.Profiles)
+	// Drop layouts that lost their last library reference during pruning.
+	used := map[int]bool{}
+	for _, entry := range d.Libraries {
+		if len(entry.Versions) > 0 && len(entry.Builds) > 0 {
+			for _, index := range entry.Types {
+				used[index] = true
+			}
+		}
+	}
+	var layouts []TypeLayout
+	oldIDs := map[int]int{}
+	for index, layout := range d.Types {
+		if used[index] {
+			oldIDs[index] = len(layouts)
+			layouts = append(layouts, layout)
+		}
+	}
+	layouts, sortedIDs := reorder(layouts)
+	var entries []LibraryOffsets
+	groups := map[string]int{}
+	for _, entry := range d.Libraries {
+		if len(entry.Versions) == 0 || len(entry.Builds) == 0 {
+			continue
+		}
+		entry.Builds = slices.Clone(entry.Builds)
+		entry.Types = slices.Clone(entry.Types)
+		for i, old := range entry.Builds {
+			entry.Builds[i] = buildIDs[old]
+		}
+		for i, old := range entry.Types {
+			entry.Types[i] = sortedIDs[oldIDs[old]]
+		}
+		slices.Sort(entry.Builds)
+		slices.Sort(entry.Types)
+		versions := entry.Versions
+		entry.Versions = nil
+		encoded, _ := json.Marshal(entry)
+		key := string(encoded)
+		index, found := groups[key]
+		if !found {
+			index = len(entries)
+			groups[key] = index
+			entries = append(entries, entry)
+		}
+		entries[index].Versions = append(entries[index].Versions, versions...)
+	}
+	for i := range entries {
+		slices.Sort(entries[i].Versions)
+		entries[i].Versions = slices.Compact(entries[i].Versions)
+	}
+	entries, _ = reorder(entries)
+	d.Profiles, d.Types, d.Libraries = profiles, layouts, entries
+	return nil
+}
+
+func (d Database) validateReferences() error {
+	for _, entry := range d.Libraries {
+		for _, index := range entry.Builds {
+			if index < 0 || index >= len(d.Profiles) {
+				return fmt.Errorf("invalid Rust compiler index %d", index)
+			}
+		}
+		for _, index := range entry.Types {
+			if index < 0 || index >= len(d.Types) {
+				return fmt.Errorf("invalid Rust type layout index %d", index)
+			}
+		}
+	}
+	return nil
 }
 
 func (d *Database) Write(path string) error {
-	slices.SortFunc(d.Profiles, compareJSON[Profile])
-	slices.SortFunc(d.Types, compareJSON[TypeOffsets])
+	if err := d.compact(); err != nil {
+		return err
+	}
+	return WriteJSON(path, d)
+}
 
+// WriteJSON writes value as indented JSON without HTML escaping and replaces path atomically.
+func WriteJSON(path string, value any) error {
 	var data bytes.Buffer
 	encoder := json.NewEncoder(&data)
 	encoder.SetEscapeHTML(false)
 	encoder.SetIndent("", "  ")
 
-	if err := encoder.Encode(d); err != nil {
+	if err := encoder.Encode(value); err != nil {
+		return err
+	}
+
+	return WriteFile(path, data.Bytes(), 0o644)
+}
+
+// WriteFile replaces path by rename, so a reader never sees a partially written file.
+func WriteFile(path string, data []byte, mode fs.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
 
@@ -179,12 +309,12 @@ func (d *Database) Write(path string) error {
 
 	defer os.Remove(temporary.Name())
 
-	if _, err := temporary.Write(data.Bytes()); err != nil {
+	if err := temporary.Chmod(mode); err != nil {
 		_ = temporary.Close()
 		return err
 	}
 
-	if err := temporary.Chmod(0o644); err != nil {
+	if _, err := temporary.Write(data); err != nil {
 		_ = temporary.Close()
 		return err
 	}

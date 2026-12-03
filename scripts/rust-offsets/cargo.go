@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,9 +15,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
+	"syscall"
 
 	"golang.org/x/mod/semver"
+
+	"go.opentelemetry.io/obi/internal/rustabi"
 )
 
 const (
@@ -25,9 +30,10 @@ const (
 )
 
 type cargoBuilder struct {
-	root, work string
-	offline    bool
-	log        io.Writer
+	cleanBuilds bool
+	root, work  string
+	offline     bool
+	log         io.Writer
 }
 
 type dependencySnapshot struct {
@@ -37,21 +43,32 @@ type dependencySnapshot struct {
 
 func (b *cargoBuilder) command(ctx context.Context, env []string, name string, args ...string) ([]byte, error) {
 	command := exec.CommandContext(ctx, name, args...)
+	// Cargo spawns rustc/linker children that must stop when the CI budget expires.
+	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	command.Cancel = func() error { return syscall.Kill(-command.Process.Pid, syscall.SIGKILL) }
 	command.Dir = b.root
 	command.Env = append(os.Environ(), env...)
 	command.Stderr = b.log
 	output, err := command.Output()
 	if err != nil {
-		return nil, fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
+		return nil, fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), errors.Join(err, ctx.Err()))
 	}
 	return output, nil
 }
 
 func nativeTarget() string {
-	if runtime.GOARCH == "arm64" {
+	return targetForArch(runtime.GOARCH)
+}
+
+func targetForArch(arch string) string {
+	switch arch {
+	case "amd64":
+		return amd64Target
+	case "arm64":
 		return arm64Target
+	default:
+		return ""
 	}
-	return amd64Target
 }
 
 func fixtureManifest(template string, c fixtureCase) (string, error) {
@@ -63,8 +80,22 @@ func fixtureManifest(template string, c fixtureCase) (string, error) {
 		return "", errors.New("fixture manifest has no rustls dependency")
 	}
 	manifest := pattern.ReplaceAllString(template, "${1}="+c.Version)
+	if !slices.Contains(rustabi.RustlsFeatureVariants(c.Version), c.Variant) {
+		return "", fmt.Errorf("unaudited Rustls feature variant %q for %s", c.Variant, c.Version)
+	}
+	var features []string
+	if c.Variant != "minimal" {
+		features = strings.Split(c.Variant, "-")
+	}
 	if semver.Compare("v"+c.Version, "v0.23.0") >= 0 {
-		manifest = strings.Replace(manifest, "default-features = false", `default-features = false, features = ["std"]`, 1)
+		features = append(features, "std")
+	}
+	if len(features) > 0 {
+		encoded, err := json.Marshal(features)
+		if err != nil {
+			return "", err
+		}
+		manifest = strings.Replace(manifest, "default-features = false", "default-features = false, features = "+string(encoded), 1)
 	}
 	return manifest, nil
 }
@@ -94,7 +125,7 @@ func (b *cargoBuilder) prepare(ctx context.Context, c fixtureCase, compiler stri
 		return "", err
 	}
 	if string(previous) != manifest {
-		if err := writeFile(path, []byte(manifest), 0o644); err != nil {
+		if err := rustabi.WriteFile(path, []byte(manifest), 0o644); err != nil {
 			return "", err
 		}
 		if err := os.Remove(filepath.Join(project, "Cargo.lock")); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -135,12 +166,12 @@ func (b *cargoBuilder) prepareLock(ctx context.Context, name, compiler, path, ma
 		snapshots[name] = dependencySnapshot{
 			Lock: strings.Split(strings.TrimSuffix(string(data), "\n"), "\n"), Manifest: hash,
 		}
-		return writeJSON(snapshotPath, snapshots)
+		return rustabi.WriteJSON(snapshotPath, snapshots)
 	}
 	if !matches {
 		return fmt.Errorf("missing or stale dependency snapshot for %s; run make update-rust-offsets", name)
 	}
-	return writeFile(lock, []byte(strings.Join(recorded.Lock, "\n")+"\n"), 0o644)
+	return rustabi.WriteFile(lock, []byte(strings.Join(recorded.Lock, "\n")+"\n"), 0o644)
 }
 
 type fixtureBuild struct {
@@ -152,6 +183,14 @@ func (b *cargoBuilder) build(ctx context.Context, f fixtureBuild) (string, error
 	compiler, target, manifest := f.compiler, f.target, f.manifest
 	if target != amd64Target && target != arm64Target {
 		return "", fmt.Errorf("unsupported Rust target %q", target)
+	}
+	if b.cleanBuilds {
+		// Keep compiled dependencies, but remove Rustls variants already measured.
+		_, err := b.command(ctx, nil, "cargo", "+"+compiler, "clean", "--manifest-path", manifest,
+			"--target-dir", filepath.Join(b.work, "target"), "--target="+target, "--package", "rustls", "--package", "rustls-offsets")
+		if err != nil {
+			return "", err
+		}
 	}
 	args := []string{
 		"+" + compiler, "build", "--manifest-path", manifest,
@@ -174,6 +213,5 @@ func (b *cargoBuilder) build(ctx context.Context, f fixtureBuild) (string, error
 	if _, err := b.command(ctx, env, "cargo", args...); err != nil {
 		return "", err
 	}
-	output := filepath.Join(b.work, compiler, f.Name, target, "offsets", "rustls-offsets")
-	return output, copyFile(filepath.Join(b.work, "target", target, "debug", "rustls-offsets"), output)
+	return filepath.Join(b.work, "target", target, "debug", "rustls-offsets"), nil
 }

@@ -83,6 +83,7 @@ func TestAddAuditableCrateVersions(t *testing.T) {
 		packages []rustAuditablePackage
 		initial  map[string][]string
 		want     map[string][]string
+		wantErr  string
 	}{
 		{
 			name: "registry runtime packages",
@@ -106,7 +107,8 @@ func TestAddAuditableCrateVersions(t *testing.T) {
 			want: map[string][]string{},
 		},
 		{
-			name: "non registry and build packages",
+			name:    "non registry runtime packages",
+			wantErr: "unsupported runtime source",
 			packages: []rustAuditablePackage{
 				{Name: "rustls", Version: "0.23.47", Source: jsonString("git"), Kind: "runtime"},
 				{Name: "rustls", Version: "0.22.4", Source: jsonString("local"), Kind: "runtime"},
@@ -139,7 +141,12 @@ func TestAddAuditableCrateVersions(t *testing.T) {
 			if crates == nil {
 				crates = map[string][]string{}
 			}
-			require.NoError(t, addAuditableCrateVersions(crates, zlibData(t, data)))
+			err = addAuditableCrateVersions(crates, zlibData(t, data))
+			if test.wantErr != "" {
+				require.ErrorContains(t, err, test.wantErr)
+				return
+			}
+			require.NoError(t, err)
 			require.Equal(t, test.want, crates)
 		})
 	}
@@ -165,19 +172,20 @@ func TestReadCompilerWithMalformedCrates(t *testing.T) {
 
 func TestReadCratesPrefersAuditableMetadata(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		source json.RawMessage
-		kind   string
-		want   map[string][]string
+		name    string
+		source  json.RawMessage
+		kind    string
+		want    map[string][]string
+		wantErr string
 	}{
-		{"local", jsonString("local"), "runtime", map[string][]string{}},
-		{"git", jsonString("git"), "runtime", map[string][]string{}},
-		{"unknown source", jsonString("other"), "runtime", map[string][]string{}},
-		{"object source", json.RawMessage(`{"Other":"unknown"}`), "runtime", map[string][]string{}},
-		{"build dependency", jsonString("registry"), "build", map[string][]string{}},
-		{"unknown dependency kind", jsonString("registry"), "unknown", map[string][]string{}},
-		{"runtime dependency", jsonString("registry"), "runtime", map[string][]string{"rustls": {"0.23.48"}}},
-		{"default runtime dependency", jsonString("crates.io"), "", map[string][]string{"rustls": {"0.23.48"}}},
+		{"local", jsonString("local"), "runtime", nil, "unsupported runtime source"},
+		{"git", jsonString("git"), "runtime", nil, "unsupported runtime source"},
+		{"unknown source", jsonString("other"), "runtime", nil, "unsupported runtime source"},
+		{"object source", json.RawMessage(`{"Other":"unknown"}`), "runtime", nil, "unsupported runtime source"},
+		{"build dependency", jsonString("registry"), "build", map[string][]string{}, ""},
+		{"unknown dependency kind", jsonString("registry"), "unknown", map[string][]string{}, ""},
+		{"runtime dependency", jsonString("registry"), "runtime", map[string][]string{"rustls": {"0.23.48"}}, ""},
+		{"default runtime dependency", jsonString("crates.io"), "", map[string][]string{"rustls": {"0.23.48"}}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			paths := testELFSection{Name: ".rodata", Data: []byte("/vendor/rustls-0.23.48/src/lib.rs")}
@@ -187,7 +195,11 @@ func TestReadCratesPrefersAuditableMetadata(t *testing.T) {
 			for _, sections := range [][]testELFSection{{paths, metadata}, {metadata, paths}} {
 				t.Run(sections[0].Name+" first", func(t *testing.T) {
 					crates, err := ReadCrates(testELF(t, sections))
-					require.NoError(t, err)
+					if tc.wantErr != "" {
+						require.ErrorContains(t, err, tc.wantErr)
+					} else {
+						require.NoError(t, err)
+					}
 					require.Equal(t, tc.want, crates)
 				})
 			}
@@ -380,5 +392,53 @@ func TestCheckCompiler(t *testing.T) {
 		{Arch: "arm64", CompilerCommit: "known"},
 	} {
 		require.ErrorIs(t, db.CheckCompiler(build), ErrUnsupportedCompiler, "%+v", build)
+	}
+}
+
+func TestMixedRustlsSourcesCannotSelectRegistryOffsets(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		source  json.RawMessage
+		kind    string
+		library string
+		reject  bool
+	}{
+		{"git runtime", jsonString("git"), "runtime", "rustls", true},
+		{"local runtime", jsonString("local"), "runtime", "rustls", true},
+		{"unknown source", jsonString("other"), "runtime", "rustls", true},
+		{"object source", json.RawMessage(`{"Other":"private-registry"}`), "runtime", "rustls", true},
+		{"missing source", nil, "runtime", "rustls", true},
+		{"default runtime kind", jsonString("git"), "", "rustls", true},
+		{"build dependency", jsonString("git"), "build", "rustls", false},
+		{"untracked dependency", jsonString("local"), "runtime", "serde", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			registry := rustAuditablePackage{Name: "rustls", Version: "0.23.47", Source: jsonString("crates.io"), Kind: "runtime"}
+			other := rustAuditablePackage{Name: tc.library, Version: "0.23.47", Source: tc.source, Kind: tc.kind}
+			// Identical versions from different sources must not be deduplicated into a registry release.
+			for _, packages := range [][]rustAuditablePackage{{registry, other}, {other, registry}} {
+				f := testELF(t, []testELFSection{
+					{Name: ".rodata", Data: []byte("/vendor/rustls-0.23.47/src/lib.rs")},
+					{Name: rustAuditableSection, Data: zlibData(t, auditableData(t, packages...))},
+				})
+				database, build := measuredDatabase(t)
+				crates, err := ReadCrates(f)
+				if tc.reject {
+					require.ErrorContains(t, err, "unsupported runtime source")
+					require.Nil(t, crates, "do not return a usable registry subset after rejecting another runtime copy")
+				} else {
+					require.NoError(t, err)
+				}
+				build.Crates = crates
+				config, err := SelectLayouts(build, database)
+				require.NoError(t, err)
+				require.NotNil(t, config, "unsupported Rustls sources must preserve Tokio tracking")
+				if tc.reject {
+					require.Zero(t, config.Rustls)
+				} else {
+					require.EqualValues(t, 1, config.Rustls)
+				}
+			}
+		})
 	}
 }

@@ -229,3 +229,53 @@ func TestMeasureConnectionBaseField(t *testing.T) {
 		})
 	}
 }
+
+func TestInspectRustlsFeatureVariants(t *testing.T) {
+	var database Database
+	for _, tc := range []struct {
+		variant              string
+		encrypter, decrypter uint32
+	}{
+		{"minimal", 192, 208},
+		{"tls12", 208, 224},
+		{"quic", 1088, 1104},
+		{"tls12-quic", 1104, 1120},
+	} {
+		t.Run(tc.variant, func(t *testing.T) {
+			measured, err := Inspect(filepath.Join("testdata/rustls-features", tc.variant+".elf"))
+			require.NoError(t, err)
+			require.Equal(t, "1.100.0", measured.Compiler.Rustc)
+			found := false
+			for _, record := range measured.Types {
+				require.Equal(t, "0.20.0", record.Version)
+				if record.Type == commonType {
+					found = true
+					require.Equal(t, tc.encrypter, record.Fields["encrypter"])
+					require.Equal(t, tc.decrypter, record.Fields["decrypter"])
+				}
+			}
+			require.True(t, found)
+			measured.Variant = tc.variant
+			require.NoError(t, database.Add(measured))
+		})
+	}
+	build := Build{Arch: "amd64", Rustc: "1.100.0", Crates: CrateVersions{"rustls": {"0.20.0"}}}
+	config, err := SelectLayouts(build, database)
+	require.ErrorIs(t, err, ErrAmbiguousRustlsFeatures)
+	require.Zero(t, config.Rustls)
+	require.NoError(t, database.CheckCompiler(build))
+}
+
+func TestInspectRejectsMixedRustlsSources(t *testing.T) {
+	image := testELFImage(t, []testELFSection{
+		{Name: ".comment", Data: []byte("rustc version 1.100.0 (fixture)")},
+		{Name: rustAuditableSection, Data: zlibData(t, auditableData(t,
+			rustAuditablePackage{Name: "rustls", Version: "0.23.47", Source: jsonString("crates.io"), Kind: "runtime"},
+			rustAuditablePackage{Name: "rustls", Version: "0.23.46", Source: jsonString("git"), Kind: "runtime"},
+		))},
+	})
+	path := filepath.Join(t.TempDir(), "mixed-sources.elf")
+	require.NoError(t, os.WriteFile(path, image, 0o600))
+	_, err := Inspect(path)
+	require.ErrorContains(t, err, `rustls 0.23.46 has unsupported runtime source "git"`)
+}

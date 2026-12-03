@@ -12,7 +12,7 @@ RUN case "$TARGETARCH" in \
       *) echo "Unsupported build architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac && \
     apt-get update && \
-    apt-get install -y --no-install-recommends cmake "$cross_cc" "$cross_libc" && \
+    apt-get install -y --no-install-recommends "$cross_cc" "$cross_libc" && \
     rm -rf /var/lib/apt/lists/*
 
 ENV CARGO_HOME=/usr/local/cargo \
@@ -30,6 +30,7 @@ COPY scripts/rust-offsets/ scripts/rust-offsets/
 COPY configs/offsets/rust/ configs/offsets/rust/
 COPY configs/offsets/rust_versions.json configs/offsets/rust_versions.json
 COPY configs/offsets/rust_dependencies.json configs/offsets/rust_dependencies.json
+COPY configs/offsets/rust_measurements.json configs/offsets/rust_measurements.json
 COPY pkg/internal/ebpf/generictracer/rust_offsets.json pkg/internal/ebpf/generictracer/rust_offsets.json
 
 ARG TARGETARCH
@@ -47,4 +48,5 @@ RUN --mount=type=cache,id=rust-offsets-rustup-${TARGETARCH},target=/usr/local/ru
 FROM scratch AS export
 COPY --from=updater /src/configs/offsets/rust_versions.json /configs/offsets/rust_versions.json
 COPY --from=updater /src/configs/offsets/rust_dependencies.json /configs/offsets/rust_dependencies.json
+COPY --from=updater /src/configs/offsets/rust_measurements.json /configs/offsets/rust_measurements.json
 COPY --from=updater /src/pkg/internal/ebpf/generictracer/rust_offsets.json /pkg/internal/ebpf/generictracer/rust_offsets.json

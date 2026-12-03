@@ -15,7 +15,7 @@ import (
 	"golang.org/x/mod/semver"
 )
 
-// SelectLayouts selects each library's offsets for this compiler and architecture.
+// SelectLayouts selects each library's offsets for the process architecture.
 // Multiple linked versions must agree because a probe does not identify the owning crate version.
 func SelectLayouts(build Build, database Database) (*Layouts, error) {
 	build = database.InferBuild(build)
@@ -27,7 +27,11 @@ func SelectLayouts(build Build, database Database) (*Layouts, error) {
 		return &Layouts{}, nil
 	}
 
-	records := map[string]TypeOffsets{}
+	if err := database.validateReferences(); err != nil {
+		return &Layouts{}, err
+	}
+
+	records := map[string]TypeLayout{}
 	for _, spec := range rustlsTypes(build.Crates["rustls"]) {
 		record, err := selectType(build, database, spec)
 		if err != nil {
@@ -50,7 +54,7 @@ func SelectLayouts(build Build, database Database) (*Layouts, error) {
 
 	for _, version := range build.Crates["rustls"] {
 		external := uint8(0)
-		if newRustTLS(version) {
+		if usesExternalDeframer(version) {
 			external = 1
 		}
 		if version != build.Crates["rustls"][0] && external != config.TLSExternalDeframer {
@@ -67,46 +71,88 @@ func SelectLayouts(build Build, database Database) (*Layouts, error) {
 	return &config, nil
 }
 
-func selectType(build Build, database Database, spec typeMeasurement) (TypeOffsets, error) {
+var ErrAmbiguousRustlsFeatures = errors.New("rustls feature variants have different offsets")
+
+func selectType(build Build, database Database, spec typeMeasurement) (TypeLayout, error) {
 	versions := build.Crates[spec.library]
-
 	if len(versions) == 0 {
-		return TypeOffsets{}, fmt.Errorf("cannot identify %s version", spec.library)
+		return TypeLayout{}, fmt.Errorf("cannot identify %s version", spec.library)
 	}
-
-	var selected TypeOffsets
+	var selected TypeLayout
 	for _, version := range versions {
-		found := false
-		for _, record := range database.Types {
-			if record.Arch != build.Arch || record.Rustc != build.Rustc || record.Library != spec.library || record.Version != version || record.Type != spec.name {
-				continue
-			}
-
-			if !compilerCommitsMatch(build.CompilerCommit, record.CompilerCommit) {
-				continue
-			}
-
-			if err := validateType(record, spec); err != nil {
-				return TypeOffsets{}, err
-			}
-
-			if selected.Type != "" && !maps.Equal(selected.Fields, record.Fields) {
-				return TypeOffsets{}, fmt.Errorf("conflicting recorded offsets for %s", spec.name)
-			}
-
-			selected = record
-			found = true
+		variants := RustlsFeatureVariants(version)
+		if len(variants) == 0 {
+			return TypeLayout{}, fmt.Errorf("no audited Rustls feature variants for %s", version)
 		}
-
-		if !found {
-			return TypeOffsets{}, fmt.Errorf("no recorded offsets for %s %s %s on rustc %s/%s", spec.library, version, spec.name, build.Rustc, build.Arch)
+		var firstVariant TypeLayout
+		for _, variant := range variants {
+			record, err := selectVariantType(build, database, spec, version, variant)
+			if err != nil {
+				return TypeLayout{}, err
+			}
+			if firstVariant.Type != "" && !maps.Equal(firstVariant.Fields, record.Fields) {
+				return TypeLayout{}, fmt.Errorf("%w: %s %s", ErrAmbiguousRustlsFeatures, version, spec.name)
+			}
+			firstVariant = record
 		}
+		if selected.Type != "" && !maps.Equal(selected.Fields, firstVariant.Fields) {
+			return TypeLayout{}, fmt.Errorf("conflicting recorded offsets for %s", spec.name)
+		}
+		selected = firstVariant
 	}
-
 	return selected, nil
 }
 
-func validateType(record TypeOffsets, spec typeMeasurement) error {
+func selectVariantType(build Build, database Database, spec typeMeasurement, version, variant string) (TypeLayout, error) {
+	var selected TypeLayout
+	for _, entry := range database.Libraries {
+		if entry.Library != spec.library || entry.Variant != variant || !slices.Contains(entry.Versions, version) {
+			continue
+		}
+		if !slices.ContainsFunc(entry.Builds, func(index int) bool { return database.Profiles[index].Arch == build.Arch }) {
+			continue
+		}
+		for _, index := range entry.Types {
+			record := database.Types[index]
+			if record.Type != spec.name {
+				continue
+			}
+			if err := validateType(record, spec); err != nil {
+				return TypeLayout{}, err
+			}
+			if selected.Type != "" && !maps.Equal(selected.Fields, record.Fields) {
+				return TypeLayout{}, fmt.Errorf("conflicting recorded offsets for %s", spec.name)
+			}
+			selected = record
+		}
+	}
+	if selected.Type == "" {
+		return TypeLayout{}, fmt.Errorf("no recorded offsets for %s %s %s variant %q on %s", spec.library, version, spec.name, variant, build.Arch)
+	}
+	return selected, nil
+}
+
+// RustlsFeatureVariants enumerates the flags affecting the measured buffered
+// connection types, including secret_extraction from 0.20.7. std is required
+// for Reader in 0.23; QUIC is unconditional from 0.22. Other features select
+// implementations behind pointers or methods.
+// New minors need a source audit before their variants can be measured safely.
+func RustlsFeatureVariants(version string) []string {
+	switch semver.MajorMinor("v" + version) {
+	case "v0.20", "v0.21":
+		variants := []string{"minimal", "tls12", "quic", "tls12-quic"}
+		if semver.Compare("v"+version, "v0.20.7") >= 0 {
+			variants = append(variants, "secret_extraction", "tls12-secret_extraction", "quic-secret_extraction", "tls12-quic-secret_extraction")
+		}
+		return variants
+	case "v0.22", "v0.23":
+		return []string{"minimal", "tls12"}
+	default:
+		return nil
+	}
+}
+
+func validateType(record TypeLayout, spec typeMeasurement) error {
 	for field := range spec.fields {
 		offset, ok := record.Fields[field]
 		if !ok || offset > maxRustFieldOffset-rustWordSize {
@@ -119,13 +165,13 @@ func validateType(record TypeOffsets, spec typeMeasurement) error {
 
 func rustlsTypes(versions []string) []typeMeasurement {
 	specs := []typeMeasurement{readerMeasurement, commonMeasurement, clientMeasurement, serverMeasurement}
-	if slices.ContainsFunc(versions, newRustTLS) {
+	if slices.ContainsFunc(versions, usesExternalDeframer) {
 		return append(specs, deframerMeasurement)
 	}
 
 	return specs
 }
 
-func newRustTLS(version string) bool {
+func usesExternalDeframer(version string) bool {
 	return semver.Compare("v"+version, "v0.22.1") >= 0
 }

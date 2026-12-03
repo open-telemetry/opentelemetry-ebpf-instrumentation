@@ -4,13 +4,13 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
-	"io/fs"
 	"os"
 	"path/filepath"
 
 	"golang.org/x/sys/unix"
+
+	"go.opentelemetry.io/obi/internal/rustabi"
 )
 
 func readJSON(path string, value any) error {
@@ -19,40 +19,6 @@ func readJSON(path string, value any) error {
 		return err
 	}
 	return json.Unmarshal(data, value)
-}
-
-func writeJSON(path string, value any) error {
-	var data bytes.Buffer
-	encoder := json.NewEncoder(&data)
-	encoder.SetEscapeHTML(false)
-	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(value); err != nil {
-		return err
-	}
-	return writeFile(path, data.Bytes(), 0o644)
-}
-
-func writeFile(path string, data []byte, mode fs.FileMode) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	temporary, err := os.CreateTemp(filepath.Dir(path), ".rust-offsets-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(temporary.Name())
-	if err := temporary.Chmod(mode); err != nil {
-		_ = temporary.Close()
-		return err
-	}
-	if _, err := temporary.Write(data); err != nil {
-		_ = temporary.Close()
-		return err
-	}
-	if err := temporary.Close(); err != nil {
-		return err
-	}
-	return os.Rename(temporary.Name(), path)
 }
 
 func copyFile(source, destination string) error {
@@ -64,11 +30,12 @@ func copyFile(source, destination string) error {
 	if err != nil {
 		return err
 	}
-	return writeFile(destination, data, info.Mode().Perm())
+	return rustabi.WriteFile(destination, data, info.Mode().Perm())
 }
 
 func withBuildLock(work string, action func() error) error {
-	path := filepath.Join(work, "target", ".obi-rust-build.lock")
+	// Cargo build cleanup must not replace the inode used for this lock.
+	path := filepath.Join(work, ".obi-rust-build.lock")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}

@@ -18,9 +18,12 @@ func TestLatestToolchains(t *testing.T) {
 	}
 	versions, err := latestToolchains(tags.String())
 	require.NoError(t, err)
-	require.Equal(t, []string{"1.97.0", "1.97.1", "1.98.0", "1.98.1", "1.99.0", "1.99.2", "1.100.0", "1.100.1"}, versions)
-	_, err = latestToolchains("hash refs/tags/1.100.0")
-	require.ErrorContains(t, err, "four stable compiler minors")
+	require.Equal(t, []string{"1.100.1"}, versions)
+	versions, err = latestToolchains("hash refs/tags/1.100.0")
+	require.NoError(t, err)
+	require.Equal(t, []string{"1.100.0"}, versions)
+	_, err = latestToolchains("hash refs/tags/1.101.0-beta.1")
+	require.ErrorContains(t, err, "no stable compiler releases")
 }
 
 func TestRegistryReleases(t *testing.T) {
@@ -44,7 +47,7 @@ func TestRegistryReleases(t *testing.T) {
 
 func TestFixtureSelection(t *testing.T) {
 	cases := rustlsCases([]string{"0.20.9", "0.23.47"})
-	selected, err := selectCases(cases, []string{"rustls-0.23.47"})
+	selected, err := selectCases(cases, []string{"rustls-0.23.47-minimal"})
 	require.NoError(t, err)
 	require.Equal(t, "0.23.47", selected[0].Version)
 	_, err = selectCases(cases, []string{"missing"})

@@ -36,26 +36,41 @@ type Profile struct {
 	CompilerCommit string `json:",omitempty"`
 }
 
-// TypeOffsets describes one fixed type for one library release and compiler.
+// TypeOffsets is one measured library type; Measurement supplies its compiler and feature variant.
 type TypeOffsets struct {
-	Arch           string
-	Rustc          string
-	CompilerCommit string `json:",omitempty"`
-	Library        string
-	Version        string
-	Type           string
-	Fields         map[string]uint32
+	Library string
+	Version string
+	Type    string
+	Fields  map[string]uint32
 }
 
 type Measurement struct {
 	Compiler Profile
+	Variant  string
 	Types    []TypeOffsets
 }
 
+// TypeLayout is stored once, regardless of how many builds share its offsets.
+type TypeLayout struct {
+	Type   string
+	Fields map[string]uint32
+}
+
+// LibraryOffsets indexes a measured feature variant. Builds indexes Profiles;
+// Types indexes the shared type layouts. Builds retains measurement provenance;
+// runtime selection uses its architectures, independently of compiler versions.
+type LibraryOffsets struct {
+	Library  string
+	Versions []string
+	Variant  string
+	Builds   []int
+	Types    []int
+}
+
 type Database struct {
-	Profiles     []Profile         `json:"profiles"`
-	Types        []TypeOffsets     `json:"types,omitempty"`
-	Measurements map[string]string `json:"measurements,omitempty"`
+	Profiles  []Profile        `json:"profiles"`
+	Types     []TypeLayout     `json:"types,omitempty"`
+	Libraries []LibraryOffsets `json:"libraries,omitempty"`
 }
 
 // CrateVersions is the set of linked releases discovered in executable metadata.
@@ -132,7 +147,9 @@ func ReadCompiler(f *elf.File) (Build, error) {
 }
 
 // ReadCrates identifies Rustls versions using cargo-auditable metadata when present,
-// falling back to source paths. Paths cannot establish a dependency's source or kind.
+// falling back to source paths. Unsupported runtime sources return no versions:
+// returning a registry subset would hide other copies with unknown layouts.
+// Paths cannot establish a dependency's source or kind.
 func ReadCrates(f *elf.File) (map[string][]string, error) {
 	crates := map[string][]string{}
 
@@ -181,8 +198,8 @@ func addPathCrateVersions(crates map[string][]string, data []byte) {
 	}
 }
 
-// Only registry packages linked at runtime are recorded: git and local packages
-// can carry a published version number over different sources.
+// A git/local runtime copy may reuse a registry version with different layouts.
+// Reject it instead of selecting offsets from the remaining registry packages.
 func addAuditableCrateVersions(crates map[string][]string, compressed []byte) error {
 	reader, err := zlib.NewReader(bytes.NewReader(compressed))
 	if err != nil {
@@ -208,8 +225,7 @@ func addAuditableCrateVersions(crates map[string][]string, compressed []byte) er
 	}
 
 	for _, pkg := range list.Packages {
-		var source string
-		if json.Unmarshal(pkg.Source, &source) != nil || source != "crates.io" && source != "registry" {
+		if !slices.Contains(rustTrackedCrates, pkg.Name) {
 			continue
 		}
 
@@ -217,8 +233,9 @@ func addAuditableCrateVersions(crates map[string][]string, compressed []byte) er
 			continue
 		}
 
-		if !slices.Contains(rustTrackedCrates, pkg.Name) {
-			continue
+		var source string
+		if json.Unmarshal(pkg.Source, &source) != nil || source != "crates.io" && source != "registry" {
+			return fmt.Errorf("%s %s has unsupported runtime source %s", pkg.Name, pkg.Version, pkg.Source)
 		}
 
 		addCrateVersion(crates, pkg.Name, pkg.Version)

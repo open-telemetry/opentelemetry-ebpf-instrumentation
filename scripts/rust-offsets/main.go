@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"go.opentelemetry.io/obi/internal/rustabi"
 )
@@ -23,15 +24,18 @@ const (
 	offsetsDir       = "configs/offsets"
 	versionsPath     = offsetsDir + "/rust_versions.json"
 	dependenciesPath = offsetsDir + "/rust_dependencies.json"
+	measurementsPath = offsetsDir + "/rust_measurements.json"
 	offsetsPath      = "pkg/internal/ebpf/generictracer/rust_offsets.json"
 	fixturePath      = offsetsDir + "/rust"
 )
 
 type options struct {
-	binary, output, work       string
-	toolchains, targets, cases []string
-	update, list, offline      bool
-	force, refreshLocks        bool
+	maxDuration                          time.Duration
+	cleanBuilds                          bool
+	binary, output, work, cache, variant string
+	toolchains, targets, cases           []string
+	update, list, offline                bool
+	force, refreshLocks                  bool
 }
 
 func main() {
@@ -52,6 +56,8 @@ func parseOptions(args []string, stderr io.Writer) (options, error) {
 	flags.BoolVar(&opts.list, "list-cases", false, "print configured toolchains and fixture cases as JSON")
 	flags.StringVar(&opts.binary, "binary", "", "inspect an existing Rust executable containing DWARF")
 	flags.StringVar(&opts.output, "output", offsetsPath, "offset database")
+	flags.StringVar(&opts.cache, "cache", measurementsPath, "generator measurement cache (not embedded)")
+	flags.StringVar(&opts.variant, "variant", "", "known Rustls feature variant for -binary (otherwise unclassified)")
 	flags.StringVar(&opts.work, "work-dir", "", "directory for Cargo builds")
 	flags.Func("toolchains", "comma-separated compiler releases", func(s string) error {
 		opts.toolchains = strings.Split(s, ",")
@@ -66,10 +72,15 @@ func parseOptions(args []string, stderr io.Writer) (options, error) {
 		return nil
 	})
 	flags.BoolVar(&opts.offline, "offline", false, "use installed compilers and cached Cargo dependencies")
+	flags.DurationVar(&opts.maxDuration, "max-duration", 0, "stop after this duration, preserving completed measurements (0 means unlimited)")
+	flags.BoolVar(&opts.cleanBuilds, "clean-builds", false, "discard Rustls build artifacts and generated fixture directories to bound disk use")
 	flags.BoolVar(&opts.force, "force", false, "remeasure cached fixtures")
 	flags.BoolVar(&opts.refreshLocks, "refresh-locks", false, "refresh dependency snapshots")
 	if err := flags.Parse(args); err != nil {
 		return opts, err
+	}
+	if opts.maxDuration < 0 {
+		return opts, errors.New("max-duration must not be negative")
 	}
 	modes := 0
 	for _, enabled := range []bool{opts.update, opts.list, opts.binary != ""} {
@@ -92,7 +103,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	if opts.binary != "" {
-		return inspect(opts.binary, opts.output)
+		return inspect(opts.binary, opts.output, opts.variant)
 	}
 	root, err := os.Getwd()
 	if err != nil {
@@ -122,22 +133,28 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	builder := cargoBuilder{root: root, work: opts.work, offline: opts.offline, log: stderr}
+	if opts.maxDuration > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, opts.maxDuration)
+		defer cancel()
+	}
+	builder := cargoBuilder{root: root, work: opts.work, offline: opts.offline, log: stderr, cleanBuilds: opts.cleanBuilds}
 	return withBuildLock(opts.work, func() error {
 		return builder.update(ctx, versions, opts)
 	})
 }
 
-func inspect(binary, output string) error {
+func inspect(binary, output, variant string) error {
 	measured, err := rustabi.Inspect(binary)
 	if err != nil {
 		return err
 	}
+	measured.Variant = variant
 	return saveMeasurement(output, measured, nil)
 }
 
 type measurementCacheEntry struct {
-	key, digest string
+	path, key, digest string
 }
 
 func saveMeasurement(output string, measured rustabi.Measurement, cache *measurementCacheEntry) error {
@@ -149,12 +166,20 @@ func saveMeasurement(output string, measured rustabi.Measurement, cache *measure
 		if err := database.Add(measured); err != nil {
 			return err
 		}
+		var cached measurementCache
 		if cache != nil {
-			if database.Measurements == nil {
-				database.Measurements = map[string]string{}
+			cached, err = loadMeasurementCache(output, cache.path)
+			if err != nil {
+				return err
 			}
-			database.Measurements[cache.key] = cache.digest
 		}
-		return database.Write(output)
+		if err := database.Write(output); err != nil {
+			return err
+		}
+		if cache != nil {
+			cached.Measurements[cache.key] = cache.digest
+			return writeMeasurementCache(output, cache.path, cached)
+		}
+		return nil
 	})
 }

@@ -4,7 +4,9 @@
 package rustabi
 
 import (
-	"maps"
+	"encoding/json"
+	"os"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -15,7 +17,7 @@ func measuredDatabase(t *testing.T) (Database, Build) {
 	measured, err := Inspect("testdata/rustls/rustls.elf")
 	require.NoError(t, err)
 	var database Database
-	require.NoError(t, database.Add(measured))
+	addFeatureVariants(t, &database, measured)
 	return database, Build{Arch: measured.Compiler.Arch, Rustc: measured.Compiler.Rustc, Crates: CrateVersions{"rustls": {"0.23.47"}}}
 }
 
@@ -35,8 +37,6 @@ func TestMissingOffsetsPreserveCompilerSupport(t *testing.T) {
 	for _, change := range []func(*Database, *Build){
 		func(d *Database, _ *Build) { d.Types = nil },
 		func(_ *Database, b *Build) { b.Crates = CrateVersions{"rustls": {"9.0.0"}} },
-		func(_ *Database, b *Build) { b.Rustc = "1.100.999" },
-		func(_ *Database, b *Build) { b.CompilerCommit = "other" },
 	} {
 		d, b := database, build
 		change(&d, &b)
@@ -51,21 +51,59 @@ func TestMissingOffsetsPreserveCompilerSupport(t *testing.T) {
 	require.Nil(t, config)
 }
 
-func TestSelectMultipleRustlsVersionsMustAgree(t *testing.T) {
-	database, build := measuredDatabase(t)
-	for _, r := range database.Types {
-		r.Version = "0.23.48"
-		r.Fields = maps.Clone(r.Fields)
-		database.Types = append(database.Types, r)
+func addFeatureVariants(t *testing.T, database *Database, measured Measurement) {
+	t.Helper()
+	for _, variant := range RustlsFeatureVariants(measured.Types[0].Version) {
+		measured.Variant = variant
+		require.NoError(t, database.Add(measured))
 	}
-	build.Crates["rustls"] = []string{"0.23.47", "0.23.48"}
-	config, err := SelectLayouts(build, database)
+}
+
+func TestSelectMultipleRustlsVersionsMustAgree(t *testing.T) {
+	for _, conflict := range []bool{false, true} {
+		database, build := measuredDatabase(t)
+		other, err := Inspect("testdata/rustls/rustls.elf")
+		require.NoError(t, err)
+		for i := range other.Types {
+			other.Types[i].Version = "0.23.48"
+			if conflict && other.Types[i].Type == deframerType {
+				other.Types[i].Fields["used"]++
+			}
+		}
+		addFeatureVariants(t, &database, other)
+		build.Crates["rustls"] = []string{"0.23.47", "0.23.48"}
+		config, err := SelectLayouts(build, database)
+		if conflict {
+			require.ErrorContains(t, err, "conflicting recorded offsets")
+			require.Zero(t, config.Rustls)
+		} else {
+			require.NoError(t, err)
+			require.EqualValues(t, 1, config.Rustls)
+		}
+	}
+}
+
+func TestSelectRequiresCompleteUnambiguousFeatureCoverage(t *testing.T) {
+	measured, err := Inspect("testdata/rustls/rustls.elf")
 	require.NoError(t, err)
-	require.EqualValues(t, 1, config.Rustls)
-	database.Types[len(database.Types)-1].Fields["used"]++
-	config, err = SelectLayouts(build, database)
-	require.ErrorContains(t, err, "conflicting recorded offsets")
+	build := Build{Arch: measured.Compiler.Arch, Rustc: measured.Compiler.Rustc, Crates: CrateVersions{"rustls": {"0.23.47"}}}
+	var database Database
+	measured.Variant = "minimal"
+	require.NoError(t, database.Add(measured))
+	config, err := SelectLayouts(build, database)
+	require.ErrorContains(t, err, `variant "tls12"`)
 	require.Zero(t, config.Rustls)
+	measured.Variant = "tls12"
+	for i := range measured.Types {
+		if measured.Types[i].Type == commonType {
+			measured.Types[i].Fields["encrypter"] += rustWordSize
+		}
+	}
+	require.NoError(t, database.Add(measured))
+	config, err = SelectLayouts(build, database)
+	require.ErrorIs(t, err, ErrAmbiguousRustlsFeatures)
+	require.Zero(t, config.Rustls)
+	require.NoError(t, database.CheckCompiler(build))
 }
 
 func TestSelectRejectsInvalidFields(t *testing.T) {
@@ -92,26 +130,61 @@ func TestCompilerOnlyTrackingNeedsNoLibraryOffsets(t *testing.T) {
 	require.Equal(t, &Layouts{}, config)
 }
 
-func TestRecordedRustlsPatchCoverage(t *testing.T) {
-	database, err := Load("../../pkg/internal/ebpf/generictracer/rust_offsets.json")
+const (
+	recordedOffsetsPath  = "../../pkg/internal/ebpf/generictracer/rust_offsets.json"
+	recordedVersionsPath = "../../configs/offsets/rust_versions.json"
+)
+
+// recordedReleases reads the measured window, which moves with every offset update.
+func recordedReleases(t *testing.T) (Database, []string, []string) {
+	t.Helper()
+	database, err := Load(recordedOffsetsPath)
 	require.NoError(t, err)
+
+	data, err := os.ReadFile(recordedVersionsPath)
+	require.NoError(t, err)
+
+	var versions struct {
+		Toolchains []string `json:"toolchains"`
+		Rustls     []string `json:"rustls"`
+	}
+	require.NoError(t, json.Unmarshal(data, &versions))
+	require.NotEmpty(t, versions.Toolchains)
+	require.NotEmpty(t, versions.Rustls)
+
+	return database, versions.Toolchains, versions.Rustls
+}
+
+func TestRecordedRustlsPatchCoverage(t *testing.T) {
+	database, compilers, releases := recordedReleases(t)
+	compilers = append(compilers, "1.97.0", "1.98.0", "1.99.0", "1.100.999")
 	for _, arch := range []string{"amd64", "arm64"} {
-		for _, compiler := range []string{"1.100.0", "1.100.1"} {
-			for _, version := range []string{"0.23.46", "0.23.47"} {
-				t.Run(arch+"/"+compiler+"/"+version, func(t *testing.T) {
-					build := Build{Arch: arch, Rustc: compiler, Crates: CrateVersions{"rustls": {version}}}
-					config, err := SelectLayouts(build, database)
-					require.NoError(t, err)
-					require.EqualValues(t, 1, config.Rustls)
-				})
+		for _, compiler := range compilers {
+			for _, version := range releases {
+				build := Build{Arch: arch, Rustc: compiler, Crates: CrateVersions{"rustls": {version}}}
+				for _, variant := range RustlsFeatureVariants(version) {
+					for _, spec := range rustlsTypes([]string{version}) {
+						_, err := selectVariantType(build, database, spec, version, variant)
+						require.NoError(t, err, "%s/%s/%s/%s", arch, compiler, version, variant)
+					}
+				}
+				config, err := SelectLayouts(build, database)
+				if err != nil {
+					require.ErrorIs(t, err, ErrAmbiguousRustlsFeatures)
+					require.Zero(t, config.Rustls)
+					continue
+				}
+				require.EqualValues(t, 1, config.Rustls, "%s/%s/%s", arch, compiler, version)
+				require.Equal(t, usesExternalDeframer(version), config.TLSExternalDeframer == 1, "%s/%s/%s", arch, compiler, version)
 			}
 		}
 	}
 }
 
+// Known layout changes inside a Rustls minor; versions that leave the measured window are skipped.
 func TestRecordedRustlsPatchLayoutChanges(t *testing.T) {
-	database, err := Load("../../pkg/internal/ebpf/generictracer/rust_offsets.json")
-	require.NoError(t, err)
+	database, compilers, releases := recordedReleases(t)
+	compiler := compilers[len(compilers)-1]
 	for _, arch := range []string{"amd64", "arm64"} {
 		for _, tc := range []struct {
 			version   string
@@ -119,12 +192,45 @@ func TestRecordedRustlsPatchLayoutChanges(t *testing.T) {
 			plaintext uint32
 		}{{"0.22.0", 0, 72}, {"0.22.1", 1, 72}, {"0.23.0", 1, 72}, {"0.23.47", 1, 80}} {
 			t.Run(arch+"/"+tc.version, func(t *testing.T) {
-				build := Build{Arch: arch, Rustc: "1.100.0", Crates: CrateVersions{"rustls": {tc.version}}}
-				config, err := SelectLayouts(build, database)
+				if !slices.Contains(releases, tc.version) {
+					t.Skipf("rustls %s is outside the measured window", tc.version)
+				}
+
+				build := Build{Arch: arch, Rustc: compiler, Crates: CrateVersions{"rustls": {tc.version}}}
+				record, err := selectVariantType(build, database, commonMeasurement, tc.version, "minimal")
 				require.NoError(t, err)
-				require.Equal(t, tc.external, config.TLSExternalDeframer)
-				require.Equal(t, tc.plaintext, config.TLSPlaintext)
+				require.Equal(t, tc.external != 0, usesExternalDeframer(tc.version))
+				require.Equal(t, tc.plaintext, record.Fields["plaintext"])
 			})
 		}
+	}
+}
+
+func TestEmbeddedDatabaseContainsOnlyUniqueLayouts(t *testing.T) {
+	data, err := os.ReadFile(recordedOffsetsPath)
+	require.NoError(t, err)
+	var fields map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(data, &fields))
+	require.NotContains(t, fields, "measurements")
+	database, err := Load(recordedOffsetsPath)
+	require.NoError(t, err)
+	seen := map[string]bool{}
+	for _, layout := range database.Types {
+		encoded, err := json.Marshal(layout)
+		require.NoError(t, err)
+		require.False(t, seen[string(encoded)], "duplicate embedded layout: %s", encoded)
+		seen[string(encoded)] = true
+	}
+}
+
+func TestSelectRustlsOffsetsIndependentOfCompiler(t *testing.T) {
+	database, build := measuredDatabase(t)
+	expected, err := SelectLayouts(build, database)
+	require.NoError(t, err)
+	for _, version := range []string{"1.97.0", "1.98.0", "1.99.0", "1.100.999", "1.101.0"} {
+		build.Rustc, build.CompilerCommit = version, "unmeasured compiler"
+		actual, err := SelectLayouts(build, database)
+		require.NoError(t, err, version)
+		require.Equal(t, expected, actual)
 	}
 }
