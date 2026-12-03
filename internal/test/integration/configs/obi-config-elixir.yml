@@ -18,6 +18,9 @@ meter_provider:
 extensions:
   obi:
     version: "2.0"
+    enrich:
+      service_name:
+        sources: [k8s, ecs]
     capture:
       attributes:
         select:
