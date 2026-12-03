@@ -369,12 +369,12 @@ func TestRestfulOffsetsFromDwarf(t *testing.T) {
 
 func TestEchoV5OffsetsAndProbes(t *testing.T) {
 	testEchoOffsetsAndProbes(t, "echo-v5", "github.com/labstack/echo/v5.(*DefaultRouter).Route",
-		"github.com/labstack/echo/v5.Context", "5.0.0", EchoV5ContextPathPos, EchoV5ContextRequestPos)
+		"github.com/labstack/echo/v5.Context", "github.com/labstack/echo/v5", EchoV5ContextPathPos, EchoV5ContextRequestPos)
 }
 
 func TestEchoV4OffsetsAndProbes(t *testing.T) {
 	testEchoOffsetsAndProbes(t, "echo-v4", "github.com/labstack/echo/v4.(*Router).Find",
-		"github.com/labstack/echo/v4.context", "4.13.4", EchoV4ContextPathPos, EchoV4ContextRequestPos)
+		"github.com/labstack/echo/v4.context", "github.com/labstack/echo/v4", EchoV4ContextPathPos, EchoV4ContextRequestPos)
 }
 
 func TestPrefetchedEchoOffsets(t *testing.T) {
@@ -397,7 +397,7 @@ func TestPrefetchedEchoOffsets(t *testing.T) {
 	}
 }
 
-func testEchoOffsetsAndProbes(t *testing.T, fixture, symbol, typeName, version string, pathField, requestField GoOffset) {
+func testEchoOffsetsAndProbes(t *testing.T, fixture, symbol, typeName, modulePath string, pathField, requestField GoOffset) {
 	t.Helper()
 	for _, arch := range []string{"amd64", "arm64"} {
 		t.Run(arch, func(t *testing.T) {
@@ -405,6 +405,10 @@ func testEchoOffsetsAndProbes(t *testing.T, fixture, symbol, typeName, version s
 			debugFile, err := compileELFWithEnv(source, []string{"GOARCH=" + arch})
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, debugFile.Close()) })
+			libVersions, err := findLibraryVersions(debugFile)
+			require.NoError(t, err)
+			version := libVersions.versions[modulePath]
+			require.NotEmpty(t, version, "missing version for %s", modulePath)
 			data, err := debugFile.DWARF()
 			require.NoError(t, err)
 			contextType := dwarfStruct(t, data, typeName)

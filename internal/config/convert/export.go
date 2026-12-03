@@ -338,6 +338,7 @@ func captureNetwork(cfg *obi.Config) schema.CaptureNetwork {
 				Deduplication: schema.Deduplication{
 					Strategy:     schema.DeduplicationStrategy(cfg.NetworkFlows.Deduper),
 					FirstComeTTL: schema.Duration(cfg.NetworkFlows.DeduperFCTTL),
+					FollowNAT:    cfg.NetworkFlows.DeduperFollowNAT,
 				},
 				Sampling:   cfg.NetworkFlows.Sampling,
 				GuessPorts: cfg.NetworkFlows.GuessPorts,
@@ -435,8 +436,9 @@ func captureMetrics(cfg *obi.Config) schema.CaptureMetrics {
 
 func captureLimits(cfg *obi.Config) schema.CaptureLimits {
 	return schema.CaptureLimits{
-		NetworkPackets:  cfg.NetworkFlows.CacheMaxFlows,
-		MetricSpanNames: cfg.Attributes.MetricSpanNameAggregationLimit,
+		NetworkPackets:    cfg.NetworkFlows.CacheMaxFlows,
+		MetricSpanNames:   cfg.Attributes.MetricSpanNameAggregationLimit,
+		DstNamesPerSource: cfg.Attributes.DstNamesPerSource,
 	}
 }
 

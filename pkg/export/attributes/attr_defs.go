@@ -39,6 +39,7 @@ const (
 	GroupStats
 	GroupStatsKube
 	GroupStatsCIDR
+	GroupStatsGeoIP
 )
 
 func (e *AttrGroups) Has(groups AttrGroups) bool {
@@ -62,6 +63,7 @@ func getDefinitions(
 	cidrEnabled := groups.Has(GroupNetCIDR)
 	geoipEnabled := groups.Has(GroupNetGeoIP)
 	statsCIDREnabled := groups.Has(GroupStatsCIDR)
+	statsGeoIPEnabled := groups.Has(GroupStatsGeoIP)
 
 	// attributes to be reported exclusively for prometheus exporters
 	prometheusAttributes := NewAttrReportGroup(
@@ -197,6 +199,18 @@ func getDefinitions(
 			attr.SrcCIDR: true,
 		},
 		extraGroupAttributes[GroupStatsCIDR],
+	)
+
+	statsGeoIP := NewAttrReportGroup(
+		!statsGeoIPEnabled,
+		nil,
+		map[attr.Name]Default{
+			attr.SrcCountry: true,
+			attr.DstCountry: true,
+			attr.SrcASN:     true,
+			attr.DstASN:     true,
+		},
+		extraGroupAttributes[GroupStatsGeoIP],
 	)
 
 	// network CIDR attributes are only enabled if the CIDRs configuration
@@ -969,37 +983,37 @@ func getDefinitions(
 			Attributes: map[attr.Name]Default{},
 		},
 		StatTCPRtt.Section: {
-			SubGroups: []*AttrReportGroup{&statsAttributes, &statsKubeAttributes, &statsCIDR},
+			SubGroups: []*AttrReportGroup{&statsAttributes, &statsKubeAttributes, &statsCIDR, &statsGeoIP},
 			Attributes: map[attr.Name]Default{
 				attr.NetworkTCPHandshakeRole: false,
 			},
 		},
 		StatTCPFailedConnections.Section: {
-			SubGroups: []*AttrReportGroup{&statsAttributes, &statsKubeAttributes, &statsCIDR},
+			SubGroups: []*AttrReportGroup{&statsAttributes, &statsKubeAttributes, &statsCIDR, &statsGeoIP},
 			Attributes: map[attr.Name]Default{
 				attr.TCPFailedConnectionReason: false,
 				attr.NetworkTCPHandshakeRole:   false,
 			},
 		},
 		StatTCPRetransmits.Section: {
-			SubGroups:  []*AttrReportGroup{&statsAttributes, &statsKubeAttributes, &statsCIDR},
+			SubGroups:  []*AttrReportGroup{&statsAttributes, &statsKubeAttributes, &statsCIDR, &statsGeoIP},
 			Attributes: map[attr.Name]Default{},
 		},
 		StatTCPIo.Section: {
-			SubGroups: []*AttrReportGroup{&statsAttributes, &statsKubeAttributes, &statsCIDR},
+			SubGroups: []*AttrReportGroup{&statsAttributes, &statsKubeAttributes, &statsCIDR, &statsGeoIP},
 			Attributes: map[attr.Name]Default{
 				attr.NetworkIoDirection:      true,
 				attr.NetworkTCPHandshakeRole: false,
 			},
 		},
 		StatTCPSuccessfulConnections.Section: {
-			SubGroups: []*AttrReportGroup{&statsAttributes, &statsKubeAttributes, &statsCIDR},
+			SubGroups: []*AttrReportGroup{&statsAttributes, &statsKubeAttributes, &statsCIDR, &statsGeoIP},
 			Attributes: map[attr.Name]Default{
 				attr.NetworkTCPHandshakeRole: false,
 			},
 		},
 		StatTCPResets.Section: {
-			SubGroups: []*AttrReportGroup{&statsAttributes, &statsKubeAttributes, &statsCIDR},
+			SubGroups: []*AttrReportGroup{&statsAttributes, &statsKubeAttributes, &statsCIDR, &statsGeoIP},
 			Attributes: map[attr.Name]Default{
 				attr.NetworkIoDirection:   true,
 				attr.NetworkTCPResetCause: false,

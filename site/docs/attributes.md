@@ -99,7 +99,7 @@ Attributes carried on OBI's network-flow metrics. Emitted when the `network`, `n
 | `dst.asn` | string | development | Autonomous System Number of the destination endpoint, from GeoIP lookup. | AS15169 |
 | `dst.cidr` | string | development | CIDR block matched against the destination IP. | 10.0.0.0/8 |
 | `dst.country` | string | development | ISO country code of the destination endpoint, from GeoIP lookup. | US |
-| `dst.name` | string | development | Resolved name (DNS or workload) for the destination endpoint. | users-api |
+| `dst.name` | string | development | Resolved name (DNS or workload) for the destination endpoint. `~other` when the source reached the `capture.limits.dst_names_per_source` limit. | users-api |
 | `dst.port` | int | development | Destination TCP/UDP port. |  |
 | `dst.zone` | string | development | Zone label attached to the destination side. | us-east-1b |
 | `iface.direction` | enum | development | Direction of the flow relative to the interface. | ingress; egress |

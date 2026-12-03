@@ -80,6 +80,30 @@ request's calls in the first request's trace. Known limits:
   In a binary that links hyper, that request's next call is then matched by
   thread and can get another request as its parent.
 
+## Work that task tracking does not follow
+
+OBI passes a request on only when a task is created, and only where it has a
+probe on that creation. In these cases the request does not follow the work,
+and a call can get no parent or the request of another task:
+
+- Work handed to a task that outlives the request: a call on a pooled
+  connection of a shared `reqwest::Client` that another request opened, or a
+  job sent over a channel to a long-lived worker task. The hand-off is not a
+  spawn, so the request does not reach that task. The call has no parent once
+  the request that spawned the task has answered, and that request as its
+  parent until then: see
+  [Tasks that outlive their request](#tasks-that-outlive-their-request).
+- A `std::thread` that a handler starts, or a thread pool started inside a
+  request. The thread never polls a task, so its calls take the request that
+  the thread that created it is serving at that moment.
+- A task made with `tokio::task::spawn_local`, which `actix_web::rt::spawn`
+  also calls, in an optimized build. OBI sees such a task only where it is
+  allocated, and the compiler can inline that function: the release build of
+  the test server inlines it for every task on a `LocalSet`. A debug build is
+  covered.
+- A `spawn_blocking` closure whose task allocation the compiler inlines, for
+  the same reason. Whether it does depends on the closure.
+
 ## Log enrichment
 
 When log enrichment and Tokio task tracking are both enabled for a Rust
@@ -141,3 +165,54 @@ Tokio tracking and generic tracing remain available.
 Compiler-only entries remain available for Tokio even when Rustls offsets cannot
 be selected. Customer executables need retained probe symbols and identifiable
 versions, but do not need DWARF symbols.
+
+## Testing wrong parents
+
+A worker runs unrelated requests in turn, so a wrong parent only shows under
+concurrent load. The `TestRustTokio*` suites in
+`internal/test/integration/rust_tokio_test.go` send a burst of concurrent
+requests for one request shape at a time: `tokio::spawn`, `spawn_blocking`, a
+`std::thread`, a pooled client and others. Every request carries its own trace
+ID and makes one backend call. The backend answers with the `traceparent` it
+received, so the test sees which request’s trace each call carried.
+
+No call may carry the trace of another request. The shapes task tracking covers
+must also reach a floor of calls that carry their own request’s trace: 90% of
+them. A local run reaches all of them, and the rest is room for a loaded CI
+runner, where a call may lose its parent. The other shapes may leave a call in
+a trace that no request sent. The test compares trace IDs only, so it does not
+see the parent span of such a call. A shape that waits for a fix logs its
+counts and is skipped: see
+[Work that task tracking does not follow](#work-that-task-tracking-does-not-follow).
+
+The pooled client runs twice. With one request at a time, no call may carry
+another request’s trace; before OBI ended a copied request at its response,
+every call on a reused connection did. Under concurrent load, a connection
+opened while another request runs still gives a few such calls (see
+[Tasks that outlive their request](#tasks-that-outlive-their-request)), so
+that run only logs its counts.
+
+`TestRustTokioMultiThread` runs axum on a multi-thread runtime and
+`TestRustTokioCurrentThread` runs actix-web, which has one current-thread
+runtime per worker. Their `Debug` variants run the same shapes against a debug
+build, where none of the Tokio functions OBI attaches to is inlined. A shape
+that fails only because of inlining is skipped in the release suite and gated
+in the debug one. `spawn_blocking` is gated in both: the release build of the
+test server keeps the task allocation of its closure out of line. If a
+compiler or dependency update inlines it, the release case fails and needs the
+same skip.
+
+The axum suites are skipped on a kernel without `bpf_loop` (before 5.17).
+`axum::serve` first detects the HTTP version of a connection: hyper-util's
+`auto` connection builder reads up to 24 bytes alone. OBI finds a
+`traceparent` inside a later read only with its `bpf_loop` header scan: see
+[HTTP/1 header scan window](context-propagation.md#http1-header-scan-window).
+On such a kernel the first request of a connection to a service that uses
+`axum::serve` starts a new trace instead of joining the caller's, when its
+context comes only in the `traceparent` header.
+
+Run the suites with:
+
+```sh
+go test -v -run '^TestRustTokio' -timeout 30m ./internal/test/integration/
+```

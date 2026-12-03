@@ -46,7 +46,9 @@ attributes:
   - key: dst.name
     type: string
     stability: development
-    brief: Resolved name (DNS or workload) for the destination endpoint.
+    brief: >
+      Resolved name (DNS or workload) for the destination endpoint. `~other`
+      when the source reached the `capture.limits.dst_names_per_source` limit.
     examples: ["users-api"]
 
   - key: iface
