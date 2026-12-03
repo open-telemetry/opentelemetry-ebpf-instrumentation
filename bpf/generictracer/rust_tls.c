@@ -24,7 +24,8 @@ typedef struct rustls_buffer {
     u64 common;
     u64 data;
     u64 len;
-    u64 vectors;
+    u8 vectors;
+    u8 _pad[7];
 } rustls_buffer_t;
 
 typedef struct rustls_reader_args {
@@ -131,7 +132,7 @@ static __always_inline bool rustls_anchor(u64 id, u64 common, u32 offset, rust_t
 }
 
 // Finds the connection info associated with a Rustls CommonState.
-static __always_inline const ssl_pid_connection_info_t *rustls_connection(u64 id, u64 common) {
+static __always_inline ssl_pid_connection_info_t *rustls_connection(u64 id, u64 common) {
     const rust_tls_config_t *config = rust_tls_config(id);
     if (!config) {
         return NULL;
@@ -139,8 +140,7 @@ static __always_inline const ssl_pid_connection_info_t *rustls_connection(u64 id
 
     rust_task_key_t key = {};
     if (rustls_anchor(id, common, config->tls_encrypter, &key)) {
-        const ssl_pid_connection_info_t *connection =
-            bpf_map_lookup_elem(&rustls_connections, &key);
+        ssl_pid_connection_info_t *connection = bpf_map_lookup_elem(&rustls_connections, &key);
 
         if (connection) {
             return connection;
@@ -148,16 +148,15 @@ static __always_inline const ssl_pid_connection_info_t *rustls_connection(u64 id
     }
 
     if (rustls_anchor(id, common, config->tls_decrypter, &key)) {
-        const ssl_pid_connection_info_t *connection =
-            bpf_map_lookup_elem(&rustls_connections, &key);
+        ssl_pid_connection_info_t *connection = bpf_map_lookup_elem(&rustls_connections, &key);
 
         if (connection) {
-            bpf_dbg_printk("rustls decrypt fallback common=%llx key=%llx", common, key.addr);
+            bpf_dbg_printk("decrypt fallback common=%llx, key=%llx", common, key.addr);
             return connection;
         }
     }
 
-    bpf_dbg_printk("rustls connection missing common=%llx", common);
+    bpf_dbg_printk("connection missing common=%llx", common);
     return NULL;
 }
 
@@ -172,15 +171,13 @@ rustls_bind_connection(u64 id, u64 common, const ssl_pid_connection_info_t *conn
     rust_task_key_t key = {};
     if (rustls_anchor(id, common, config->tls_encrypter, &key)) {
         const long result = bpf_map_update_elem(&rustls_connections, &key, connection, BPF_ANY);
-        bpf_dbg_printk(
-            "rustls encrypt bind common=%llx key=%llx err=%ld", common, key.addr, result);
+        bpf_dbg_printk("encrypt bind key=%llx, err=%ld", key.addr, result);
         bpf_map_update_elem(&active_ssl_connections, &connection->p_conn, &key.addr, BPF_ANY);
     }
 
     if (rustls_anchor(id, common, config->tls_decrypter, &key)) {
         const long result = bpf_map_update_elem(&rustls_connections, &key, connection, BPF_ANY);
-        bpf_dbg_printk(
-            "rustls decrypt bind common=%llx key=%llx err=%ld", common, key.addr, result);
+        bpf_dbg_printk("decrypt bind key=%llx, err=%ld", key.addr, result);
         bpf_map_update_elem(&active_ssl_connections, &connection->p_conn, &key.addr, BPF_ANY);
     }
 }
@@ -195,7 +192,7 @@ static __always_inline void rustls_flush_entry(u64 id, u64 common) {
         __builtin_memset(flush, 0, sizeof(*flush));
         flush->common = common;
 
-        bpf_dbg_printk("rustls flush enter common=%llx", common);
+        bpf_dbg_printk("flush enter common=%llx", common);
         bpf_map_update_elem(&rust_tls_flushes, &id, flush, BPF_ANY);
     }
 }
@@ -233,10 +230,10 @@ int GUARDED_PROG(obi_rustls_flush_ret, struct pt_regs *, ctx) {
     // Only socket I/O performed inside this synchronous write_tls call can bind it.
     if (flush && rust_process_instrumented(id) && flush->connection.orig_dport) {
         bpf_dbg_printk(
-            "rustls flush bind common=%llx port=%u", flush->common, flush->connection.orig_dport);
+            "flush bind common=%llx, port=%u", flush->common, flush->connection.orig_dport);
         rustls_bind_connection(id, flush->common, &flush->connection);
     } else if (flush) {
-        bpf_dbg_printk("rustls flush unbound common=%llx", flush->common);
+        bpf_dbg_printk("flush unbound common=%llx", flush->common);
     }
 
     bpf_map_delete_elem(&rust_tls_flushes, &id);
@@ -248,11 +245,10 @@ int GUARDED_PROG(obi_rustls_flush_ret, struct pt_regs *, ctx) {
 // The generic socket-receive path previously stored the connection in rust_tls_reads
 // under the same buffer end address key. An exact match therefore identifies the socket that supplied
 // the encrypted bytes.
-static __always_inline const ssl_pid_connection_info_t *rustls_read_connection(u64 id,
-                                                                               u64 deframer) {
+static __always_inline ssl_pid_connection_info_t *rustls_read_connection(u64 id, u64 deframer) {
     const rust_tls_config_t *config = rust_tls_config(id);
     if (!config) {
-        bpf_dbg_printk("rustls deframer config missing");
+        bpf_dbg_printk("deframer config missing");
         return NULL;
     }
 
@@ -260,7 +256,7 @@ static __always_inline const ssl_pid_connection_info_t *rustls_read_connection(u
     const long pointer_read_result = bpf_probe_read_user(
         &pointer, sizeof(pointer), (void *)(deframer + config->tls_deframer_pointer));
     if (pointer_read_result != 0) {
-        bpf_dbg_printk("rustls deframer pointer unavailable addr=%llx", deframer);
+        bpf_dbg_printk("deframer pointer unavailable addr=%llx", deframer);
         return NULL;
     }
 
@@ -268,28 +264,28 @@ static __always_inline const ssl_pid_connection_info_t *rustls_read_connection(u
     const long used_read_result =
         bpf_probe_read_user(&used, sizeof(used), (void *)(deframer + config->tls_deframer_used));
     if (used_read_result != 0) {
-        bpf_dbg_printk("rustls deframer length unavailable addr=%llx", deframer);
+        bpf_dbg_printk("deframer length unavailable addr=%llx", deframer);
         return NULL;
     }
 
     if (used == 0) {
-        bpf_dbg_printk("rustls deframer empty addr=%llx", deframer);
+        bpf_dbg_printk("deframer empty addr=%llx", deframer);
         return NULL;
     }
 
     if (used > k_rustls_max_buffer_len) {
-        bpf_dbg_printk("rustls deframer too large addr=%llx used=%llu", deframer, used);
+        bpf_dbg_printk("deframer too large used=%llu", used);
         return NULL;
     }
 
     const u64 buffer_end = pointer + used;
     if (buffer_end < pointer) {
-        bpf_dbg_printk("rustls deframer address overflow pointer=%llx used=%llu", pointer, used);
+        bpf_dbg_printk("deframer overflow ptr=%llx, used=%llu", pointer, used);
         return NULL;
     }
 
     const rust_task_key_t key = {.pid = obi_pid(id), .addr = buffer_end};
-    bpf_dbg_printk("rustls deframer lookup end=%llx used=%llu", key.addr, used);
+    bpf_dbg_printk("deframer lookup end=%llx, used=%llu", key.addr, used);
 
     return bpf_map_lookup_elem(&rust_tls_reads, &key);
 }
@@ -305,11 +301,11 @@ static __always_inline void rustls_process_entry(u64 id, u64 object, u64 deframe
     }
 
     args->common = object + config->tls_common;
-    bpf_dbg_printk("rustls process common=%llx server=%u", args->common, server);
+    bpf_dbg_printk("process common=%llx, server=%u", args->common, server);
 
     // Older Rustls embeds this buffer at a feature-dependent offset. Its handshake
     // writes establish the cipher binding; only newer versions pass a safe pointer.
-    const ssl_pid_connection_info_t *connection = NULL;
+    ssl_pid_connection_info_t *connection = NULL;
     if (config->tls_external_deframer) {
         connection = rustls_read_connection(id, deframer);
     }
@@ -321,10 +317,10 @@ static __always_inline void rustls_process_entry(u64 id, u64 object, u64 deframe
     if (connection) {
         args->connection = *connection;
         bpf_dbg_printk(
-            "rustls process matched common=%llx port=%u", args->common, connection->orig_dport);
+            "process matched common=%llx, port=%u", args->common, connection->orig_dport);
         bpf_map_update_elem(&rustls_process_args, &id, args, BPF_ANY);
     } else {
-        bpf_dbg_printk("rustls process connection missing common=%llx", args->common);
+        bpf_dbg_printk("process connection missing common=%llx", args->common);
     }
 }
 
@@ -358,7 +354,7 @@ int GUARDED_PROG(obi_rustls_process_ret, struct pt_regs *, ctx) {
     if (args && rust_process_instrumented(id)) {
         rustls_bind_connection(id, args->common, &args->connection);
     } else if (args) {
-        bpf_dbg_printk("rustls process disabled common=%llx", args->common);
+        bpf_dbg_printk("process disabled common=%llx", args->common);
     }
 
     bpf_map_delete_elem(&rustls_process_args, &id);
@@ -381,14 +377,14 @@ int GUARDED_PROG(obi_rustls_first_chunk, struct pt_regs *, ctx) {
     if (bpf_probe_read_user(&args.buffer,
                             sizeof(args.buffer),
                             (void *)(rust_sret_arg1(ctx) + config->reader_buffer)) != 0) {
-        bpf_dbg_printk("rustls reader buffer unavailable reader=%llx", rust_sret_arg1(ctx));
+        bpf_dbg_printk("reader buffer unavailable reader=%llx", rust_sret_arg1(ctx));
         return 0;
     }
 
-    const ssl_pid_connection_info_t *connection =
+    ssl_pid_connection_info_t *connection =
         rustls_connection(id, args.buffer - config->tls_plaintext);
     if (connection) {
-        finish_possible_delayed_tls_http_request((pid_connection_info_t *)&connection->p_conn);
+        finish_possible_delayed_tls_http_request(&connection->p_conn);
         bpf_map_update_elem(&rustls_reader_args, &id, &args, BPF_ANY);
     }
 
@@ -405,34 +401,34 @@ static __always_inline void rustls_save_peeked_buffer(u64 id,
     const long data_read_result =
         bpf_probe_read_user(&buffer.data, sizeof(buffer.data), (void *)args->output);
     if (data_read_result != 0) {
-        bpf_dbg_printk("rustls peek data unavailable output=%llx", args->output);
+        bpf_dbg_printk("peek data unavailable output=%llx", args->output);
         return;
     }
 
     const long length_read_result = bpf_probe_read_user(
         &buffer.len, sizeof(buffer.len), (void *)(args->output + sizeof(buffer.data)));
     if (length_read_result != 0) {
-        bpf_dbg_printk("rustls peek length unavailable output=%llx", args->output);
+        bpf_dbg_printk("peek length unavailable output=%llx", args->output);
         return;
     }
 
     if (buffer.data <= k_rust_low_address_limit) {
-        bpf_dbg_printk("rustls peek invalid data=%llx", buffer.data);
+        bpf_dbg_printk("peek invalid data=%llx", buffer.data);
         return;
     }
 
     if (buffer.len == 0) {
-        bpf_dbg_printk("rustls peek empty common=%llx", buffer.common);
+        bpf_dbg_printk("peek empty common=%llx", buffer.common);
         return;
     }
 
     if (buffer.len > k_rustls_max_buffer_len) {
-        bpf_dbg_printk("rustls peek too large len=%llu", buffer.len);
+        bpf_dbg_printk("peek too large len=%llu", buffer.len);
         return;
     }
 
     const rust_task_key_t key = {.pid = obi_pid(id), .addr = args->buffer};
-    bpf_dbg_printk("rustls peek common=%llx len=%llu", buffer.common, buffer.len);
+    bpf_dbg_printk("peek common=%llx, len=%llu", buffer.common, buffer.len);
     bpf_map_update_elem(&rustls_read_buffers, &key, &buffer, BPF_ANY);
 }
 
@@ -463,12 +459,12 @@ int GUARDED_PROG(obi_rustls_consume, struct pt_regs *, ctx) {
 
     if (!buffer) {
         if (rust_process_instrumented(id)) {
-            bpf_dbg_printk("rustls consume buffer missing addr=%llx", key.addr);
+            bpf_dbg_printk("consume buffer missing addr=%llx", key.addr);
         }
         return 0;
     }
 
-    const ssl_pid_connection_info_t *connection = rustls_connection(id, buffer->common);
+    ssl_pid_connection_info_t *connection = rustls_connection(id, buffer->common);
     if (!connection) {
         return 0;
     }
@@ -477,9 +473,9 @@ int GUARDED_PROG(obi_rustls_consume, struct pt_regs *, ctx) {
     const u32 amount = min((u64)PT_REGS_PARM2(ctx), min(buffer->len, (u64)__INT_MAX__));
     buffer->data += amount;
     buffer->len -= amount;
-    bpf_dbg_printk("rustls consume common=%llx bytes=%u", buffer->common, amount);
+    bpf_dbg_printk("consume common=%llx, bytes=%u", buffer->common, amount);
     handle_buf_with_connection(ctx,
-                               (pid_connection_info_t *)&connection->p_conn,
+                               &connection->p_conn,
                                (void *)data,
                                amount,
                                WITH_SSL,
@@ -503,10 +499,10 @@ static __always_inline void rustls_read_entry(u64 id, u64 address, u64 data, u64
     const rustls_buffer_t args = {
         .common = key.addr - config->tls_plaintext, .data = data, .len = len};
 
-    const ssl_pid_connection_info_t *connection = rustls_connection(id, args.common);
+    ssl_pid_connection_info_t *connection = rustls_connection(id, args.common);
     if (connection) {
-        bpf_dbg_printk("rustls read enter common=%llx len=%llu", args.common, args.len);
-        finish_possible_delayed_tls_http_request((pid_connection_info_t *)&connection->p_conn);
+        bpf_dbg_printk("read enter common=%llx, len=%llu", args.common, args.len);
+        finish_possible_delayed_tls_http_request(&connection->p_conn);
         bpf_map_update_elem(&rustls_read_args, &id, &args, BPF_ANY);
     }
 }
@@ -544,7 +540,7 @@ rustls_plain_entry(u64 id, u64 object, u64 data, u64 len, bool vectors) {
     if (config && rustls_enabled(id)) {
         const rustls_buffer_t args = {
             .common = object + config->tls_common, .data = data, .len = len, .vectors = vectors};
-        bpf_dbg_printk("rustls write enter common=%llx len=%llu vec=%u", args.common, len, vectors);
+        bpf_dbg_printk("write enter common=%llx, len=%llu, vec=%u", args.common, len, vectors);
         bpf_map_update_elem(&rustls_plain_args, &id, &args, BPF_ANY);
     }
 }
@@ -597,11 +593,11 @@ static __always_inline void rustls_plain_return(void *ctx, const struct pt_regs 
     const rustls_buffer_t args = *saved;
     bpf_map_delete_elem(map, &id);
     if (!rust_process_instrumented(id) || PT_REGS_RC(regs)) {
-        bpf_dbg_printk("rustls IO skipped result=%llx", PT_REGS_RC(regs));
+        bpf_dbg_printk("IO skipped result=%llx", PT_REGS_RC(regs));
         return;
     }
 
-    const ssl_pid_connection_info_t *connection = rustls_connection(id, args.common);
+    ssl_pid_connection_info_t *connection = rustls_connection(id, args.common);
     if (!connection) {
         return;
     }
@@ -616,9 +612,9 @@ static __always_inline void rustls_plain_return(void *ctx, const struct pt_regs 
         amount = rustls_copy_vectors(args.data, args.len, rust_return_word2(regs));
     }
 
-    bpf_dbg_printk("rustls plaintext common=%llx bytes=%u read=%u", args.common, amount, read);
+    bpf_dbg_printk("plaintext common=%llx, bytes=%u, read=%u", args.common, amount, read);
     handle_buf_with_connection(ctx,
-                               (pid_connection_info_t *)&connection->p_conn,
+                               &connection->p_conn,
                                (void *)data,
                                amount,
                                WITH_SSL,

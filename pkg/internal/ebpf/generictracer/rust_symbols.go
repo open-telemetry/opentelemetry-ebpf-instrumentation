@@ -120,7 +120,7 @@ func resolveRustProbes(f *elf.File) (rustProbeSymbols, error) {
 	return probes, nil
 }
 
-func rustSymbolKind(name string) (rustProbeKind, bool) {
+func rustlsSymbolKind(name string) (rustProbeKind, bool) {
 	if name == "<rustls::vecbuf::ChunkVecBuffer>::write_to" {
 		return rustTLSFlushBuffer, true
 	}
@@ -179,6 +179,14 @@ func rustSymbolKind(name string) (rustProbeKind, bool) {
 		if strings.HasSuffix(name, " as rustls::conn::connection::PlaintextSink>::write_vectored") || strings.HasSuffix(name, " as rustls::conn::PlaintextSink>::write_vectored") {
 			return rustTLSWriteVectored, true
 		}
+	}
+
+	return 0, false
+}
+
+func rustSymbolKind(name string) (rustProbeKind, bool) {
+	if kind, ok := rustlsSymbolKind(name); ok {
+		return kind, true
 	}
 
 	if name == "<tokio::runtime::scheduler::multi_thread::handle::Handle>::schedule_option_task_without_yield" {
