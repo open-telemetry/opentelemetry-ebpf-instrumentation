@@ -41,5 +41,7 @@ extensions:
         kubernetes:
           mode: disabled
     daemon:
+      logging:
+        debug_trace_output: text
       shutdown:
         timeout: 2s

@@ -190,9 +190,9 @@ func waitDynamicSpanTrace(t *testing.T, httpClient *http.Client, workload dynami
 		start := time.Now().Truncate(time.Millisecond)
 		doDynamicSpansHTTPGet(ct, httpClient, workload.port+path)
 		require.EventuallyWithT(ct, func(traceCT *assert.CollectT) {
-			trace, err := dynamicSpanTrace(workload.service, path)
+			trace, candidates, err := dynamicSpanTrace(workload.service, path)
 			require.NoError(traceCT, err)
-			require.NotEmpty(traceCT, trace.TraceID, "no HTTP trace for %s", path)
+			require.NotEmpty(traceCT, trace.TraceID, "no HTTP trace for %s; Jaeger candidates for service %q: %v", path, workload.service, candidates)
 		}, 10*time.Second, dynamicSpanPollInterval)
 
 		for name, count := range expected {
@@ -256,13 +256,25 @@ func doDynamicSpansHTTPGet(t require.TestingT, httpClient *http.Client, target s
 		target, resp.StatusCode, dynamicSpanErrorBodyLimit, truncated, string(body), bodyReadError)
 }
 
-func dynamicSpanTrace(service, path string) (jaeger.Trace, error) {
-	return latestTraceMatching(service, func(trace jaeger.Trace) bool {
+func dynamicSpanTrace(service, path string) (jaeger.Trace, []string, error) {
+	const maxCandidates = 12
+	candidates := make([]string, 0, maxCandidates)
+	trace, err := latestTraceMatching(service, func(trace jaeger.Trace) bool {
+		for _, span := range trace.Spans {
+			if len(candidates) == maxCandidates {
+				break
+			}
+			pathTag, _ := jaeger.FindIn(span.Tags, "url.path")
+			kindTag, _ := jaeger.FindIn(span.Tags, "span.kind")
+			candidates = append(candidates, fmt.Sprintf("service=%q operation=%.120q url.path=%.120q span.kind=%.120q",
+				service, span.OperationName, fmt.Sprint(pathTag.Value), fmt.Sprint(kindTag.Value)))
+		}
 		return traceHasSpanTags(trace,
 			jaeger.Tag{Key: "url.path", Type: "string", Value: path},
 			jaeger.Tag{Key: "span.kind", Type: "string", Value: "server"},
 		)
 	})
+	return trace, candidates, err
 }
 
 func dynamicSpanCountSince(service, operation string, start time.Time) (int, error) {
