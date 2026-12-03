@@ -4,7 +4,7 @@ on:
   push:
     branches: ["main", "release-*"]
   pull_request:
-    branches: ["main", "release-*", "dynamic-instrumentation"]
+    branches: ["main", "release-*"]
     paths:
       - "pkg/internal/java/**"
       - "scripts/check_java_agent_jar.py"

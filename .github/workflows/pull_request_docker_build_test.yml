@@ -2,7 +2,7 @@ name: Build test
 
 on:
   pull_request:
-    branches: [main, release-*, dynamic-instrumentation]
+    branches: [main, release-*]
     paths:
       - ".github/workflows/pull_request_docker_build_test.yml"
       - "Dockerfile"
