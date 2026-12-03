@@ -1,0 +1,254 @@
+// Copyright The OpenTelemetry Authors
+// SPDX-License-Identifier: Apache-2.0
+
+//go:build linux && privileged_tests
+
+package generictracer
+
+import (
+	"bufio"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"fmt"
+	"io"
+	"log/slog"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/cilium/ebpf/rlimit"
+	"github.com/stretchr/testify/require"
+
+	"go.opentelemetry.io/otel/trace"
+
+	"go.opentelemetry.io/obi/pkg/appolly/app"
+	"go.opentelemetry.io/obi/pkg/appolly/app/request"
+	"go.opentelemetry.io/obi/pkg/appolly/app/svc"
+	"go.opentelemetry.io/obi/pkg/config"
+	ebpftracer "go.opentelemetry.io/obi/pkg/ebpf"
+	ebpfcommon "go.opentelemetry.io/obi/pkg/ebpf/common"
+	"go.opentelemetry.io/obi/pkg/internal/ebpf/tpinjector"
+	"go.opentelemetry.io/obi/pkg/obi"
+	"go.opentelemetry.io/obi/pkg/pipe/msg"
+)
+
+func TestRustlsPlaintextCapture(t *testing.T) {
+	binary := os.Getenv("OBI_RUSTLS_TEST_BINARY")
+	if binary == "" {
+		t.Skip("build components/rustls and set OBI_RUSTLS_TEST_BINARY")
+	}
+	require.NoError(t, rlimit.RemoveMemlock())
+	for _, runtime := range []string{"multi_thread", "current_thread"} {
+		for _, protocol := range []string{"http1", "http2"} {
+			t.Run(runtime+"/"+protocol, func(t *testing.T) {
+				testRustlsPlaintext(t, binary, runtime == "current_thread", protocol == "http2")
+			})
+		}
+	}
+}
+
+func testRustlsPlaintext(t *testing.T, binary string, currentThread, h2 bool) {
+	var received sync.Map
+	var connections atomic.Int32
+	cert := rustTestCertificate(t)
+	downstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		received.Store(r.URL.Path, r.Header.Values("traceparent"))
+		if (r.ProtoMajor == 2) != h2 {
+			t.Errorf("unexpected downstream protocol: %s", r.Proto)
+		}
+		_, _ = io.WriteString(w, "ok")
+	}))
+	downstream.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
+	downstream.EnableHTTP2 = h2
+	downstream.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			connections.Add(1)
+		}
+	}
+	downstream.StartTLS()
+	t.Cleanup(downstream.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	t.Cleanup(cancel)
+	cmd := exec.CommandContext(ctx, binary, downstream.URL)
+	cmd.Env = os.Environ()
+	key, err := x509.MarshalPKCS8PrivateKey(cert.PrivateKey)
+	require.NoError(t, err)
+	for name, data := range map[string][]byte{"CERT": cert.Certificate[0], "CA": cert.Certificate[1], "KEY": key} {
+		path := filepath.Join(t.TempDir(), name+".der")
+		require.NoError(t, os.WriteFile(path, data, 0o600))
+		cmd.Env = append(cmd.Env, "OBI_RUST_"+name+"="+path)
+	}
+	if currentThread {
+		cmd.Env = append(cmd.Env, "OBI_RUST_CURRENT_THREAD=1")
+	}
+	if h2 {
+		cmd.Env = append(cmd.Env, "OBI_RUST_H2=1")
+	}
+	stdout, err := cmd.StdoutPipe()
+	require.NoError(t, err)
+	cmd.Stderr = os.Stderr
+	require.NoError(t, cmd.Start())
+	t.Cleanup(func() { cancel(); _ = cmd.Wait() })
+	output := bufio.NewScanner(stdout)
+	require.True(t, output.Scan())
+	address, ok := strings.CutPrefix(output.Text(), "READY ")
+	require.True(t, ok)
+
+	cfg := obi.DefaultConfig
+	cfg.Rust.Enabled = true
+	cfg.EBPF.BPFFSPath = privateBPFFSPath(t, cfg.EBPF.BPFFSPath)
+	cfg.EBPF.TrackRequestHeaders = true
+	cfg.EBPF.ContextPropagation = config.ContextPropagationHeaders
+	cfg.EBPF.BatchTimeout = 10 * time.Millisecond
+	pids := ebpfcommon.NewPIDsFilter(&cfg.Discovery, slog.Default(), rustTestReporter{})
+	tracer := New(pids, &cfg, rustTestReporter{})
+	programs := []ebpftracer.Tracer{tracer, tpinjector.New(&cfg, pids)}
+	process := ebpftracer.NewProcessTracer(ebpftracer.Generic, programs, &cfg, rustTestReporter{})
+	eventContext := ebpfcommon.NewEBPFEventContext()
+	eventContext.CommonPIDsFilter = pids
+	require.NoError(t, process.Init(eventContext, &cfg))
+	pid := app.PID(cmd.Process.Pid)
+	fi := rustProcessFileInfo(t, pid)
+	process.AllowPID(pid, fi.Ns(), fi)
+	var tlsConfig BpfRustTlsConfigT
+	require.NoError(t, tracer.bpfObjects.RustTlsConfigs.Lookup(uint32(pid), &tlsConfig))
+	require.EqualValues(t, 1, tlsConfig.Rustls)
+	executable, err := fi.OpenExecutable()
+	require.NoError(t, err)
+	defer executable.Close()
+	require.NoError(t, process.NewExecutableFile(executable, &ebpftracer.Instrumentable{Type: svc.InstrumentableRust, FileInfo: fi}))
+	spans := msg.NewQueue[[]request.Span](msg.ChannelBufferLen(100))
+	events := spans.Subscribe(msg.SubscriberName("rustls-test"))
+	runCtx, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); process.Run(runCtx, eventContext, spans) }()
+	t.Cleanup(func() {
+		stop()
+		select {
+		case <-done:
+		case <-time.After(15 * time.Second):
+			t.Error("Rustls tracer did not stop")
+		}
+	})
+
+	roots := x509.NewCertPool()
+	ca, err := x509.ParseCertificate(cert.Certificate[1])
+	require.NoError(t, err)
+	roots.AddCert(ca)
+	client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
+		TLSClientConfig: &tls.Config{RootCAs: roots}, ForceAttemptHTTP2: h2,
+	}}
+	defer client.CloseIdleConnections()
+	parent := func(i int) string { return fmt.Sprintf("00-%032x-0000000000000001-01", i+1) }
+	send := func(i int) error {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("https://%s/request/%d", address, i), nil)
+		if err != nil {
+			return err
+		}
+		req.Header.Set("traceparent", parent(i))
+		if i%2 != 0 {
+			req.Header.Set("x-application-traceparent", parent(i))
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || (resp.ProtoMajor == 2) != h2 {
+			return fmt.Errorf("unexpected Rust response: %s %s", resp.Proto, resp.Status)
+		}
+		_, err = io.Copy(io.Discard, resp.Body)
+		return err
+	}
+	require.NoError(t, send(0))
+	require.NoError(t, send(1))
+	require.EqualValues(t, 1, connections.Load(), "reuse the Rustls client connection")
+	// Stay within the generic HTTP/2 decoder's per-buffer stream limit.
+	const requests = 6
+	errors := make(chan error, requests)
+	var wg sync.WaitGroup
+	for i := 2; i < requests; i++ {
+		wg.Go(func() { errors <- send(i) })
+	}
+	wg.Wait()
+	close(errors)
+	for err := range errors {
+		require.NoError(t, err)
+	}
+	servers, clients := map[string]request.Span{}, map[string]request.Span{}
+	deadline := time.After(20 * time.Second)
+	for len(servers) < requests || len(clients) < requests {
+		select {
+		case batch := <-events:
+			for _, span := range batch {
+				if !strings.HasPrefix(span.Path, "/request/") {
+					continue
+				}
+				switch span.Type {
+				case request.EventTypeHTTP, request.EventTypeGRPC:
+					servers[span.Path] = span
+				case request.EventTypeHTTPClient, request.EventTypeGRPCClient:
+					clients[span.Path] = span
+				}
+			}
+		case <-deadline:
+			t.Fatalf("missing Rustls spans: servers=%v clients=%v", servers, clients)
+		}
+	}
+	for i := range requests {
+		path := fmt.Sprintf("/request/%d", i)
+		for _, span := range []request.Span{servers[path], clients[path]} {
+			require.Equal(t, "GET", span.Method, path)
+			require.Equal(t, 200, span.Status, path)
+			require.NotEqual(t, trace.TraceID{}, span.TraceID, path)
+			require.NotEqual(t, trace.SpanID{}, span.SpanID, path)
+		}
+		expected, err := trace.TraceIDFromHex(fmt.Sprintf("%032x", i+1))
+		require.NoError(t, err)
+		require.Equal(t, expected, servers[path].TraceID, path)
+		headers, ok := received.Load(path)
+		require.True(t, ok, path)
+		if i%2 == 0 {
+			require.Empty(t, headers, "TLS capture must not insert headers")
+		} else {
+			require.Equal(t, []string{parent(i)}, headers, "preserve application headers")
+		}
+	}
+}
+
+func rustTestCertificate(t *testing.T) tls.Certificate {
+	t.Helper()
+	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	ca := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "OBI Rust test CA"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true,
+		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, ca, ca, &caKey.PublicKey, caKey)
+	require.NoError(t, err)
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	leaf := &x509.Certificate{
+		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "localhost"},
+		NotBefore: ca.NotBefore, NotAfter: ca.NotAfter, IPAddresses: []net.IP{net.ParseIP("127.0.0.1")},
+		DNSNames: []string{"localhost"}, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, leaf, ca, &key.PublicKey, caKey)
+	require.NoError(t, err)
+	return tls.Certificate{Certificate: [][]byte{der, caDER}, PrivateKey: key}
+}

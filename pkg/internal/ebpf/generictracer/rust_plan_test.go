@@ -28,7 +28,7 @@ func TestRustPublicSpawnFallback(t *testing.T) {
 				symbols.addresses[rustTaskSpawn] = []uint64{3}
 			}
 
-			groups := planRustProbes(symbols)
+			groups := planRustProbes(symbols, BpfRustTlsConfigT{})
 			require.Len(t, groups, 1)
 			_, features, err := attachRustGroups(groups, func(alternative rustProbeAlternative) ([]io.Closer, error) {
 				if len(alternative[rustTaskSpawn]) > 0 {
@@ -42,5 +42,34 @@ func TestRustPublicSpawnFallback(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, features["task-create"])
 		})
+	}
+}
+
+func TestRustlsProbeFallbacks(t *testing.T) {
+	var symbols rustProbeSymbols
+	for _, kind := range []rustProbeKind{rustTLSFlush, rustTLSFlushBuffer, rustTLSRead, rustTLSReaderRead, rustTLSChunk, rustTLSWrite} {
+		symbols.addresses[kind] = []uint64{uint64(kind) + 1}
+	}
+	require.Empty(t, planRustProbes(symbols, BpfRustTlsConfigT{}), "unknown layouts must not attach TLS probes")
+	groups := planRustProbes(symbols, BpfRustTlsConfigT{Rustls: 1, TlsSendable: 32})
+	var failedLinks []*rustTestLink
+	var attached []rustProbeKind
+	_, features, err := attachRustGroups(groups, func(alternative rustProbeAlternative) ([]io.Closer, error) {
+		for kind := range alternative {
+			if kind == rustTLSFlush || kind == rustTLSRead {
+				l := &rustTestLink{}
+				failedLinks = append(failedLinks, l)
+				return []io.Closer{l}, errors.New("uprobe unavailable")
+			}
+			attached = append(attached, kind)
+		}
+		return nil, nil
+	})
+	require.NoError(t, err)
+	require.ElementsMatch(t, []rustProbeKind{rustTLSFlushBuffer, rustTLSReaderRead, rustTLSWrite}, attached)
+	require.Equal(t, map[string]bool{"tls-bind": true, "tls-read": true, "tls-write": true}, features)
+	require.Len(t, failedLinks, 2)
+	for _, l := range failedLinks {
+		require.True(t, l.closed, "close incomplete probe pairs before attaching the fallback")
 	}
 }

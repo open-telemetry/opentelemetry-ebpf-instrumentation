@@ -34,6 +34,8 @@ type rustExecutable struct {
 	once   sync.Once
 	probes rustProbeSymbols
 	err    error
+	tls    BpfRustTlsConfigT
+	tlsErr error
 }
 
 func newRustExecutableCache() *lru.Cache[rustExecutableKey, *rustExecutable] {

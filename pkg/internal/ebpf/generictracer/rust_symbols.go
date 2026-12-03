@@ -32,6 +32,18 @@ const (
 	rustTaskPublish
 	rustTaskHarnessPoll
 	rustTaskHarnessDealloc
+	rustTLSClientProcess
+	rustTLSServerProcess
+	rustTLSClientLegacyProcess
+	rustTLSServerLegacyProcess
+	rustTLSChunk
+	rustTLSConsume
+	rustTLSWrite
+	rustTLSWriteVectored
+	rustTLSRead
+	rustTLSReaderRead
+	rustTLSFlush
+	rustTLSFlushBuffer
 	rustProbeCount
 )
 
@@ -58,7 +70,7 @@ func resolveRustProbes(f *elf.File) (rustProbeSymbols, error) {
 			return false
 		}
 
-		if !strings.Contains(name, "tokio") && !strings.Contains(name, "hyper") {
+		if !strings.Contains(name, "tokio") && !strings.Contains(name, "hyper") && !strings.Contains(name, "rustls") {
 			return false
 		}
 
@@ -102,13 +114,73 @@ func resolveRustProbes(f *elf.File) (rustProbeSymbols, error) {
 	}
 
 	if len(syms) == 0 {
-		return rustProbeSymbols{}, errors.New("no supported Tokio task symbols found")
+		return rustProbeSymbols{}, errors.New("no supported Tokio or Rustls symbols found")
 	}
 
 	return probes, nil
 }
 
 func rustSymbolKind(name string) (rustProbeKind, bool) {
+	if name == "<rustls::vecbuf::ChunkVecBuffer>::write_to" {
+		return rustTLSFlushBuffer, true
+	}
+
+	if name == "<rustls::conn::CommonState>::write_tls" ||
+		strings.HasPrefix(name, "<rustls::conn::ConnectionCommon<") && strings.HasSuffix(name, ">::write_tls") {
+		return rustTLSFlush, true
+	}
+
+	if strings.HasSuffix(name, ">::process_new_packets") {
+		client := strings.Contains(name, "rustls::client::client_conn::")
+		server := strings.Contains(name, "rustls::server::server_conn::")
+		if strings.HasPrefix(name, "<rustls::conn::ConnectionCore<") {
+			if client {
+				return rustTLSClientProcess, true
+			}
+
+			if server {
+				return rustTLSServerProcess, true
+			}
+		}
+
+		if strings.HasPrefix(name, "<rustls::conn::ConnectionCommon<") {
+			if client {
+				return rustTLSClientLegacyProcess, true
+			}
+
+			if server {
+				return rustTLSServerLegacyProcess, true
+			}
+		}
+	}
+
+	if name == "<rustls::conn::connection::Reader>::into_first_chunk" {
+		return rustTLSChunk, true
+	}
+
+	if name == "<rustls::vecbuf::ChunkVecBuffer>::consume_first_chunk" {
+		return rustTLSConsume, true
+	}
+
+	if (strings.HasPrefix(name, "<rustls::conn::Reader as ") || strings.HasPrefix(name, "<rustls::conn::connection::Reader as ")) &&
+		(strings.HasSuffix(name, "::read::Read>::read") || strings.HasSuffix(name, "::Read>::read")) {
+		return rustTLSReaderRead, true
+	}
+
+	if name == "<rustls::vecbuf::ChunkVecBuffer>::read" {
+		return rustTLSRead, true
+	}
+
+	if strings.HasPrefix(name, "<rustls::conn::ConnectionCommon<") {
+		if strings.HasSuffix(name, " as rustls::conn::connection::PlaintextSink>::write") || strings.HasSuffix(name, " as rustls::conn::PlaintextSink>::write") {
+			return rustTLSWrite, true
+		}
+
+		if strings.HasSuffix(name, " as rustls::conn::connection::PlaintextSink>::write_vectored") || strings.HasSuffix(name, " as rustls::conn::PlaintextSink>::write_vectored") {
+			return rustTLSWriteVectored, true
+		}
+	}
+
 	if name == "<tokio::runtime::scheduler::multi_thread::handle::Handle>::schedule_option_task_without_yield" {
 		return rustTaskPublish, true
 	}

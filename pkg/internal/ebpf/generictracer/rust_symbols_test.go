@@ -13,23 +13,38 @@ import (
 
 func TestRustSymbolSelection(t *testing.T) {
 	for name, kind := range map[string]rustProbeKind{
-		"<tokio::runtime::scheduler::multi_thread::handle::Handle>::schedule_local":                               rustTaskScheduleLocal,
-		"tokio::runtime::task::raw::poll::<T, S>":                                                                 rustTaskPoll,
-		"<tokio::runtime::task::core::Cell<T, S>>::new":                                                           rustTaskNew,
-		"<tokio::runtime::Runtime>::spawn::<F>":                                                                   rustTaskSpawn,
-		"<tokio::runtime::thread_pool::Spawner>::spawn::<F>":                                                      rustTaskSpawn,
-		"<tokio::runtime::basic_scheduler::Spawner>::spawn::<F>":                                                  rustTaskSpawn,
-		"tokio::task::spawn::spawn::<F>":                                                                          rustTaskSpawnPublic,
-		"<tokio::runtime::task::list::OwnedTasks<S>>::bind_inner":                                                 rustTaskBind,
-		"<tokio::runtime::thread_pool::worker::Shared>::schedule":                                                 rustTaskSchedule,
-		"<alloc::sync::Arc<tokio::runtime::basic_scheduler::Shared> as tokio::runtime::task::Schedule>::schedule": rustTaskSchedule,
-		"<tokio::runtime::scheduler::multi_thread::handle::Handle>::schedule_option_task_without_yield":           rustTaskPublish,
+		"<rustls::conn::ConnectionCommon<T> as rustls::conn::connection::PlaintextSink>::write":                    rustTLSWrite,
+		"<rustls::conn::ConnectionCommon<T> as rustls::conn::PlaintextSink>::write_vectored":                       rustTLSWriteVectored,
+		"<rustls::conn::ConnectionCore<rustls::client::client_conn::ClientConnectionData>>::process_new_packets":   rustTLSClientProcess,
+		"<rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>>::process_new_packets": rustTLSServerLegacyProcess,
+		"<rustls::vecbuf::ChunkVecBuffer>::read":                                                                   rustTLSRead,
+		"<rustls::conn::connection::Reader as std::io::Read>::read":                                                rustTLSReaderRead,
+		"<rustls::conn::connection::Reader>::into_first_chunk":                                                     rustTLSChunk,
+		"<rustls::vecbuf::ChunkVecBuffer>::consume_first_chunk":                                                    rustTLSConsume,
+		"<rustls::vecbuf::ChunkVecBuffer>::write_to":                                                               rustTLSFlushBuffer,
+		"<rustls::conn::CommonState>::write_tls":                                                                   rustTLSFlush,
+		"<tokio::runtime::scheduler::multi_thread::handle::Handle>::schedule_local":                                rustTaskScheduleLocal,
+		"tokio::runtime::task::raw::poll::<T, S>":                                                                  rustTaskPoll,
+		"<tokio::runtime::task::core::Cell<T, S>>::new":                                                            rustTaskNew,
+		"<tokio::runtime::Runtime>::spawn::<F>":                                                                    rustTaskSpawn,
+		"<tokio::runtime::thread_pool::Spawner>::spawn::<F>":                                                       rustTaskSpawn,
+		"<tokio::runtime::basic_scheduler::Spawner>::spawn::<F>":                                                   rustTaskSpawn,
+		"tokio::task::spawn::spawn::<F>":                                                                           rustTaskSpawnPublic,
+		"<tokio::runtime::task::list::OwnedTasks<S>>::bind_inner":                                                  rustTaskBind,
+		"<tokio::runtime::thread_pool::worker::Shared>::schedule":                                                  rustTaskSchedule,
+		"<alloc::sync::Arc<tokio::runtime::basic_scheduler::Shared> as tokio::runtime::task::Schedule>::schedule":  rustTaskSchedule,
+		"<tokio::runtime::scheduler::multi_thread::handle::Handle>::schedule_option_task_without_yield":            rustTaskPublish,
 	} {
 		actual, ok := rustSymbolKind(name)
 		assert.True(t, ok, name)
 		assert.Equal(t, kind, actual, name)
 	}
 	for _, name := range []string{
+		"<rustls::conn::ConnectionCore<T>>::process_new_packets",
+		"<rustls::vecbuf::ChunkVecBuffer>::read::{closure#0}",
+		"<rustls::conn::ConnectionCommon<T> as rustls::conn::PlaintextSink>::write_all",
+		"hyper::proto::h1::role::write_headers",
+		"<h2::hpack::encoder::Encoder>::encode",
 		"core::ptr::drop_glue::<tokio::runtime::task::raw::RawTask>",
 		"<tokio::runtime::task::raw::RawTask>::poll",
 		"<tokio::runtime::task::core::Cell<T, S>>::new::{closure#0}",

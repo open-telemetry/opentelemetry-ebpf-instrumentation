@@ -1,0 +1,150 @@
+// Copyright The OpenTelemetry Authors
+// SPDX-License-Identifier: Apache-2.0
+
+use bytes::Bytes;
+use http_body_util::{BodyExt, Empty, Full};
+use hyper::{body::Incoming, Request, Response, Uri};
+use hyper_util::rt::{TokioExecutor, TokioIo};
+use std::{convert::Infallible, sync::Arc};
+use tokio::{net::TcpListener, sync::Mutex};
+use tokio_rustls::rustls::{
+    pki_types::{CertificateDer, PrivateKeyDer, ServerName},
+    ClientConfig, RootCertStore, ServerConfig,
+};
+
+enum Client {
+    Http1(Mutex<hyper::client::conn::http1::SendRequest<Empty<Bytes>>>),
+    Http2(Mutex<hyper::client::conn::http2::SendRequest<Empty<Bytes>>>),
+}
+
+async fn fetch(request: Request<Incoming>, downstream: &str) {
+    static CLIENT: tokio::sync::OnceCell<Client> = tokio::sync::OnceCell::const_new();
+    let uri: Uri = downstream.parse().unwrap();
+    let client = CLIENT
+        .get_or_init(|| async {
+            let cert = std::fs::read(std::env::var("OBI_RUST_CA").unwrap()).unwrap();
+            let mut roots = RootCertStore::empty();
+            roots.add(CertificateDer::from(cert)).unwrap();
+            let mut config = ClientConfig::builder()
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+            config.alpn_protocols = vec![alpn()];
+            let socket =
+                tokio::net::TcpStream::connect((uri.host().unwrap(), uri.port_u16().unwrap()))
+                    .await
+                    .unwrap();
+            let name = ServerName::try_from(uri.host().unwrap().to_owned()).unwrap();
+            let stream = tokio_rustls::TlsConnector::from(Arc::new(config))
+                .connect(name, socket)
+                .await
+                .unwrap();
+            let io = TokioIo::new(stream);
+            if http2() {
+                let (sender, connection) =
+                    hyper::client::conn::http2::handshake(TokioExecutor::new(), io)
+                        .await
+                        .unwrap();
+                tokio::spawn(async move { connection.await.unwrap() });
+                Client::Http2(Mutex::new(sender))
+            } else {
+                let (sender, connection) = hyper::client::conn::http1::handshake(io).await.unwrap();
+                tokio::spawn(async move { connection.await.unwrap() });
+                Client::Http1(Mutex::new(sender))
+            }
+        })
+        .await;
+    let path = request.uri().path_and_query().unwrap().as_str();
+    let target = if http2() {
+        format!("{downstream}{path}")
+    } else {
+        path.to_owned()
+    };
+    let mut outgoing = Request::builder()
+        .uri(target)
+        .header("host", uri.authority().unwrap().as_str());
+    if let Some(parent) = request.headers().get("x-application-traceparent") {
+        outgoing = outgoing.header("traceparent", parent);
+    }
+    let outgoing = outgoing.body(Empty::new()).unwrap();
+    let response = match client {
+        Client::Http1(sender) => {
+            let mut sender = sender.lock().await;
+            sender.ready().await.unwrap();
+            sender.send_request(outgoing).await.unwrap()
+        }
+        Client::Http2(sender) => {
+            let mut sender = sender.lock().await;
+            sender.ready().await.unwrap();
+            let response = sender.send_request(outgoing);
+            drop(sender);
+            response.await.unwrap()
+        }
+    };
+    response.into_body().collect().await.unwrap();
+}
+
+fn http2() -> bool {
+    std::env::var_os("OBI_RUST_H2").is_some()
+}
+
+fn alpn() -> Vec<u8> {
+    if http2() {
+        b"h2".to_vec()
+    } else {
+        b"http/1.1".to_vec()
+    }
+}
+
+async fn serve() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let downstream = Arc::new(std::env::args().nth(1).expect("downstream URL"));
+    let cert = std::fs::read(std::env::var("OBI_RUST_CERT").unwrap()).unwrap();
+    let key = std::fs::read(std::env::var("OBI_RUST_KEY").unwrap()).unwrap();
+    let mut config = ServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![CertificateDer::from(cert)],
+            PrivateKeyDer::try_from(key).unwrap(),
+        )
+        .unwrap();
+    config.alpn_protocols = vec![alpn()];
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+    println!("READY {}", listener.local_addr().unwrap());
+    loop {
+        let (stream, _) = listener.accept().await.unwrap();
+        let downstream = downstream.clone();
+        let acceptor = acceptor.clone();
+        tokio::spawn(async move {
+            let stream = acceptor.accept(stream).await.unwrap();
+            let service = hyper::service::service_fn(move |request: Request<Incoming>| {
+                let downstream = downstream.clone();
+                async move {
+                    fetch(request, &downstream).await;
+                    Ok::<_, Infallible>(Response::new(Full::new(Bytes::from_static(b"ok"))))
+                }
+            });
+            if http2() {
+                hyper::server::conn::http2::Builder::new(TokioExecutor::new())
+                    .serve_connection(TokioIo::new(stream), service)
+                    .await
+                    .unwrap();
+            } else {
+                hyper::server::conn::http1::Builder::new()
+                    .serve_connection(TokioIo::new(stream), service)
+                    .await
+                    .unwrap();
+            }
+        });
+    }
+}
+
+fn main() {
+    let mut builder = if std::env::var_os("OBI_RUST_CURRENT_THREAD").is_some() {
+        tokio::runtime::Builder::new_current_thread()
+    } else {
+        let mut builder = tokio::runtime::Builder::new_multi_thread();
+        builder.worker_threads(4);
+        builder
+    };
+    builder.enable_all().build().unwrap().block_on(serve());
+}
