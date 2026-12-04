@@ -281,11 +281,23 @@ type ReporterPool[K uidGetter, T any] struct {
 // we implement our own expiration mechanism on top of simplelru.LRU
 type expirable[T any] struct {
 	lastAccess time.Time
+	podUID     string
 	value      T
 }
 
 type uidGetter interface {
 	GetUID() svc.UID
+}
+
+type podUIDGetter interface {
+	GetPodUID() string
+}
+
+func getPodUID(s any) string {
+	if pg, ok := s.(podUIDGetter); ok {
+		return pg.GetPodUID()
+	}
+	return ""
 }
 
 // NewReporterPool creates a ReporterPool instance given a cache length,
@@ -329,8 +341,9 @@ func (rp *ReporterPool[K, T]) For(service K) (T, error) {
 	// In multi-process tracing, this is likely to happen as most
 	// tracers group traces belonging to the same service in the same slice.
 	svcUID := service.GetUID()
-	if rp.lastServiceUID == emptyUID || svcUID != rp.lastServiceUID {
-		lm, err := rp.get(svcUID, service)
+	podUID := getPodUID(service)
+	if rp.lastServiceUID == emptyUID || svcUID != rp.lastServiceUID || (rp.lastReporter != nil && rp.lastReporter.podUID != podUID) {
+		lm, err := rp.get(svcUID, podUID, service)
 		if err != nil {
 			var t T
 			return t, err
@@ -396,15 +409,23 @@ func (rp *ReporterPool[K, T]) expireOldReporters() {
 	}
 }
 
-func (rp *ReporterPool[K, T]) get(uid svc.UID, service K) (*expirable[T], error) {
+func (rp *ReporterPool[K, T]) get(uid svc.UID, podUID string, service K) (*expirable[T], error) {
 	if e, ok := rp.pool.Get(uid); ok {
-		return e, nil
+		if e.podUID == podUID {
+			return e, nil
+		}
+		// Pod UID changed (e.g. StatefulSet pod recreation with same name).
+		// Evict the old reporter via rp.Remove to reset lastReporter fast path and trigger eviction callback.
+		rp.Remove(uid)
 	}
 	m, err := rp.itemConstructor(service)
 	if err != nil {
 		return nil, fmt.Errorf("creating resource for service %v: %w", service, err)
 	}
-	e := &expirable[T]{value: m}
+	e := &expirable[T]{
+		podUID: podUID,
+		value:  m,
+	}
 	rp.pool.Add(uid, e)
 	return e, nil
 }
