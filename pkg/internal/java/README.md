@@ -219,6 +219,9 @@ the missing agent and skips Java injection. The lightweight
 `compile-for-coverage` target permits the placeholder for tests without Java.
 Both the shared integration test image and `Dockerfile-with-javaagent` build a
 real agent from source before compiling OBI.
+CI caches the JAR by its tracked Java/JNI sources, build files, and pinned
+builder images, then shares it across the image jobs in each workflow.
+A cache miss builds the agent once per workflow; image jobs skip Java compilation.
 
 Rebuild the agent after Java or JNI source changes. Do not commit the generated
 JAR; restore the text placeholder before staging this file.
