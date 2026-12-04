@@ -375,6 +375,30 @@ extensions:
 	require.ErrorContains(t, err, "tracer_provider.limits")
 }
 
+func TestLoadConfigV2RejectsDynamicSpansForUnsupportedLanguage(t *testing.T) {
+	_, version, err := loadConfigReader(bytes.NewBufferString(`
+file_format: "1.0"
+extensions:
+  obi:
+    version: "2.0"
+    capture:
+      rules:
+        - action: include
+          match:
+            process:
+              language_glob: [go]
+          refine:
+            spans/development:
+              - name: example
+                on: {function: "com.example.Foo#bar"}
+`))
+
+	require.Error(t, err)
+	require.Empty(t, version)
+	require.ErrorContains(t, err, "loading config v2")
+	require.ErrorContains(t, err, "must match java or nodejs")
+}
+
 func TestLoadConfigV2PreservesOmittedDefaults(t *testing.T) {
 	overridden, version, err := loadConfigReader(bytes.NewBufferString(`
 file_format: "1.0"

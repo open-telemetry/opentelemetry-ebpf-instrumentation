@@ -32,7 +32,9 @@ func TestRuntimeConverterAcceptsJavaDynamicSpans(t *testing.T) {
 		reference string
 		wantLangs string
 	}{
-		{name: "without language filter", match: "{process: {exe_path_glob: [/usr/bin/*]}}", reference: "com.example.Foo#bar"},
+		{name: "without language filter", match: "{process: {open_ports: 8080}}", reference: "com.example.Foo#bar"},
+		{name: "wildcard language filter", match: `{process: {language_glob: ["*"]}}`, reference: "com.example.Foo#bar", wantLangs: "*"},
+		{name: "mixed supported and unsupported languages", match: `{process: {language_glob: [go, java]}}`, reference: "com.example.Foo#bar", wantLangs: "{go,java}"},
 		{name: "explicit language filter remains", match: "{process: {language_glob: [nodejs]}}", reference: "com.example.Foo#bar", wantLangs: "nodejs"},
 		{name: "malformed selector deferred to Java runtime", match: "{process: {language_glob: [java]}}", reference: "com.example.Foo#", wantLangs: "java"},
 	} {
@@ -69,6 +71,28 @@ extensions:
 			require.Equal(t, tc.wantLangs, globString(dynamicSelector.Languages))
 		})
 	}
+}
+
+func TestRuntimeConverterAcceptsDynamicSpanRegexForNodejs(t *testing.T) {
+	t.Parallel()
+	config := `file_format: "1.0"
+extensions:
+  obi:
+    version: "2.0"
+    capture:
+      rules:
+        - action: include
+          match: {process: {language_regex: "^nodejs$"}}
+          refine:
+            spans/development:
+              - name: example
+                on: {function: "com.example.Foo#bar"}
+`
+	_, extension, err := schema.ParseStandaloneYAML([]byte(config))
+	require.NoError(t, err)
+	_, plan, err := V2ToRuntimeWithRulePlan(extension)
+	require.NoError(t, err)
+	require.NotEmpty(t, plan.Regex)
 }
 
 func TestRuntimeConverterAcceptsNodeDynamicSpansWithOptionalLanguageSelector(t *testing.T) {
@@ -109,6 +133,40 @@ extensions:
 			Name:              "checkout.place_order",
 			FunctionReference: "**/checkout.js:exports.placeOrder",
 		}}, spans)
+	}
+}
+
+func TestRuntimeConverterRejectsDynamicSpanLanguageSelectorsWithoutJavaOrNodejs(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name  string
+		match string
+	}{
+		{name: "glob only", match: `{process: {language_glob: [go]}}`},
+		{name: "regex only", match: `{process: {language_regex: "^go$"}}`},
+		{name: "glob union has no supported runtime", match: `{process: {language_glob: [go, python]}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			config := `file_format: "1.0"
+extensions:
+  obi:
+    version: "2.0"
+    capture:
+      rules:
+        - action: include
+          match: ` + tc.match + `
+          refine:
+            spans/development:
+              - name: example
+                on: {function: "com.example.Foo#bar"}
+`
+			_, extension, err := schema.ParseStandaloneYAML([]byte(config))
+			require.NoError(t, err)
+			_, err = V2ToRuntime(extension)
+			require.ErrorContains(t, err, "must match java or nodejs")
+		})
 	}
 }
 
