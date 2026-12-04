@@ -14,6 +14,7 @@ import (
 
 	attr "go.opentelemetry.io/obi/pkg/export/attributes/names"
 	"go.opentelemetry.io/obi/pkg/export/imetrics"
+	"go.opentelemetry.io/obi/pkg/internal/helpers/container"
 	"go.opentelemetry.io/obi/pkg/internal/pipe"
 	"go.opentelemetry.io/obi/pkg/kube"
 	"go.opentelemetry.io/obi/pkg/kube/kubecache/informer"
@@ -58,6 +59,7 @@ func newTestDecorator(t *testing.T, store *kube.Store) *decorator {
 		log:              log(),
 		alreadyLoggedIPs: lru,
 		store:            store,
+		processes:        newTestProcessPods(store, true, inTestContainer()),
 	}
 }
 
@@ -222,4 +224,111 @@ func TestTransform_SrcAndDstPods(t *testing.T) {
 	// Destination peer attributes
 	assert.Equal(t, "backend", a.Metadata[attr.ServicePeerName])
 	assert.Equal(t, "api", a.Metadata[attr.ServicePeerNamespace])
+}
+
+func hostNetworkSocket() *pipe.CommonAttrs {
+	return &pipe.CommonAttrs{
+		SrcAddr:     ipAddr(testHostNodeIP),
+		DstAddr:     ipAddr("10.0.0.20"),
+		SrcCgroupID: testCgroupID,
+		SrcPID:      testPID,
+	}
+}
+
+func addPod(store *kube.Store, name, ip string) {
+	_ = store.On(&informer.Event{Type: informer.EventType_CREATED, Resource: &informer.ObjectMeta{
+		Name:      name,
+		Namespace: "api",
+		Ips:       []string{ip},
+		Kind:      "Pod",
+		Pod: &informer.PodInfo{
+			Owners: []*informer.Owner{{Kind: "Deployment", Name: name}},
+		},
+	}})
+}
+
+func TestTransform_HostNetworkSrcIsItsPodNotTheNode(t *testing.T) {
+	store := newTestStore()
+	addHostNetworkPod(store)
+	addPod(store, "backend", "10.0.0.20")
+	dec := newTestDecorator(t, store)
+	dec.processes = newTestProcessPods(store, true, inTestContainer(testPID))
+	a := hostNetworkSocket()
+
+	require.True(t, dec.transform(a))
+
+	assert.Equal(t, testHostNetPod, a.Metadata["k8s.src.name"])
+	assert.Equal(t, "Pod", a.Metadata["k8s.src.type"])
+	assert.Equal(t, testHostNetPodNs, a.Metadata["k8s.src.namespace"])
+	assert.Equal(t, testHostNetPodApp, a.Metadata["k8s.src.owner.name"])
+	assert.Equal(t, "DaemonSet", a.Metadata["k8s.src.owner.type"])
+	assert.Equal(t, testHostNodeIP, a.Metadata["k8s.src.node.ip"])
+	assert.Equal(t, "worker-node", a.Metadata["k8s.src.node.name"])
+	assert.Equal(t, testHostNetPodApp, a.Metadata[attr.ServiceName])
+	assert.Equal(t, testHostNetPod, a.SrcName)
+
+	assert.Equal(t, "backend", a.Metadata["k8s.dst.name"])
+	assert.Equal(t, "backend", a.Metadata[attr.ServicePeerName])
+}
+
+func TestTransform_SrcWithoutIPMatchStaysUnlabeled(t *testing.T) {
+	store := newTestStore()
+	addHostNetworkPod(store)
+	addPod(store, "backend", "10.0.0.20")
+	dec := newTestDecorator(t, store)
+	procs := inTestContainer(testPID)
+	dec.processes = newTestProcessPods(store, true, procs)
+	a := hostNetworkSocket()
+	a.SrcAddr = ipAddr("127.0.0.1")
+
+	require.False(t, dec.transform(a))
+	assert.Empty(t, a.Metadata["k8s.src.name"])
+	assert.Equal(t, 0, procs.calls)
+}
+
+func TestTransform_PodFoundByIPIsKept(t *testing.T) {
+	store := newTestStore()
+	addHostNetworkPod(store)
+	addPod(store, "frontend", "10.0.0.10")
+	addPod(store, "backend", "10.0.0.20")
+	dec := newTestDecorator(t, store)
+	procs := inTestContainer(testPID)
+	dec.processes = newTestProcessPods(store, true, procs)
+	a := hostNetworkSocket()
+	a.SrcAddr = ipAddr("10.0.0.10")
+
+	require.True(t, dec.transform(a))
+	assert.Equal(t, "frontend", a.Metadata["k8s.src.name"])
+	assert.Equal(t, 0, procs.calls)
+}
+
+func TestTransform_HostProcessKeepsTheNode(t *testing.T) {
+	store := newTestStore()
+	addHostNetworkPod(store)
+	addPod(store, "backend", "10.0.0.20")
+	dec := newTestDecorator(t, store)
+	procs := inTestContainer()
+	procs.errs[testHostPID] = container.ErrContainerNotFound
+	dec.processes = newTestProcessPods(store, true, procs)
+	a := hostNetworkSocket()
+	a.SrcPID = testHostPID
+
+	require.True(t, dec.transform(a))
+	assert.Equal(t, "worker-node", a.Metadata["k8s.src.name"])
+	assert.Equal(t, "Node", a.Metadata["k8s.src.type"])
+	assert.Empty(t, a.Metadata[attr.ServiceName])
+}
+
+func TestTransform_WithoutProcessTheSrcIsFoundByIPOnly(t *testing.T) {
+	store := newTestStore()
+	addHostNetworkPod(store)
+	addPod(store, "backend", "10.0.0.20")
+	dec := newTestDecorator(t, store)
+	procs := inTestContainer(testPID)
+	dec.processes = newTestProcessPods(store, true, procs)
+	a := &pipe.CommonAttrs{SrcAddr: ipAddr(testHostNodeIP), DstAddr: ipAddr("10.0.0.20")}
+
+	require.True(t, dec.transform(a))
+	assert.Equal(t, "worker-node", a.Metadata["k8s.src.name"])
+	assert.Equal(t, 0, procs.calls)
 }

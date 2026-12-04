@@ -103,6 +103,7 @@ type decorator struct {
 	log              *slog.Logger
 	alreadyLoggedIPs *simplelru.LRU[string, struct{}]
 	store            *kube.Store
+	processes        *processPods
 	clusterName      string
 }
 
@@ -113,14 +114,41 @@ func (n *decorator) transform(a *pipe.CommonAttrs) bool {
 	if n.clusterName != "" {
 		a.Metadata[attr.K8sClusterName] = n.clusterName
 	}
-	srcOk := n.decorate(a, attrPrefixSrc, a.SrcAddr.IP().String())
+	srcOk := n.decorateSrc(a)
 	dstOk := n.decorate(a, attrPrefixDst, a.DstAddr.IP().String())
 	return srcOk && dstOk
 }
 
+// decorateSrc labels a socket of a hostNetwork pod with the pod instead of the Node that has
+// its IP, when the tracer knows the socket's process. A socket whose IP matches nothing, such
+// as a loopback one, stays unlabeled.
+func (n *decorator) decorateSrc(a *pipe.CommonAttrs) bool {
+	ip := a.SrcAddr.IP().String()
+	byIP := n.store.ObjectMetaByIP(ip)
+	if byIP != nil && byIP.Meta.Kind == "Node" && (a.SrcCgroupID != 0 || a.SrcPID != 0) {
+		if pod := n.processLookup().pod(a.SrcCgroupID, a.SrcPID); pod != nil {
+			serviceName, serviceNamespace := n.store.ServiceNameNamespaceForMetadata(pod.Meta, "")
+			n.apply(a, attrPrefixSrc, pod.Meta, serviceName, serviceNamespace)
+			return true
+		}
+	}
+	return n.decorateObject(a, attrPrefixSrc, ip, byIP)
+}
+
+// processLookup is created on the first item that carries a process: network flows never do.
+func (n *decorator) processLookup() *processPods {
+	if n.processes == nil {
+		n.processes = newProcessPods(n.store)
+	}
+	return n.processes
+}
+
 // decorate the item with Kube metadata. Returns false if there is no metadata found for such IP
 func (n *decorator) decorate(a *pipe.CommonAttrs, prefix, ip string) bool {
-	cachedObj := n.store.ObjectMetaByIP(ip)
+	return n.decorateObject(a, prefix, ip, n.store.ObjectMetaByIP(ip))
+}
+
+func (n *decorator) decorateObject(a *pipe.CommonAttrs, prefix, ip string, cachedObj *ikube.CachedObjMeta) bool {
 	if cachedObj == nil {
 		if n.log.Enabled(context.TODO(), slog.LevelDebug) {
 			// avoid spoofing the debug logs with the same message for each item whose IP can't be decorated
@@ -131,7 +159,16 @@ func (n *decorator) decorate(a *pipe.CommonAttrs, prefix, ip string) bool {
 		}
 		return false
 	}
-	meta := cachedObj.Meta
+
+	var serviceName, serviceNamespace string
+	if cachedObj.Meta.Pod != nil {
+		serviceName, serviceNamespace, _ = n.store.ServiceNameNamespaceForIP(ip)
+	}
+	n.apply(a, prefix, cachedObj.Meta, serviceName, serviceNamespace)
+	return true
+}
+
+func (n *decorator) apply(a *pipe.CommonAttrs, prefix string, meta *informer.ObjectMeta, serviceName, serviceNamespace string) {
 	ownerName, ownerKind := meta.Name, meta.Kind
 	if owner := ikube.TopOwner(meta.Pod); owner != nil {
 		ownerName, ownerKind = owner.Name, owner.Kind
@@ -143,10 +180,9 @@ func (n *decorator) decorate(a *pipe.CommonAttrs, prefix, ip string) bool {
 	a.Metadata[attr.Name(prefix+attrSuffixOwnerName)] = ownerName
 	a.Metadata[attr.Name(prefix+attrSuffixOwnerType)] = ownerKind
 
-	// Only resolve service name/namespace for Pods. Nodes and other non-pod
+	// Only Pods get a service name/namespace. Nodes and other non-pod
 	// objects don't represent services and would incorrectly use the object name.
 	if meta.Pod != nil {
-		serviceName, serviceNamespace, _ := n.store.ServiceNameNamespaceForIP(ip)
 		if prefix == attrPrefixSrc {
 			a.Metadata[attr.ServiceName] = serviceName
 			a.Metadata[attr.ServiceNamespace] = serviceNamespace
@@ -168,7 +204,6 @@ func (n *decorator) decorate(a *pipe.CommonAttrs, prefix, ip string) bool {
 			a.SrcName = meta.Name
 		}
 	}
-	return true
 }
 
 func (n *decorator) nodeLabels(a *pipe.CommonAttrs, prefix string, meta *informer.ObjectMeta) {
