@@ -1,0 +1,29 @@
+# A client in the node's network namespace: its sockets have the node's IP,
+# so only the owning process tells it apart from the node.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hostnet-pinger
+  labels:
+    app: hostnet-pinger
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: hostnet-pinger
+  template:
+    metadata:
+      labels:
+        app: hostnet-pinger
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet # to resolve the testserver service
+      containers:
+        - name: pinger
+          image: httppinger:dev
+          imagePullPolicy: Never # loaded into Kind from localhost
+          env:
+            - name: TARGET_URL
+              value: "http://testserver:8080/iping"
+            - name: DISABLE_KEEPALIVES
+              value: "true"
