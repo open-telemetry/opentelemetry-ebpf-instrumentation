@@ -255,12 +255,14 @@ int BPF_KPROBE_GUARDED(obi_kprobe_sys_ioctl) {
     // (send/recv) fall through to the connection/payload path below.
     switch (op_cmd) {
     case k_ioctl_java_custom_span: {
-        u32 len = 0;
-        if (bpf_probe_read_user(&len, sizeof(len), uarg + 4) != 0 || len == 0 ||
-            len > k_ioctl_max_custom_span_len) {
+        u32 wire_len = 0;
+        if (bpf_probe_read_user(&wire_len, sizeof(wire_len), uarg + 4) != 0) {
             return 0;
         }
-        bpf_clamp_umax(len, k_ioctl_max_custom_span_len);
+        u64 len = wire_len;
+        if (len == 0 || len > k_ioctl_max_custom_span_len) {
+            return 0;
+        }
 
         go_auto_span_t *event = java_custom_span_event_mem();
         if (!event) {
@@ -269,8 +271,11 @@ int BPF_KPROBE_GUARDED(obi_kprobe_sys_ioctl) {
 
         bpf_memset(event, 0, offsetof(go_auto_span_t, buf));
         event->type = k_event_type_custom_span;
-        event->size = len;
+        event->size = (u32)len;
         task_pid(&event->pid);
+        // Keep the bound adjacent to the helper: older verifiers may lose the
+        // range across spills/reloads of the wire-format u32.
+        bpf_clamp_umax(len, k_ioctl_max_custom_span_len);
         if (bpf_probe_read_user(event->buf, len, uarg + 8) != 0) {
             return 0;
         }
