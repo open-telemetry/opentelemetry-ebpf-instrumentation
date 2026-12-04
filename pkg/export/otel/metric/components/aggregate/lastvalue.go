@@ -19,6 +19,7 @@ type datapoint[N int64 | float64] struct {
 	attrs attribute.Set
 	value N
 	res   exemplar.FilteredReservoir[N]
+	start time.Time
 }
 
 func newLastValue[N int64 | float64](limit int, r func() exemplar.FilteredReservoir[N]) *lastValue[N] {
@@ -48,6 +49,7 @@ func (s *lastValue[N]) measure(ctx context.Context, value N, fltrAttr attribute.
 	d, ok := s.values[attr.Equivalent()]
 	if !ok {
 		d.res = s.newRes()
+		d.start = now()
 	}
 
 	d.attrs = attr
@@ -75,7 +77,7 @@ func (s *lastValue[N]) delta(dest *sdkmetricdata.Aggregation) int {
 	s.Lock()
 	defer s.Unlock()
 
-	n := s.copyDpts(&gData.DataPoints, t)
+	n := s.copyDpts(&gData.DataPoints, t, false)
 	clear(s.values)
 	// Update start time for delta temporality.
 	s.start = t
@@ -86,7 +88,6 @@ func (s *lastValue[N]) delta(dest *sdkmetricdata.Aggregation) int {
 }
 
 func (s *lastValue[N]) cumulative(dest *sdkmetricdata.Aggregation) int {
-	t := now()
 	// Ignore if dest is not a metricdata.Gauge. The chance for memory reuse of
 	// the DataPoints is missed (better luck next time).
 	gData, _ := (*dest).(sdkmetricdata.Gauge[N])
@@ -94,7 +95,8 @@ func (s *lastValue[N]) cumulative(dest *sdkmetricdata.Aggregation) int {
 	s.Lock()
 	defer s.Unlock()
 
-	n := s.copyDpts(&gData.DataPoints, t)
+	t := now()
+	n := s.copyDpts(&gData.DataPoints, t, true)
 	// TODO (#3006): This will use an unbounded amount of memory if there
 	// are unbounded number of attribute sets being aggregated. Attribute
 	// sets that become "stale" need to be forgotten so this will not
@@ -106,7 +108,7 @@ func (s *lastValue[N]) cumulative(dest *sdkmetricdata.Aggregation) int {
 
 // copyDpts copies the datapoints held by s into dest. The number of datapoints
 // copied is returned.
-func (s *lastValue[N]) copyDpts(dest *[]sdkmetricdata.DataPoint[N], t time.Time) int {
+func (s *lastValue[N]) copyDpts(dest *[]sdkmetricdata.DataPoint[N], t time.Time, perSeriesStart bool) int {
 	n := len(s.values)
 
 	*dest = reset(*dest, n, n)
@@ -114,7 +116,11 @@ func (s *lastValue[N]) copyDpts(dest *[]sdkmetricdata.DataPoint[N], t time.Time)
 	var i int
 	for _, v := range s.values {
 		(*dest)[i].Attributes = v.attrs
-		(*dest)[i].StartTime = s.start
+		if perSeriesStart {
+			(*dest)[i].StartTime = v.start
+		} else {
+			(*dest)[i].StartTime = s.start
+		}
 		(*dest)[i].Time = t
 		(*dest)[i].Value = v.value
 		collectExemplars(&(*dest)[i].Exemplars, v.res.Collect)
@@ -144,7 +150,7 @@ func (s *precomputedLastValue[N]) delta(dest *sdkmetricdata.Aggregation) int {
 	s.Lock()
 	defer s.Unlock()
 
-	n := s.copyDpts(&gData.DataPoints, t)
+	n := s.copyDpts(&gData.DataPoints, t, false)
 	clear(s.values)
 	// Update start time for delta temporality.
 	s.start = t
@@ -163,7 +169,7 @@ func (s *precomputedLastValue[N]) cumulative(dest *sdkmetricdata.Aggregation) in
 	s.Lock()
 	defer s.Unlock()
 
-	n := s.copyDpts(&gData.DataPoints, t)
+	n := s.copyDpts(&gData.DataPoints, t, false)
 	clear(s.values)
 	*dest = gData
 
