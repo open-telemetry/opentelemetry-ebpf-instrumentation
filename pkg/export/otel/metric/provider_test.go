@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-logr/logr/funcr"
 
+	"go.opentelemetry.io/otel/attribute"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
@@ -368,6 +369,70 @@ func TestMeterProviderShutdownPreservesReaderErrors(t *testing.T) {
 	if !errors.As(err, &typed) || typed != first {
 		t.Errorf("Shutdown error %v does not preserve reader error type", err)
 	}
+}
+
+func TestCumulativeMetricsResetStartTimeOnRemove(t *testing.T) {
+	reader := NewManualReader()
+	meter := NewMeterProvider(WithReader(reader)).Meter("remove-start-time")
+	counter, err := meter.Int64Counter("requests")
+	if err != nil {
+		t.Fatalf("create counter: %v", err)
+	}
+	hist, err := meter.Float64Histogram("duration")
+	if err != nil {
+		t.Fatalf("create histogram: %v", err)
+	}
+
+	attrs := attribute.NewSet(attribute.String("route", "/get"))
+	counter.Add(t.Context(), 2, api.WithAttributeSet(attrs))
+	hist.Record(t.Context(), 0.01, api.WithAttributeSet(attrs))
+
+	var first metricdata.ResourceMetrics
+	if err := reader.Collect(t.Context(), &first); err != nil {
+		t.Fatalf("first collect: %v", err)
+	}
+	firstSum := findMetricByName(t, first, "requests").Data.(metricdata.Sum[int64]).DataPoints[0]
+	firstHist := findMetricByName(t, first, "duration").Data.(metricdata.Histogram[float64]).DataPoints[0]
+
+	counter.Remove(t.Context(), api.WithAttributeSet(attrs))
+	hist.Remove(t.Context(), api.WithAttributeSet(attrs))
+	time.Sleep(2 * time.Millisecond)
+
+	counter.Add(t.Context(), 3, api.WithAttributeSet(attrs))
+	hist.Record(t.Context(), 0.02, api.WithAttributeSet(attrs))
+
+	var second metricdata.ResourceMetrics
+	if err := reader.Collect(t.Context(), &second); err != nil {
+		t.Fatalf("second collect: %v", err)
+	}
+	secondSum := findMetricByName(t, second, "requests").Data.(metricdata.Sum[int64]).DataPoints[0]
+	secondHist := findMetricByName(t, second, "duration").Data.(metricdata.Histogram[float64]).DataPoints[0]
+
+	if !secondSum.StartTime.After(firstSum.StartTime) {
+		t.Errorf("counter StartTime did not advance after Remove: first=%v second=%v", firstSum.StartTime, secondSum.StartTime)
+	}
+	if secondSum.Value != 3 {
+		t.Errorf("counter Value after Remove = %d, want 3", secondSum.Value)
+	}
+	if !secondHist.StartTime.After(firstHist.StartTime) {
+		t.Errorf("histogram StartTime did not advance after Remove: first=%v second=%v", firstHist.StartTime, secondHist.StartTime)
+	}
+	if secondHist.Count != 1 {
+		t.Errorf("histogram Count after Remove = %d, want 1", secondHist.Count)
+	}
+}
+
+func findMetricByName(t *testing.T, data metricdata.ResourceMetrics, name string) metricdata.Metrics {
+	t.Helper()
+	for _, scope := range data.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			if m.Name == name {
+				return m
+			}
+		}
+	}
+	t.Fatalf("metric %q not found", name)
+	return metricdata.Metrics{}
 }
 
 func metricNames(data metricdata.ResourceMetrics) map[string]bool {

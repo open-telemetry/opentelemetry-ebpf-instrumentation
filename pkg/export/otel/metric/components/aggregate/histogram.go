@@ -19,6 +19,7 @@ import (
 type buckets[N int64 | float64] struct {
 	attrs attribute.Set
 	res   exemplar.FilteredReservoir[N]
+	start time.Time
 
 	counts   []uint64
 	count    uint64
@@ -96,6 +97,7 @@ func (s *histValues[N]) measure(ctx context.Context, value N, fltrAttr attribute
 		//   buckets = (-∞, 0], (0, 5.0], (5.0, 10.0], (10.0, +∞)
 		b = newBuckets[N](attr, len(s.bounds)+1)
 		b.res = s.newRes()
+		b.start = now()
 
 		// Ensure min and max are recorded values (not zero), for new buckets.
 		b.min, b.max = value, value
@@ -187,8 +189,6 @@ func (s *histogram[N]) delta(dest *sdkmetricdata.Aggregation) int {
 }
 
 func (s *histogram[N]) cumulative(dest *sdkmetricdata.Aggregation) int {
-	t := now()
-
 	// If *dest is not a metricdata.Histogram, memory reuse is missed. In that
 	// case, use the zero-value h and hope for better alignment next cycle.
 	h, _ := (*dest).(sdkmetricdata.Histogram[N])
@@ -197,6 +197,7 @@ func (s *histogram[N]) cumulative(dest *sdkmetricdata.Aggregation) int {
 	s.valuesMu.Lock()
 	defer s.valuesMu.Unlock()
 
+	t := now()
 	// Do not allow modification of our copy of bounds.
 	bounds := slices.Clone(s.bounds)
 
@@ -206,7 +207,7 @@ func (s *histogram[N]) cumulative(dest *sdkmetricdata.Aggregation) int {
 	var i int
 	for _, val := range s.values {
 		hDPts[i].Attributes = val.attrs
-		hDPts[i].StartTime = s.start
+		hDPts[i].StartTime = val.start
 		hDPts[i].Time = t
 		hDPts[i].Count = val.count
 		hDPts[i].Bounds = bounds
