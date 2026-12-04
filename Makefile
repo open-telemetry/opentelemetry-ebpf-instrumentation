@@ -439,7 +439,7 @@ docker-generate:
 		make generate
 
 .PHONY: verify
-verify: prereqs go-mod-tidy lint test license-header-check
+verify: check-java-agent-placeholder prereqs go-mod-tidy lint test license-header-check
 
 .PHONY: build
 build: docker-generate verify compile
@@ -448,7 +448,7 @@ build: docker-generate verify compile
 all: docker-generate notices-update build
 
 .PHONY: compile compile-cache
-compile: nvml-helper-build
+compile: java-ensure-built nvml-helper-build
 	@echo "### Compiling OpenTelemetry eBPF Instrumentation"
 	CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) go build -ldflags="-X '$(BUILDINFO_PKG).Version=$(RELEASE_VERSION)' -X '$(BUILDINFO_PKG).Revision=$(RELEASE_REVISION)'" -o bin/$(CMD) $(MAIN_GO_FILE)
 compile-cache:
@@ -456,11 +456,12 @@ compile-cache:
 	CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) go build -ldflags="-X '$(BUILDINFO_PKG).Version=$(RELEASE_VERSION)' -X '$(BUILDINFO_PKG).Revision=$(RELEASE_REVISION)'" -o bin/$(CACHE_CMD) $(CACHE_MAIN_GO_FILE)
 
 .PHONY: debug
-debug:
+debug: java-ensure-built
 	CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) go build -gcflags "-N -l" -ldflags="-X '$(BUILDINFO_PKG).Version=$(RELEASE_VERSION)' -X '$(BUILDINFO_PKG).Revision=$(RELEASE_REVISION)'" -o bin/$(CMD) $(MAIN_GO_FILE)
 
 .PHONY: dev
-dev: prereqs generate compile-for-coverage
+dev: prereqs generate java-ensure-built
+	$(MAKE) compile-for-coverage
 
 # Generated binary can provide coverage stats according to https://go.dev/blog/integration-test-coverage
 .PHONY: compile-for-coverage compile-cache-for-coverage
@@ -520,6 +521,19 @@ JAVA_AGENT_JAVA_HOME_CANDIDATES := /usr/lib/jvm/java-$(JAVA_AGENT_JAVA_VERSION)-
 JAVA_AGENT_JAVA_HOME_FALLBACK := $(shell ls -d /usr/lib/jvm/java-*-openjdk* 2>/dev/null | sort -V | tail -n 1)
 JAVA_AGENT_JAVA_HOME ?= $(or $(shell for d in $(JAVA_AGENT_JAVA_HOME_CANDIDATES); do [ -d "$$d" ] && { echo "$$d"; break; }; done),$(JAVA_AGENT_JAVA_HOME_FALLBACK))
 JAVA_AGENT_GRADLE_ENV := $(if $(JAVA_AGENT_JAVA_HOME),JAVA_HOME=$(JAVA_AGENT_JAVA_HOME) PATH=$(JAVA_AGENT_JAVA_HOME)/bin:$$PATH,)
+
+.PHONY: check-java-agent-placeholder
+check-java-agent-placeholder:
+	@if ! git show ':pkg/internal/java/embedded/obi-java-agent.jar' | cmp -s - <(printf '%s' 'OBI_JAVA_AGENT_PLACEHOLDER'); then \
+		echo 'Commit only the text placeholder for pkg/internal/java/embedded/obi-java-agent.jar; keep generated JARs unstaged.' >&2; \
+		exit 1; \
+	fi
+
+.PHONY: java-ensure-built
+java-ensure-built:
+	@if [ ! -s "$(JAVA_AGENT_EMBED_PATH)" ] || grep -qFx 'OBI_JAVA_AGENT_PLACEHOLDER' "$(JAVA_AGENT_EMBED_PATH)"; then \
+		$(MAKE) java-docker-build; \
+	fi
 
 # NVML helper targets
 NVML_HELPER := obi-nvml-helper
@@ -804,7 +818,8 @@ license-header-check:
 	   fi
 
 .PHONY: artifact
-artifact: docker-generate java-docker-build compile
+artifact: docker-generate java-docker-build
+	$(MAKE) compile
 	@echo "### Packing generated artifact for $(GOOS)/$(GOARCH)"
 	@STAGING_DIR=$$(mktemp -d 2>/dev/null || mktemp -d -t obi.XXXXXX); \
 	trap "rm -rf $$STAGING_DIR" EXIT; \

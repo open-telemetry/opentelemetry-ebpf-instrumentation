@@ -55,6 +55,12 @@ In addition, use the latest versions of the following components:
 Compiling OBI is a two-tier process: first, we need to build the eBPF code (written in C) and generate the Go bindings. There are two `Makefile` targets for that, `generate` and `docker-generate`. The difference between them is that `generate` will attempt to use the local clang/LLVM toolchain, whereas `docker-generate` pulls a Docker image containing all of the tooling required - this is also the target used by OBI's GitHub CI.
 Once the eBPF files have been generated, we can use the `compile` `Makefile` target to build the main binary.
 
+The embedded Java agent is committed as a text placeholder. `make compile` (also
+used by `make build`), `make dev`, and `make debug` build it from source with Docker when it
+is missing or still a placeholder. To use local Gradle instead, run
+`make java-build` first. After changing Java or JNI sources, rerun
+`make java-build` or `make java-docker-build` before compiling OBI.
+
 ```
 make docker-generate # or make generate
 make compile
