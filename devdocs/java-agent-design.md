@@ -37,7 +37,7 @@ and protocol details.
 
 The Java-to-OBI custom-span operation uses the existing `ioctl` magic command
 (`0x0b10b1`) on file descriptor 0. Its packet is native-endian: byte 0 is
-operation 8, bytes 1–3 are padding, bytes 4–7 are the payload length, and the
+operation 9, bytes 1–3 are padding, bytes 4–7 are the payload length, and the
 payload begins at byte 8. The payload is one OTLP JSON trace containing exactly
 one resource span, one scope span, and one completed span. It carries the span's
 name, trace/span/parent IDs, timestamps, status, and attributes. The payload is

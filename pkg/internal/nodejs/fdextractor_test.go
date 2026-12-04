@@ -4,6 +4,8 @@
 package nodejs
 
 import (
+	"fmt"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -116,6 +118,34 @@ func TestAgentCodeCarriesOnlySelectedDynamicSpans(t *testing.T) {
 	}}).agentCode()
 	require.Contains(t, manualSpansCode, manualSpansEnabledPlaceholder,
 		"manual spans must enable application API capture")
+}
+
+func TestEmptyStartupOptionsClearResidentDynamicSpans(t *testing.T) {
+	injector := NewNodeInjector(&obi.Config{TracePrinter: "text"})
+	spans := []dynamicspan.Span{{
+		Name:              "stale",
+		FunctionReference: "does-not-match",
+	}}
+	first := injector.injectionCode(spans, false)
+	second := injector.injectionCode(nil, false)
+	nodePath, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node.js is required for the injection payload runtime test")
+	}
+	script := fmt.Sprintf(`
+%s
+const freshProcessStayedWithoutDynamicState = !globalThis[Symbol.for('obi.dynamicSpanState')];
+%s
+const state = globalThis[Symbol.for('obi.dynamicSpanState')];
+let cleared = false;
+const replaceRules = state.replaceRules;
+state.replaceRules = (rules) => { if (rules.length === 0) cleared = true; return replaceRules(rules); };
+%s
+process.stdout.write(JSON.stringify({freshProcessStayedWithoutDynamicState, cleared, resident: !!globalThis[Symbol.for('obi.dynamicSpanState')]}));
+`, injector.injectionCode(nil, false), first, second)
+	output, err := exec.CommandContext(t.Context(), nodePath, "-e", script).CombinedOutput()
+	require.NoError(t, err, string(output))
+	require.JSONEq(t, `{"freshProcessStayedWithoutDynamicState":true,"cleared":true,"resident":true}`, string(output))
 }
 
 func TestAgentCodeSkipsInvalidDynamicSpanAndKeepsValidSibling(t *testing.T) {

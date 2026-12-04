@@ -137,6 +137,43 @@ func TestConfigDynamicSpansReload(t *testing.T) {
 		})
 	}
 
+	obiIDAfter, err := compose.ServiceContainerID(t.Context(), "obi")
+	require.NoError(t, err)
+	assert.Equal(t, obiID, obiIDAfter, "OBI container ID changed")
+	obiAfter, err := cl.ContainerInspect(t.Context(), obiID, client.ContainerInspectOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, obiBefore.Container.State.StartedAt, obiAfter.Container.State.StartedAt)
+	assert.True(t, obiAfter.Container.State.Running)
+	assert.Zero(t, obiAfter.Container.RestartCount)
+
+	t.Log("reinstall dynamic spans before restarting OBI")
+	replaceReloadConfig(t, configPath, first)
+	for _, workload := range dynamicSpanWorkloads {
+		waitDynamicSpanTrace(t, httpClient, workload, "before-obi-restart", map[string]int{workload.firstName: 1})
+	}
+
+	t.Log("stop OBI, clear dynamic spans while it is stopped, and restart the same container")
+	_, err = cl.ContainerStop(t.Context(), obiID, client.ContainerStopOptions{})
+	require.NoError(t, err)
+	stopped, err := cl.ContainerInspect(t.Context(), obiID, client.ContainerInspectOptions{})
+	require.NoError(t, err)
+	require.False(t, stopped.Container.State.Running, "OBI container is still running after stop")
+	replaceReloadConfig(t, configPath, initial)
+	_, err = cl.ContainerStart(t.Context(), obiID, client.ContainerStartOptions{})
+	require.NoError(t, err)
+	obiRestarted, err := cl.ContainerInspect(t.Context(), obiID, client.ContainerInspectOptions{})
+	require.NoError(t, err)
+	require.True(t, obiRestarted.Container.State.Running)
+	require.NotEqual(t, obiBefore.Container.State.StartedAt, obiRestarted.Container.State.StartedAt,
+		"OBI container start time did not change")
+
+	for _, workload := range dynamicSpanWorkloads {
+		waitDynamicSpanTrace(t, httpClient, workload, "after-obi-restart", map[string]int{
+			workload.firstName:  0,
+			workload.secondName: 0,
+		})
+	}
+
 	for service, before := range workloadStates {
 		id, inspectErr := compose.ServiceContainerID(t.Context(), service)
 		require.NoError(t, inspectErr)
@@ -148,14 +185,6 @@ func TestConfigDynamicSpansReload(t *testing.T) {
 		assert.True(t, info.Container.State.Running)
 		assert.Zero(t, info.Container.RestartCount)
 	}
-	obiIDAfter, err := compose.ServiceContainerID(t.Context(), "obi")
-	require.NoError(t, err)
-	assert.Equal(t, obiID, obiIDAfter, "OBI container ID changed")
-	obiAfter, err := cl.ContainerInspect(t.Context(), obiID, client.ContainerInspectOptions{})
-	require.NoError(t, err)
-	assert.Equal(t, obiBefore.Container.State.StartedAt, obiAfter.Container.State.StartedAt)
-	assert.True(t, obiAfter.Container.State.Running)
-	assert.Zero(t, obiAfter.Container.RestartCount)
 }
 
 type dynamicSpanWorkload struct {

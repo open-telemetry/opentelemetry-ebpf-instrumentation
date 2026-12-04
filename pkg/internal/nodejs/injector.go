@@ -313,10 +313,7 @@ func (i *NodeInjector) injectViaConn(conn net.Conn, closeInspector bool, dynamic
 
 	i.log.Debug("found debugger url", "url", wsURL)
 
-	code := i.agentCodeForSpans(dynamicSpans)
-	if update {
-		code = i.dynamicSpanUpdateCode(dynamicSpans, code)
-	}
+	code := i.injectionCode(dynamicSpans, update)
 	payload, err := evaluateRequest(code, 1)
 	if err != nil {
 		conn.Close()
@@ -333,4 +330,19 @@ func (i *NodeInjector) injectViaConn(conn net.Conn, closeInspector bool, dynamic
 	defer wsConn.Close()
 
 	return i.injectFileWS(wsConn, payload, closeInspector)
+}
+
+func (i *NodeInjector) injectionCode(dynamicSpans []dynamicspan.Span, update bool) string {
+	bootstrap := i.agentCodeForSpans(dynamicSpans)
+	if update {
+		return i.dynamicSpanUpdateCode(dynamicSpans, bootstrap)
+	}
+	if len(dynamicSpans) == 0 {
+		// A regular startup injection can follow an earlier dynamic-span
+		// injection in this still-running process. The update code is guarded
+		// internally, so it is a no-op on fresh processes; keep the baseline
+		// bootstrap in either case.
+		return i.dynamicSpanUpdateCode(nil, "") + ";\n" + bootstrap
+	}
+	return bootstrap
 }

@@ -282,12 +282,15 @@ func (i *JavaInjector) NewExecutable(ctx context.Context, target InjectionTarget
 		if loaded {
 			// java.net.http.HttpClient was introduced after Java 8.
 			checkPropagation := !jdk8 && i.cfg.EBPF.ContextPropagation.HasHeaders() && supportsHeaderPropagation(i.log)
-			updateDynamicSpans := target.DynamicSpanUpdate || len(target.DynamicSpans) > 0
-			if err := i.verifyLoadedAgent(ctx, attacher, target.Process, target.Pid, checkPropagation, updateDynamicSpans); err != nil {
+			requireDynamicSpanUpdate := target.DynamicSpanUpdate || len(target.DynamicSpans) > 0
+			supportsDynamicSpanUpdate, err := i.verifyLoadedAgentCapabilities(
+				ctx, attacher, target.Process, target.Pid, checkPropagation, requireDynamicSpanUpdate,
+			)
+			if err != nil {
 				resultChan <- result{err: err}
 				return
 			}
-			if updateDynamicSpans {
+			if supportsDynamicSpanUpdate {
 				i.log.Info("updating dynamic Java spans for attached process", "pid", target.Pid)
 				if err := verifyTargetIdentity(target); err != nil {
 					resultChan <- result{err: err}
@@ -314,7 +317,7 @@ func (i *JavaInjector) NewExecutable(ctx context.Context, target InjectionTarget
 				}
 			}
 
-			if !updateDynamicSpans {
+			if !supportsDynamicSpanUpdate {
 				i.log.Info("OpenTelemetry eBPF Java Agent already loaded, not reloading")
 			}
 			resultChan <- result{attached: false}
@@ -685,28 +688,25 @@ func (i *JavaInjector) jdkAgentAlreadyLoadedHotspot8(
 	return false, nil
 }
 
-// verifyLoadedAgent checks the version and optional HttpClient capability in one
-// JVM properties response. A loaded agent cannot be upgraded without a restart.
-func (i *JavaInjector) verifyLoadedAgent(
+// verifyLoadedAgentCapabilities checks the version, optional HttpClient capability,
+// and dynamic-span update support in one JVM properties response.
+func (i *JavaInjector) verifyLoadedAgentCapabilities(
 	ctx context.Context,
 	attacher jvmAttacher,
 	process *procs.ProcessHandle,
 	pid app.PID,
 	checkPropagation bool,
 	checkDynamicSpanUpdate bool,
-) error {
+) (bool, error) {
 	agentVersion := i.embeddedAgentVersion()
-	if agentVersion == "" && !checkPropagation && !checkDynamicSpanUpdate {
-		return nil
-	}
 
 	version, capability, asyncCapability, dynamicSpanUpdate, err := i.loadedAgentProperties(ctx, attacher, process, pid)
 	if agentVersion != "" {
 		if err != nil {
-			return err
+			return false, err
 		}
 		if err := i.verifyAgentVersion(pid, version); err != nil {
-			return err
+			return false, err
 		}
 	}
 	if checkPropagation && (err != nil || capability != "true") {
@@ -723,9 +723,9 @@ func (i *JavaInjector) verifyLoadedAgent(
 		}
 	}
 	if checkDynamicSpanUpdate && (err != nil || dynamicSpanUpdate != "true") {
-		return &JavaInjectError{Message: "the loaded OpenTelemetry eBPF Java Agent does not support live dynamic-span updates; restart the JVM with a compatible agent"}
+		return false, &JavaInjectError{Message: "the loaded OpenTelemetry eBPF Java Agent does not support live dynamic-span updates; restart the JVM with a compatible agent"}
 	}
-	return nil
+	return err == nil && dynamicSpanUpdate == "true", nil
 }
 
 func (i *JavaInjector) verifyAgentVersion(pid app.PID, loadedVersion string) error {
