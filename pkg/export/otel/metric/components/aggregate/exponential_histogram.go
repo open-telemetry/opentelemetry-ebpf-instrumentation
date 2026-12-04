@@ -31,6 +31,7 @@ const (
 type expoHistogramDataPoint[N int64 | float64] struct {
 	attrs attribute.Set
 	res   exemplar.FilteredReservoir[N]
+	start time.Time
 
 	count uint64
 	min   N
@@ -328,6 +329,7 @@ func (e *expoHistogram[N]) measure(ctx context.Context, value N, fltrAttr attrib
 	if !ok {
 		v = newExpoHistogramDataPoint[N](attr, e.maxSize, e.maxScale, e.noMinMax, e.noSum)
 		v.res = e.newRes()
+		v.start = now()
 
 		e.values[attr.Equivalent()] = v
 	}
@@ -398,8 +400,6 @@ func (e *expoHistogram[N]) delta(dest *sdkmetricdata.Aggregation) int {
 }
 
 func (e *expoHistogram[N]) cumulative(dest *sdkmetricdata.Aggregation) int {
-	t := now()
-
 	// If *dest is not a metricdata.ExponentialHistogram, memory reuse is missed.
 	// In that case, use the zero-value h and hope for better alignment next cycle.
 	h, _ := (*dest).(sdkmetricdata.ExponentialHistogram[N])
@@ -408,13 +408,14 @@ func (e *expoHistogram[N]) cumulative(dest *sdkmetricdata.Aggregation) int {
 	e.valuesMu.Lock()
 	defer e.valuesMu.Unlock()
 
+	t := now()
 	n := len(e.values)
 	hDPts := reset(h.DataPoints, n, n)
 
 	var i int
 	for _, val := range e.values {
 		hDPts[i].Attributes = val.attrs
-		hDPts[i].StartTime = e.start
+		hDPts[i].StartTime = val.start
 		hDPts[i].Time = t
 		hDPts[i].Count = val.count
 		hDPts[i].Scale = int32(val.scale)

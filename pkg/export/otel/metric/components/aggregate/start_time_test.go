@@ -1,0 +1,287 @@
+// Copyright The OpenTelemetry Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package aggregate
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+	sdkmetricdata "go.opentelemetry.io/otel/sdk/metric/metricdata"
+)
+
+func withFakeClock(t *testing.T, initial time.Time) func(time.Duration) time.Time {
+	t.Helper()
+	origNow := now
+	current := initial
+	now = func() time.Time { return current }
+	t.Cleanup(func() { now = origNow })
+	return func(d time.Duration) time.Time {
+		current = current.Add(d)
+		return current
+	}
+}
+
+func findSumPoint[N int64 | float64](t *testing.T, agg sdkmetricdata.Aggregation, route string) (sdkmetricdata.DataPoint[N], bool) {
+	t.Helper()
+	s, ok := agg.(sdkmetricdata.Sum[N])
+	if !ok {
+		t.Fatalf("expected Sum aggregation, got %T", agg)
+	}
+	for _, dp := range s.DataPoints {
+		if val, exists := dp.Attributes.Value("route"); exists && val.AsString() == route {
+			return dp, true
+		}
+	}
+	return sdkmetricdata.DataPoint[N]{}, false
+}
+
+func findHistPoint[N int64 | float64](t *testing.T, agg sdkmetricdata.Aggregation, route string) (sdkmetricdata.HistogramDataPoint[N], bool) {
+	t.Helper()
+	h, ok := agg.(sdkmetricdata.Histogram[N])
+	if !ok {
+		t.Fatalf("expected Histogram aggregation, got %T", agg)
+	}
+	for _, dp := range h.DataPoints {
+		if val, exists := dp.Attributes.Value("route"); exists && val.AsString() == route {
+			return dp, true
+		}
+	}
+	return sdkmetricdata.HistogramDataPoint[N]{}, false
+}
+
+func findExpoHistPoint[N int64 | float64](t *testing.T, agg sdkmetricdata.Aggregation, route string) (sdkmetricdata.ExponentialHistogramDataPoint[N], bool) {
+	t.Helper()
+	h, ok := agg.(sdkmetricdata.ExponentialHistogram[N])
+	if !ok {
+		t.Fatalf("expected ExponentialHistogram aggregation, got %T", agg)
+	}
+	for _, dp := range h.DataPoints {
+		if val, exists := dp.Attributes.Value("route"); exists && val.AsString() == route {
+			return dp, true
+		}
+	}
+	return sdkmetricdata.ExponentialHistogramDataPoint[N]{}, false
+}
+
+func findGaugePoint[N int64 | float64](t *testing.T, agg sdkmetricdata.Aggregation, route string) (sdkmetricdata.DataPoint[N], bool) {
+	t.Helper()
+	g, ok := agg.(sdkmetricdata.Gauge[N])
+	if !ok {
+		t.Fatalf("expected Gauge aggregation, got %T", agg)
+	}
+	for _, dp := range g.DataPoints {
+		if val, exists := dp.Attributes.Value("route"); exists && val.AsString() == route {
+			return dp, true
+		}
+	}
+	return sdkmetricdata.DataPoint[N]{}, false
+}
+
+func TestCumulativeStartTimeResetsAfterRemove(t *testing.T) {
+	t0 := time.Unix(1_700_000_000, 0).UTC()
+	attrsA := attribute.NewSet(attribute.String("route", "/a"))
+	attrsB := attribute.NewSet(attribute.String("route", "/b"))
+	ctx := context.Background()
+
+	t.Run("Sum", func(t *testing.T) {
+		advance := withFakeClock(t, t0)
+		measure, remove, collect := Builder[int64]{
+			Temporality: sdkmetricdata.CumulativeTemporality,
+		}.Sum(true)
+
+		t1 := advance(time.Minute)
+		measure(ctx, 2, attrsA)
+
+		t2 := advance(time.Minute)
+		measure(ctx, 1, attrsA)
+		measure(ctx, 5, attrsB)
+
+		var agg sdkmetricdata.Aggregation
+		collect(&agg)
+		dpA, ok := findSumPoint[int64](t, agg, "/a")
+		if !ok || dpA.Value != 3 || !dpA.StartTime.Equal(t1) {
+			t.Fatalf("initial /a = (%+v, ok=%v), want value=3 start=%v", dpA, ok, t1)
+		}
+		dpB, ok := findSumPoint[int64](t, agg, "/b")
+		if !ok || dpB.Value != 5 || !dpB.StartTime.Equal(t2) {
+			t.Fatalf("initial /b = (%+v, ok=%v), want value=5 start=%v", dpB, ok, t2)
+		}
+
+		advance(time.Minute)
+		remove(ctx, attrsA)
+		t5 := advance(5 * time.Minute)
+		measure(ctx, 4, attrsA)
+
+		advance(time.Minute)
+		collect(&agg)
+		dpA2, ok := findSumPoint[int64](t, agg, "/a")
+		if !ok || dpA2.Value != 4 || !dpA2.StartTime.Equal(t5) {
+			t.Fatalf("recreated /a = (%+v, ok=%v), want value=4 start=%v", dpA2, ok, t5)
+		}
+		dpB2, ok := findSumPoint[int64](t, agg, "/b")
+		if !ok || dpB2.Value != 5 || !dpB2.StartTime.Equal(t2) {
+			t.Fatalf("retained /b = (%+v, ok=%v), want value=5 start=%v", dpB2, ok, t2)
+		}
+	})
+
+	t.Run("PrecomputedSum", func(t *testing.T) {
+		advance := withFakeClock(t, t0)
+		measure, remove, collect := Builder[int64]{
+			Temporality: sdkmetricdata.CumulativeTemporality,
+		}.PrecomputedSum(true)
+
+		t1 := advance(time.Minute)
+		measure(ctx, 2, attrsA)
+
+		var agg sdkmetricdata.Aggregation
+		collect(&agg)
+		dp1, ok := findSumPoint[int64](t, agg, "/a")
+		if !ok || !dp1.StartTime.Equal(t1) {
+			t.Fatalf("first /a = (%+v, ok=%v), want start=%v", dp1, ok, t1)
+		}
+
+		// Subsequent collection without remove must preserve t1 despite clear(values).
+		advance(time.Minute)
+		measure(ctx, 4, attrsA)
+		collect(&agg)
+		dp2, ok := findSumPoint[int64](t, agg, "/a")
+		if !ok || !dp2.StartTime.Equal(t1) || dp2.Value != 4 {
+			t.Fatalf("second /a = (%+v, ok=%v), want value=4 start=%v", dp2, ok, t1)
+		}
+
+		remove(ctx, attrsA)
+		t4 := advance(5 * time.Minute)
+		measure(ctx, 1, attrsA)
+		collect(&agg)
+		dp3, ok := findSumPoint[int64](t, agg, "/a")
+		if !ok || !dp3.StartTime.Equal(t4) || dp3.Value != 1 {
+			t.Fatalf("recreated /a = (%+v, ok=%v), want value=1 start=%v", dp3, ok, t4)
+		}
+	})
+
+	t.Run("ExplicitBucketHistogram", func(t *testing.T) {
+		advance := withFakeClock(t, t0)
+		measure, remove, collect := Builder[float64]{
+			Temporality: sdkmetricdata.CumulativeTemporality,
+		}.ExplicitBucketHistogram([]float64{0.005, 0.01, 0.1}, false, false)
+
+		t1 := advance(time.Minute)
+		measure(ctx, 0.05, attrsA)
+		t2 := advance(time.Minute)
+		measure(ctx, 0.05, attrsA)
+		measure(ctx, 0.001, attrsB)
+
+		var agg sdkmetricdata.Aggregation
+		collect(&agg)
+		dpA, ok := findHistPoint[float64](t, agg, "/a")
+		if !ok || dpA.Count != 2 || !dpA.StartTime.Equal(t1) {
+			t.Fatalf("initial /a = (%+v, ok=%v), want count=2 start=%v", dpA, ok, t1)
+		}
+
+		remove(ctx, attrsA)
+		t4 := advance(5 * time.Minute)
+		measure(ctx, 0.001, attrsA)
+		collect(&agg)
+
+		dpA2, ok := findHistPoint[float64](t, agg, "/a")
+		if !ok || dpA2.Count != 1 || !dpA2.StartTime.Equal(t4) {
+			t.Fatalf("recreated /a = (%+v, ok=%v), want count=1 start=%v", dpA2, ok, t4)
+		}
+		dpB2, ok := findHistPoint[float64](t, agg, "/b")
+		if !ok || dpB2.Count != 1 || !dpB2.StartTime.Equal(t2) {
+			t.Fatalf("retained /b = (%+v, ok=%v), want count=1 start=%v", dpB2, ok, t2)
+		}
+	})
+
+	t.Run("ExponentialBucketHistogram", func(t *testing.T) {
+		advance := withFakeClock(t, t0)
+		measure, remove, collect := Builder[float64]{
+			Temporality: sdkmetricdata.CumulativeTemporality,
+		}.ExponentialBucketHistogram(160, 20, false, false)
+
+		t1 := advance(time.Minute)
+		measure(ctx, 1.5, attrsA)
+		advance(time.Minute)
+		measure(ctx, 2.5, attrsA)
+
+		var agg sdkmetricdata.Aggregation
+		collect(&agg)
+		dp1, ok := findExpoHistPoint[float64](t, agg, "/a")
+		if !ok || dp1.Count != 2 || !dp1.StartTime.Equal(t1) {
+			t.Fatalf("initial /a = (%+v, ok=%v), want count=2 start=%v", dp1, ok, t1)
+		}
+
+		remove(ctx, attrsA)
+		t4 := advance(5 * time.Minute)
+		measure(ctx, 3.0, attrsA)
+		collect(&agg)
+
+		dp2, ok := findExpoHistPoint[float64](t, agg, "/a")
+		if !ok || dp2.Count != 1 || !dp2.StartTime.Equal(t4) {
+			t.Fatalf("recreated /a = (%+v, ok=%v), want count=1 start=%v", dp2, ok, t4)
+		}
+	})
+
+	t.Run("LastValue", func(t *testing.T) {
+		advance := withFakeClock(t, t0)
+		measure, remove, collect := Builder[int64]{
+			Temporality: sdkmetricdata.CumulativeTemporality,
+		}.LastValue()
+
+		t1 := advance(time.Minute)
+		measure(ctx, 10, attrsA)
+		advance(time.Minute)
+		measure(ctx, 20, attrsA)
+
+		var agg sdkmetricdata.Aggregation
+		collect(&agg)
+		dp1, ok := findGaugePoint[int64](t, agg, "/a")
+		if !ok || dp1.Value != 20 || !dp1.StartTime.Equal(t1) {
+			t.Fatalf("initial /a = (%+v, ok=%v), want value=20 start=%v", dp1, ok, t1)
+		}
+
+		remove(ctx, attrsA)
+		t4 := advance(5 * time.Minute)
+		measure(ctx, 30, attrsA)
+		collect(&agg)
+
+		dp2, ok := findGaugePoint[int64](t, agg, "/a")
+		if !ok || dp2.Value != 30 || !dp2.StartTime.Equal(t4) {
+			t.Fatalf("recreated /a = (%+v, ok=%v), want value=30 start=%v", dp2, ok, t4)
+		}
+	})
+}
+
+func TestDeltaStartTimeAdvancesPerCycle(t *testing.T) {
+	t0 := time.Unix(1_700_000_000, 0).UTC()
+	advance := withFakeClock(t, t0)
+	attrs := attribute.NewSet(attribute.String("route", "/a"))
+	ctx := context.Background()
+
+	measure, _, collect := Builder[int64]{
+		Temporality: sdkmetricdata.DeltaTemporality,
+	}.Sum(true)
+
+	advance(time.Second)
+	measure(ctx, 1, attrs)
+	t1 := advance(time.Minute)
+
+	var agg sdkmetricdata.Aggregation
+	collect(&agg)
+	dp1, ok := findSumPoint[int64](t, agg, "/a")
+	if !ok || !dp1.StartTime.Equal(t0) || !dp1.Time.Equal(t1) {
+		t.Fatalf("cycle 1 = (%+v, ok=%v), want start=%v time=%v", dp1, ok, t0, t1)
+	}
+
+	advance(time.Second)
+	measure(ctx, 2, attrs)
+	t2 := advance(time.Minute)
+	collect(&agg)
+	dp2, ok := findSumPoint[int64](t, agg, "/a")
+	if !ok || !dp2.StartTime.Equal(t1) || !dp2.Time.Equal(t2) {
+		t.Fatalf("cycle 2 = (%+v, ok=%v), want start=%v time=%v", dp2, ok, t1, t2)
+	}
+}
