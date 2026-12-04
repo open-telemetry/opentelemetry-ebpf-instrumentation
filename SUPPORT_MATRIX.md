@@ -253,7 +253,7 @@ OBI currently documents the following asynchronous or runtime-specific context p
 | Framework | Runtime | Baseline | Limitations | Status |
 |:----------|:--------|:---------|:------------|:-------|
 | Go goroutines | Go | Go `1.18+` | Up to 6 nested levels of goroutines | Stable |
-| Go channel span links | Go | Go `1.17+` | Receiver-side links only; supports `runtime.chansend1`, `runtime.chanrecv1`, and `runtime.chanrecv2`; `select` paths are not supported; requires `runtime.hchan` offsets | Experimental |
+| Go channel span links | Go | Go `1.17+` | Receiver-side links only; supports `runtime.chansend1`, `runtime.chanrecv1`, and `runtime.chanrecv2`; `select` paths are not supported; requires `runtime.hchan` offsets; skipped when traces are neither exported nor printed | Experimental |
 | Node.js async hooks | Node.js | Node.js `12.17+`, excluding `13.0`–`13.9` | The injected agent uses `AsyncLocalStorage`, added in `13.10.0` and backported to `12.17.0`, so the 13.x releases below `13.10` are unsupported; the injector reads the runtime version from the executable and skips anything older without signalling it. Custom handling of `SIGUSR1` might interfere | Stable |
 | Ruby Puma server | Ruby | Ruby applications served by Puma | Only works with Puma server | Stable |
 | Java thread pool | Java | JDK `8+` | Parent lookup walks up to 3 thread-nesting levels | Stable |
@@ -285,6 +285,20 @@ OBI currently documents the following GPU execution instrumentation support:
 | `libcuda` | `>= 7.0` | `cuLaunchKernel`, `cuLaunchKernelEx`, `cuGraphLaunch`, and the per-thread default stream variants `cuLaunchKernel_ptsz`, `cuLaunchKernelEx_ptsz`, `cuGraphLaunch_ptsz` | None documented |
 
 Since the CUDA runtime implements the driver API, launches in a process that maps both libraries would be observed twice; OBI deduplicates them in the eBPF programs by suppressing the driver API call that a runtime API call on the same thread is still executing.
+
+### GPU device metrics
+
+The opt-in GPU device metrics are `development` stability:
+
+| Requirement | Supported |
+|:------------|:----------|
+| GPU vendor | NVIDIA, through the `libnvidia-ml.so.1` (NVML) that the driver installs on the host; AMD, through the sysfs files of the `amdgpu` driver; Intel, through the sysfs files of the `i915` and `xe` drivers |
+| Host C library (NVIDIA only) | GNU C library |
+| Deployment (NVIDIA only) | OBI runs as root, shares the PID namespace of the host, and has the `SYS_CHROOT` and `SYS_PTRACE` capabilities; on hosts that use AppArmor, it runs with the `unconfined` profile |
+| Deployment (AMD and Intel) | Read access to `/sys` |
+| Configuration | Config v2 only, `capture.instrumentation.gpu.device_metrics` |
+
+See [devdocs/gpu-monitoring.md](devdocs/gpu-monitoring.md#device-metrics) for the metrics and their limitations.
 
 ## Explicitly Out Of Scope
 

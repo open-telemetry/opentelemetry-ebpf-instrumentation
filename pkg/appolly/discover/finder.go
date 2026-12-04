@@ -174,6 +174,7 @@ func (pf *ProcessFinder) Start(ctx context.Context, opts ...ProcessFinderStartOp
 		Cfg:                 pf.cfg,
 		OutputTracerEvents:  tracerEvents,
 		Metrics:             pf.ctxInfo.Metrics,
+		ExternalSpanExport:  pf.ctxInfo.ExternalSpanExport,
 		SpanSignalsShortcut: pf.tracesInput,
 		RuntimeMetrics:      pf.runtimeMetrics,
 		DynamicSelector:     startConfig.dynamicSelector,
@@ -230,8 +231,9 @@ func newGoTracersGroup(
 	pidFilter ebpfcommon.ServiceFilter,
 	cfg *obi.Config,
 	metrics imetrics.Reporter,
+	externalSpanExport bool,
 ) []ebpf.Tracer {
-	return []ebpf.Tracer{gotracer.New(pidFilter, cfg, metrics)}
+	return []ebpf.Tracer{gotracer.New(pidFilter, cfg, metrics, externalSpanExport)}
 }
 
 func newGenericTracersGroup(pidFilter ebpfcommon.ServiceFilter, cfg *obi.Config, metrics imetrics.Reporter) []ebpf.Tracer {

@@ -481,7 +481,7 @@ func attachGoTracer(t *testing.T, pid app.PID, mode config.ContextPropagationMod
 	cfg.EBPF.ContextPropagation = mode
 
 	pidsFilter := ebpfcommon.NewPIDsFilter(&cfg.Discovery, slog.With("component", "tphttp-pids"), imetrics.NoopReporter{})
-	goTracer := New(pidsFilter, &cfg, imetrics.NoopReporter{})
+	goTracer := New(pidsFilter, &cfg, imetrics.NoopReporter{}, false)
 	eventContext := ebpfcommon.NewEBPFEventContext()
 	eventContext.CommonPIDsFilter = pidsFilter
 
@@ -534,7 +534,7 @@ func goFunctionNames(cfg *obi.Config) []string {
 		funcs = append(funcs, sym)
 	}
 
-	tracer := New(nil, cfg, imetrics.NoopReporter{})
+	tracer := New(nil, cfg, imetrics.NoopReporter{}, false)
 	for sym := range tracer.GoProbes() {
 		add(sym)
 	}

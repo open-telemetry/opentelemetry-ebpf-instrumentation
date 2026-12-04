@@ -3,9 +3,10 @@
 OBI instruments the CUDA APIs an application uses to drive an NVIDIA GPU:
 kernel launches, memory copies, allocations, stream and event operations, and
 the introspection calls that reveal which device the work ran on. This is
-execution telemetry about the application's GPU work, not device health
-telemetry such as utilization, temperature, or power, which comes from tools
-like `nvidia-smi` or DCGM.
+execution telemetry about the application's GPU work.
+
+Device telemetry such as utilization, memory, temperature, or power is a
+separate, opt-in feature described under [Device metrics](#device-metrics).
 
 ## Enabling
 
@@ -226,6 +227,275 @@ the GPU instrumentation being enabled.
 6. If the change renames emitted telemetry, record the transformation in
    [telemetry-schema.md](telemetry-schema.md).
 
+## Device metrics
+
+OBI can also report the state of the GPUs of the host: utilization, memory,
+power, temperature, clocks and hardware errors. The GPU and its driver compute
+these numbers, so eBPF cannot observe them. OBI polls them instead, in a way
+that depends on the vendor:
+
+| Vendor | Source |
+|:-------|:-------|
+| NVIDIA | The NVIDIA Management Library (NVML), the source of the numbers that `nvidia-smi` shows |
+| AMD    | The files that the `amdgpu` driver exposes in sysfs |
+| Intel  | The files that the `i915` and `xe` drivers expose in sysfs |
+
+### Enabling
+
+Device metrics are off by default and can only be enabled through Config v2:
+
+```yaml
+extensions:
+  obi:
+    version: "2.0"
+    capture:
+      instrumentation:
+        gpu:
+          device_metrics:
+            enabled: true
+            interval: 30s
+```
+
+`interval` is the time between two readings of the GPUs. `driver_root` is
+described in [Where OBI looks for NVML](#where-obi-looks-for-nvml). As for the
+other metrics, an OpenTelemetry or Prometheus metrics exporter has to be
+enabled; the GPU device metrics are the only feature that can be enabled on
+its own, as they need no eBPF.
+
+### How OBI reads NVML
+
+NVML is a shared library, `libnvidia-ml.so.1`, that the NVIDIA driver installs
+on the host. OBI is a statically linked binary and cannot load a shared
+library, so the NVML code lives in a small helper program that is embedded in
+the OBI binary:
+
+1. `make compile` builds the helper in `pkg/internal/nvml/helper` into
+   `pkg/internal/nvml/embedded/<architecture>`, a directory that OBI embeds
+   when it is compiled. The helper is built without cgo and calls NVML through
+   [purego](https://github.com/ebitengine/purego). The helper is never
+   committed: an OBI compiled before `make nvml-helper-build` has no helper and
+   logs that the NVIDIA metrics are unavailable when they are enabled.
+2. When device metrics are enabled, OBI copies the helper to an anonymous
+   in-memory file and runs it as a child process whose root directory is the
+   root filesystem of the host, `/proc/1/root`. The helper therefore uses the
+   loader, the C library and the NVIDIA library of the host, and nothing is
+   written to the host.
+3. Every `interval`, the helper prints one JSON line with the metric values of
+   each GPU and of each process that uses it, already in the units of the
+   metrics. The record is defined in `pkg/internal/nvml/sample`. NVML only
+   keeps the utilization of the processes for a few seconds, so the helper
+   reads it every second and sends its average over the `interval`.
+4. OBI keeps the values of the most recent sample and reports them each time
+   the metrics are collected. The series of a GPU or a process that went away
+   disappear at the next sample.
+
+If the helper exits, for example because the driver is not installed yet, OBI
+drops the readings and starts it again after one minute.
+
+The OpenTelemetry Collector receiver embeds the helper the same way, when the
+OBI sources it is built from hold it. The release source archive includes the
+helper of each architecture.
+
+### Where OBI looks for NVML
+
+The helper looks for `libnvidia-ml.so.1` in the loader search path of the host,
+and then in the directories where these platforms install the driver:
+
+| Platform | Driver root |
+|:---------|:------------|
+| NVIDIA GPU Operator | `/run/nvidia/driver` |
+| GKE Container-Optimized OS | `/home/kubernetes/bin/nvidia` |
+| GKE Ubuntu, with the driver installer of Google | `/opt/nvidia` |
+| NVIDIA container runtime | `/usr/local/nvidia` |
+
+When the driver is installed elsewhere, set `driver_root` to its directory on
+the host. OBI then looks only there, in `usr/lib/<multiarch>`, `usr/lib64` and
+`lib64`:
+
+```yaml
+device_metrics:
+  enabled: true
+  driver_root: /opt/nvidia
+```
+
+### How OBI reads the AMD and Intel GPUs
+
+The `amdgpu`, `i915` and `xe` drivers expose their values as files under
+`/sys/class/drm/card<N>`, which OBI reads every `interval`. A container sees
+the sysfs of the host, so this needs no helper and no extra permission. OBI
+looks for these GPUs again while it finds none, because a driver can be loaded
+after OBI starts.
+
+### Requirements
+
+The AMD and Intel GPUs only need read access to `/sys`. The NVIDIA GPUs need:
+
+- An NVIDIA driver with `libnvidia-ml.so.1` on a host that uses the GNU C
+  library.
+- OBI runs as root, shares the PID namespace of the host (`hostPID: true` in
+  Kubernetes), and has the `SYS_CHROOT` and `SYS_PTRACE` capabilities, which
+  it needs to use the host filesystem as the root of the helper. A privileged
+  container has all of them.
+- On hosts that use AppArmor, the default profile of the container runtime
+  stops OBI from entering the host filesystem even with these capabilities, so
+  a container that is not privileged needs the `unconfined` AppArmor profile
+  (`appArmorProfile: {type: Unconfined}` in Kubernetes).
+
+### Where the code lives
+
+| Piece                                  | Location                          |
+|:---------------------------------------|:----------------------------------|
+| NVML helper program                    | `pkg/internal/nvml/helper/`       |
+| Record the helper sends, and launcher  | `pkg/internal/nvml/`              |
+| AMD and Intel backends                 | `pkg/internal/gpuolly/sysfs/`     |
+| Metrics, readings and attributes       | `pkg/internal/gpuolly/`           |
+| OTLP and Prometheus metric emitters    | `pkg/export/{otel,prom}/*_gpu.go` |
+| Schema registry                        | `schemas/obi/groups/gpu/`         |
+
+### Metrics
+
+The device metrics are `development` stability: their names and attributes can
+change in any release. The metrics that the OpenTelemetry hardware semantic
+conventions define are imported from them in
+`schemas/obi/groups/gpu/imports.yaml`. The others are declared in
+`schemas/obi/groups/gpu/metrics.yaml`. They follow the naming of the
+conventions and move to the upstream definition once there is one.
+
+| Metric                                 | Instrument    | Unit    | Extra attribute | Vendors |
+|:---------------------------------------|:--------------|:--------|:----------------|:--------|
+| `hw.gpu.utilization`                   | gauge         | 1       | `hw.gpu.task`: `general`, `encoder`, `decoder` | NVIDIA, AMD (`general`) |
+| `hw.gpu.memory.usage`                  | updowncounter | By      | | NVIDIA, AMD |
+| `hw.gpu.memory.limit`                  | updowncounter | By      | | NVIDIA, AMD |
+| `hw.gpu.memory.utilization`            | gauge         | 1       | | NVIDIA, AMD |
+| `hw.gpu.memory.controller.utilization` | gauge         | 1       | | NVIDIA, AMD |
+| `hw.gpu.memory.reserved`               | updowncounter | By      | | NVIDIA |
+| `hw.gpu.memory.remapped_rows`          | gauge         | {row}   | `error.type`: `corrected`, `uncorrected` | NVIDIA |
+| `hw.gpu.speed`                         | gauge         | Hz      | `hw.gpu.clock_domain`: `graphics`, `sm`, `memory` | NVIDIA, AMD (`graphics`, `memory`), Intel (`graphics`) |
+| `hw.gpu.clock.throttled`               | updowncounter | 1       | `hw.gpu.clock.throttle.reason` | NVIDIA |
+| `hw.gpu.xid.errors`                    | counter       | {error} | `hw.gpu.xid.code` | NVIDIA |
+| `hw.power`                             | gauge         | W       | | all |
+| `hw.power.limit`                       | gauge         | W       | `hw.limit_type`: `max` | all |
+| `hw.energy`                            | counter       | J       | | all |
+| `hw.fan.speed`                         | gauge         | rpm     | | AMD, Intel |
+| `hw.fan.speed_ratio`                   | gauge         | 1       | | NVIDIA |
+| `hw.temperature`                       | gauge         | Cel     | `hw.sensor_location` | all |
+| `hw.temperature.limit`                 | gauge         | Cel     | `hw.limit_type`: `high.degraded` (slowdown), `high.critical` (shutdown) | NVIDIA |
+| `hw.errors`                            | counter       | {error} | `error.type`: `corrected`, `uncorrected`, `pcie_replay` | NVIDIA, AMD (`corrected`, `uncorrected`) |
+| `hw.status`                            | updowncounter | 1       | `hw.state`: `ok`, `predicted_failure`, `failed` | NVIDIA |
+| `process.gpu.memory.usage`             | updowncounter | By      | process, service and Kubernetes attributes | NVIDIA |
+| `process.gpu.utilization`              | gauge         | 1       | `hw.gpu.task`: `general`, `encoder`, `decoder`; process, service and Kubernetes attributes | NVIDIA |
+
+Notes on what the values mean:
+
+- A value that a GPU or a driver does not report is omitted.
+- `hw.energy` and `hw.errors` report the totals that the driver keeps. For
+  NVIDIA, the energy and the PCIe replays count since the driver was loaded,
+  and the memory errors over the lifetime of the GPU.
+- A counter of a GPU that stops answering, or of a source that reports nothing
+  while it restarts, keeps the total it reached. Its series stays, so a total
+  that merges several GPUs does not go backwards, and an exporter that reports
+  a counter as a difference does not lose its baseline. The gauges of that GPU
+  are no longer reported.
+- `hw.gpu.memory.controller.utilization` is the fraction of the last sample
+  period during which the GPU memory was being read or written, which
+  `nvidia-smi` shows as memory utilization. `hw.gpu.memory.utilization` is the
+  fraction of the memory in use.
+- `hw.sensor_location` is `die` and `mem` for NVIDIA, the latter only on the
+  GPUs that measure their memory temperature, mostly those with HBM memory.
+  For AMD and Intel it is the label that the driver gives the sensor, such as
+  `edge`, `junction` and `mem` for `amdgpu`.
+- `hw.power` of an Intel GPU that only reports its energy is the energy it
+  consumed between two readings, divided by the time between them.
+- NVML reports the fan speed as a fraction of its maximum, and the AMD and
+  Intel drivers in revolutions per minute.
+- `hw.gpu.xid.errors` counts the Xid errors, the error reports of the NVIDIA
+  driver, since OBI started reading the GPU.
+- `hw.status` reports `1` for the state the GPU is in and `0` for the others. A
+  GPU is `predicted_failure` while a memory row remapping is pending, and
+  `failed` when it ran out of spare rows. A GPU that the driver stopped
+  answering for reports no state at all, rather than a healthy one that
+  nothing confirms.
+- `hw.gpu.clock.throttled` reports `1` for each reason that currently limits
+  the clocks of the GPU and `0` for the others.
+- `process.gpu.utilization` is the average utilization of the process since
+  the previous reading. The other utilization metrics are what the GPU
+  reports when it is read.
+
+Every metric carries `hw.id` and `hw.name`. For NVIDIA, `hw.id` is the NVML
+identifier of the GPU, such as `GPU-4dd8a2f9-1c57-6a0b-9d3e-2f5b7c8e9a10`. It
+is the `uuid` column of `nvidia-smi` and the identifier DCGM uses; the
+`cuda.device.uuid` attribute of the CUDA metrics is the same value without the
+`GPU-` prefix. For AMD it is the `unique_id` that the driver reports, and for
+Intel, or when the AMD driver reports none, the PCI address of the GPU.
+`hw.name` is the product name of the GPU, or its vendor and PCI ID when the
+driver reports no name.
+
+The `hw.gpu.*` and `process.gpu.*` metrics also carry `hw.vendor`
+(`nvidia`, `amd` or `intel`), and optionally `hw.model` and
+`hw.driver_version`. The metrics that the semantic conventions define for any
+hardware component (`hw.power`, `hw.energy`, `hw.errors`, `hw.status`), and
+`hw.power.limit`, carry `hw.type="gpu"` instead.
+
+The process metrics are reported for the processes that OBI instruments and
+exports application metrics for. They carry `process.pid`,
+`process.executable.name`, `service.name` and `service.namespace`, and
+optionally `service.instance.id`. In Kubernetes they also carry the same
+Kubernetes attributes as the application metrics, such as the namespace, pod,
+container and owner of the process, which makes it possible to tell how much
+of a shared GPU each pod uses.
+
+The attributes of every metric can be changed through
+`capture.attributes.select`. When a selection removes the attribute that tells
+two readings apart, OBI reports them as one series: it adds up counters and
+up-down counters, and keeps the highest value of gauges.
+
+### Limitations
+
+- The GPU usage of a process is only reported for NVIDIA GPUs.
+- NVML does not report utilization per process on every GPU. Where it does
+  not, `process.gpu.utilization` is omitted.
+- The NVIDIA GPUs are listed when the helper starts. A GPU added later is
+  reported after the helper restarts. An AMD or Intel GPU added after OBI
+  found another one is not reported until OBI restarts.
+- An OpenTelemetry Collector receiver built from OBI sources that do not hold
+  the helper reports no NVIDIA metrics.
+
+#### Shared GPUs
+
+OBI reports the devices the drivers expose and attributes the work it sees to
+the processes it instruments. It does not know how a GPU was divided among
+workloads, so no way of sharing a GPU is reported as such.
+
+- **MIG.** OBI lists the parent devices, so a GPU split into instances is
+  reported as one device and the instances are invisible. NVML reports no
+  utilization at all while MIG is enabled, neither for the device nor per
+  process, so only memory, power, temperature and the error counters are left,
+  and they cover the whole GPU.
+- **Time-slicing.** The processes that share a time-sliced GPU are still
+  reported one by one, but the device metrics belong to the whole GPU and
+  cannot be divided among them, and nothing says how many replicas the device
+  was advertised as, or which share a pod was promised.
+- **MPS.** The MPS server owns the CUDA context and runs the work of its
+  clients, so NVML attributes the memory and the utilization to
+  `nvidia-cuda-mps-server` rather than to the client processes. OBI does not
+  instrument that server and does not use the MPS-specific NVML queries, so
+  the usage of the clients is missing.
+- **vGPU.** A guest sees whatever the hypervisor exposes, usually fewer
+  metrics than the physical GPU reports, and OBI does not use the host-side
+  vGPU queries that attribute usage to each guest.
+- **Fractional schedulers**, such as KAI Scheduler and HAMi. The fraction a
+  pod was given lives in the scheduler and in the annotations it writes, which
+  OBI does not read, so the usage of a process has nothing to be compared
+  against.
+- **Kubernetes allocations.** OBI does not report the GPU requests and limits
+  of a container (`nvidia.com/gpu`, `amd.com/gpu`, `gpu.intel.com/i915`), nor
+  the resource claims of dynamic resource allocation, so usage cannot be
+  compared with what was allocated.
+- **AMD and Intel partitioning.** Compute and memory partitions, such as the
+  SPX, CPX and NPS modes of AMD, and SR-IOV virtual functions are reported as
+  the devices the driver exposes, without saying which partition or function a
+  device is.
+
 ## Testing without a GPU
 
 `TestGPUCudaMetrics` in `internal/test/integration/gpu_metrics_test.go` runs
@@ -234,3 +504,10 @@ and `libcuda.so.1` libraries from the stub sources in
 `internal/test/integration/components/gpu-cuda-tester/`, and
 `docker-compose-gpu.yml` forces `OTEL_EBPF_INSTRUMENT_CUDA=on` so the gpuevent
 tracer loads.
+
+The device metrics are tested without a GPU too. The tests in
+`pkg/internal/gpuolly/sysfs` read the AMD and Intel files from a sysfs tree in
+a temporary directory. The tests in `pkg/internal/nvml/helper` run the helper
+code against an NVML library whose functions are Go functions, and
+`fixture_linux_test.go` loads a real shared library, built from
+`testdata/nvml.c`, the way the helper does on a host.
