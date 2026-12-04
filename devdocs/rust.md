@@ -129,7 +129,6 @@ and updates `configs/offsets/rust_versions.json`, the consolidated dependency sn
 `configs/offsets/rust_dependencies.json`, and
 `pkg/internal/ebpf/generictracer/rust_offsets.json`. The updater reads that database
 once and skips architecture/version/feature combinations already recorded.
-Runtime selection checks that the offsets it needs are available before using them. No separate measurement cache is needed.
 `make update-offsets` includes this target. `make docker-update-rust-offsets`
 provides the cross compilers in a container; the scheduled CI job runs the native
 target with its build tools installed.
@@ -147,9 +146,9 @@ and `-targets` to limit the work. A forced measurement replaces the offsets
 recorded for its architecture, Rustls version, and feature variant by any
 compiler.
 
-The database stores each distinct type layout once. Runtime offset selection uses
-architecture, Rustls version, and feature coverage independently of the compiler
-version. Compiler records retain measurement provenance and identify executables
+The database stores each distinct type layout once, keyed by architecture,
+Rustls version, and feature coverage independently of the compiler version.
+Compiler records retain measurements and identify executables
 that retain only a compiler commit. Stable Rust 1.97+ support is checked separately.
 On each pull request targeting `main` or a release branch, and on pushes to those
 branches, CI builds the newest recorded Rustls release with the latest stable
@@ -172,14 +171,6 @@ measured later in the same run are still checked against the replacement.
 The fixtures measure combinations of `tls12`, `quic` (before 0.22), and
 `secret_extraction` (0.20.7 through 0.21). `std` is required for the buffered
 reader in 0.23. New Rustls minors require an audit of feature-dependent fields.
-Selection requires complete variant coverage and matching offsets across all
-variants: executable source paths and cargo-auditable dependency versions do not
-identify Cargo features. Ambiguous layouts disable Rustls private-layout probes;
-Tokio tracking and generic tracing remain available.
-
-Compiler-only entries remain available for Tokio even when Rustls offsets cannot
-be selected. Customer executables need retained probe symbols and identifiable
-versions, but do not need DWARF symbols.
 
 ## Testing wrong parents
 
