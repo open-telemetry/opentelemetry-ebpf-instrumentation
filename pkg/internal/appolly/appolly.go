@@ -103,7 +103,7 @@ func NewWithProtocolMetricSelection(ctx context.Context, ctxInfo *global.Context
 		&metadata.MetadataProvider{
 			K8sInformer:         ctxInfo.K8sInformer,
 			DetectedClusterName: ctxInfo.NodeMeta.KubernetesClusterName,
-			CloudMetadata:       config.CloudMetadata,
+			ResourceDetectors:   config.ResourceDetectors,
 		},
 		&config.Attributes.Kubernetes,
 		processEventsHostDecorated,

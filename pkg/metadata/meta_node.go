@@ -126,7 +126,7 @@ func NewNodeMeta(
 	}, retryCfg)
 }
 
-// NewNodeMetaWithMetadataProvider applies the provider's cloud detection settings.
+// NewNodeMetaWithMetadataProvider applies the provider's resource detector selection.
 func NewNodeMetaWithMetadataProvider(
 	ctx context.Context,
 	overrideHost string,
@@ -141,21 +141,21 @@ func NewNodeMetaWithMetadataProvider(
 		kubeNodeFetcher(provider.K8sInformer),
 	}
 
-	detectors := provider.CloudMetadata.Detectors
+	detectors := provider.ResourceDetectors
 	if detectors == nil {
-		detectors = []CloudDetector{CloudDetectorAzureVM, CloudDetectorGCP, CloudDetectorEC2, CloudDetectorECS}
+		detectors = defaultResourceDetectors
 	}
 	for _, detector := range detectors {
 		switch detector {
-		case CloudDetectorAzureVM:
+		case ResourceDetectorAzureVM:
 			fetchers = append(fetchers, otelNodeFetcher(ClusterAzureVM, azurevm.NewResourceDetector(
 				azurevm.WithAttributeFilter(azureVMAttributeFilter),
 			)))
-		case CloudDetectorGCP:
+		case ResourceDetectorGCP:
 			fetchers = append(fetchers, otelNodeFetcher(ClusterGCP, gcp.NewDetector()))
-		case CloudDetectorEC2:
+		case ResourceDetectorEC2:
 			fetchers = append(fetchers, ec2NodeFetcher)
-		case CloudDetectorECS:
+		case ResourceDetectorECS:
 			fetchers = append(fetchers, ecsNodeFetcher)
 		case "host":
 			fetchers = append(fetchers, otelNodeFetcher(0, &hostResourceDetector{}))

@@ -12,7 +12,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/metadata"
 )
 
-func cloudDetectors(src *otelconfx.ExperimentalResourceDetection) ([]metadata.CloudDetector, error) {
+func resourceDetectors(src *otelconfx.ExperimentalResourceDetection) (metadata.ResourceDetectors, error) {
 	if src == nil {
 		return nil, nil
 	}
@@ -20,7 +20,7 @@ func cloudDetectors(src *otelconfx.ExperimentalResourceDetection) ([]metadata.Cl
 		return nil, unsupportedV2Field("resource.detection/development.attributes")
 	}
 
-	detectors := make([]metadata.CloudDetector, 0, len(src.Detectors))
+	detectors := make(metadata.ResourceDetectors, 0, len(src.Detectors))
 	for i, entry := range src.Detectors {
 		path := fmt.Sprintf("resource.detection/development.detectors[%d]", i)
 		options, err := schema.ResourceDetectorOptions(entry)
@@ -44,13 +44,13 @@ func cloudDetectors(src *otelconfx.ExperimentalResourceDetection) ([]metadata.Cl
 					return nil, err
 				}
 			}
-			detectors = append(detectors, metadata.CloudDetector(name))
+			detectors = append(detectors, metadata.ResourceDetector(name))
 		}
 	}
 	return detectors, nil
 }
 
-func resourceDetection(detectors []metadata.CloudDetector) *otelconfx.ExperimentalResourceDetection {
+func resourceDetection(detectors metadata.ResourceDetectors) *otelconfx.ExperimentalResourceDetection {
 	if detectors == nil {
 		return nil
 	}
@@ -58,13 +58,13 @@ func resourceDetection(detectors []metadata.CloudDetector) *otelconfx.Experiment
 	for _, detector := range detectors {
 		entry := otelconfx.ExperimentalResourceDetector{}
 		switch detector {
-		case metadata.CloudDetectorEC2:
+		case metadata.ResourceDetectorEC2:
 			entry.AWSEC2 = otelconfx.ExperimentalAWSEC2ResourceDetector{}
-		case metadata.CloudDetectorECS:
+		case metadata.ResourceDetectorECS:
 			entry.AWSECS = otelconfx.ExperimentalAWSECSResourceDetector{}
-		case metadata.CloudDetectorAzureVM:
+		case metadata.ResourceDetectorAzureVM:
 			entry.AzureVM = otelconfx.ExperimentalAzureVMResourceDetector{}
-		case metadata.CloudDetectorGCP:
+		case metadata.ResourceDetectorGCP:
 			entry.GCP = otelconfx.ExperimentalGCPResourceDetector{}
 		case "aws.eks":
 			entry.AWSEKS = otelconfx.ExperimentalAWSEKSResourceDetector{}

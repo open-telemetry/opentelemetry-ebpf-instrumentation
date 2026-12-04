@@ -319,8 +319,8 @@ func BuildCommonContextInfo(
 		ctx,
 		config.Attributes.HostID.Override,
 		&metadata.MetadataProvider{
-			K8sInformer:   ctxInfo.K8sInformer,
-			CloudMetadata: config.CloudMetadata,
+			K8sInformer:       ctxInfo.K8sInformer,
+			ResourceDetectors: config.ResourceDetectors,
 		},
 		config.Attributes.MetadataRetry,
 	)

@@ -59,21 +59,21 @@ func TestNodeMetaSelectedCloudRequests(t *testing.T) {
 
 	for _, tc := range []struct {
 		name      string
-		detectors []CloudDetector
+		detectors ResourceDetectors
 		features  NodeFeatures
 		region    string
 	}{
-		{"none", []CloudDetector{}, 0, ""},
-		{"EC2", []CloudDetector{CloudDetectorEC2}, ClusterEC2, "us-east-1"},
-		{"ECS", []CloudDetector{CloudDetectorECS}, ClusterECS, "us-west-2"},
-		{"EC2 then ECS", []CloudDetector{CloudDetectorEC2, CloudDetectorECS}, ClusterEC2 | ClusterECS, "us-west-2"},
-		{"ECS then EC2", []CloudDetector{CloudDetectorECS, CloudDetectorEC2}, ClusterEC2 | ClusterECS, "us-east-1"},
+		{"none", ResourceDetectors{}, 0, ""},
+		{"EC2", ResourceDetectors{ResourceDetectorEC2}, ClusterEC2, "us-east-1"},
+		{"ECS", ResourceDetectors{ResourceDetectorECS}, ClusterECS, "us-west-2"},
+		{"EC2 then ECS", ResourceDetectors{ResourceDetectorEC2, ResourceDetectorECS}, ClusterEC2 | ClusterECS, "us-west-2"},
+		{"ECS then EC2", ResourceDetectors{ResourceDetectorECS, ResourceDetectorEC2}, ClusterEC2 | ClusterECS, "us-east-1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ec2Requests.Store(0)
 			ecsRequests.Store(0)
 			node := NewNodeMetaWithMetadataProvider(t.Context(), "host-override", &MetadataProvider{
-				CloudMetadata: CloudMetadataConfig{Detectors: tc.detectors},
+				ResourceDetectors: tc.detectors,
 			}, DefaultRetryConfig)
 			assert.Equal(t, "host-override", node.HostID)
 			assert.Equal(t, tc.features, node.Features)

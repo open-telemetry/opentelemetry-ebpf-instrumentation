@@ -80,7 +80,7 @@ func (f *Flows) buildPipeline(ctx context.Context) (*swarm.Runner, error) {
 		&metadata.MetadataProvider{
 			K8sInformer:         f.ctxInfo.K8sInformer,
 			DetectedClusterName: f.ctxInfo.NodeMeta.KubernetesClusterName,
-			CloudMetadata:       f.cfg.CloudMetadata,
+			ResourceDetectors:   f.cfg.ResourceDetectors,
 		},
 		recordAttrs,
 		dedupedEBPFFlows, kubeDecoratedFlows), swarm.WithID("K8sMetadataDecorator"))

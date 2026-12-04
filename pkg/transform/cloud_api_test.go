@@ -68,8 +68,8 @@ extensions:
 			require.NoError(t, err)
 			cfg, err := convert.DocumentToRuntime(doc)
 			require.NoError(t, err)
-			require.NotNil(t, cfg.CloudMetadata.Detectors)
-			require.Empty(t, cfg.CloudMetadata.Detectors)
+			require.NotNil(t, cfg.ResourceDetectors)
+			require.Empty(t, cfg.ResourceDetectors)
 
 			var requests atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -101,7 +101,7 @@ extensions:
 				require.Positive(t, requests.Load())
 			}
 			require.Empty(t, node.Features)
-			require.Empty(t, cfg.CloudMetadata.Detectors)
+			require.Empty(t, cfg.ResourceDetectors)
 			cfg.NameResolver.Sources = nil
 			require.Empty(t, transform.CloudMetadataRefreshersWithConfig(t.Context(), node, cfg.NameResolver, cfg.CloudMetadata))
 		})

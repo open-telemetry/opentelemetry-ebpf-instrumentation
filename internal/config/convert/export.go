@@ -532,7 +532,7 @@ func resource(cfg *obi.Config) *otelconfx.Resource {
 	if cfg.Attributes.HostID.Override != "" {
 		attributes = append(attributes, stringAttribute("host.id", cfg.Attributes.HostID.Override))
 	}
-	return &otelconfx.Resource{Attributes: attributes, DetectionDevelopment: resourceDetection(cfg.CloudMetadata.Detectors)}
+	return &otelconfx.Resource{Attributes: attributes, DetectionDevelopment: resourceDetection(cfg.ResourceDetectors)}
 }
 
 func stringAttribute(name, value string) otelconfx.AttributeNameValue {
