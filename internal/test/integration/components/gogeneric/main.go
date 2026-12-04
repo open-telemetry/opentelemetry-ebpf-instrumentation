@@ -21,9 +21,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gofiber/fiber/v2"
-	"github.com/gofiber/fiber/v2/middleware/logger"
-	"github.com/gofiber/fiber/v2/middleware/recover"
+	"github.com/gofiber/fiber/v3"
+	"github.com/gofiber/fiber/v3/middleware/logger"
+	"github.com/gofiber/fiber/v3/middleware/recover"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"github.com/valyala/fasthttp"
 )
@@ -171,7 +171,7 @@ func newKafkaClient(brokers string) *kgo.Client {
 }
 
 // handleHome returns a welcome message
-func handleHome(c *fiber.Ctx) error {
+func handleHome(c fiber.Ctx) error {
 	return c.JSON(fiber.Map{
 		"message": "Welcome to Fiber Example Server",
 		"endpoints": []string{
@@ -185,7 +185,7 @@ func handleHome(c *fiber.Ctx) error {
 }
 
 // handleHello returns a greeting with optional name parameter
-func handleHello(c *fiber.Ctx) error {
+func handleHello(c fiber.Ctx) error {
 	name := c.Query("name", "World")
 	return c.JSON(fiber.Map{
 		"message": "Hello, " + name + "!",
@@ -193,20 +193,20 @@ func handleHello(c *fiber.Ctx) error {
 }
 
 // handleTime returns the current server time
-func handleTime(c *fiber.Ctx) error {
+func handleTime(c fiber.Ctx) error {
 	return c.JSON(fiber.Map{
 		"time": time.Now().Format(time.RFC3339),
 	})
 }
 
 // handleEcho echoes back the request body
-func handleEcho(c *fiber.Ctx) error {
+func handleEcho(c fiber.Ctx) error {
 	type EchoRequest struct {
 		Message string `json:"message"`
 	}
 
 	var req EchoRequest
-	if err := c.BodyParser(&req); err != nil {
+	if err := c.Bind().Body(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 			"error": "Invalid request body",
 		})
@@ -218,7 +218,7 @@ func handleEcho(c *fiber.Ctx) error {
 }
 
 // handlePingGoogle calls google.com and returns OK if successful
-func handlePingGoogle(c *fiber.Ctx) error {
+func handlePingGoogle(c fiber.Ctx) error {
 	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
 	resp, err := client.Get("https://www.google.com")
 	if err != nil {
@@ -232,7 +232,7 @@ func handlePingGoogle(c *fiber.Ctx) error {
 }
 
 // handlePingGoogleFastHTTP calls google.com using fasthttp and returns OK if successful
-func handlePingGoogleFastHTTPFiber(c *fiber.Ctx) error {
+func handlePingGoogleFastHTTPFiber(c fiber.Ctx) error {
 	client := &fasthttp.Client{TLSConfig: &tls.Config{InsecureSkipVerify: true}} //nolint:gosec
 	req := fasthttp.AcquireRequest()
 	resp := fasthttp.AcquireResponse()
@@ -268,7 +268,7 @@ func handlePingGoogleFastHTTP() http.HandlerFunc {
 	}
 }
 
-func handlePingGoogleFast(c *fiber.Ctx) error {
+func handlePingGoogleFast(c fiber.Ctx) error {
 	client := &fasthttp.Client{TLSConfig: &tls.Config{InsecureSkipVerify: true}} //nolint:gosec
 	req := fasthttp.AcquireRequest()
 	resp := fasthttp.AcquireResponse()
