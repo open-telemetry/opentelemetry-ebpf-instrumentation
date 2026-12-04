@@ -5,6 +5,7 @@
 package docker // import "go.opentelemetry.io/obi/internal/test/integration/components/docker"
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -498,6 +499,27 @@ func (c *Compose) ExecOutput(service string, args ...string) (string, error) {
 		}
 	}
 	return strings.TrimSpace(string(output)), err
+}
+
+// ServiceContainerID returns the ID of the single running container for a Compose service.
+func (c *Compose) ServiceContainerID(ctx context.Context, service string) (string, error) {
+	cmdArgs := c.composeArgs("ps", "--quiet", service)
+	cmd := exec.CommandContext(ctx, "docker", cmdArgs...)
+	cmd.Env = c.Env
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	output, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("docker compose ps for service %q: %w; stdout: %s; stderr: %s",
+			service, err, strings.TrimSpace(string(output)), strings.TrimSpace(stderr.String()))
+	}
+
+	ids := strings.Fields(string(output))
+	if len(ids) != 1 {
+		return "", fmt.Errorf("docker compose ps for service %q returned %d container IDs, want exactly one: %s",
+			service, len(ids), strings.TrimSpace(string(output)))
+	}
+	return ids[0], nil
 }
 
 func (c *Compose) composePaths() []string {

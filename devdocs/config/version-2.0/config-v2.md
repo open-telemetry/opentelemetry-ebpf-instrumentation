@@ -680,6 +680,24 @@ This field is available through Config v2 only.
 Runtime `filter` fields are reserved by the schema but non-empty values are not
 supported by the current adapter; use capture rules for workload selection.
 
+### Dynamic spans on capture rules
+
+`capture.rules[].refine.spans/development` is the experimental, opt-in list for
+per-rule dynamic spans. An omitted or empty list leaves them off. Currently,
+the Java and Node.js adapters support only `on.function`. `function_noret` and
+USDT targets are reserved schema shapes, not supported runtime targets. For
+supported, compatible Java and Node.js agents already running under OBI,
+refreshing the configuration file can add, replace, or clear dynamic span rules
+without restarting OBI or the workload. An omitted or empty list clears the
+rules for that workload. Refreshing does not undo completed spans or change
+spans already in flight. Unsupported or incompatible resident agents might not
+be updated, and not every function reference can necessarily be wrapped. The
+Collector continues to use its startup configuration. This file refresh does
+not add a Collector configuration refresh mechanism. For current runtime
+support, see the [dynamic instrumentation reference](dynamic-instrumentation.md).
+The proposed Java method selector is described in the
+[Java method reference contract](java-method-reference.md).
+
 ### `capture.network` Section
 
 The `capture.network` section defines how network observability is configured, including endpoint identity, selection criteria, flow lifecycle controls, interface discovery behavior, enrichment options, and diagnostics.

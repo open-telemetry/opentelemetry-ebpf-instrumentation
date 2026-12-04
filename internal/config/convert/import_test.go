@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v3"
 
+	"go.opentelemetry.io/obi/internal/config/dynamicspan"
 	"go.opentelemetry.io/obi/internal/config/schema"
 	"go.opentelemetry.io/obi/pkg/appolly/services"
 	"go.opentelemetry.io/obi/pkg/config"
@@ -21,6 +22,267 @@ import (
 	"go.opentelemetry.io/obi/pkg/obi"
 	"go.opentelemetry.io/obi/pkg/transform"
 )
+
+func TestRuntimeConverterAcceptsJavaDynamicSpans(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name      string
+		match     string
+		reference string
+		wantLangs string
+	}{
+		{name: "without language filter", match: "{process: {open_ports: 8080}}", reference: "com.example.Foo#bar"},
+		{name: "wildcard language filter", match: `{process: {language_glob: ["*"]}}`, reference: "com.example.Foo#bar", wantLangs: "*"},
+		{name: "mixed supported and unsupported languages", match: `{process: {language_glob: [go, java]}}`, reference: "com.example.Foo#bar", wantLangs: "{go,java}"},
+		{name: "explicit language filter remains", match: "{process: {language_glob: [nodejs]}}", reference: "com.example.Foo#bar", wantLangs: "nodejs"},
+		{name: "malformed selector deferred to Java runtime", match: "{process: {language_glob: [java]}}", reference: "com.example.Foo#", wantLangs: "java"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			config := `file_format: "1.0"
+extensions:
+  obi:
+    version: "2.0"
+    capture:
+      rules:
+        - action: include
+          match: ` + tc.match + `
+          refine:
+            spans/development:
+              - name: example
+                on: {function: "` + tc.reference + `"}
+`
+			_, extension, err := schema.ParseStandaloneYAML([]byte(config))
+			require.NoError(t, err)
+			converted, plan, err := V2ToRuntimeWithRulePlan(extension)
+			require.NoError(t, err)
+			var dynamicSelector *services.GlobAttributes
+			var spans []dynamicspan.Span
+			for i := range converted.Discovery.Instrument {
+				if configured := plan.Glob[i]; len(configured) > 0 {
+					dynamicSelector = &converted.Discovery.Instrument[i]
+					spans = configured
+					break
+				}
+			}
+			require.NotNil(t, dynamicSelector)
+			require.Equal(t, []dynamicspan.Span{{Name: "example", FunctionReference: tc.reference}}, spans)
+			require.Equal(t, tc.wantLangs, globString(dynamicSelector.Languages))
+		})
+	}
+}
+
+func TestRuntimeConverterAcceptsDynamicSpanRegexForNodejs(t *testing.T) {
+	t.Parallel()
+	config := `file_format: "1.0"
+extensions:
+  obi:
+    version: "2.0"
+    capture:
+      rules:
+        - action: include
+          match: {process: {language_regex: "^nodejs$"}}
+          refine:
+            spans/development:
+              - name: example
+                on: {function: "com.example.Foo#bar"}
+`
+	_, extension, err := schema.ParseStandaloneYAML([]byte(config))
+	require.NoError(t, err)
+	_, plan, err := V2ToRuntimeWithRulePlan(extension)
+	require.NoError(t, err)
+	require.NotEmpty(t, plan.Regex)
+}
+
+func TestRuntimeConverterAcceptsNodeDynamicSpansWithOptionalLanguageSelector(t *testing.T) {
+	t.Parallel()
+
+	for _, match := range []string{
+		`{process: {exe_path_glob: ["/opt/app"]}}`,
+		`{process: {language_glob: [nodejs]}}`,
+	} {
+		config := `file_format: "1.0"
+extensions:
+  obi:
+    version: "2.0"
+    capture:
+      rules:
+        - action: include
+          match: ` + match + `
+          refine:
+            spans/development:
+              - name: checkout.place_order
+                on: {function: "**/checkout.js:exports.placeOrder"}
+`
+		_, extension, err := schema.ParseStandaloneYAML([]byte(config))
+		require.NoError(t, err)
+		converted, plan, err := V2ToRuntimeWithRulePlan(extension)
+		require.NoError(t, err)
+		var dynamicSelector *services.GlobAttributes
+		var spans []dynamicspan.Span
+		for i := range converted.Discovery.Instrument {
+			if configured := plan.Glob[i]; len(configured) > 0 {
+				dynamicSelector = &converted.Discovery.Instrument[i]
+				spans = configured
+				break
+			}
+		}
+		require.NotNil(t, dynamicSelector)
+		require.Equal(t, []dynamicspan.Span{{
+			Name:              "checkout.place_order",
+			FunctionReference: "**/checkout.js:exports.placeOrder",
+		}}, spans)
+	}
+}
+
+func TestRuntimeConverterRejectsDynamicSpanLanguageSelectorsWithoutJavaOrNodejs(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name  string
+		match string
+	}{
+		{name: "glob only", match: `{process: {language_glob: [go]}}`},
+		{name: "regex only", match: `{process: {language_regex: "^go$"}}`},
+		{name: "glob union has no supported runtime", match: `{process: {language_glob: [go, python]}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			config := `file_format: "1.0"
+extensions:
+  obi:
+    version: "2.0"
+    capture:
+      rules:
+        - action: include
+          match: ` + tc.match + `
+          refine:
+            spans/development:
+              - name: example
+                on: {function: "com.example.Foo#bar"}
+`
+			_, extension, err := schema.ParseStandaloneYAML([]byte(config))
+			require.NoError(t, err)
+			_, err = V2ToRuntime(extension)
+			require.ErrorContains(t, err, "must match java or nodejs")
+		})
+	}
+}
+
+func TestV2DynamicSpanPlanFollowsRuleOrderingAndDefaultInsert(t *testing.T) {
+	config := `file_format: "1.0"
+extensions:
+  obi:
+    version: "2.0"
+    capture:
+      policy:
+        default_action: include
+        match_order: first_match_wins
+      rules:
+        - action: include
+          match: {process: {exe_path_glob: ["/first/*"]}}
+          refine:
+            spans/development:
+              - name: first
+                on: {function: "com.example.First#run"}
+        - action: include
+          match: {process: {exe_path_glob: ["/second/*"]}}
+          refine:
+            spans/development:
+              - name: second
+                on: {function: "com.example.Second#run"}
+`
+	_, extension, err := schema.ParseStandaloneYAML([]byte(config))
+	require.NoError(t, err)
+	converted, plan, err := V2ToRuntimeWithRulePlan(extension)
+	require.NoError(t, err)
+
+	got := map[string][]dynamicspan.Span{}
+	for i := range converted.Discovery.Instrument {
+		selector := &converted.Discovery.Instrument[i]
+		switch {
+		case selector.Path.MatchString("/first/app"):
+			got["first"] = plan.Glob[i]
+		case selector.Path.MatchString("/second/app"):
+			got["second"] = plan.Glob[i]
+		case selector.Path.MatchString("/other/app"):
+			require.Empty(t, plan.Glob[i], "default include must not inherit a rule's spans")
+		}
+	}
+	require.Equal(t, []dynamicspan.Span{{Name: "first", FunctionReference: "com.example.First#run"}}, got["first"])
+	require.Equal(t, []dynamicspan.Span{{Name: "second", FunctionReference: "com.example.Second#run"}}, got["second"])
+}
+
+func TestRuntimeConverterRejectsUnsupportedJavaDynamicSpans(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		match   string
+		span    string
+		wantErr string
+	}{
+		{name: "attributes", match: "java", span: `on: {function: "com.example.Foo#bar"}
+                attributes: [{name: id, argument: {index: 0}}]`, wantErr: ".attributes and automatic_attributes are not currently supported"},
+		{name: "unsupported target", match: "java", span: `on: {function_noret: "com.example.Foo#bar"}`, wantErr: ".on.function is the only currently supported Java span target"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config := `file_format: "1.0"
+extensions:
+  obi:
+    version: "2.0"
+    capture:
+      rules:
+        - action: include
+          match: {process: {language_glob: [` + tc.match + `]}}
+          refine:
+            spans/development:
+              - name: example
+                ` + tc.span + `
+`
+			_, extension, err := schema.ParseStandaloneYAML([]byte(config))
+			require.NoError(t, err)
+			_, err = V2ToRuntime(extension)
+			require.ErrorContains(t, err, tc.wantErr)
+		})
+	}
+}
+
+func TestV2ToRuntimeAllowsEmptySpansRefinementOnExclude(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		refine string
+	}{
+		{name: "omitted"},
+		{name: "empty", refine: "refine: {spans/development: []}"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			config := `file_format: "1.0"
+extensions:
+  obi:
+    version: "2.0"
+    capture:
+      rules:
+        - action: exclude
+          match: {process: {exe_path_glob: ["/tmp/*"]}}
+          ` + tc.refine + `
+`
+			_, extension, err := schema.ParseStandaloneYAML([]byte(config))
+			require.NoError(t, err)
+			if tc.name == "empty" {
+				require.NotNil(t, extension.Capture.Rules[0].Refine.Spans)
+				require.Empty(t, extension.Capture.Rules[0].Refine.Spans)
+			}
+
+			_, err = V2ToRuntime(extension)
+			require.NoError(t, err)
+		})
+	}
+}
 
 func TestV2ToRuntimeDefaultExportFoundation(t *testing.T) {
 	t.Parallel()

@@ -8,6 +8,7 @@ package javaagent
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"log/slog"
@@ -22,6 +23,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.opentelemetry.io/obi/internal/config/dynamicspan"
 	"go.opentelemetry.io/obi/pkg/appolly/app"
 	"go.opentelemetry.io/obi/pkg/appolly/app/svc"
 	"go.opentelemetry.io/obi/pkg/appolly/discover/exec"
@@ -549,6 +551,7 @@ func TestJavaInjector_AttachOpts(t *testing.T) {
 		debug          bool
 		debugBB        bool
 		runtimeMetrics bool
+		dynamicSpans   []dynamicspan.Span
 		expected       string
 	}{
 		{
@@ -581,6 +584,12 @@ func TestJavaInjector_AttachOpts(t *testing.T) {
 			runtimeMetrics: true,
 			expected:       "=debug=true,debugBB=true,runtimeMetrics=true,runtimeMetricsIntervalNanos=2000000000",
 		},
+		{
+			name:         "dynamic spans only",
+			dynamicSpans: []dynamicspan.Span{{Name: "checkout.place_order", FunctionReference: "com.example.Checkout#placeOrder()"}},
+			expected: "=dynamicSpans=" + base64.RawURLEncoding.EncodeToString([]byte("checkout.place_order")) + "." +
+				base64.RawURLEncoding.EncodeToString([]byte("com.example.Checkout#placeOrder()")),
+		},
 	}
 
 	for _, tt := range tests {
@@ -610,10 +619,25 @@ func TestJavaInjector_AttachOpts(t *testing.T) {
 			}
 
 			runtimeMetricsEnabled := ie.FileInfo.ServiceAttrs().Features.AppRuntime()
-			result := injector.attachOpts(runtimeMetricsEnabled)
+			result := injector.attachOpts(runtimeMetricsEnabled, tt.dynamicSpans)
 			assert.Equal(t, tt.expected, result)
 		})
 	}
+}
+
+func TestJavaInjector_AttachOptsKeepsDynamicSpansProcessScoped(t *testing.T) {
+	injector := &JavaInjector{cfg: &obi.Config{}, log: slog.Default()}
+	selected := injector.attachOpts(false, []dynamicspan.Span{{Name: "selected", FunctionReference: "com.example.Selected#run()"}})
+	unselected := injector.attachOpts(false, nil)
+	require.Contains(t, selected, "dynamicSpans=")
+	require.Empty(t, unselected)
+}
+
+func TestJavaInjector_DynamicSpanUpdateOptsAlwaysMarksReplacement(t *testing.T) {
+	injector := &JavaInjector{cfg: &obi.Config{}, log: slog.Default()}
+	assert.Equal(t, "=updateDynamicSpans=true", injector.dynamicSpanUpdateOpts(nil))
+	assert.Contains(t, injector.dynamicSpanUpdateOpts([]dynamicspan.Span{{Name: "selected", FunctionReference: "com.example.Selected#run()"}}),
+		"updateDynamicSpans=true")
 }
 
 func TestJavaInjector_HeaderPropagationAttachOpts(t *testing.T) {
@@ -637,7 +661,7 @@ func TestJavaInjector_HeaderPropagationAttachOpts(t *testing.T) {
 			cfg.EBPF.ContextPropagation = tc.mode
 			var logs bytes.Buffer
 			injector := &JavaInjector{cfg: cfg, log: slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))}
-			assert.Equal(t, tc.want, injector.attachOpts(false))
+			assert.Equal(t, tc.want, injector.attachOpts(false, nil))
 			if !tc.mode.HasHeaders() {
 				assert.Contains(t, logs.String(), "effective=disabled")
 			} else if !tc.supported {
@@ -766,6 +790,130 @@ func TestJavaInjector_NewExecutableReportsWithheldSignal(t *testing.T) {
 	require.ErrorIs(t, err, jvm.ErrSignalWithheld)
 	assert.NotContains(t, err.Error(), "unsupported Java version")
 	assert.Equal(t, 1, attacher.attempts)
+}
+
+type loadedAgentAttacher struct {
+	properties string
+	loads      []string
+	commands   [][]string
+}
+
+func (*loadedAgentAttacher) Init()                         {}
+func (*loadedAgentAttacher) Cleanup(context.Context) error { return nil }
+func (*loadedAgentAttacher) Terminate() error              { return nil }
+func (a *loadedAgentAttacher) Attach(
+	_ context.Context,
+	_ *procs.ProcessHandle,
+	command []string,
+	_ bool,
+) (io.ReadCloser, error) {
+	a.commands = append(a.commands, append([]string(nil), command...))
+	switch strings.Join(command, " ") {
+	case "jcmd VM.version":
+		return io.NopCloser(strings.NewReader("JDK 17\n")), nil
+	case "jcmd VM.class_hierarchy":
+		return io.NopCloser(strings.NewReader("io.opentelemetry.obi.java.Agent/0x1234\n")), nil
+	case "jcmd VM.system_properties":
+		return io.NopCloser(strings.NewReader(a.properties)), nil
+	default:
+		if len(command) == 4 && command[0] == "load" && command[1] == "instrument" {
+			a.loads = append(a.loads, command[3])
+			return io.NopCloser(strings.NewReader("return code: 0\n")), nil
+		}
+		return nil, fmt.Errorf("unexpected JVM attach command: %v", command)
+	}
+}
+
+func TestJavaInjector_NewExecutableReconcilesLoadedAgentDynamicSpans(t *testing.T) {
+	pid := app.PID(os.Getpid())
+	startTime, err := procs.StartTime(pid)
+	require.NoError(t, err)
+	process, err := procs.OpenProcessHandle(pid, startTime)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, process.Close()) })
+
+	selected := []dynamicspan.Span{{Name: "selected", FunctionReference: "com.example.Selected#run()"}}
+	tests := []struct {
+		name              string
+		spans             []dynamicspan.Span
+		update            bool
+		capability        bool
+		wantError         string
+		wantLoad          bool
+		wantUpdateOptions string
+	}{
+		{
+			name:      "nonempty spans require update capability",
+			spans:     selected,
+			wantError: "does not support live dynamic-span updates",
+		},
+		{
+			name:              "nonempty spans reselect",
+			spans:             selected,
+			capability:        true,
+			wantLoad:          true,
+			wantUpdateOptions: "dynamicSpans=" + encodeDynamicSpans(selected) + ",updateDynamicSpans=true",
+		},
+		{
+			name: "ordinary empty target is a no-op",
+		},
+		{
+			name:              "ordinary empty target clears capable resident agent",
+			capability:        true,
+			wantLoad:          true,
+			wantUpdateOptions: "updateDynamicSpans=true",
+		},
+		{
+			name:              "explicit clear reconciles",
+			update:            true,
+			capability:        true,
+			wantLoad:          true,
+			wantUpdateOptions: "updateDynamicSpans=true",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			properties := agentVersionProperty + "=3\n"
+			if tc.capability {
+				properties += dynamicSpanUpdateProperty + "=true\n"
+			}
+			attacher := &loadedAgentAttacher{properties: properties}
+			injector := &JavaInjector{
+				log:          slog.Default(),
+				cfg:          &obi.Config{Java: obi.JavaConfig{Enabled: true, Timeout: time.Hour}},
+				agentVersion: "3",
+				newAttacher: func(*slog.Logger, int64, func(int64, func() error) error) jvmAttacher {
+					return attacher
+				},
+			}
+			target := InjectionTarget{
+				Type:              svc.InstrumentableJava,
+				Pid:               pid,
+				StartTime:         startTime,
+				Process:           process,
+				DynamicSpans:      tc.spans,
+				DynamicSpanUpdate: tc.update,
+				TempDirEnv:        t.TempDir(),
+			}
+
+			err := injector.NewExecutable(context.Background(), target)
+			if tc.wantError != "" {
+				require.ErrorContains(t, err, tc.wantError)
+			} else {
+				require.NoError(t, err)
+			}
+			if tc.wantLoad {
+				require.Len(t, attacher.loads, 1)
+				assert.Contains(t, attacher.loads[0], tc.wantUpdateOptions)
+			} else {
+				assert.Empty(t, attacher.loads)
+			}
+			if len(tc.spans) > 0 || tc.update {
+				assert.Contains(t, attacher.commands, []string{"jcmd", "VM.system_properties"})
+			}
+		})
+	}
 }
 
 // The queue is only serialized if cancellation joins the response reader. A
@@ -980,6 +1128,17 @@ func (a *propertiesAttacher) Attach(_ context.Context, _ *procs.ProcessHandle, a
 	return io.NopCloser(strings.NewReader(a.response)), nil
 }
 
+func verifyLoadedAgentError(
+	ctx context.Context,
+	injector *JavaInjector,
+	attacher jvmAttacher,
+	checkPropagation bool,
+	checkDynamicSpanUpdate bool,
+) error {
+	_, err := injector.verifyLoadedAgentCapabilities(ctx, attacher, nil, 42, checkPropagation, checkDynamicSpanUpdate)
+	return err
+}
+
 func TestJavaInjector_VerifyLoadedAgentHandlesPropertiesFailure(t *testing.T) {
 	for _, version := range []string{"3", ""} {
 		for _, failure := range []string{"attach", "read"} {
@@ -995,7 +1154,7 @@ func TestJavaInjector_VerifyLoadedAgentHandlesPropertiesFailure(t *testing.T) {
 				} else {
 					attacher.reader = io.NopCloser(iotest.ErrReader(io.ErrUnexpectedEOF))
 				}
-				err := injector.verifyLoadedAgent(context.Background(), attacher, nil, 42, true)
+				err := verifyLoadedAgentError(context.Background(), injector, attacher, true, false)
 				if version != "" {
 					require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 				} else {
@@ -1022,7 +1181,7 @@ func TestJavaInjector_VerifyLoadedAgentUsesOnePropertiesRequest(t *testing.T) {
 			attacher := &propertiesAttacher{
 				response: httpClientPropagationProperty + "=" + capability + "\n" + httpClientAsyncPropagationProperty + "=" + capability + "\n" + agentVersionProperty + "=3\n",
 			}
-			require.NoError(t, injector.verifyLoadedAgent(context.Background(), attacher, nil, 42, true))
+			require.NoError(t, verifyLoadedAgentError(context.Background(), injector, attacher, true, false))
 			require.Equal(t, 1, attacher.calls)
 			require.Equal(t, 1, attacher.cleanups)
 			assert.Equal(t, capability != "true", strings.Contains(logs.String(), "propagation unavailable"))
@@ -1033,10 +1192,30 @@ func TestJavaInjector_VerifyLoadedAgentUsesOnePropertiesRequest(t *testing.T) {
 func TestJavaInjector_VerifyLoadedAgentRejectsVersionMismatch(t *testing.T) {
 	injector := &JavaInjector{log: slog.Default(), agentVersion: "3"}
 	attacher := &propertiesAttacher{response: agentVersionProperty + "=2\n" + httpClientPropagationProperty + "=true\n"}
-	err := injector.verifyLoadedAgent(context.Background(), attacher, nil, 42, true)
+	err := verifyLoadedAgentError(context.Background(), injector, attacher, true, false)
 	require.ErrorContains(t, err, "version 2, expected 3")
 	require.Equal(t, 1, attacher.calls)
 	require.Equal(t, 1, attacher.cleanups)
+}
+
+func TestJavaInjector_VerifyLoadedAgentRequiresDynamicSpanUpdateCapability(t *testing.T) {
+	injector := &JavaInjector{log: slog.Default(), agentVersion: "3"}
+	oldAgent := &propertiesAttacher{response: agentVersionProperty + "=3\n"}
+	require.ErrorContains(t, verifyLoadedAgentError(context.Background(), injector, oldAgent, false, true), "does not support live dynamic-span updates")
+	currentAgent := &propertiesAttacher{response: agentVersionProperty + "=3\n" + dynamicSpanUpdateProperty + "=true\n"}
+	supported, err := injector.verifyLoadedAgentCapabilities(context.Background(), currentAgent, nil, 42, false, true)
+	require.NoError(t, err)
+	assert.True(t, supported)
+}
+
+func TestJavaInjector_VersionlessAgentCapabilityProbeFailureRemainsNoop(t *testing.T) {
+	injector := &JavaInjector{log: slog.Default()}
+	attacher := &propertiesAttacher{err: io.ErrUnexpectedEOF}
+
+	supported, err := injector.verifyLoadedAgentCapabilities(context.Background(), attacher, nil, 42, false, false)
+	require.NoError(t, err)
+	assert.False(t, supported)
+	assert.Equal(t, 1, attacher.calls)
 }
 
 func TestJavaInjector_ReportsMissingAsyncCapabilityOnOlderAgent(t *testing.T) {
@@ -1046,7 +1225,7 @@ func TestJavaInjector_ReportsMissingAsyncCapabilityOnOlderAgent(t *testing.T) {
 		agentVersion: "3",
 	}
 	attacher := &propertiesAttacher{response: agentVersionProperty + "=3\n" + httpClientPropagationProperty + "=true\n"}
-	require.NoError(t, injector.verifyLoadedAgent(context.Background(), attacher, nil, 42, true))
+	require.NoError(t, verifyLoadedAgentError(context.Background(), injector, attacher, true, false))
 	assert.Contains(t, logs.String(), "HttpClient.sendAsync header propagation unavailable")
 	assert.Contains(t, logs.String(), "effective=unavailable")
 	assert.Contains(t, logs.String(), "restart the JVM")
@@ -1060,7 +1239,7 @@ func TestJavaInjector_HeaderPropagationRequiresAtomicOwnership(t *testing.T) {
 	ebpfcommon.SupportsJavaHTTP1ReservationCleanup = func() bool { return false }
 	injector := &JavaInjector{cfg: &obi.Config{}, log: slog.Default()}
 	injector.cfg.EBPF.ContextPropagation = config.ContextPropagationHeaders
-	require.Empty(t, injector.attachOpts(false), "Java must use the same atomic capability gate as eBPF")
+	require.Empty(t, injector.attachOpts(false, nil), "Java must use the same atomic capability gate as eBPF")
 }
 
 func TestEnsureEmbeddedAgent_TrimmedPlaceholderAndValidBytes(t *testing.T) {
@@ -1096,14 +1275,14 @@ func TestJavaInjector_LazyAgentVersionParsing(t *testing.T) {
 		assert.Empty(t, injector.agentVersion, "JAR version should not be parsed during NewJavaInjector")
 
 		matching := &propertiesAttacher{response: agentVersionProperty + "=7\n"}
-		require.NoError(t, injector.verifyLoadedAgent(t.Context(), matching, nil, 42, false))
+		require.NoError(t, verifyLoadedAgentError(t.Context(), injector, matching, false, false))
 		assert.Equal(t, 1, matching.calls)
 		assert.Equal(t, "7", injector.agentVersion)
 
 		// Mutating embeddedJavaAgentBytes after the first lookup proves sync.Once caching.
 		embeddedJavaAgentBytes = agentJar(t, agentVersionResource, agentVersionProperty+"=99\n")
 		mismatched := &propertiesAttacher{response: agentVersionProperty + "=6\n"}
-		require.ErrorContains(t, injector.verifyLoadedAgent(t.Context(), mismatched, nil, 42, false), "expected 7")
+		require.ErrorContains(t, verifyLoadedAgentError(t.Context(), injector, mismatched, false, false), "expected 7")
 		assert.Equal(t, 1, mismatched.calls)
 	})
 
@@ -1120,13 +1299,13 @@ func TestJavaInjector_LazyAgentVersionParsing(t *testing.T) {
 		require.NotNil(t, injector)
 
 		attacher := &propertiesAttacher{response: agentVersionProperty + "=3\n"}
-		require.NoError(t, injector.verifyLoadedAgent(t.Context(), attacher, nil, 42, false))
-		assert.Zero(t, attacher.calls)
+		require.NoError(t, verifyLoadedAgentError(t.Context(), injector, attacher, false, false))
+		assert.Equal(t, 1, attacher.calls)
 
 		// Subsequent lookups remain cached as "" even if embedded bytes change.
 		embeddedJavaAgentBytes = agentJar(t, agentVersionResource, agentVersionProperty+"=7\n")
-		require.NoError(t, injector.verifyLoadedAgent(t.Context(), attacher, nil, 42, false))
-		assert.Zero(t, attacher.calls)
+		require.NoError(t, verifyLoadedAgentError(t.Context(), injector, attacher, false, false))
+		assert.Equal(t, 2, attacher.calls)
 	})
 }
 

@@ -13,6 +13,7 @@ import (
 	_ "time/tzdata" // The standalone scratch image has no system zoneinfo.
 	"unicode/utf8"
 
+	"go.opentelemetry.io/obi/internal/config/dynamicspan"
 	"go.opentelemetry.io/obi/internal/config/schema"
 	"go.opentelemetry.io/obi/pkg/appolly/services"
 	obiconfig "go.opentelemetry.io/obi/pkg/config"
@@ -49,6 +50,17 @@ var defaultV2ServiceNameSourcesWithoutCloud = []transform.Source{
 // V2ToRuntime converts a config v2 extension shape into an OBI runtime
 // configuration.
 func V2ToRuntime(src *schema.Extension) (*obi.Config, error) {
+	return v2ToRuntime(src, nil)
+}
+
+// V2ToRuntimeWithRulePlan converts config v2 and returns its ordered dynamic-span metadata.
+func V2ToRuntimeWithRulePlan(src *schema.Extension) (*obi.Config, dynamicspan.RulePlan, error) {
+	var plan dynamicspan.RulePlan
+	cfg, err := v2ToRuntime(src, &plan)
+	return cfg, plan, err
+}
+
+func v2ToRuntime(src *schema.Extension, rulePlan *dynamicspan.RulePlan) (*obi.Config, error) {
 	if err := schema.ValidateStandalone(src); err != nil {
 		return nil, err
 	}
@@ -119,7 +131,7 @@ func V2ToRuntime(src *schema.Extension) (*obi.Config, error) {
 		cfg.EBPF.ISO8583TransmissionLocation = zone
 	}
 	cfg.Attributes.UseV2Selection = true
-	applyV2Capture(&cfg, src, policy, complete)
+	plan := applyV2Capture(&cfg, src, policy, complete)
 	if cfg.NetworkFlows.DeduperFollowNAT && cfg.NetworkFlows.Deduper != string(schema.DeduplicationStrategyFirstCome) {
 		return nil, errors.New("capture.network.capture.flow_lifecycle.deduplication.follow_nat requires the first_come strategy")
 	}
@@ -159,6 +171,9 @@ func V2ToRuntime(src *schema.Extension) (*obi.Config, error) {
 		})
 	}
 
+	if rulePlan != nil {
+		*rulePlan = plan
+	}
 	return &cfg, nil
 }
 
@@ -293,6 +308,11 @@ func validateV2HTTPRoutePolicy(path string, policy *schema.HTTPRoutePolicy) erro
 }
 
 func validateUnsupportedV2Fields(src *schema.Extension) error {
+	for ruleIndex, rule := range src.Capture.Rules {
+		if err := validateV2DynamicSpans(ruleIndex, rule); err != nil {
+			return err
+		}
+	}
 	runtimeFilters := []struct {
 		path    string
 		filters schema.AttributeFilters
@@ -360,10 +380,10 @@ func runtimeConfigDefaults() obi.Config {
 	return cfg
 }
 
-func applyV2Capture(cfg *obi.Config, src *schema.Extension, policy schema.CapturePolicy, complete bool) {
+func applyV2Capture(cfg *obi.Config, src *schema.Extension, policy schema.CapturePolicy, complete bool) dynamicspan.RulePlan {
 	cfg.Exceptions = src.Capture.Exceptions
 	applyV2Policy(cfg, policy, complete || completePolicy(policy))
-	hasRuleRoutePolicies := applyV2Rules(cfg, src.Capture.Rules, policy)
+	plan, hasRuleRoutePolicies := applyV2Rules(cfg, src.Capture.Rules, policy)
 	applyV2Limits(cfg, src.Capture.Limits, complete || completeLimits(src.Capture.Limits))
 	applyV2Safety(cfg, src.Capture.Safety, complete || !zeroValue(src.Capture.Safety))
 	applyV2Channels(cfg, src.Capture.Channels, complete || completeChannels(src.Capture.Channels))
@@ -377,6 +397,7 @@ func applyV2Capture(cfg *obi.Config, src *schema.Extension, policy schema.Captur
 	applyV2Runtimes(cfg, src.Capture.Runtimes, complete || completeRuntimes(src.Capture.Runtimes))
 	applyV2CaptureTelemetry(cfg, src.Capture.Telemetry, complete || completeCaptureTelemetry(src.Capture.Telemetry))
 	applyV2TargetInfo(cfg, src.Capture.Metrics.TargetInfo)
+	return plan
 }
 
 func applyV2TargetInfo(cfg *obi.Config, targetInfo schema.CaptureTargetInfo) {
@@ -406,22 +427,24 @@ func applyV2Policy(cfg *obi.Config, policy schema.CapturePolicy, complete bool) 
 
 type runtimeDiscoveryRules struct {
 	includeGlobs                    services.GlobDefinitionCriteria
+	includeGlobSpans                [][]dynamicspan.Span
 	excludeGlobs                    services.GlobDefinitionCriteria
 	includeRegex                    services.RegexDefinitionCriteria
+	includeRegexSpans               [][]dynamicspan.Span
 	excludeRegex                    services.RegexDefinitionCriteria
 	hasRoutePolicies                bool
 	excludeOTelInstrumentedServices bool
 	defaultOTLPGRPCPort             int
 }
 
-func applyV2Rules(cfg *obi.Config, rules []schema.Rule, policy schema.CapturePolicy) bool {
+func applyV2Rules(cfg *obi.Config, rules []schema.Rule, policy schema.CapturePolicy) (dynamicspan.RulePlan, bool) {
 	if rules == nil {
 		if policy.DefaultAction == schema.CaptureActionInclude {
 			cfg.Discovery.Instrument = services.GlobDefinitionCriteria{
 				{Path: services.NewGlob("*")},
 			}
 		}
-		return false
+		return dynamicspan.RulePlan{}, false
 	}
 
 	converted := runtimeDiscoveryRulesFromV2(rules, policy.MatchOrder)
@@ -429,7 +452,20 @@ func applyV2Rules(cfg *obi.Config, rules []schema.Rule, policy schema.CapturePol
 		addDefaultIncludeSelector(&converted)
 	}
 	applyRuntimeDiscoveryRules(cfg, converted)
-	return converted.hasRoutePolicies
+	plan := dynamicspan.RulePlan{Glob: converted.includeGlobSpans, Regex: converted.includeRegexSpans}
+	if !hasDynamicSpans(plan.Glob) && !hasDynamicSpans(plan.Regex) {
+		plan = dynamicspan.RulePlan{}
+	}
+	return plan, converted.hasRoutePolicies
+}
+
+func hasDynamicSpans(rows [][]dynamicspan.Span) bool {
+	for _, spans := range rows {
+		if len(spans) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func addDefaultIncludeSelector(rules *runtimeDiscoveryRules) {
@@ -437,12 +473,14 @@ func addDefaultIncludeSelector(rules *runtimeDiscoveryRules) {
 		rules.includeRegex = slices.Insert(rules.includeRegex, 0, services.RegexSelector{
 			Path: services.NewRegexp(".*"),
 		})
+		rules.includeRegexSpans = slices.Insert(rules.includeRegexSpans, 0, nil)
 		return
 	}
 
 	rules.includeGlobs = slices.Insert(rules.includeGlobs, 0, services.GlobAttributes{
 		Path: services.NewGlob("*"),
 	})
+	rules.includeGlobSpans = slices.Insert(rules.includeGlobSpans, 0, nil)
 }
 
 func runtimeDiscoveryRulesFromV2(rules []schema.Rule, matchOrder schema.MatchOrder) runtimeDiscoveryRules {
@@ -459,12 +497,15 @@ func runtimeDiscoveryRulesFromV2(rules []schema.Rule, matchOrder schema.MatchOrd
 
 		switch rule.Action {
 		case schema.CaptureActionInclude:
+			spans := dynamicSpansFromRule(rule)
 			if regexSelector != nil {
 				converted.includeRegex = append(converted.includeRegex, *regexSelector)
+				converted.includeRegexSpans = append(converted.includeRegexSpans, spans)
 				converted.hasRoutePolicies = converted.hasRoutePolicies ||
 					regexSelector.Routes != nil && regexSelector.Routes.PolicyOverrides != nil
 			} else {
 				converted.includeGlobs = append(converted.includeGlobs, *globSelector)
+				converted.includeGlobSpans = append(converted.includeGlobSpans, spans)
 				converted.hasRoutePolicies = converted.hasRoutePolicies ||
 					globSelector.Routes != nil && globSelector.Routes.PolicyOverrides != nil
 			}
@@ -478,7 +519,9 @@ func runtimeDiscoveryRulesFromV2(rules []schema.Rule, matchOrder schema.MatchOrd
 	}
 	if matchOrder == schema.MatchOrderFirstMatchWins {
 		slices.Reverse(converted.includeGlobs)
+		slices.Reverse(converted.includeGlobSpans)
 		slices.Reverse(converted.includeRegex)
+		slices.Reverse(converted.includeRegexSpans)
 	}
 	return converted
 }
@@ -581,7 +624,7 @@ func validateV2CaptureRules(policy schema.CapturePolicy, rules []schema.Rule) er
 		if ruleMatchEmpty(rule.Match) {
 			return fmt.Errorf("%s.match must define at least one selector", path)
 		}
-		if rule.Action == schema.CaptureActionExclude && !zeroValue(rule.Refine) {
+		if rule.Action == schema.CaptureActionExclude && (rule.Refine.Exports != nil || rule.Refine.HTTP != nil || len(rule.Refine.Spans) > 0) {
 			return fmt.Errorf("%s.refine is not supported for exclude rules", path)
 		}
 		if rule.Refine.HTTP != nil && len(rule.Refine.HTTP.Filters.Traces)+len(rule.Refine.HTTP.Filters.Metrics) > 0 {
@@ -924,6 +967,17 @@ func selectorFromRule(
 		completeRoutes,
 	)
 	return &selector, nil, true
+}
+
+func dynamicSpansFromRule(rule schema.Rule) []dynamicspan.Span {
+	if len(rule.Refine.Spans) == 0 {
+		return nil
+	}
+	spans := make([]dynamicspan.Span, 0, len(rule.Refine.Spans))
+	for _, span := range rule.Refine.Spans {
+		spans = append(spans, dynamicspan.Span{Name: span.Name, FunctionReference: span.On.Function})
+	}
+	return spans
 }
 
 func jobTracesFromRule(refine schema.RuleRefinement) *services.JobTracesConfig {
