@@ -50,6 +50,7 @@ func TestMain(m *testing.M) {
 		kube.Deploy(testpath.Manifests+"/08-weaver.yml"),
 		kube.DeployAfterWeaverReady(testpath.Manifests+"/05-uninstrumented-service.yml"),
 		kube.DeployAfterWeaverReady(testpath.Manifests+"/05-hostnetwork-pinger.yml"),
+		kube.DeployAfterWeaverReady(testpath.Manifests+"/05-hostnetwork-pod-pinger.yml"),
 		kube.DeployAfterWeaverReady(testpath.Manifests+"/06-obi-tcp-stats.yml"),
 	)
 
