@@ -1,0 +1,455 @@
+Baseline: v1.0.0
+Candidate: current
+Platform: linux/arm64
+
+Compatible changes:
+- github.com/aws/aws-sdk-go-v2/service/ecs/types: Container.GpuSharingStrategy: added
+  candidate: field GpuSharingStrategy SharingStrategy
+- github.com/aws/aws-sdk-go-v2/service/ecs/types: ResourceRequirement.SharingStrategy: added
+  candidate: field SharingStrategy SharingStrategy
+- go.opentelemetry.io/obi/pkg/appolly/app/request: (*go.opentelemetry.io/obi/pkg/appolly/app/request.OpenAIInput).GetQuestions: added
+  candidate: func (*OpenAIInput).GetQuestions() string
+- go.opentelemetry.io/obi/pkg/appolly/app/request: DecisionOperationName: added
+  candidate: const DecisionOperationName untyped string = "decision"
+- go.opentelemetry.io/obi/pkg/appolly/app/request: GenAI.Cohere: added
+  candidate: field Cohere *VendorOpenAI
+- go.opentelemetry.io/obi/pkg/appolly/app/request: HTTPSubtypeCohere: added
+  candidate: const HTTPSubtypeCohere untyped int = 19
+- go.opentelemetry.io/obi/pkg/appolly/app/request: HasConnectionInfoEdge: added
+  candidate: func HasConnectionInfoEdge(span *Span) bool
+- go.opentelemetry.io/obi/pkg/appolly/app/request: IgnoreServiceGraphClientCount: added
+  candidate: func IgnoreServiceGraphClientCount(s *Span) bool
+- go.opentelemetry.io/obi/pkg/appolly/app/request: OpenAIInput.Questions: added
+  candidate: field Questions encoding/json.RawMessage
+- go.opentelemetry.io/obi/pkg/appolly/app/request: OpenAIInput.TopK: added
+  candidate: field TopK int
+- go.opentelemetry.io/obi/pkg/appolly/app/request: SetIgnoreServiceGraphClientCount: added
+  candidate: func SetIgnoreServiceGraphClientCount(s *Span)
+- go.opentelemetry.io/obi/pkg/appolly/app/request: Span.DBQueryTextSanitized: added
+  candidate: field DBQueryTextSanitized string
+- go.opentelemetry.io/obi/pkg/appolly/app/request: Span.RequestAuthority: added
+  candidate: field RequestAuthority string
+- go.opentelemetry.io/obi/pkg/appolly/app/request: VendorOpenAI.Dimensions: added
+  candidate: field Dimensions int
+- go.opentelemetry.io/obi/pkg/appolly/app/svc: Attrs.Exceptions: added
+  candidate: field Exceptions go.opentelemetry.io/obi/pkg/appolly/services.ExceptionsConfig
+- go.opentelemetry.io/obi/pkg/appolly/app/svc: Attrs.JobTraces: added
+  candidate: field JobTraces bool
+- go.opentelemetry.io/obi/pkg/appolly/app/svc: Attrs.SamplerConfig: added
+  candidate: field SamplerConfig *go.opentelemetry.io/obi/pkg/appolly/services.SamplerConfig
+- go.opentelemetry.io/obi/pkg/appolly/discover: (*go.opentelemetry.io/obi/pkg/appolly/discover.DynamicSelector).SetTraceSampler: added
+  candidate: func (*DynamicSelector).SetTraceSampler(sampler go.opentelemetry.io/obi/pkg/appolly/services.SamplerConfig)
+- go.opentelemetry.io/obi/pkg/appolly/discover: CriteriaUpdater: added
+  candidate: type CriteriaUpdater struct{mu sync.Mutex; fixedConfig go.opentelemetry.io/obi/pkg/obi.Config; traceHeaders map[string]string; metricHeaders map[string]string; logHeaders map[string]string; features go.opentelemetry.io/obi/pkg/export.Features; jobTraces bool; updates *go.opentelemetry.io/obi/pkg/appolly/services.CriteriaUpdates}
+- go.opentelemetry.io/obi/pkg/appolly/discover: EventExecutableReplaced: added
+  candidate: const EventExecutableReplaced WatchEventType = 3
+- go.opentelemetry.io/obi/pkg/appolly/discover: EventUpdated: added
+  candidate: const EventUpdated WatchEventType = 4
+- go.opentelemetry.io/obi/pkg/appolly/discover: Matcher.CriteriaUpdates: added
+  candidate: field CriteriaUpdates *go.opentelemetry.io/obi/pkg/appolly/services.CriteriaUpdates
+- go.opentelemetry.io/obi/pkg/appolly/discover: NewCriteriaUpdater: added
+  candidate: func NewCriteriaUpdater(cfg *go.opentelemetry.io/obi/pkg/obi.Config) *CriteriaUpdater
+- go.opentelemetry.io/obi/pkg/appolly/discover: ProcessMatch.SamplerConfig: added
+  candidate: field SamplerConfig *go.opentelemetry.io/obi/pkg/appolly/services.SamplerConfig
+- go.opentelemetry.io/obi/pkg/appolly/discover: ProcessWatcherWithCriteriaUpdates: added
+  candidate: func ProcessWatcherWithCriteriaUpdates(cfg *go.opentelemetry.io/obi/pkg/obi.Config, ebpfContext *go.opentelemetry.io/obi/pkg/ebpf/common.EBPFEventContext, output *go.opentelemetry.io/obi/pkg/pipe/msg.Queue[[]Event[ProcessAttrs]], findingCriteria []go.opentelemetry.io/obi/pkg/appolly/services.Selector, rescan ProcessWatcherRescan, updates *go.opentelemetry.io/obi/pkg/appolly/services.CriteriaUpdates) go.opentelemetry.io/obi/pkg/pipe/swarm.RunFunc
+- go.opentelemetry.io/obi/pkg/appolly/discover: WithCriteriaUpdater: added
+  candidate: func WithCriteriaUpdater(updater *CriteriaUpdater) ProcessFinderStartOpt
+- go.opentelemetry.io/obi/pkg/appolly/discover/exec: (*go.opentelemetry.io/obi/pkg/appolly/discover/exec.FileInfo).ChangeTime: added
+  candidate: func (*FileInfo).ChangeTime() int64
+- go.opentelemetry.io/obi/pkg/appolly/discover/exec: (*go.opentelemetry.io/obi/pkg/appolly/discover/exec.FileInfo).OpenExecutable: added
+  candidate: func (*FileInfo).OpenExecutable() (*os.File, error)
+- go.opentelemetry.io/obi/pkg/appolly/discover/exec: (*go.opentelemetry.io/obi/pkg/appolly/discover/exec.FileInfo).SetSampler: added
+  candidate: func (*FileInfo).SetSampler(cfg *go.opentelemetry.io/obi/pkg/appolly/services.SamplerConfig)
+- go.opentelemetry.io/obi/pkg/appolly/discover/exec: Init.ChangeTime: added
+  candidate: field ChangeTime int64
+- go.opentelemetry.io/obi/pkg/appolly/services: (*go.opentelemetry.io/obi/pkg/appolly/services.GlobAttributes).GetExceptionsConfig: added
+  candidate: func (*GlobAttributes).GetExceptionsConfig() *ExceptionsOverride
+- go.opentelemetry.io/obi/pkg/appolly/services: (*go.opentelemetry.io/obi/pkg/appolly/services.GlobAttributes).GetJobTracesConfig: added
+  candidate: func (*GlobAttributes).GetJobTracesConfig() *JobTracesConfig
+- go.opentelemetry.io/obi/pkg/appolly/services: (*go.opentelemetry.io/obi/pkg/appolly/services.RegexSelector).GetExceptionsConfig: added
+  candidate: func (*RegexSelector).GetExceptionsConfig() *ExceptionsOverride
+- go.opentelemetry.io/obi/pkg/appolly/services: (*go.opentelemetry.io/obi/pkg/appolly/services.RegexSelector).GetJobTracesConfig: added
+  candidate: func (*RegexSelector).GetJobTracesConfig() *JobTracesConfig
+- go.opentelemetry.io/obi/pkg/appolly/services: (*go.opentelemetry.io/obi/pkg/appolly/services.SamplerConfig).TraceIDRatio: added
+  candidate: func (*SamplerConfig).TraceIDRatio() (ratio float64, parentBased bool)
+- go.opentelemetry.io/obi/pkg/appolly/services: CriteriaUpdate: added
+  candidate: type CriteriaUpdate struct{Context context.Context; Include []Selector; Exclude []Selector; SamplerConfig *SamplerConfig; result chan error}
+- go.opentelemetry.io/obi/pkg/appolly/services: CriteriaUpdates: added
+  candidate: type CriteriaUpdates struct{mu sync.RWMutex; include []Selector; exclude []Selector; sampler *SamplerConfig; requests chan CriteriaUpdate; changed chan struct{}; done chan struct{}; stopOnce sync.Once}
+- go.opentelemetry.io/obi/pkg/appolly/services: ExceptionsConfig: added
+  candidate: type ExceptionsConfig struct{Enabled bool "yaml:\"enabled\""; Go GoExceptionsConfig "yaml:\"go\""; Python PythonExceptionsConfig "yaml:\"python,omitempty\""}
+- go.opentelemetry.io/obi/pkg/appolly/services: ExceptionsOverride: added
+  candidate: type ExceptionsOverride struct{Enabled *bool "yaml:\"enabled,omitempty\""; Go *GoExceptionsOverride "yaml:\"go,omitempty\""; Python *PythonExceptionsConfig "yaml:\"python,omitempty\""}
+- go.opentelemetry.io/obi/pkg/appolly/services: GlobAttributes.Exceptions: added
+  candidate: field Exceptions *ExceptionsOverride
+- go.opentelemetry.io/obi/pkg/appolly/services: GlobAttributes.JobTraces: added
+  candidate: field JobTraces *JobTracesConfig
+- go.opentelemetry.io/obi/pkg/appolly/services: GoExceptionsConfig: added
+  candidate: type GoExceptionsConfig struct{Panics *bool "yaml:\"panics,omitempty\""; FormattedErrors bool "yaml:\"formatted_errors\""}
+- go.opentelemetry.io/obi/pkg/appolly/services: GoExceptionsOverride: added
+  candidate: type GoExceptionsOverride struct{Panics *bool "yaml:\"panics,omitempty\""; FormattedErrors *bool "yaml:\"formatted_errors,omitempty\""}
+- go.opentelemetry.io/obi/pkg/appolly/services: JobTracesConfig: added
+  candidate: type JobTracesConfig struct{Enabled bool "yaml:\"enabled\""}
+- go.opentelemetry.io/obi/pkg/appolly/services: NewCriteriaUpdates: added
+  candidate: func NewCriteriaUpdates(include []Selector, exclude []Selector) *CriteriaUpdates
+- go.opentelemetry.io/obi/pkg/appolly/services: NewCriteriaUpdatesWithSampler: added
+  candidate: func NewCriteriaUpdatesWithSampler(include []Selector, exclude []Selector, sampler *SamplerConfig) *CriteriaUpdates
+- go.opentelemetry.io/obi/pkg/appolly/services: PythonExceptionsConfig: added
+  candidate: type PythonExceptionsConfig struct{Enabled *bool "yaml:\"enabled,omitempty\""}
+- go.opentelemetry.io/obi/pkg/appolly/services: RegexSelector.Exceptions: added
+  candidate: field Exceptions *ExceptionsOverride
+- go.opentelemetry.io/obi/pkg/appolly/services: RegexSelector.JobTraces: added
+  candidate: field JobTraces *JobTracesConfig
+- go.opentelemetry.io/obi/pkg/cloud: (*go.opentelemetry.io/obi/pkg/cloud.Inventory).ServiceNameForInstanceID: added
+  candidate: func (*Inventory).ServiceNameForInstanceID(id string) (string, bool)
+- go.opentelemetry.io/obi/pkg/cloud: AzureInstanceID: added
+  candidate: func AzureInstanceID(subscription string, uuid string) string
+- go.opentelemetry.io/obi/pkg/cloud: AzureInventoryRefresher: added
+  candidate: type AzureInventoryRefresher struct{compute *github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/compute/armcompute/v9.ClientFactory; network *github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/network/armnetwork/v12.InterfacesClient; subscription string; resourceGroup string; refreshTimeout time.Duration}
+- go.opentelemetry.io/obi/pkg/cloud: ContainerChanges.InstancesChanged: added
+  candidate: field InstancesChanged bool
+- go.opentelemetry.io/obi/pkg/cloud: ErrMetadataUnavailable: added
+  candidate: var ErrMetadataUnavailable error
+- go.opentelemetry.io/obi/pkg/cloud: GCEInventoryRefresher: added
+  candidate: type GCEInventoryRefresher struct{client *google.golang.org/api/compute/v1.Service; project string; zone string; refreshTimeout time.Duration}
+- go.opentelemetry.io/obi/pkg/cloud: MetadataSnapshot.ServiceByInstanceID: added
+  candidate: field ServiceByInstanceID map[string]string
+- go.opentelemetry.io/obi/pkg/cloud: NewAzureRefresher: added
+  candidate: func NewAzureRefresher(compute *github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/compute/armcompute/v9.ClientFactory, network *github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/network/armnetwork/v12.InterfacesClient, subscription string, resourceGroup string) *AzureInventoryRefresher
+- go.opentelemetry.io/obi/pkg/cloud: NewGCERefresher: added
+  candidate: func NewGCERefresher(client *google.golang.org/api/compute/v1.Service, project string, zone string) *GCEInventoryRefresher
+- go.opentelemetry.io/obi/pkg/cloud: NewRoute53DiscoveryInventory: added
+  candidate: func NewRoute53DiscoveryInventory(client Route53DiscoveryClient, hostedZoneIDs []string) *Route53Inventory
+- go.opentelemetry.io/obi/pkg/cloud: Route53DiscoveryClient: added
+  candidate: type Route53DiscoveryClient interface{ListHostedZones(context.Context, *github.com/aws/aws-sdk-go-v2/service/route53.ListHostedZonesInput, ...func(*github.com/aws/aws-sdk-go-v2/service/route53.Options)) (*github.com/aws/aws-sdk-go-v2/service/route53.ListHostedZonesOutput, error); ListHostedZonesByVPC(context.Context, *github.com/aws/aws-sdk-go-v2/service/route53.ListHostedZonesByVPCInput, ...func(*github.com/aws/aws-sdk-go-v2/service/route53.Options)) (*github.com/aws/aws-sdk-go-v2/service/route53.ListHostedZonesByVPCOutput, error); Route53Client}
+- go.opentelemetry.io/obi/pkg/cloud: Route53Inventory.VPCID: added
+  candidate: field VPCID string
+- go.opentelemetry.io/obi/pkg/cloud: Route53Inventory.VPCRegion: added
+  candidate: field VPCRegion string
+- go.opentelemetry.io/obi/pkg/config: AWSConfig.AnyEnabled: added
+  candidate: func (AWSConfig).AnyEnabled() bool
+- go.opentelemetry.io/obi/pkg/config: AWSConfig.S3: added
+  candidate: field S3 bool
+- go.opentelemetry.io/obi/pkg/config: AWSConfig.S3Enabled: added
+  candidate: func (AWSConfig).S3Enabled() bool
+- go.opentelemetry.io/obi/pkg/config: AWSConfig.SNS: added
+  candidate: field SNS bool
+- go.opentelemetry.io/obi/pkg/config: AWSConfig.SNSEnabled: added
+  candidate: func (AWSConfig).SNSEnabled() bool
+- go.opentelemetry.io/obi/pkg/config: AWSConfig.SQS: added
+  candidate: field SQS bool
+- go.opentelemetry.io/obi/pkg/config: AWSConfig.SQSEnabled: added
+  candidate: func (AWSConfig).SQSEnabled() bool
+- go.opentelemetry.io/obi/pkg/config: CohereConfig: added
+  candidate: type CohereConfig struct{Enabled bool "yaml:\"-\" json:\"-\""}
+- go.opentelemetry.io/obi/pkg/config: EBPFTracer.CgroupFSPath: added
+  candidate: field CgroupFSPath string
+- go.opentelemetry.io/obi/pkg/config: EBPFTracer.DisableGoChannelLinks: added
+  candidate: field DisableGoChannelLinks bool
+- go.opentelemetry.io/obi/pkg/config: EBPFTracer.SanitizeDBQueryText: added
+  candidate: field SanitizeDBQueryText bool
+- go.opentelemetry.io/obi/pkg/config: GenAIConfig.Cohere: added
+  candidate: field Cohere CohereConfig
+- go.opentelemetry.io/obi/pkg/config: SQLPPConfig.PreparedStatementsCacheSize: added
+  candidate: field PreparedStatementsCacheSize int
+- go.opentelemetry.io/obi/pkg/ebpf: (*go.opentelemetry.io/obi/pkg/ebpf.ProcessTracer).NewExecutableFile: added
+  candidate: func (*ProcessTracer).NewExecutableFile(file *os.File, ie *Instrumentable) error
+- go.opentelemetry.io/obi/pkg/ebpf: (*go.opentelemetry.io/obi/pkg/ebpf.ProcessTracer).UpdatePIDSampler: added
+  candidate: func (*ProcessTracer).UpdatePIDSampler(pid go.opentelemetry.io/obi/pkg/appolly/app.PID, ns uint32, fi *go.opentelemetry.io/obi/pkg/appolly/discover/exec.FileInfo)
+- go.opentelemetry.io/obi/pkg/ebpf: AttachCgroupSockOpsAtPath: added
+  candidate: func AttachCgroupSockOpsAtPath(prog *github.com/cilium/ebpf.Program, attach github.com/cilium/ebpf.AttachType, cgroupPath string) (github.com/cilium/ebpf/link.Link, error)
+- go.opentelemetry.io/obi/pkg/ebpf: Instrumentable.SamplerConfig: added
+  candidate: field SamplerConfig *go.opentelemetry.io/obi/pkg/appolly/services.SamplerConfig
+- go.opentelemetry.io/obi/pkg/ebpf: PIDSamplerUpdater: added
+  candidate: type PIDSamplerUpdater interface{UpdatePIDSampler(go.opentelemetry.io/obi/pkg/appolly/app.PID, uint32, *go.opentelemetry.io/obi/pkg/appolly/discover/exec.FileInfo)}
+- go.opentelemetry.io/obi/pkg/ebpf/common: (*go.opentelemetry.io/obi/pkg/ebpf/common.PIDsFilter).AllowForkedChild: added
+  candidate: func (*PIDsFilter).AllowForkedChild(child go.opentelemetry.io/obi/pkg/appolly/app/request.PidInfo, parent go.opentelemetry.io/obi/pkg/appolly/app/request.PidInfo, at time.Duration)
+- go.opentelemetry.io/obi/pkg/ebpf/common: (*go.opentelemetry.io/obi/pkg/ebpf/common.PIDsFilter).EndForkedChild: added
+  candidate: func (*PIDsFilter).EndForkedChild(child go.opentelemetry.io/obi/pkg/appolly/app/request.PidInfo, at time.Duration)
+- go.opentelemetry.io/obi/pkg/ebpf/common: (*go.opentelemetry.io/obi/pkg/ebpf/common.PIDsFilter).RemoveOTelTracesPIDFilter: added
+  candidate: func (*PIDsFilter).RemoveOTelTracesPIDFilter()
+- go.opentelemetry.io/obi/pkg/ebpf/common: (*go.opentelemetry.io/obi/pkg/ebpf/common.PIDsFilter).SetOTelTracesPIDFilter: added
+  candidate: func (*PIDsFilter).SetOTelTracesPIDFilter(filter OTelTracesPIDFilter)
+- go.opentelemetry.io/obi/pkg/ebpf/common: ContextRecordParserFunc: added
+  candidate: type ContextRecordParserFunc[T any] func(context.Context, *go.opentelemetry.io/obi/pkg/ebpf/ringbuf.Record) (T, bool, error)
+- go.opentelemetry.io/obi/pkg/ebpf/common: DisableJavaHTTP1Atomics: added
+  candidate: func DisableJavaHTTP1Atomics(spec *github.com/cilium/ebpf.CollectionSpec)
+- go.opentelemetry.io/obi/pkg/ebpf/common: EBPFEventContext.ExceptionInput: added
+  candidate: field ExceptionInput *go.opentelemetry.io/obi/pkg/pipe/msg.Queue[[]go.opentelemetry.io/obi/pkg/exceptions.Event]
+- go.opentelemetry.io/obi/pkg/ebpf/common: EventTypeProcessExec: added
+  candidate: const EventTypeProcessExec uint8 = 34
+- go.opentelemetry.io/obi/pkg/ebpf/common: EventTypeProcessFork: added
+  candidate: const EventTypeProcessFork uint8 = 33
+- go.opentelemetry.io/obi/pkg/ebpf/common: ExceptionPayloadDecoder: added
+  candidate: type ExceptionPayloadDecoder func(payload []byte, event *go.opentelemetry.io/obi/pkg/exceptions.Event) error
+- go.opentelemetry.io/obi/pkg/ebpf/common: ForkedProcessTracker: added
+  candidate: type ForkedProcessTracker interface{AllowForkedChild(child go.opentelemetry.io/obi/pkg/appolly/app/request.PidInfo, parent go.opentelemetry.io/obi/pkg/appolly/app/request.PidInfo, at time.Duration); EndForkedChild(child go.opentelemetry.io/obi/pkg/appolly/app/request.PidInfo, at time.Duration)}
+- go.opentelemetry.io/obi/pkg/ebpf/common: ForwardRingbufWithDrainContext: added
+  candidate: func ForwardRingbufWithDrainContext[T any](cfg *go.opentelemetry.io/obi/pkg/config.EBPFTracer, shutdownTimeout time.Duration, ringbuffer *github.com/cilium/ebpf.Map, parse ContextRecordParserFunc[T], filter BatchFilterFunc[T], logger *log/slog.Logger, metrics go.opentelemetry.io/obi/pkg/export/imetrics.Reporter, closers ...io.Closer) func(context.Context, *go.opentelemetry.io/obi/pkg/pipe/msg.Queue[[]T])
+- go.opentelemetry.io/obi/pkg/ebpf/common: GoSymbolRegistry: added
+  candidate: type GoSymbolRegistry struct{mu sync.RWMutex; executables map[goExecutableID]*goSymbolTableEntry; pids map[go.opentelemetry.io/obi/pkg/appolly/app.PID]goPIDSymbolBinding}
+- go.opentelemetry.io/obi/pkg/ebpf/common: GoSymbolResolver: added
+  candidate: type GoSymbolResolver interface{Close() error; PCToFrame(uint64) (go.opentelemetry.io/obi/pkg/internal/goexec.GoFrame, bool); ReadOnlyData(addr uint64, size uint64) ([]byte, bool); SetDontNeed(); ValueType(uint64) (go.opentelemetry.io/obi/pkg/internal/goexec.GoValueType, bool)}
+- go.opentelemetry.io/obi/pkg/ebpf/common: JobTracePIDs: added
+  candidate: type JobTracePIDs struct{pidEntries}
+- go.opentelemetry.io/obi/pkg/ebpf/common: KSymDoTCPSendPages: added
+  candidate: const KSymDoTCPSendPages KSym = "do_tcp_sendpages"
+- go.opentelemetry.io/obi/pkg/ebpf/common: NewGoSymbolRegistry: added
+  candidate: func NewGoSymbolRegistry() *GoSymbolRegistry
+- go.opentelemetry.io/obi/pkg/ebpf/common: OTelTracesPIDFilter: added
+  candidate: type OTelTracesPIDFilter interface{Mark(pid go.opentelemetry.io/obi/pkg/appolly/app.PID, exportsTraces bool) error; Marked(pid go.opentelemetry.io/obi/pkg/appolly/app.PID) bool}
+- go.opentelemetry.io/obi/pkg/ebpf/common: PIDBitmap: added
+  candidate: type PIDBitmap struct{mu sync.Mutex; words []uint64}
+- go.opentelemetry.io/obi/pkg/ebpf/common: PIDBitmapWords: added
+  candidate: const PIDBitmapWords uint32 = 65536
+- go.opentelemetry.io/obi/pkg/ebpf/common: PIDSamplers: added
+  candidate: type PIDSamplers struct{pidEntries}
+- go.opentelemetry.io/obi/pkg/ebpf/common: ProcessEvent: added
+  candidate: type ProcessEvent struct{_ structs.HostLayout; Type uint8; Pad [7]uint8; Ts uint64; Pid BpfPidInfoT; Parent BpfPidInfoT}
+- go.opentelemetry.io/obi/pkg/ebpf/common: ReadExceptionRecord: added
+  candidate: func ReadExceptionRecord(record *go.opentelemetry.io/obi/pkg/ebpf/ringbuf.Record, filter ServiceFilter) (go.opentelemetry.io/obi/pkg/exceptions.Event, bool, error)
+- go.opentelemetry.io/obi/pkg/ebpf/common: RegisterExceptionPayloadDecoder: added
+  candidate: func RegisterExceptionPayloadDecoder(runtime BpfExceptionRuntime, decoder ExceptionPayloadDecoder)
+- go.opentelemetry.io/obi/pkg/ebpf/common: RegisterProcessEventHandlers: added
+  candidate: func RegisterProcessEventHandlers(ctx *EBPFEventContext, filter ServiceFilter)
+- go.opentelemetry.io/obi/pkg/ebpf/common: SharedRingbufWithDrainContext: added
+  candidate: func SharedRingbufWithDrainContext[T any](eventContext *EBPFEventContext, cfg *go.opentelemetry.io/obi/pkg/config.EBPFTracer, shutdownTimeout time.Duration, ringbuffer *github.com/cilium/ebpf.Map, parse ContextRecordParserFunc[T], filter BatchFilterFunc[T], logger *log/slog.Logger, metrics go.opentelemetry.io/obi/pkg/export/imetrics.Reporter) func(context.Context, []io.Closer, *go.opentelemetry.io/obi/pkg/pipe/msg.Queue[[]T])
+- go.opentelemetry.io/obi/pkg/ebpf/common: ShrinkPythonExceptionMaps: added
+  candidate: func ShrinkPythonExceptionMaps(spec *github.com/cilium/ebpf.CollectionSpec)
+- go.opentelemetry.io/obi/pkg/ebpf/common: ShrinkRustMaps: added
+  candidate: func ShrinkRustMaps(spec *github.com/cilium/ebpf.CollectionSpec)
+- go.opentelemetry.io/obi/pkg/ebpf/common: SupportsJavaHTTP1Propagation: added
+  candidate: func SupportsJavaHTTP1Propagation(log *log/slog.Logger) bool
+- go.opentelemetry.io/obi/pkg/ebpf/common: SupportsJavaHTTP1ReservationCleanup: added
+  candidate: var SupportsJavaHTTP1ReservationCleanup func() bool
+- go.opentelemetry.io/obi/pkg/ebpf/common: USDTFallback: added
+  candidate: type USDTFallback struct{Probes []USDTFallbackProbe}
+- go.opentelemetry.io/obi/pkg/ebpf/common: USDTFallbackProbe: added
+  candidate: type USDTFallbackProbe struct{Symbols []string; SymbolPrefix string; SymbolSuffix string; Start *github.com/cilium/ebpf.Program; Return *github.com/cilium/ebpf.Program}
+- go.opentelemetry.io/obi/pkg/ebpf/common: USDTProbeDesc.Fallback: added
+  candidate: field Fallback *USDTFallback
+- go.opentelemetry.io/obi/pkg/ebpf/common: WakeupDataBytes: added
+  candidate: func WakeupDataBytes(wakeupLen int, eventSize uintptr, ringBufSize uint32) uint32
+- go.opentelemetry.io/obi/pkg/ebpf/common/http: CohereSpan: added
+  candidate: func CohereSpan(baseSpan *go.opentelemetry.io/obi/pkg/appolly/app/request.Span, req *net/http.Request, resp *net/http.Response) (go.opentelemetry.io/obi/pkg/appolly/app/request.Span, bool)
+- go.opentelemetry.io/obi/pkg/ebpf/common/http: NewSQLPPPreparedStatements: added
+  candidate: func NewSQLPPPreparedStatements(size int) (*SQLPPPreparedStatements, error)
+- go.opentelemetry.io/obi/pkg/ebpf/common/http: SQLPPPreparedStatements: added
+  candidate: type SQLPPPreparedStatements struct{cache *github.com/hashicorp/golang-lru/v2.Cache[sqlppPreparedKey, string]}
+- go.opentelemetry.io/obi/pkg/ebpf/common/http: SQLPPSpanWithPreparedStatements: added
+  candidate: func SQLPPSpanWithPreparedStatements(baseSpan *go.opentelemetry.io/obi/pkg/appolly/app/request.Span, req *net/http.Request, resp *net/http.Response, endpointPatterns []string, prepared *SQLPPPreparedStatements) (go.opentelemetry.io/obi/pkg/appolly/app/request.Span, bool)
+- go.opentelemetry.io/obi/pkg/exceptions: package added
+  candidate: package go.opentelemetry.io/obi/pkg/exceptions
+- go.opentelemetry.io/obi/pkg/export: ConnectionInfoTTLOrDefault: added
+  candidate: func ConnectionInfoTTLOrDefault(ttl time.Duration) time.Duration
+- go.opentelemetry.io/obi/pkg/export: DefaultConnectionInfoTTL: added
+  candidate: const DefaultConnectionInfoTTL time.Duration = 900000000000
+- go.opentelemetry.io/obi/pkg/export: FeatureConnectionInfo: added
+  candidate: const FeatureConnectionInfo Features = 131072
+- go.opentelemetry.io/obi/pkg/export: FeatureStatsTCPResets: added
+  candidate: const FeatureStatsTCPResets Features = 262144
+- go.opentelemetry.io/obi/pkg/export: Features.ConnectionInfo: added
+  candidate: func (Features).ConnectionInfo() bool
+- go.opentelemetry.io/obi/pkg/export: Features.ServiceTopology: added
+  candidate: func (Features).ServiceTopology() bool
+- go.opentelemetry.io/obi/pkg/export: Features.StatsTCPResets: added
+  candidate: func (Features).StatsTCPResets() bool
+- go.opentelemetry.io/obi/pkg/export: LoadV2Features: added
+  candidate: func LoadV2Features(features []string) (Features, error)
+- go.opentelemetry.io/obi/pkg/export/attributes: (*go.opentelemetry.io/obi/pkg/export/attributes.AttrSelector).ForSpanMetrics: added
+  candidate: func (*AttrSelector).ForSpanMetrics(legacy []go.opentelemetry.io/obi/pkg/export/attributes/names.Name, metricNames ...Name) []go.opentelemetry.io/obi/pkg/export/attributes/names.Name
+- go.opentelemetry.io/obi/pkg/export/attributes: (*go.opentelemetry.io/obi/pkg/export/attributes.AttrSelector).UsesV2Selection: added
+  candidate: func (*AttrSelector).UsesV2Selection() bool
+- go.opentelemetry.io/obi/pkg/export/attributes: DotnetExceptions: added
+  candidate: var DotnetExceptions Name
+- go.opentelemetry.io/obi/pkg/export/attributes: DotnetGCHeapFragmentation: added
+  candidate: var DotnetGCHeapFragmentation Name
+- go.opentelemetry.io/obi/pkg/export/attributes: GroupStatsCIDR: added
+  candidate: const GroupStatsCIDR AttrGroups = 2097152
+- go.opentelemetry.io/obi/pkg/export/attributes: IsGlob: added
+  candidate: func IsGlob(entry string) bool
+- go.opentelemetry.io/obi/pkg/export/attributes: Selection.MatchingV2: added
+  candidate: func (Selection).MatchingV2(metricName Name) []InclusionLists
+- go.opentelemetry.io/obi/pkg/export/attributes: Selection.MatchingV2Layers: added
+  candidate: func (Selection).MatchingV2Layers(metricNames ...Name) (globs []InclusionLists, exact []InclusionLists)
+- go.opentelemetry.io/obi/pkg/export/attributes: Selection.RequiresV2Review: added
+  candidate: func (Selection).RequiresV2Review() bool
+- go.opentelemetry.io/obi/pkg/export/attributes: SelectorConfig.SanitizeDBQueryText: added
+  candidate: field SanitizeDBQueryText bool
+- go.opentelemetry.io/obi/pkg/export/attributes: SelectorConfig.UseV2Selection: added
+  candidate: field UseV2Selection bool
+- go.opentelemetry.io/obi/pkg/export/attributes: SensitiveQueryParamsConfig.Replacement: added
+  candidate: field Replacement *string
+- go.opentelemetry.io/obi/pkg/export/attributes: ServiceGraphConnectionInfo: added
+  candidate: var ServiceGraphConnectionInfo Name
+- go.opentelemetry.io/obi/pkg/export/attributes: SpanMetadataValue: added
+  candidate: func SpanMetadataValue(metadata map[go.opentelemetry.io/obi/pkg/export/attributes/names.Name]string, name go.opentelemetry.io/obi/pkg/export/attributes/names.Name, aliases bool) (go.opentelemetry.io/obi/pkg/export/attributes/names.Name, string, bool)
+- go.opentelemetry.io/obi/pkg/export/attributes: SpanMetrics: added
+  candidate: var SpanMetrics []Name
+- go.opentelemetry.io/obi/pkg/export/attributes: StatTCPResets: added
+  candidate: var StatTCPResets Name
+- go.opentelemetry.io/obi/pkg/export/attributes/names: NetworkTCPResetCause: added
+  candidate: const NetworkTCPResetCause Name = "network.tcp.reset.cause"
+- go.opentelemetry.io/obi/pkg/export/attributes/names: OBIRequestPhase: added
+  candidate: var OBIRequestPhase Name
+- go.opentelemetry.io/obi/pkg/export/attributes/names: OpenAIRequestQuestions: added
+  candidate: const OpenAIRequestQuestions Name = "openai.request.questions"
+- go.opentelemetry.io/obi/pkg/export/imetrics: InternalMetricsConfig.MeterAttributes: added
+  candidate: field MeterAttributes go.opentelemetry.io/otel/attribute.Set
+- go.opentelemetry.io/obi/pkg/export/imetrics: InternalMetricsConfig.MeterProvider: added
+  candidate: field MeterProvider go.opentelemetry.io/otel/metric.MeterProvider
+- go.opentelemetry.io/obi/pkg/export/otel: (*go.opentelemetry.io/obi/pkg/export/otel.Expirer[T0, T1, T2]).Expire: added
+  candidate: func (*Expirer[Record, Metric, ValType]).Expire()
+- go.opentelemetry.io/obi/pkg/export/otel: (*go.opentelemetry.io/obi/pkg/export/otel.Expirer[T0, T1, T2]).Expire: added
+  candidate: func (*Expirer[Record, Metric, ValType]).Expire()
+- go.opentelemetry.io/obi/pkg/export/otel: (*go.opentelemetry.io/obi/pkg/export/otel.InternalMetricsReporter).Shutdown: added
+  candidate: func (*InternalMetricsReporter).Shutdown(ctx context.Context) error
+- go.opentelemetry.io/obi/pkg/export/otel: ExceptionLogsReceiver: added
+  candidate: func ExceptionLogsReceiver(info *go.opentelemetry.io/obi/pkg/pipe/global.ContextInfo, cfg go.opentelemetry.io/obi/pkg/export/otel/otelcfg.LogsConfig, selection go.opentelemetry.io/obi/pkg/export/attributes.Selection, input *go.opentelemetry.io/obi/pkg/pipe/msg.Queue[[]go.opentelemetry.io/obi/pkg/exceptions.Event]) go.opentelemetry.io/obi/pkg/pipe/swarm.InstanceFunc
+- go.opentelemetry.io/obi/pkg/export/otel: NewInternalMetricsReporterWithProvider: added
+  candidate: func NewInternalMetricsReporterWithProvider(ctx context.Context, provider go.opentelemetry.io/otel/metric.MeterProvider, internalMetrics *go.opentelemetry.io/obi/pkg/export/imetrics.InternalMetricsConfig) (*InternalMetricsReporter, error)
+- go.opentelemetry.io/obi/pkg/export/otel/metric: WithExemplarFilter: added
+  candidate: func WithExemplarFilter(filter go.opentelemetry.io/obi/pkg/export/otel/metric/components/exemplar.Filter) Option
+- go.opentelemetry.io/obi/pkg/export/otel/metric/components/exemplar: AlwaysOffFilter: added
+  candidate: func AlwaysOffFilter(_ context.Context) bool
+- go.opentelemetry.io/obi/pkg/export/otel/otelcfg: (*go.opentelemetry.io/obi/pkg/export/otel/otelcfg.MetricsConfig).GetExemplarFilter: added
+  candidate: func (*MetricsConfig).GetExemplarFilter() go.opentelemetry.io/obi/pkg/export/otel/metric/components/exemplar.Filter
+- go.opentelemetry.io/obi/pkg/export/otel/otelcfg: LogsConfig: added
+  candidate: type LogsConfig struct{LogsExport LogsExportFunc; Endpoint string; Protocol Protocol; Compression string; BatchMaxSize int; QueueSize int; BatchTimeout time.Duration; InjectHeaders func(map[string]string)}
+- go.opentelemetry.io/obi/pkg/export/otel/otelcfg: LogsExportFunc: added
+  candidate: type LogsExportFunc func(context.Context, go.opentelemetry.io/collector/pdata/plog.Logs) error
+- go.opentelemetry.io/obi/pkg/export/otel/otelcfg: MetricsConfig.ConnectionInfoTTL: added
+  candidate: field ConnectionInfoTTL time.Duration
+- go.opentelemetry.io/obi/pkg/export/otel/otelcfg: MetricsConfig.ExemplarFilter: added
+  candidate: field ExemplarFilter string
+- go.opentelemetry.io/obi/pkg/export/otel/otelcfg: TracesConfig.DisableHTTPRequestPhaseSpans: added
+  candidate: field DisableHTTPRequestPhaseSpans bool
+- go.opentelemetry.io/obi/pkg/export/otel/perapp: GlobalMetricsConfig.DisableTargetInfo: added
+  candidate: field DisableTargetInfo bool
+- go.opentelemetry.io/obi/pkg/export/otel/tracesgen: GroupSpansOptions: added
+  candidate: type GroupSpansOptions struct{RedactKeys []string; RedactionReplacement *string; SanitizeDBQueryText bool; DisableHTTPRequestPhaseSpans bool}
+- go.opentelemetry.io/obi/pkg/export/otel/tracesgen: GroupSpansWithOptions: added
+  candidate: func GroupSpansWithOptions(ctx context.Context, spans []go.opentelemetry.io/obi/pkg/appolly/app/request.Span, traceAttrs map[go.opentelemetry.io/obi/pkg/export/attributes/names.Name]struct{}, sampler go.opentelemetry.io/otel/sdk/trace.Sampler, is go.opentelemetry.io/obi/pkg/export/instrumentations.InstrumentationSelection, opts GroupSpansOptions) map[go.opentelemetry.io/obi/pkg/appolly/app/svc.UID][]TraceSpanAndAttributes
+- go.opentelemetry.io/obi/pkg/export/otel/tracesgen: TraceSpanAndAttributes.DisableRequestPhaseSpans: added
+  candidate: field DisableRequestPhaseSpans bool
+- go.opentelemetry.io/obi/pkg/export/otel/tracesgen: TraceSpanAndAttributes.RecordOnly: added
+  candidate: field RecordOnly bool
+- go.opentelemetry.io/obi/pkg/export/prom: PrometheusConfig.ConnectionInfoTTL: added
+  candidate: field ConnectionInfoTTL time.Duration
+- go.opentelemetry.io/obi/pkg/export/prom: ServiceGraphConnectionInfo: added
+  candidate: var ServiceGraphConnectionInfo string
+- go.opentelemetry.io/obi/pkg/instrumenter: WithCriteriaUpdater: added
+  candidate: func WithCriteriaUpdater(updater *go.opentelemetry.io/obi/pkg/appolly/discover.CriteriaUpdater) Option
+- go.opentelemetry.io/obi/pkg/internal/statsolly/ebpf: Stat.TCPReset: added
+  candidate: field TCPReset *TCPReset
+- go.opentelemetry.io/obi/pkg/internal/statsolly/ebpf: TCPIo.Role: added
+  candidate: field Role uint8
+- go.opentelemetry.io/obi/pkg/kube: MetadataConfig.MetaCacheTLS: added
+  candidate: field MetaCacheTLS go.opentelemetry.io/obi/pkg/kube/kubecache.ClientTLSConfig
+- go.opentelemetry.io/obi/pkg/kube/kubecache: ClientTLSConfig: added
+  candidate: type ClientTLSConfig struct{CAFile string; CertFile string; KeyFile string; ServerName string}
+- go.opentelemetry.io/obi/pkg/kube/kubecache: Config.TLS: added
+  candidate: field TLS TLSConfig
+- go.opentelemetry.io/obi/pkg/kube/kubecache: TLSConfig: added
+  candidate: type TLSConfig struct{CertFile string "yaml:\"cert_file\" env:\"CERT_FILE\""; KeyFile string "yaml:\"key_file\" env:\"KEY_FILE\""; ClientCAFile string "yaml:\"client_ca_file\" env:\"CLIENT_CA_FILE\""}
+- go.opentelemetry.io/obi/pkg/kube/kubecache/informer: (*go.opentelemetry.io/obi/pkg/kube/kubecache/informer.ObjectMeta).GetSelector: added
+  candidate: func (*ObjectMeta).GetSelector() map[string]string
+- go.opentelemetry.io/obi/pkg/kube/kubecache/informer: (*go.opentelemetry.io/obi/pkg/kube/kubecache/informer.PodInfo).GetFinished: added
+  candidate: func (*PodInfo).GetFinished() bool
+- go.opentelemetry.io/obi/pkg/kube/kubecache/informer: ObjectMeta.Selector: added
+  candidate: field Selector map[string]string
+- go.opentelemetry.io/obi/pkg/kube/kubecache/informer: PodInfo.Finished: added
+  candidate: field Finished bool
+- go.opentelemetry.io/obi/pkg/metadata: CloudMetadataConfig: added
+  candidate: type CloudMetadataConfig struct{DetectionEnabled bool "yaml:\"-\" env:\"-\""; ClusterName string "yaml:\"cluster_name\" env:\"OTEL_EBPF_CLUSTER_NAME\""; Region string "yaml:\"region\" env:\"OTEL_EBPF_CLOUD_REGION\""; RefreshInterval time.Duration "yaml:\"refresh_interval\" env:\"OTEL_EBPF_CLOUD_META_REFRESH_INTERVAL\" validate:\"gt=0\""; Route53 Route53MetadataConfig "yaml:\"route53\""}
+- go.opentelemetry.io/obi/pkg/metadata: MetadataProvider: added
+  candidate: type MetadataProvider struct{K8sInformer *go.opentelemetry.io/obi/pkg/kube.MetadataProvider; CloudMetadata CloudMetadataConfig}
+- go.opentelemetry.io/obi/pkg/metadata: NewNodeMetaWithMetadataProvider: added
+  candidate: func NewNodeMetaWithMetadataProvider(ctx context.Context, overrideHost string, provider *MetadataProvider, retryCfg RetryConfig) NodeMeta
+- go.opentelemetry.io/obi/pkg/metadata: NodeMeta.AzureInstanceID: added
+  candidate: field AzureInstanceID string
+- go.opentelemetry.io/obi/pkg/metadata: NodeMeta.EC2VPCID: added
+  candidate: field EC2VPCID string
+- go.opentelemetry.io/obi/pkg/metadata: NodeMeta.GCEInstanceID: added
+  candidate: field GCEInstanceID string
+- go.opentelemetry.io/obi/pkg/metadata: Route53MetadataConfig: added
+  candidate: type Route53MetadataConfig struct{RefreshInterval time.Duration "yaml:\"refresh_interval\" env:\"OTEL_EBPF_NAME_RESOLVER_ROUTE53_REFRESH_INTERVAL\" validate:\"gt=0\""; HostedZoneIDs []string "yaml:\"hosted_zone_ids\" env:\"OTEL_EBPF_NAME_RESOLVER_ROUTE53_HOSTED_ZONE_IDS\" envSeparator:\",\""; DiscoverHostedZones bool "yaml:\"-\" env:\"-\" json:\"-\""}
+- go.opentelemetry.io/obi/pkg/metadata/peer: package added
+  candidate: package go.opentelemetry.io/obi/pkg/metadata/peer
+- go.opentelemetry.io/obi/pkg/metadata/peer/metadatapb: package added
+  candidate: package go.opentelemetry.io/obi/pkg/metadata/peer/metadatapb
+- go.opentelemetry.io/obi/pkg/obi: (*go.opentelemetry.io/obi/pkg/obi.Config).ExceptionsEnabled: added
+  candidate: func (*Config).ExceptionsEnabled() bool
+- go.opentelemetry.io/obi/pkg/obi: (*go.opentelemetry.io/obi/pkg/obi.Config).JobTracesEnabled: added
+  candidate: func (*Config).JobTracesEnabled() bool
+- go.opentelemetry.io/obi/pkg/obi: (*go.opentelemetry.io/obi/pkg/obi.Config).ValidateStaticForApplicationRefresh: added
+  candidate: func (*Config).ValidateStaticForApplicationRefresh() error
+- go.opentelemetry.io/obi/pkg/obi: Attributes.UseV2Selection: added
+  candidate: field UseV2Selection bool
+- go.opentelemetry.io/obi/pkg/obi: Config.Exceptions: added
+  candidate: field Exceptions go.opentelemetry.io/obi/pkg/appolly/services.ExceptionsConfig
+- go.opentelemetry.io/obi/pkg/obi: Config.Logs: added
+  candidate: field Logs go.opentelemetry.io/obi/pkg/export/otel/otelcfg.LogsConfig
+- go.opentelemetry.io/obi/pkg/obi: Config.PeerMetadata: added
+  candidate: field PeerMetadata go.opentelemetry.io/obi/pkg/metadata/peer.MetadataConfig
+- go.opentelemetry.io/obi/pkg/obi: Config.Rust: added
+  candidate: field Rust RustConfig
+- go.opentelemetry.io/obi/pkg/obi: RustConfig: added
+  candidate: type RustConfig struct{Enabled bool}
+- go.opentelemetry.io/obi/pkg/pipe/global: ContextInfo.CriteriaUpdates: added
+  candidate: field CriteriaUpdates *go.opentelemetry.io/obi/pkg/appolly/services.CriteriaUpdates
+- go.opentelemetry.io/obi/pkg/pipe/global: ContextInfo.EBPFReverseDNS: added
+  candidate: field EBPFReverseDNS *go.opentelemetry.io/obi/pkg/internal/pipe/rdns.EBPFLookup
+- go.opentelemetry.io/obi/pkg/pipe/global: ContextInfo.ExceptionInput: added
+  candidate: field ExceptionInput *go.opentelemetry.io/obi/pkg/pipe/msg.Queue[[]go.opentelemetry.io/obi/pkg/exceptions.Event]
+- go.opentelemetry.io/obi/pkg/pipe/global: NewEBPFReverseDNS: added
+  candidate: func NewEBPFReverseDNS(ctx context.Context, ebpfCfg *go.opentelemetry.io/obi/pkg/config.EBPFTracer, cfgs ...*go.opentelemetry.io/obi/pkg/internal/pipe/rdns.ReverseDNS) *go.opentelemetry.io/obi/pkg/internal/pipe/rdns.EBPFLookup
+- go.opentelemetry.io/obi/pkg/runtimemetrics: DotnetRuntimeMetricSnapshot.GCHeapFragmentation: added
+  candidate: field GCHeapFragmentation [5]*int64
+- go.opentelemetry.io/obi/pkg/runtimemetrics: RuntimeMetricSnapshot.DotnetExceptions: added
+  candidate: field DotnetExceptions map[string]uint64
+- go.opentelemetry.io/obi/pkg/test/integration: DoHTTPGetWithClient: added
+  candidate: func DoHTTPGetWithClient(t github.com/stretchr/testify/require.TestingT, httpClient *net/http.Client, path string, status int)
+- go.opentelemetry.io/obi/pkg/transform: AzureNameResolverConfig: added
+  candidate: type AzureNameResolverConfig struct{SubscriptionID string; ResourceGroup string}
+- go.opentelemetry.io/obi/pkg/transform: CloudMetadataConfig.DetectionEnabled: added
+  candidate: field DetectionEnabled bool
+- go.opentelemetry.io/obi/pkg/transform: CloudMetadataRefreshersWithConfig: added
+  candidate: func CloudMetadataRefreshersWithConfig(ctx context.Context, nodeMeta *go.opentelemetry.io/obi/pkg/metadata.NodeMeta, cfg *NameResolverConfig, cloudCfg CloudMetadataConfig) []go.opentelemetry.io/obi/pkg/cloud.MetadataRefresher
+- go.opentelemetry.io/obi/pkg/transform: CloudProcessEventDecoratorProviderWithConfig: added
+  candidate: func CloudProcessEventDecoratorProviderWithConfig(ctxInfo *go.opentelemetry.io/obi/pkg/pipe/global.ContextInfo, cfg *NameResolverConfig, input *go.opentelemetry.io/obi/pkg/pipe/msg.Queue[go.opentelemetry.io/obi/pkg/appolly/discover/exec.ProcessEvent], output *go.opentelemetry.io/obi/pkg/pipe/msg.Queue[go.opentelemetry.io/obi/pkg/appolly/discover/exec.ProcessEvent]) go.opentelemetry.io/obi/pkg/pipe/swarm.InstanceFunc
+- go.opentelemetry.io/obi/pkg/transform: GCENameResolverConfig: added
+  candidate: type GCENameResolverConfig struct{ProjectID string "yaml:\"project_id\""; Zone string "yaml:\"zone\""; Endpoint string "yaml:\"endpoint\""}
+- go.opentelemetry.io/obi/pkg/transform: KubeClusterNameWithMetadataProvider: added
+  candidate: func KubeClusterNameWithMetadataProvider(ctx context.Context, cfg *KubernetesDecorator, provider *go.opentelemetry.io/obi/pkg/metadata.MetadataProvider) string
+- go.opentelemetry.io/obi/pkg/transform: KubeDecoratorProviderWithMetadataProvider: added
+  candidate: func KubeDecoratorProviderWithMetadataProvider(provider *go.opentelemetry.io/obi/pkg/metadata.MetadataProvider, cfg *KubernetesDecorator, input *go.opentelemetry.io/obi/pkg/pipe/msg.Queue[[]go.opentelemetry.io/obi/pkg/appolly/app/request.Span], output *go.opentelemetry.io/obi/pkg/pipe/msg.Queue[[]go.opentelemetry.io/obi/pkg/appolly/app/request.Span]) go.opentelemetry.io/obi/pkg/pipe/swarm.InstanceFunc
+- go.opentelemetry.io/obi/pkg/transform: KubeProcessEventDecoratorProviderWithMetadataProvider: added
+  candidate: func KubeProcessEventDecoratorProviderWithMetadataProvider(provider *go.opentelemetry.io/obi/pkg/metadata.MetadataProvider, cfg *KubernetesDecorator, input *go.opentelemetry.io/obi/pkg/pipe/msg.Queue[go.opentelemetry.io/obi/pkg/appolly/discover/exec.ProcessEvent], output *go.opentelemetry.io/obi/pkg/pipe/msg.Queue[go.opentelemetry.io/obi/pkg/appolly/discover/exec.ProcessEvent]) go.opentelemetry.io/obi/pkg/pipe/swarm.InstanceFunc
+- go.opentelemetry.io/obi/pkg/transform: KubernetesDecorator.MetaCacheTLS: added
+  candidate: field MetaCacheTLS go.opentelemetry.io/obi/pkg/kube/kubecache.ClientTLSConfig
+- go.opentelemetry.io/obi/pkg/transform: NameResolverConfig.Azure: added
+  candidate: field Azure AzureNameResolverConfig
+- go.opentelemetry.io/obi/pkg/transform: NameResolverConfig.GCE: added
+  candidate: field GCE GCENameResolverConfig
+- go.opentelemetry.io/obi/pkg/transform: PeerMetadataProvider: added
+  candidate: func PeerMetadataProvider(ctxInfo *go.opentelemetry.io/obi/pkg/pipe/global.ContextInfo, cfg go.opentelemetry.io/obi/pkg/metadata/peer.MetadataConfig, instance go.opentelemetry.io/obi/pkg/config.InstanceIDConfig, serviceGraphEnabled bool, metricProtocols *go.opentelemetry.io/obi/pkg/export/instrumentations.InstrumentationSelection, processEvents *go.opentelemetry.io/obi/pkg/pipe/msg.Queue[go.opentelemetry.io/obi/pkg/appolly/discover/exec.ProcessEvent], input *go.opentelemetry.io/obi/pkg/pipe/msg.Queue[[]go.opentelemetry.io/obi/pkg/appolly/app/request.Span], output *go.opentelemetry.io/obi/pkg/pipe/msg.Queue[[]go.opentelemetry.io/obi/pkg/appolly/app/request.Span]) go.opentelemetry.io/obi/pkg/pipe/swarm.InstanceFunc
+- go.opentelemetry.io/obi/pkg/transform: ResolverAzure: added
+  candidate: const ResolverAzure go.opentelemetry.io/obi/pkg/internal/helpers/maps.Bits = 64
+- go.opentelemetry.io/obi/pkg/transform: ResolverGCE: added
+  candidate: const ResolverGCE go.opentelemetry.io/obi/pkg/internal/helpers/maps.Bits = 32
+- go.opentelemetry.io/obi/pkg/transform: Route53MetadataConfig.DiscoverHostedZones: added
+  candidate: field DiscoverHostedZones bool
+- go.opentelemetry.io/obi/pkg/transform: SourceAzure: added
+  candidate: const SourceAzure Source = "azure"
+- go.opentelemetry.io/obi/pkg/transform: SourceGCE: added
+  candidate: const SourceGCE Source = "gce"
+
+Incompatible changes:
+  none
+
+Unresolved changes:
+- go.opentelemetry.io/obi/pkg/export: FeatureAll: value changed from 18446744073709551615 to 18446744073709158399
+  released: const FeatureAll Features = 18446744073709551615
+  candidate: const FeatureAll Features = 18446744073709158399
