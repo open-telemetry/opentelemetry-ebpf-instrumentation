@@ -23,6 +23,7 @@ const (
 	prometheusHostPort = "localhost:39090"
 	pingerPodName      = "internal-pinger-tcp-stats"
 	failPingerPodName  = "internal-pinger-tcp-stats-fail"
+	hostNetPingerName  = "hostnet-pinger" // 05-hostnetwork-pinger.yml
 	closedPort         = "19999"
 
 	// A cardinality-exploded metric makes each Prometheus query cost hundreds of
@@ -64,6 +65,8 @@ func FeatureTCPStats() features.Feature {
 		Assess("emits tcp rtt as a histogram", testTCPStatsRTT).
 		Assess("emits tcp failed connections", testTCPStatsFailedConnections).
 		Assess("emits tcp successful connections", testTCPStatsSuccessfulConnections).
+		Assess("attributes a hostNetwork pod's tcp io to the pod, not its node", testTCPStatsHostNetworkPod).
+		Assess("attributes OBI's own tcp io to its DaemonSet", testTCPStatsOBIOwnTraffic).
 		Feature()
 }
 
@@ -152,6 +155,48 @@ func testTCPStatsSuccessfulConnections(ctx context.Context, t *testing.T, _ *env
 			`} > 0`)
 		assert.NoError(ct, err)
 		assert.NotEmpty(ct, serverResults)
+	}, testTimeout, pollInterval)
+	return ctx
+}
+
+// testTCPStatsHostNetworkPod checks a client that shares the node's IP: by IP alone, its
+// sockets are labeled as the node.
+func testTCPStatsHostNetworkPod(ctx context.Context, t *testing.T, _ *envconf.Config) context.Context {
+	pq := promtest.Client{HostPort: prometheusHostPort}
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		results, err := pq.Query(`obi_stat_tcp_io_bytes_total{` +
+			`k8s_cluster_name="my-kube",` +
+			`k8s_src_owner_name="` + hostNetPingerName + `",` +
+			`k8s_dst_name=~"testserver.*"` +
+			`}`)
+		assert.NoError(ct, err)
+		assert.NotEmpty(ct, results)
+
+		for _, res := range results {
+			metric := res.Metric
+			assert.Equal(ct, "Deployment", metric["k8s_src_owner_type"])
+			assert.Equal(ct, "default", metric["k8s_src_namespace"])
+			assert.Regexp(ct, "^"+hostNetPingerName+"-", metric["k8s_src_name"])
+			assert.NotEmpty(ct, metric["k8s_src_node_ip"])
+			assert.Equal(ct, metric["k8s_src_node_ip"], metric["src_address"], "the socket has the node's IP")
+		}
+	}, testTimeout, pollInterval)
+	return ctx
+}
+
+// testTCPStatsOBIOwnTraffic checks OBI itself, a hostNetwork DaemonSet pod: its export
+// connections to the collector carry its DaemonSet, not the node.
+func testTCPStatsOBIOwnTraffic(ctx context.Context, t *testing.T, _ *envconf.Config) context.Context {
+	pq := promtest.Client{HostPort: prometheusHostPort}
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		results, err := pq.Query(`obi_stat_tcp_io_bytes_total{` +
+			`k8s_cluster_name="my-kube",` +
+			`k8s_src_owner_name="obi",` +
+			`k8s_src_owner_type="DaemonSet",` +
+			`k8s_dst_name="otelcol"` +
+			`}`)
+		assert.NoError(ct, err)
+		assert.NotEmpty(ct, results)
 	}, testTimeout, pollInterval)
 	return ctx
 }
