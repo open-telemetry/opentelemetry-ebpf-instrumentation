@@ -536,6 +536,10 @@
               "$ref": "#/$defs/Exceptions/properties/go"
             }
           }
+        },
+        "group_job_spans": {
+          "type": "boolean",
+          "description": "Group the client spans of each job matched workloads take off a queue into one trace, rooted at the fetch that took the job. Redis fetches are recognized.\nOn when omitted; false keeps each call of a job in a trace of its own. See devdocs/queue-job-traces.md.\n"
         }
       }
     },
@@ -688,7 +692,7 @@
         },
         "runtimes": {
           "$ref": "#/$defs/Runtimes",
-          "description": "Runtime injection mechanisms (Go, Node.js, Java).\nIf omitted, runtime injection defaults are used.\n"
+          "description": "Runtime injection mechanisms (Go, Node.js, Java, Rust).\nIf omitted, runtime injection defaults are used.\n"
         },
         "network": {
           "$ref": "#/$defs/Network",
@@ -710,6 +714,12 @@
               "minimum": 0,
               "default": 100,
               "description": "Maximum tracked span-name cardinality for derived metrics.\nValue must be non-negative.\nA value of `0` disables span-name limiting.\nIf omitted, `100` is used.\n"
+            },
+            "dst_names_per_source": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "description": "Maximum number of `dst.name` values per source in each network and stat metric of the OTLP and Prometheus exporters. Further names of that source are reported as `~other` until the exporter has not reported a name for twice its metrics TTL.\nValue must be non-negative.\nA value of `0` disables destination-name limiting.\nIf omitted, `0` is used.\n"
             }
           }
         },
@@ -1199,7 +1209,8 @@
                         "type": "string"
                       },
                       "default": [],
-                      "description": "Additional span resource attributes to include in OBI-generated Prometheus span metrics.\nIf omitted, no extra attributes are added.\n"
+                      "deprecated": true,
+                      "description": "Deprecated: select span metric dimensions with `capture.attributes.select`.\nAdditional span resource attributes to include in OBI-generated Prometheus span metrics, in addition to the selection.\nIf omitted, no extra attributes are added.\n"
                     }
                   }
                 }
@@ -1642,7 +1653,7 @@
         "sanitize_query_text": {
           "type": "boolean",
           "default": false,
-          "description": "Replace literal values in `db.query.text` with `?`: string, numeric, hexadecimal and boolean literals of SQL and SQL++ spans, and Redis argument values (keys are kept). Elasticsearch query bodies and Couchbase key-value spans are not sanitized. By default, the query text is emitted as captured.\nIf omitted, false is used.\n"
+          "description": "Replace literal values in `db.query.text` with `?`: string, numeric, hexadecimal and boolean literals of SQL and SQL++ spans, Redis argument values and Couchbase key-value document values (keys are kept), and the values in Elasticsearch and OpenSearch request bodies (field names are kept). By default, the query text is emitted as captured.\nIf omitted, false is used.\n"
         }
       }
     },
@@ -1902,6 +1913,22 @@
         }
       }
     },
+    "RustRuntime": {
+      "type": "object",
+      "description": "Rust runtime controls: Tokio task tracking, the probes that carry a request's trace context from task to task in Tokio binaries.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Enable Tokio task tracking.\nIf omitted, false is used.\n"
+        },
+        "filter": {
+          "$ref": "#/$defs/FilterMap",
+          "description": "Optional per-injector refinement filter.\nIf omitted, injection applies to all selected services.\n"
+        }
+      }
+    },
     "GoRuntime": {
       "type": "object",
       "description": "Go runtime injection controls.",
@@ -1915,6 +1942,11 @@
         "filter": {
           "$ref": "#/$defs/FilterMap",
           "description": "Optional per-injector refinement filter.\nIf omitted, injection applies to all selected services.\n"
+        },
+        "infer_service_namespace": {
+          "type": "boolean",
+          "default": false,
+          "description": "Infer a missing service namespace from the executable's main Go module."
         },
         "channel_links": {
           "type": "boolean",
@@ -1971,7 +2003,8 @@
           "default": {
             "enabled": true,
             "filter": {},
-            "channel_links": true
+            "channel_links": true,
+            "infer_service_namespace": false
           }
         },
         "nodejs": {
@@ -1987,6 +2020,14 @@
           "description": "Java runtime instrumentation controls.\nIf omitted, Java injection defaults are used.\n",
           "default": {
             "enabled": true,
+            "filter": {}
+          }
+        },
+        "rust": {
+          "$ref": "#/$defs/RustRuntime",
+          "description": "Rust runtime instrumentation controls: Tokio task tracking, the probes that carry a request's trace context from task to task in Tokio binaries.\nIf omitted, Rust injection defaults are used.\n",
+          "default": {
+            "enabled": false,
             "filter": {}
           }
         }
@@ -2053,6 +2094,27 @@
               "metrics": true
             },
             "filters": {}
+          }
+        },
+        "iso8583": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Userspace ISO 8583 decoding is enabled when either signal is explicitly selected.",
+          "properties": {
+            "enabled": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "traces": {"type": "boolean", "default": false},
+                "metrics": {"type": "boolean", "default": false}
+              }
+            },
+            "filters": {"$ref": "#/$defs/SignalFilters"},
+            "transmission_timezone": {
+              "type": "string",
+              "default": "UTC",
+              "description": "IANA timezone of the transmission timestamp echoed in field 7."
+            }
           }
         }
       },
@@ -2127,6 +2189,14 @@
             "metrics": true
           },
           "filters": {}
+        },
+        "iso8583": {
+          "enabled": {
+            "traces": false,
+            "metrics": false
+          },
+          "filters": {},
+          "transmission_timezone": "UTC"
         }
       }
     },
@@ -2274,6 +2344,11 @@
                     "first_come_ttl": {
                       "type": "string",
                       "default": "0s"
+                    },
+                    "follow_nat": {
+                      "type": "boolean",
+                      "default": false,
+                      "description": "Counts flows the node translates (SNAT, Service DNAT) once by following the host's conntrack table.\nRequires the `first_come` strategy and `CAP_NET_ADMIN`.\nIf omitted, `false` is used.\n"
                     }
                   }
                 },
@@ -2385,7 +2460,8 @@
                 "cidrs": {
                   "$ref": "#/$defs/CIDRDefinitions"
                 }
-              }
+              },
+              "description": "Names the IP ranges of stats peers: each source and destination address gets the name of the narrowest matching CIDR as `src.cidr` and `dst.cidr`. It does not drop traffic; use `filters` for that.\nIf omitted, stats telemetry has no CIDR attributes.\n"
             },
             "filters": {
               "$ref": "#/$defs/SignalFilters",

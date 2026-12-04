@@ -51,7 +51,7 @@
 #include <tpinjector/inject_policy.h>
 #include <tpinjector/h2_write_transaction.h>
 #include <tpinjector/maps/instrumented_pids.h>
-#include <tpinjector/maps/otel_traces_pids.h>
+#include <tpinjector/otel_traces.h>
 #include <tpinjector/maps/sk_h2_flags.h>
 #include <tpinjector/maps/sk_h2_conn_flag.h>
 #include <tpinjector/maps/sk_tp_info_pid_map.h>
@@ -131,11 +131,6 @@ enum {
 
 volatile const u32 inject_flags =
     k_inject_http_headers | k_inject_tcp_options; // default: both enabled
-
-// user space marks the processes it saw exporting OTLP traces: OBI's spans of them are dropped
-static __always_inline bool exports_otel_traces() {
-    return pid_selected(&otel_traces_pids, obi_pid(bpf_get_current_pid_tgid()));
-}
 
 static __always_inline bool inject_http_headers() {
     return (inject_flags & k_inject_http_headers) && !exports_otel_traces();
@@ -1254,6 +1249,7 @@ static __always_inline bool handle_existing_tp_pid(struct sk_msg_md *msg,
                                                    u64 id,
                                                    const pid_connection_info_t *p_conn,
                                                    const egress_key_t *e_key,
+                                                   const egress_key_t *buf_key,
                                                    tp_info_pid_t *tp_pid) {
     if (inject_flags & k_inject_tcp_options) {
         schedule_write_tcp_option(msg, tp_pid);
@@ -1267,7 +1263,7 @@ static __always_inline bool handle_existing_tp_pid(struct sk_msg_md *msg,
 
     bpf_msg_pull_data(msg, 0, msg->size, 0);
 
-    if (!fill_msg_buffers(msg, p_conn, e_key)) {
+    if (!fill_msg_buffers(msg, p_conn, buf_key)) {
         clear_tp_info_pid(e_key);
         return false;
     }
@@ -1305,6 +1301,7 @@ int obi_packet_extender(struct sk_msg_md *msg) {
     const u64 id = bpf_get_current_pid_tgid();
     const connection_info_t conn = get_connection_info(msg);
     const egress_key_t e_key = make_egress_key(&conn);
+    const egress_key_t buf_key = msg_buffer_key(&conn);
 
     t_ctx->p_conn.conn = conn;
     sort_connection_info(&t_ctx->p_conn.conn);
@@ -1320,13 +1317,13 @@ int obi_packet_extender(struct sk_msg_md *msg) {
     // skip H2 here — it uses HPACK for per-stream traceparents
     tp_info_pid_t *tp_pid = get_tp_info_pid(&e_key, t_ctx->p_conn.pid);
     if (tp_pid && !is_h2_socket(msg) &&
-        handle_existing_tp_pid(msg, id, &t_ctx->p_conn, &e_key, tp_pid)) {
+        handle_existing_tp_pid(msg, id, &t_ctx->p_conn, &e_key, &buf_key, tp_pid)) {
         return SK_PASS;
     }
 
     if (is_go_grpc_client_conn(&t_ctx->p_conn)) {
         bpf_msg_pull_data(msg, 0, msg->size, 0);
-        fill_msg_buffers(msg, &t_ctx->p_conn, &e_key);
+        fill_msg_buffers(msg, &t_ctx->p_conn, &buf_key);
         // per-stream decision in the h2 chain: inject only streams the uprobe left written=0
         t_ctx->go_grpc_conn = true;
         bpf_tail_call_static(msg, &extender_jump_table, k_tail_detect_h2);
@@ -1338,7 +1335,7 @@ int obi_packet_extender(struct sk_msg_md *msg) {
     }
 
     bpf_msg_pull_data(msg, 0, msg->size, 0);
-    const bool msg_buffers_ready = fill_msg_buffers(msg, &t_ctx->p_conn, &e_key);
+    const bool msg_buffers_ready = fill_msg_buffers(msg, &t_ctx->p_conn, &buf_key);
 
     if (is_h2_socket(msg)) {
         bpf_tail_call_static(msg, &extender_jump_table, k_tail_detect_h2);
@@ -1351,8 +1348,8 @@ int obi_packet_extender(struct sk_msg_md *msg) {
         return SK_PASS;
     }
 
-    bpf_dbg_printk("MSG=%llx:%d ->", conn.s_ip[3], conn.s_port);
-    bpf_dbg_printk("MSG TO=%llx:%d", conn.d_ip[3], conn.d_port);
+    bpf_dbg_printk("MSG s_ip=%llx, s_port=%d", conn.s_ip[3], conn.s_port);
+    bpf_dbg_printk("MSG d_ip=%llx, d_port=%d", conn.d_ip[3], conn.d_port);
     bpf_dbg_printk("MSG SIZE=%u", msg->size);
 
     const bool is_http = protocol_detector(msg, id, &conn);

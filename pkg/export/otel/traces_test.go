@@ -3044,7 +3044,7 @@ func TestTracesInstrumentations(t *testing.T) {
 		{
 			name:     "all instrumentations",
 			instr:    []instrumentations.Instrumentation{instrumentations.InstrumentationALL},
-			expected: []string{"GET /foo", "PUT /bar", "grpc.Svc/Foo", "grpc.Svc/Goo", "SELECT credentials", "SET", "GET", "send important-topic", "process important-topic", "publish sensors/temperature", "process sensors/#", "publish updates.orders", "process updates.orders", "portmapper/0", "insert mycollection", "GET couchbase-collection", "GET", "DELETE"},
+			expected: []string{"GET /foo", "PUT /bar", "grpc.Svc/Foo", "grpc.Svc/Goo", "SELECT credentials", "SET", "GET", "send important-topic", "process important-topic", "publish sensors/temperature", "process sensors/#", "publish updates.orders", "process updates.orders", "portmapper/0", "insert mycollection", "GET couchbase-collection", "GET", "DELETE", "ISO 8583 0100", "ISO 8583 0200"},
 		},
 		{
 			name:     "http only",
@@ -3137,6 +3137,8 @@ func TestTracesInstrumentations(t *testing.T) {
 		{Type: request.EventTypeCouchbaseClient, Method: "GET", Path: "couchbase-collection", DBNamespace: "mybucket.myscope"},
 		{Type: request.EventTypeMemcachedClient, Method: "GET", Path: "session-key"},
 		{Type: request.EventTypeMemcachedServer, Method: "DELETE", Path: "session-key"},
+		{Type: request.EventTypeISO8583Client, Method: "0100"},
+		{Type: request.EventTypeISO8583Server, Method: "0200"},
 	}
 
 	for _, tt := range tests {

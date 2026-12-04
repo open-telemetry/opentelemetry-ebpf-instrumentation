@@ -24,8 +24,8 @@ processors:
 exporters:
   prometheus:
     endpoint: "otelcol:9464"
-    resource_to_telemetry_conversion:
-      enabled: true
+    resource_constant_labels:
+      included: ["*"]
     enable_open_metrics: true
   # See note in otelcol-config-weaver.yml — weaver tap is bounded and
   # non-blocking so it never back-pressures the production prometheus

@@ -3,7 +3,7 @@ import org.cyclonedx.model.Component
 plugins {
     java
     id("com.gradleup.shadow") version "9.6.1"
-    id("com.github.jk1.dependency-license-report") version "3.1.5"
+    id("com.github.jk1.dependency-license-report") version "3.1.6"
     id("me.champeau.jmh") version "0.7.4"
     id("org.cyclonedx.bom") version "3.6.1"
     id("com.diffplug.spotless")
@@ -46,11 +46,11 @@ dependencies {
     implementation("net.bytebuddy:byte-buddy:1.18.17-jdk5")
     implementation("net.bytebuddy:byte-buddy-agent:1.18.17-jdk5")
 
-    testImplementation("org.junit.jupiter:junit-jupiter-api:5.14.4")
-    testImplementation("org.junit.platform:junit-platform-launcher:1.14.4")
-    testImplementation("org.awaitility:awaitility:4.3.0")
+    testImplementation("org.junit.jupiter:junit-jupiter-api:5.14.5")
+    testImplementation("org.junit.platform:junit-platform-launcher:1.14.5")
+    testImplementation("org.awaitility:awaitility:4.4.0")
 
-    testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine:5.14.4")
+    testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine:5.14.5")
 }
 
 tasks.register("prepareKotlinBuildScriptModel"){}

@@ -5,13 +5,16 @@ package harvest // import "go.opentelemetry.io/obi/pkg/internal/transform/route/
 
 import (
 	"context"
+	"io/fs"
 	"path/filepath"
 	"regexp"
 	"regexp/syntax"
+	"slices"
 	"sort"
 	"strings"
 
 	"go.opentelemetry.io/obi/pkg/internal/langtools"
+	"go.opentelemetry.io/obi/pkg/internal/pythontools"
 )
 
 type djangoRoute struct {
@@ -84,9 +87,9 @@ func djangoListAssignment(stmt string) (djangoAssignment, bool) {
 		operand := expr
 		var end int
 		if strings.HasPrefix(expr, "[") {
-			end = djangoDelimitedEnd(expr, 0)
+			end = pyDelimitedEnd(expr, 0)
 		} else if wrapper := djangoI18nStart.FindStringIndex(expr); wrapper != nil && wrapper[0] == 0 {
-			end = djangoDelimitedEnd(expr, wrapper[1]-1)
+			end = pyDelimitedEnd(expr, wrapper[1]-1)
 		} else {
 			name := djangoListNamePattern.FindString(expr)
 			end = len(name) - 1
@@ -196,19 +199,8 @@ func djangoRegexExprRoute(expr *syntax.Regexp) (string, bool) {
 	case syntax.OpLiteral:
 		return string(expr.Rune), true
 	case syntax.OpCapture:
-		body := expr.Sub[0]
-		// Both + and positive exact counts such as {4} produce non-empty parameters.
-		fixedCount := body.Op == syntax.OpRepeat && body.Min > 0 && body.Min == body.Max
-		if expr.Name == "" || (body.Op != syntax.OpPlus && !fixedCount) || body.Sub[0].Op != syntax.OpCharClass {
+		if expr.Name == "" || !pythonSegmentPattern(expr.Sub[0]) {
 			return "", false
-		}
-		class := body.Sub[0]
-		// Rune stores inclusive [low, high] pairs. A single-segment parameter
-		// requires every range to exclude the path separator.
-		for i := 0; i < len(class.Rune); i += 2 {
-			if class.Rune[i] <= '/' && '/' <= class.Rune[i+1] {
-				return "", false
-			}
 		}
 		return "<" + expr.Name + ">", true
 	case syntax.OpConcat:
@@ -244,38 +236,23 @@ func djangoRegexExprRoute(expr *syntax.Regexp) (string, bool) {
 	return "", false
 }
 
-// djangoDelimitedEnd finds the matching delimiter for a call or list starting at open.
-// Delimiters inside quoted strings are part of the argument value.
-func djangoDelimitedEnd(stmt string, open int) int {
-	opening, closing := stmt[open], byte(')')
-	if opening == '[' {
-		closing = ']'
+// pythonSegmentPattern reports whether a parameter pattern matches exactly one
+// non-empty path segment.
+func pythonSegmentPattern(body *syntax.Regexp) bool {
+	// Both + and positive exact counts such as {4} produce non-empty parameters.
+	fixedCount := body.Op == syntax.OpRepeat && body.Min > 0 && body.Min == body.Max
+	if (body.Op != syntax.OpPlus && !fixedCount) || body.Sub[0].Op != syntax.OpCharClass {
+		return false
 	}
-	depth := 0
-	var quote byte
-	for i := open; i < len(stmt); i++ {
-		if quote != 0 {
-			switch stmt[i] {
-			case '\\':
-				i++
-			case quote:
-				quote = 0
-			}
-			continue
-		}
-		switch stmt[i] {
-		case '\'', '"':
-			quote = stmt[i]
-		case opening:
-			depth++
-		case closing:
-			depth--
-			if depth == 0 {
-				return i
-			}
+	class := body.Sub[0]
+	// Rune stores inclusive [low, high] pairs. A single-segment parameter
+	// requires every range to exclude the path separator.
+	for i := 0; i < len(class.Rune); i += 2 {
+		if class.Rune[i] <= '/' && '/' <= class.Rune[i+1] {
+			return false
 		}
 	}
-	return -1
+	return true
 }
 
 func scanDjango(stmt string, aliases map[string]string) []djangoRoute {
@@ -286,7 +263,7 @@ func scanDjango(stmt string, aliases map[string]string) []djangoRoute {
 			return append(routes, scanDjangoPaths(stmt, aliases)...)
 		}
 		routes = append(routes, scanDjangoPaths(stmt[:wrapper[0]], aliases)...)
-		end := djangoDelimitedEnd(stmt, wrapper[1]-1)
+		end := pyDelimitedEnd(stmt, wrapper[1]-1)
 		if end < 0 {
 			return routes
 		}
@@ -384,6 +361,116 @@ func indexDjangoModules(root string, files map[string][]djangoRoute) map[string]
 	return modules
 }
 
+// importRootDjangoModules maps dotted include targets to the files Python would
+// import for them from the import roots, which are in import order. Files left
+// out of the scan, such as installed packages, still take part in that
+// precedence.
+func importRootDjangoModules(ctx context.Context, procRoot string, roots []string, files map[string][]djangoRoute) (map[string]string, error) {
+	dirs := map[string]struct{}{}
+	for file := range files {
+		for dir := filepath.Dir(file); ; dir = filepath.Dir(dir) {
+			if _, seen := dirs[dir]; seen {
+				break
+			}
+			dirs[dir] = struct{}{}
+			if dir == filepath.Dir(dir) {
+				break
+			}
+		}
+	}
+	scannedFile := func(path string) (string, bool) {
+		if _, ok := files[path]; ok {
+			return path, true
+		}
+		info, ok := statUnderProcessRoot(procRoot, path)
+		return path, ok && info.Mode().IsRegular()
+	}
+	scannedDir := func(path string) bool {
+		if _, ok := dirs[path]; ok {
+			return true
+		}
+		info, ok := statUnderProcessRoot(procRoot, path)
+		return ok && info.IsDir()
+	}
+
+	modules := make(map[string]string, len(files))
+	unresolved := map[string]struct{}{}
+	for file := range files {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		for _, module := range djangoModuleNames(roots, file) {
+			if _, done := modules[module]; done {
+				continue
+			}
+			if _, done := unresolved[module]; done {
+				continue
+			}
+			path, ok := pythontools.ResolveModuleFile(roots, module, scannedFile, scannedDir)
+			if !ok {
+				unresolved[module] = struct{}{}
+				continue
+			}
+			modules[module] = path
+		}
+	}
+	return modules, nil
+}
+
+func djangoModuleNames(roots []string, file string) []string {
+	var names []string
+	for _, root := range roots {
+		if !langtools.PathWithinBoundary(root, file) {
+			continue
+		}
+		rel, err := filepath.Rel(root, file)
+		if err != nil {
+			continue
+		}
+		module := strings.ReplaceAll(strings.TrimSuffix(filepath.ToSlash(rel), ".py"), "/", ".")
+		if module == "__init__" {
+			continue
+		}
+		module = strings.TrimSuffix(module, ".__init__")
+		if !slices.Contains(names, module) {
+			names = append(names, module)
+		}
+	}
+	return names
+}
+
+func shadowedDjangoFile(scanDirs, importRoots []string, file string, modules map[string]string) bool {
+	importNames := djangoModuleNames(importRoots, file)
+	for _, name := range importNames {
+		if modules[name] == file {
+			return false
+		}
+	}
+	if len(importNames) > 0 {
+		return true
+	}
+	for _, name := range djangoModuleNames(scanDirs, file) {
+		if resolved, ok := modules[name]; ok && resolved != file {
+			return true
+		}
+	}
+	return false
+}
+
+// statUnderProcessRoot stats a path below the process root the way the process
+// sees it, so an absolute symlink cannot reach the host filesystem.
+func statUnderProcessRoot(procRoot, path string) (fs.FileInfo, bool) {
+	if !langtools.PathWithinBoundary(procRoot, path) {
+		return nil, false
+	}
+	rel, err := filepath.Rel(procRoot, path)
+	if err != nil {
+		return nil, false
+	}
+	_, info, ok := langtools.StatProcessPath(procRoot, string(filepath.Separator), filepath.Join(string(filepath.Separator), rel))
+	return info, ok
+}
+
 // djangoRootFiles selects starting points for route expansion. Included files
 // contribute routes through their parent prefixes.
 func djangoRootFiles(files map[string][]djangoRoute, modules map[string]string) []string {
@@ -410,12 +497,52 @@ func djangoRootFiles(files map[string][]djangoRoute, modules map[string]string) 
 // files. Each visit carries the mount prefix accumulated from its parents;
 // endpoint paths are published with that prefix and a leading slash.
 func resolveDjangoRoutes(ctx context.Context, root string, files map[string][]djangoRoute, routes map[string]struct{}) error {
-	const maxIncludeDepth = 32
-
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	modules := indexDjangoModules(root, files)
+	return expandDjangoRoutes(ctx, djangoRootFiles(files, modules), files, modules, routes)
+}
+
+// resolveImportRootDjangoRoutes resolves includes the way Python imports them
+// from the import roots, leaving out files it would not import, and returns the
+// root files it expanded.
+func resolveImportRootDjangoRoutes(
+	ctx context.Context,
+	procRoot string,
+	scanDirs, importRoots []string,
+	files map[string][]djangoRoute,
+	routes map[string]struct{},
+) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	modules, err := importRootDjangoModules(ctx, procRoot, importRoots, files)
+	if err != nil {
+		return nil, err
+	}
+	live := make(map[string][]djangoRoute, len(files))
+	for file, declarations := range files {
+		if len(declarations) > 0 && !shadowedDjangoFile(scanDirs, importRoots, file, modules) {
+			live[file] = declarations
+		}
+	}
+	roots := djangoRootFiles(live, modules)
+	if err := expandDjangoRoutes(ctx, roots, live, modules, routes); err != nil {
+		return nil, err
+	}
+	return roots, nil
+}
+
+func expandDjangoRoutes(
+	ctx context.Context,
+	roots []string,
+	files map[string][]djangoRoute,
+	modules map[string]string,
+	routes map[string]struct{},
+) error {
+	const maxIncludeDepth = 32
+
 	// A file can contain several lists that include each other, so recursion
 	// tracking identifies both the file and the list being expanded.
 	type listKey struct {
@@ -470,7 +597,7 @@ func resolveDjangoRoutes(ctx context.Context, root string, files map[string][]dj
 			routes["/"+prefix+declaration.path] = struct{}{}
 		}
 	}
-	for _, file := range djangoRootFiles(files, modules) {
+	for _, file := range roots {
 		// Included files are reached through their mounts rather than as roots.
 		visit(file, "urlpatterns", "")
 	}

@@ -331,6 +331,10 @@ type Tracer struct {
 	currentBinary                     executableIdentity
 	goAutoSDKActivationByExecutable   map[executableIdentity]bool
 	embeddedSDKActivationByExecutable map[executableIdentity]bool
+	goOffsetsMu                       sync.Mutex
+	staleGoOffsets                    map[executableIdentity]struct{}
+	goOffsetsMap                      mapKeyPutDeleter
+	goRuntimeMetricTargetMap          mapKeyPutDeleter
 	goAutoSDKTargetsMu                sync.Mutex
 	goAutoSDKTargets                  map[app.PID]goAutoSDKTargetState
 	goAutoSDKActivationProbes         map[goAutoSDKExecutableKey]goAutoSDKActivationProbe
@@ -341,6 +345,7 @@ type Tracer struct {
 	attachGoAutoSDKProbe              func(goAutoSDKActivationProbe, app.PID, uint64, uint64, uint64) (io.Closer, error)
 	goAutoSDKProcessStartTime         func(app.PID) (uint64, error)
 	exceptionsEnabled                 bool
+	rustEnabled                       bool
 	exceptionsMu                      sync.Mutex
 	exceptionProbes                   map[executableIdentity][]ebpfcommon.GoProbe
 	exceptionProcesses                map[app.PID]goExceptionProcess
@@ -378,6 +383,7 @@ func New(
 		attachGoAutoSDKProbe:              attachGoAutoSDKActivationProbe,
 		goAutoSDKProcessStartTime:         readGoAutoSDKProcessStartTime,
 		exceptionsEnabled:                 cfg.ExceptionsEnabled() && cfg.Logs.Enabled(),
+		rustEnabled:                       cfg.Rust.Enabled,
 		exceptionProbes:                   map[executableIdentity][]ebpfcommon.GoProbe{},
 		exceptionProcesses:                map[app.PID]goExceptionProcess{},
 		attachGoExceptionProbe:            attachGoExceptionProbe,
@@ -502,6 +508,9 @@ func (p *Tracer) LoadSpecs() ([]*ebpfcommon.SpecBundle, error) {
 	if !p.exceptionsEnabled {
 		ebpfcommon.ShrinkPythonExceptionMaps(spec)
 	}
+	if !p.rustEnabled {
+		ebpfcommon.ShrinkRustMaps(spec)
+	}
 
 	return []*ebpfcommon.SpecBundle{{
 		Spec:      spec,
@@ -572,6 +581,7 @@ func (p *Tracer) RegisterOffsets(fileInfo *exec.FileInfo, offsets *goexec.Offset
 	initMissingGoOffsets(&offTable, goHTTPClientRequestOffsetFields[:])
 	initMissingGoOffsets(&offTable, goAutoSDKSpanContextOffsetFields[:])
 	initMissingGoOffsets(&offTable, goGRPCBufWriterOffsetFields[:])
+	setEchoOffsets(&offTable, offsets)
 	initMissingGoOffsets(&offTable, []goexec.GoOffset{
 		goexec.ReqProtoMajorPos,
 		goexec.ReqProtoMinorPos,
@@ -618,6 +628,7 @@ func (p *Tracer) RegisterOffsets(fileInfo *exec.FileInfo, offsets *goexec.Offset
 		goexec.CcTLSPos,
 		goexec.CcTLSVendoredPos,
 		goexec.ScConnPos,
+		goexec.ScConnInternalPos,
 		goexec.CRwcPos,
 		goexec.CTlsPos,
 		goexec.TextReaderRPos,
@@ -770,14 +781,12 @@ func (p *Tracer) RegisterOffsets(fileInfo *exec.FileInfo, offsets *goexec.Offset
 
 	ino := fileInfo.Ino()
 	identity := goOffsetsMapKey(fileInfo)
-	if err := p.bpfObjects.GoOffsetsMap.Put(identity, offTable); err != nil {
+	if err := p.putGoOffsets(identity, offTable); err != nil {
 		p.log.Error("setting Go offsets map failed",
 			"pid", fileInfo.Pid(),
 			"ino", ino,
 			"error", err)
-		delete(p.goAutoSDKActivationByExecutable, identity)
-		delete(p.embeddedSDKActivationByExecutable, identity)
-		delete(p.goRuntimeMetricMaskByExecutable, identity)
+		p.clearExecutableState(identity)
 		p.deleteRuntimeMetricTarget(fileInfo.Pid(), fileInfo.Ns())
 		return
 	}
@@ -788,6 +797,122 @@ func (p *Tracer) RegisterOffsets(fileInfo *exec.FileInfo, offsets *goexec.Offset
 	} else {
 		p.deleteRuntimeMetricTarget(fileInfo.Pid(), fileInfo.Ns())
 	}
+}
+
+func (p *Tracer) goOffsetsTargetMap() mapKeyPutDeleter {
+	if p.goOffsetsMap != nil {
+		return p.goOffsetsMap
+	}
+	if p.bpfObjects.GoOffsetsMap != nil {
+		return p.bpfObjects.GoOffsetsMap
+	}
+	return nil
+}
+
+func (p *Tracer) runtimeMetricTargetMap() mapKeyPutDeleter {
+	if p.goRuntimeMetricTargetMap != nil {
+		return p.goRuntimeMetricTargetMap
+	}
+	if p.bpfObjects.GoRuntimeMetricTargets != nil {
+		return p.bpfObjects.GoRuntimeMetricTargets
+	}
+	return nil
+}
+
+func (p *Tracer) markGoOffsetsActive(fileInfo *exec.FileInfo) {
+	if p == nil || fileInfo == nil {
+		return
+	}
+	p.goOffsetsMu.Lock()
+	delete(p.staleGoOffsets, goOffsetsMapKey(fileInfo))
+	p.goOffsetsMu.Unlock()
+}
+
+func (p *Tracer) markGoOffsetsStale(dev, ino uint64) {
+	if p == nil {
+		return
+	}
+	identity := executableIdentity{Dev: kernelDeviceNumber(dev), Ino: ino}
+	p.goOffsetsMu.Lock()
+	if p.staleGoOffsets == nil {
+		p.staleGoOffsets = map[executableIdentity]struct{}{}
+	}
+	p.staleGoOffsets[identity] = struct{}{}
+	p.goOffsetsMu.Unlock()
+}
+
+func (p *Tracer) drainStaleGoOffsetsLocked(offsetsMap mapKeyPutDeleter) {
+	for stale := range p.staleGoOffsets {
+		err := offsetsMap.Delete(stale)
+		if err == nil || errors.Is(err, ebpf.ErrKeyNotExist) {
+			delete(p.staleGoOffsets, stale)
+		}
+	}
+}
+
+func (p *Tracer) drainStaleGoOffsets() {
+	if p == nil {
+		return
+	}
+	offsetsMap := p.goOffsetsTargetMap()
+	if offsetsMap == nil {
+		return
+	}
+	p.goOffsetsMu.Lock()
+	defer p.goOffsetsMu.Unlock()
+	p.drainStaleGoOffsetsLocked(offsetsMap)
+}
+
+func (p *Tracer) deleteGoOffsets(identity executableIdentity) {
+	if p == nil {
+		return
+	}
+	p.goOffsetsMu.Lock()
+	defer p.goOffsetsMu.Unlock()
+
+	delete(p.staleGoOffsets, identity)
+	if offsetsMap := p.goOffsetsTargetMap(); offsetsMap != nil {
+		_ = offsetsMap.Delete(identity)
+	}
+}
+
+func (p *Tracer) clearExecutableState(identity executableIdentity) {
+	delete(p.goChannelOffsetsByExecutable, identity)
+	delete(p.goAutoSDKActivationByExecutable, identity)
+	delete(p.embeddedSDKActivationByExecutable, identity)
+	delete(p.goRuntimeMetricMaskByExecutable, identity)
+	delete(p.goRuntimeGCGoalSourceByExecutable, identity)
+}
+
+func (p *Tracer) RollbackUncommittedOffsets(fileInfo *exec.FileInfo, keepExecutable bool) {
+	if p == nil || fileInfo == nil {
+		return
+	}
+
+	if !keepExecutable {
+		identity := goOffsetsMapKey(fileInfo)
+		p.deleteGoOffsets(identity)
+		p.clearExecutableState(identity)
+	}
+
+	if p.pidsFilter == nil || !slices.Contains(p.pidsFilter.ProcPIDs(ebpfcommon.PIDTypeGo), fileInfo.Pid()) {
+		p.deleteRuntimeMetricTarget(fileInfo.Pid(), fileInfo.Ns())
+	}
+}
+
+func (p *Tracer) putGoOffsets(identity executableIdentity, offTable BpfOffTableT) error {
+	offsetsMap := p.goOffsetsTargetMap()
+	if offsetsMap == nil {
+		return errors.New("go offsets map is unavailable")
+	}
+
+	p.goOffsetsMu.Lock()
+	defer p.goOffsetsMu.Unlock()
+
+	delete(p.staleGoOffsets, identity)
+	p.drainStaleGoOffsetsLocked(offsetsMap)
+
+	return offsetsMap.Put(identity, offTable)
 }
 
 func setFramerPaddingOffset(
@@ -803,6 +928,21 @@ func setFramerPaddingOffset(
 		if fn.Symbol == symbol && fn.PadStart != 0 && fn.PadOffset != 0 {
 			offTable.Table[field] = fn.PadOffset
 			return
+		}
+	}
+}
+
+func setEchoOffsets(offTable *BpfOffTableT, offsets *goexec.Offsets) {
+	fields := [...]goexec.GoOffset{
+		goexec.EchoV5ContextPathPos,
+		goexec.EchoV4ContextPathPos,
+		goexec.EchoV5ContextRequestPos,
+		goexec.EchoV4ContextRequestPos,
+	}
+	initMissingGoOffsets(offTable, fields[:])
+	for _, field := range fields {
+		if value, ok := offsets.Field[field].(uint64); ok {
+			offTable.Table[field] = value
 		}
 	}
 }
@@ -1554,7 +1694,8 @@ func hasBaseGoRuntimeMetrics(mask uint64) bool {
 // into BPF. Offsets stay inode-scoped in go_offsets_map, but these addresses
 // are process-scoped for PIE/ASLR and must follow the PID allow lifecycle.
 func (p *Tracer) registerRuntimeMetricTarget(pid app.PID, ns uint32, fileInfo *exec.FileInfo) {
-	if !p.runtimeMetricsEnabled || fileInfo == nil || p.bpfObjects.GoRuntimeMetricTargets == nil {
+	targetMap := p.runtimeMetricTargetMap()
+	if !p.runtimeMetricsEnabled || fileInfo == nil || targetMap == nil {
 		return
 	}
 	identity := goOffsetsMapKey(fileInfo)
@@ -1596,7 +1737,7 @@ func (p *Tracer) registerRuntimeMetricTarget(pid app.PID, ns uint32, fileInfo *e
 		Generation:                   generation,
 	}
 
-	if err := p.bpfObjects.GoRuntimeMetricTargets.Put(pidInfo, value); err != nil {
+	if err := targetMap.Put(pidInfo, value); err != nil {
 		p.log.Debug("setting runtime metric target failed", "pid", pid, "ino", fileInfo.Ino(), "error", err)
 		return
 	}
@@ -1660,8 +1801,8 @@ func (p *Tracer) deleteRuntimeMetricTarget(pid app.PID, ns uint32) {
 		}
 	}
 
-	if p.bpfObjects.GoRuntimeMetricTargets != nil {
-		_ = p.bpfObjects.GoRuntimeMetricTargets.Delete(pidInfo)
+	if targetMap := p.runtimeMetricTargetMap(); targetMap != nil {
+		_ = targetMap.Delete(pidInfo)
 	}
 	delete(p.runtimeMetricTargetKeys, runtimeMetricTargetKey{pid: pid, ns: ns})
 }
@@ -1703,6 +1844,7 @@ func (p *Tracer) AddCloser(c ...io.Closer) {
 }
 
 func (p *Tracer) Close() error {
+	p.drainStaleGoOffsets()
 	p.closeExceptionResources()
 	return ebpfcommon.CloseResources(append(p.closers, &p.bpfObjects)...)
 }
@@ -1882,7 +2024,7 @@ func (p *Tracer) GoProbes() map[string][]*ebpfcommon.ProbeDesc {
 			Start: p.bpfObjects.ObiUprobeHttp2serverConnRunHandler, // http2 server connection tracking, vendored in go
 		}},
 		"net/http/internal/http2.(*serverConn).runHandler": {{
-			Start: p.bpfObjects.ObiUprobeHttp2serverConnRunHandler,
+			Start: p.bpfObjects.ObiUprobeHttp2serverConnRunHandlerInternal,
 		}},
 		"golang.org/x/net/http2.(*serverConn).processHeaders": {{
 			Start: p.bpfObjects.ObiUprobeHttp2ServerProcessHeaders, // http2 server request header parsing
@@ -2264,6 +2406,14 @@ func (p *Tracer) GoProbes() map[string][]*ebpfcommon.ProbeDesc {
 		// go-restful router
 		m["github.com/emicklei/go-restful/v3.(*Route).wrapRequestResponse"] = []*ebpfcommon.ProbeDesc{{
 			Start: p.bpfObjects.ObiUprobeRestfulRouteWrapRequestResponse,
+		}}
+		m["github.com/labstack/echo/v5.(*DefaultRouter).Route"] = []*ebpfcommon.ProbeDesc{{
+			Start: p.bpfObjects.ObiUprobeEchoV5Route,
+			End:   p.bpfObjects.ObiUprobeEchoV5RouteReturns,
+		}}
+		m["github.com/labstack/echo/v4.(*Router).Find"] = []*ebpfcommon.ProbeDesc{{
+			Start: p.bpfObjects.ObiUprobeEchoV4Find,
+			End:   p.bpfObjects.ObiUprobeEchoV4FindReturns,
 		}}
 	}
 
@@ -2680,7 +2830,7 @@ func (p *Tracer) AlreadyInstrumentedLib(_ uint64) bool {
 
 func (p *Tracer) Run(ctx context.Context, ebpfEventContext *ebpfcommon.EBPFEventContext, eventsChan *msg.Queue[[]request.Span]) {
 	defer p.closeExceptionResources()
-	parseContext := ebpfcommon.NewEBPFParseContext(p.cfg, eventsChan, p.pidsFilter)
+	parseContext := ebpfEventContext.NewParseContext(p.cfg, eventsChan, p.pidsFilter)
 	defer parseContext.Close()
 	defer func() {
 		_ = p.closeAllGoAutoSDKActivationLinks()

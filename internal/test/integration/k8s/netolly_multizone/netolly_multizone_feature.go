@@ -127,5 +127,13 @@ func testInterZoneMetric(ctx context.Context, t *testing.T, _ *envconf.Config) c
 	require.NoError(t, err)
 	require.Empty(t, results)
 
+	// AND neither are bytes to or from a peer without a known zone
+	results, err = pq.Query(`obi_network_inter_zone_bytes_total{src_zone=""}`)
+	require.NoError(t, err)
+	require.Empty(t, results)
+	results, err = pq.Query(`obi_network_inter_zone_bytes_total{dst_zone=""}`)
+	require.NoError(t, err)
+	require.Empty(t, results)
+
 	return ctx
 }

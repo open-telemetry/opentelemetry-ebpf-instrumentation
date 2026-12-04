@@ -43,6 +43,9 @@ type MapsConfig struct {
 
 // EBPFTracer configuration for eBPF programs
 type EBPFTracer struct {
+	// ISO8583TransmissionLocation interprets field 7. A nil location uses UTC.
+	ISO8583TransmissionLocation *time.Location `yaml:"-" json:"-" env:"-"`
+
 	// Enables logging of eBPF program events
 	BpfDebug bool `yaml:"bpf_debug" env:"OTEL_EBPF_BPF_DEBUG" validate:"boolean"`
 
@@ -182,6 +185,10 @@ type EBPFTracer struct {
 	PopulateTraceContext bool `yaml:"populate_trace_context" env:"OTEL_EBPF_BPF_POPULATE_TRACE_CONTEXT" validate:"boolean"`
 
 	CouchbaseDBCacheSize int `yaml:"couchbase_db_cache_size" env:"OTEL_EBPF_COUCHBASE_DB_CACHE_SIZE" validate:"gt=0"`
+
+	// Replaces literal values in db.query.text. Couchbase applies it while parsing;
+	// the trace exporter applies it for SQL, SQL++ and Redis. Loaded from Config v2 only.
+	SanitizeDBQueryText bool `yaml:"-" env:"-" json:"-"`
 
 	// BPF path used to pin eBPF maps
 	BPFFSPath string `yaml:"bpf_fs_path" env:"OTEL_EBPF_BPF_FS_PATH"`

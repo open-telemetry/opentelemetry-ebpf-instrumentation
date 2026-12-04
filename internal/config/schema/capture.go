@@ -88,9 +88,10 @@ type Rule struct {
 
 // RuleRefinement holds per-rule overrides that apply after a rule matches.
 type RuleRefinement struct {
-	Exceptions *services.ExceptionsOverride `yaml:"exceptions,omitempty"`
-	Exports    *ExportModeRefinement        `yaml:"exports,omitempty"`
-	HTTP       *HTTPRefinement              `yaml:"http,omitempty"`
+	Exceptions    *services.ExceptionsOverride `yaml:"exceptions,omitempty"`
+	Exports       *ExportModeRefinement        `yaml:"exports,omitempty"`
+	HTTP          *HTTPRefinement              `yaml:"http,omitempty"`
+	GroupJobSpans *bool                        `yaml:"group_job_spans,omitempty"`
 }
 
 // ExportModeRefinement overrides trace and metric exports for a matched rule.
@@ -157,8 +158,9 @@ type HTTPRefinementRoutes struct {
 
 // CaptureLimits describes capture cardinality and buffering limits.
 type CaptureLimits struct {
-	NetworkPackets  int `yaml:"network_packets"`
-	MetricSpanNames int `yaml:"metric_span_names"`
+	NetworkPackets    int `yaml:"network_packets"`
+	MetricSpanNames   int `yaml:"metric_span_names"`
+	DstNamesPerSource int `yaml:"dst_names_per_source"`
 }
 
 // CaptureSafety describes runtime safety requirements for capture.

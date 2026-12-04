@@ -78,7 +78,7 @@ type MetricsReporter struct {
 	is               instrumentations.InstrumentationSelection
 	targetMetrics    map[svc.UID]*TargetMetrics
 	attrGetters      attributes.NamedGetters[*request.Span, attribute.KeyValue]
-	spanExtraAttrs   []attr.Name
+	spanExtraAttrs   spanMetricExtraAttrs
 
 	// user-selected fields for each of the reported metrics
 	attrHTTPDuration              []attributes.Field[*request.Span, attribute.KeyValue]
@@ -109,6 +109,7 @@ type MetricsReporter struct {
 	attrGPUDeviceSynchronizeCalls []attributes.Field[*request.Span, attribute.KeyValue]
 	attrGPUHostRegisterBytes      []attributes.Field[*request.Span, attribute.KeyValue]
 	attrDNSLookupDuration         []attributes.Field[*request.Span, attribute.KeyValue]
+	attrISO8583RequestDuration    []attributes.Field[*request.Span, attribute.KeyValue]
 	attrGenAIInputTokenUsage      []attributes.Field[*request.Span, attribute.KeyValue]
 	attrGenAIOutputTokenUsage     []attributes.Field[*request.Span, attribute.KeyValue]
 	attrGenAIClientDuration       []attributes.Field[*request.Span, attribute.KeyValue]
@@ -170,8 +171,9 @@ type Metrics struct {
 	gpuKernelGridSize              *Expirer[*request.Span, instrument.Float64Histogram, float64]
 	gpuKernelBlockSize             *Expirer[*request.Span, instrument.Float64Histogram, float64]
 	gpuMemoryCopySize              *Expirer[*request.Span, instrument.Float64Histogram, float64]
-	// dns
-	dnsLookupDuration *Expirer[*request.Span, instrument.Float64Histogram, float64]
+	// DNS and ISO 8583
+	dnsLookupDuration      *Expirer[*request.Span, instrument.Float64Histogram, float64]
+	iso8583RequestDuration *Expirer[*request.Span, instrument.Float64Histogram, float64]
 	// genai
 	genAIInputTokenUsage  *Expirer[*request.Span, instrument.Float64Histogram, float64]
 	genAIOutputTokenUsage *Expirer[*request.Span, instrument.Float64Histogram, float64]
@@ -242,7 +244,7 @@ func newMetricsReporter(
 		return nil, fmt.Errorf("attributes select: %w", err)
 	}
 
-	is := instrumentations.NewInstrumentationSelection(cfg.Instrumentations)
+	is := instrumentations.NewMetricInstrumentationSelection(cfg.Instrumentations)
 
 	mr := MetricsReporter{
 		ctx:                 ctx,
@@ -259,9 +261,14 @@ func newMetricsReporter(
 		attrGetters:         request.SpanOTELGetters(unresolved),
 	}
 
-	mr.spanExtraAttrs = []attr.Name{}
+	legacySpanExtraAttrs := []attr.Name{}
 	for _, label := range cfg.ExtraSpanResourceLabels {
-		mr.spanExtraAttrs = append(mr.spanExtraAttrs, attr.Name(label))
+		legacySpanExtraAttrs = append(legacySpanExtraAttrs, attr.Name(label))
+	}
+	mr.spanExtraAttrs = spanMetricExtraAttrs{
+		requests: attribProvider.ForSpanMetrics(legacySpanExtraAttrs, mr.spanMetricsDuration(), mr.spanMetricsCalls()),
+		sizes:    attribProvider.ForSpanMetrics(legacySpanExtraAttrs, attributes.SpanMetricsRequestSize, attributes.SpanMetricsResponseSize),
+		aliases:  attribProvider.UsesV2Selection(),
 	}
 
 	mr.createEventMetrics = mr.createTargetMetricData
@@ -342,6 +349,10 @@ func newMetricsReporter(
 			mr.attrGetters, mr.attributes.For(attributes.GPUCudaHostRegisterBytes))
 	}
 
+	if is.ISO8583Enabled() {
+		mr.attrISO8583RequestDuration = attributes.OpenTelemetryGetters(
+			mr.attrGetters, mr.attributes.For(attributes.ISO8583RequestDuration))
+	}
 	if is.DNSEnabled() {
 		mr.attrDNSLookupDuration = attributes.OpenTelemetryGetters(
 			mr.attrGetters, mr.attributes.For(attributes.DNSLookupDuration))
@@ -433,6 +444,9 @@ func (mr *MetricsReporter) otelMetricOptions() []metric.Option {
 		)
 	}
 
+	if mr.is.ISO8583Enabled() {
+		opts = append(opts, metric.WithView(mr.otelHistogramConfig(attributes.ISO8583RequestDuration.OTEL, mr.cfg.Buckets.DurationHistogram)))
+	}
 	if mr.is.DBEnabled() {
 		opts = append(opts,
 			metric.WithView(mr.otelHistogramConfig(attributes.DBClientDuration.OTEL, mr.cfg.Buckets.DurationHistogram)),
@@ -743,6 +757,14 @@ func (mr *MetricsReporter) setupOtelMeters(m *Metrics, meter instrument.Meter) e
 			m.ctx, gpuMemoryCopySize, mr.attrGPUMemoryCopies, timeNow, mr.cfg.TTL)
 	}
 
+	if mr.is.ISO8583Enabled() {
+		histogram, err := meter.Float64Histogram(attributes.ISO8583RequestDuration.OTEL, instrument.WithUnit(attributes.ISO8583RequestDuration.Unit))
+		if err != nil {
+			return fmt.Errorf("creating ISO 8583 request duration histogram: %w", err)
+		}
+		m.iso8583RequestDuration = NewExpirer[*request.Span, instrument.Float64Histogram, float64](
+			m.ctx, histogram, mr.attrISO8583RequestDuration, timeNow, mr.cfg.TTL)
+	}
 	if mr.is.DNSEnabled() {
 		dnsLookupDuration, err := meter.Float64Histogram(attributes.DNSLookupDuration.OTEL, instrument.WithUnit(attributes.DNSLookupDuration.Unit))
 		if err != nil {
@@ -803,12 +825,16 @@ func (mr *MetricsReporter) setupOtelMeters(m *Metrics, meter instrument.Meter) e
 	return nil
 }
 
-func (mr *MetricsReporter) spanMetricsCallsName() string {
+func (mr *MetricsReporter) spanMetricsCalls() attributes.Name {
 	if mr.usesLegacySpanNames() {
-		return attributes.SpanMetricsCallsLegacy.OTEL
+		return attributes.SpanMetricsCallsLegacy
 	}
 
-	return attributes.SpanMetricsCallsOTel.OTEL
+	return attributes.SpanMetricsCallsOTel
+}
+
+func (mr *MetricsReporter) spanMetricsCallsName() string {
+	return mr.spanMetricsCalls().OTEL
 }
 
 func (mr *MetricsReporter) setupSpanSizeMeters(m *Metrics, meter instrument.Meter) error {
@@ -1143,6 +1169,22 @@ func (mr *MetricsReporter) spanMetricAttributes() []attributes.Field[*request.Sp
 		})
 }
 
+type spanMetricExtraAttrs struct {
+	requests []attr.Name
+	sizes    []attr.Name
+	aliases  bool
+}
+
+func spanMetadataAttrs(span *request.Span, names []attr.Name, aliases bool) []attribute.KeyValue {
+	var kvs []attribute.KeyValue
+	for _, name := range names {
+		if key, v, ok := attributes.SpanMetadataValue(span.Service.Metadata, name, aliases); ok {
+			kvs = append(kvs, key.OTEL().String(v))
+		}
+	}
+	return kvs
+}
+
 func otelMetricsAccepted(span *request.Span) bool {
 	return span.Service.Features.AppRED() && !span.Service.ExportsOTelMetrics()
 }
@@ -1440,6 +1482,11 @@ func (r *Metrics) record(span *request.Span, mr *MetricsReporter) {
 				gmem, attrs := r.gpuHostRegisterBytesTotal.ForRecord(span)
 				gmem.Add(ctx, span.ContentLength, instrument.WithAttributeSet(attrs))
 			}
+		case request.EventTypeISO8583Client, request.EventTypeISO8583Server:
+			if measured && mr.is.ISO8583Enabled() {
+				histogram, attrs := r.iso8583RequestDuration.ForRecord(span)
+				histogram.Record(ctx, duration, instrument.WithAttributeSet(attrs))
+			}
 		case request.EventTypeDNS:
 			if mr.is.DNSEnabled() {
 				dnsDuration, attrs := r.dnsLookupDuration.ForRecord(span)
@@ -1452,15 +1499,9 @@ func (r *Metrics) record(span *request.Span, mr *MetricsReporter) {
 	// together, so feeding one alone makes the pair disagree. Both stay out when the
 	// duration is withheld.
 	if measured && otelSpanMetricsAccepted(span) {
-		var extraAttrs []attribute.KeyValue
-
-		for _, l := range mr.spanExtraAttrs {
-			if v, ok := span.Service.Metadata[l]; ok {
-				extraAttrs = append(extraAttrs, l.OTEL().String(v))
-			}
-		}
-
 		if span.Service.Features.SpanMetrics() {
+			extraAttrs := spanMetadataAttrs(span, mr.spanExtraAttrs.requests, mr.spanExtraAttrs.aliases)
+
 			sml, attrs := r.spanMetricsLatency.ForRecord(span, extraAttrs...)
 			sml.Record(ctx, duration, instrument.WithAttributeSet(attrs))
 
@@ -1469,6 +1510,8 @@ func (r *Metrics) record(span *request.Span, mr *MetricsReporter) {
 		}
 
 		if span.Service.Features.SpanSizes() {
+			extraAttrs := spanMetadataAttrs(span, mr.spanExtraAttrs.sizes, mr.spanExtraAttrs.aliases)
+
 			smst, attrs := r.spanMetricsRequestSizeTotal.ForRecord(span, extraAttrs...)
 			smst.Add(ctx, float64(span.RequestBodyLength()), instrument.WithAttributeSet(attrs))
 
@@ -1686,7 +1729,7 @@ func (mr *MetricsReporter) onSpan(spans []request.Span) {
 			continue
 		}
 		// If we are ignoring this span because of route patterns or disabled features, don't do anything
-		if !s.Service.Features.AppOrSpan() || request.IgnoreMetrics(s) {
+		if !s.Service.Features.AppOrSpan() || request.IgnoreMetricsFor(s, mr.is) {
 			continue
 		}
 
@@ -1787,6 +1830,7 @@ func (r *Metrics) cleanupAllMetricsInstances() {
 	cleanupMetrics(r.ctx, r.gpuKernelBlockSize)
 	cleanupMetrics(r.ctx, r.gpuMemoryCopySize)
 	cleanupMetrics(r.ctx, r.dnsLookupDuration)
+	cleanupMetrics(r.ctx, r.iso8583RequestDuration)
 	cleanupMetrics(r.ctx, r.genAIClientDuration)
 	cleanupMetrics(r.ctx, r.genAIInputTokenUsage)
 	cleanupMetrics(r.ctx, r.genAIOutputTokenUsage)

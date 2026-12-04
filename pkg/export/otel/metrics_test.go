@@ -429,6 +429,11 @@ func TestAppMetrics_ByInstrumentation(t *testing.T) {
 			},
 		},
 		{
+			name:     "ISO 8583 only",
+			instr:    []instrumentations.Instrumentation{instrumentations.InstrumentationISO8583},
+			expected: []string{"iso8583.request.duration", "iso8583.request.duration"},
+		},
+		{
 			name:      "sunrpc only",
 			instr:     []instrumentations.Instrumentation{instrumentations.InstrumentationSunRPC},
 			extraColl: 0,
@@ -529,6 +534,8 @@ func TestAppMetrics_ByInstrumentation(t *testing.T) {
 				{Service: svc.Attrs{Features: export.FeatureApplicationRED | export.FeatureApplicationSizes, UID: svc.UID{Instance: "foo"}}, Type: request.EventTypeAMQPClient, Method: "process", RequestStart: 150, End: 175},
 				{Service: svc.Attrs{Features: export.FeatureApplicationRED | export.FeatureApplicationSizes, UID: svc.UID{Instance: "foo"}}, Type: request.EventTypeSunRPCClient, Path: "portmapper", Route: "0", Method: "0", SubType: 2, HostPort: 111, RequestStart: 150, End: 175},
 				{Service: svc.Attrs{Features: export.FeatureApplicationRED | export.FeatureApplicationSizes, UID: svc.UID{Instance: "foo"}}, Type: request.EventTypeSunRPCServer, Path: "portmapper", Route: "0", Method: "0", SubType: 2, HostPort: 111, RequestStart: 150, End: 175},
+				{Service: svc.Attrs{Features: export.FeatureApplicationRED | export.FeatureApplicationSizes, UID: svc.UID{Instance: "foo"}}, Type: request.EventTypeISO8583Client, Method: "0200", ISO8583References: &request.ISO8583References{STAN: "000123", RRN: "00ABC1234567"}, ISO8583Field7Timing: true, ISO8583Outcome: request.ISO8583Approved, RequestStart: 150, End: 175},
+				{Service: svc.Attrs{Features: export.FeatureApplicationRED | export.FeatureApplicationSizes, UID: svc.UID{Instance: "foo"}}, Type: request.EventTypeISO8583Server, Method: "0200", ISO8583Outcome: request.ISO8583Declined, RequestStart: 150, End: 175},
 				{Service: svc.Attrs{Features: export.FeatureApplicationRED | export.FeatureApplicationSizes, UID: svc.UID{Instance: "foo"}}, Type: request.EventTypeGPUCudaKernelLaunch, ContentLength: 100, SubType: 200},
 				{Service: svc.Attrs{Features: export.FeatureApplicationRED | export.FeatureApplicationSizes, UID: svc.UID{Instance: "foo"}}, Type: request.EventTypeGPUCudaMemcpy, ContentLength: 100, SubType: 1},
 				{Service: svc.Attrs{Features: export.FeatureApplicationRED | export.FeatureApplicationSizes, UID: svc.UID{Instance: "foo"}}, Type: request.EventTypeGPUCudaMalloc, ContentLength: 100},
@@ -547,8 +554,20 @@ func TestAppMetrics_ByInstrumentation(t *testing.T) {
 			assert.Len(t, m, len(tt.expected))
 
 			operations := make([]string, 0, len(m))
+			iso8583SourcesByType := map[string]string{}
 			for _, record := range m {
 				operations = append(operations, record.Attributes["db.operation.name"])
+				if record.Name == "iso8583.request.duration" {
+					assert.NotContains(t, record.Attributes, "stan")
+					assert.NotContains(t, record.Attributes, "rrn")
+					assert.Equal(t, "0200", record.Attributes["mti"])
+					iso8583SourcesByType[record.Attributes["request.type"]] = record.Attributes["duration.source"]
+					assert.Equal(t, map[string]string{"client": "approved", "server": "declined"}[record.Attributes["request.type"]], record.Attributes["auth.outcome"])
+					assert.NotContains(t, record.Attributes, "span.kind")
+				}
+			}
+			if slices.Contains(tt.instr, instrumentations.InstrumentationISO8583) {
+				assert.Equal(t, map[string]string{"client": "field_7", "server": "capture"}, iso8583SourcesByType)
 			}
 			for _, operation := range tt.expectedOperations {
 				assert.Contains(t, operations, operation)
@@ -1580,6 +1599,71 @@ func TestSpanMetrics_ExtraResourceAttributes(t *testing.T) {
 	}
 
 	assert.Empty(t, expected)
+}
+
+func TestSpanMetrics_V2AttributeSelection(t *testing.T) {
+	defer otelcfg.RestoreEnvAfterExecution()()
+
+	ctx := t.Context()
+	metricRecords := make(chan collector.MetricRecord, 100)
+
+	now := syncedClock{now: time.Now()}
+	timeNow = now.Now
+
+	metrics := msg.NewQueue[[]request.Span](msg.ChannelBufferLen(20))
+	processEvents := msg.NewQueue[exec.ProcessEvent](msg.ChannelBufferLen(20))
+	mcfg := &otelcfg.MetricsConfig{
+		Interval:                50 * time.Millisecond,
+		MetricsProtocol:         otelcfg.ProtocolHTTPProtobuf,
+		TTL:                     30 * time.Minute,
+		ReportersCacheLen:       100,
+		Instrumentations:        []instrumentations.Instrumentation{instrumentations.InstrumentationHTTP},
+		MetricsExport:           testMetricsConsumer(metricRecords),
+	}
+	selection := attributes.Selection{
+		"traces.span.metrics.duration": {Include: []string{"deployment.environment"}},
+	}
+	selection.Normalize()
+
+	reporter, err := newMetricsReporter(
+		ctx,
+		&global.ContextInfo{OTELMetricsExporter: &otelcfg.MetricsExporterInstancer{Cfg: mcfg}},
+		mcfg,
+		&perapp.GlobalMetricsConfig{Features: export.FeatureSpanOTel},
+		&attributes.SelectorConfig{SelectionCfg: selection, UseV2Selection: true},
+		request.UnresolvedNames{},
+		metrics,
+		processEvents,
+	)
+	require.NoError(t, err)
+
+	go reporter.reportMetrics(ctx)
+
+	metrics.Send([]request.Span{{
+		Service: svc.Attrs{
+			Features: export.FeatureSpanOTel,
+			UID:      svc.UID{Instance: "foo"},
+			Metadata: map[attr.Name]string{
+				attr.Name("deployment.environment"): "production",
+				attr.Name("service.version"):        "1.2.3",
+			},
+		},
+		Type:         request.EventTypeHTTPClient,
+		Method:       "GET",
+		Route:        "/v1/traces",
+		RequestStart: 100,
+		End:          200,
+	}})
+
+	res := readMetricsByName(t, metricRecords, timeout,
+		reporter.spanMetricsLatencyName(),
+		reporter.spanMetricsCallsName(),
+	)
+	require.Len(t, res, 2)
+	for _, record := range res {
+		assert.NotContains(t, record.Attributes, "service.version", record.Name)
+		assert.Equal(t, "production", record.Attributes["deployment.environment"], record.Name)
+	}
 }
 
 // Span metrics are the highest-cardinality family OBI emits, so the base attribute set that

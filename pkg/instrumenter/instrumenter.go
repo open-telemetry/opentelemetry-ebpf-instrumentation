@@ -375,4 +375,10 @@ func attributeGroups(config *obi.Config, ctxInfo *global.ContextInfo) {
 	if config.NetworkFlows.GeoIP.Enabled() {
 		ctxInfo.MetricAttributeGroups.Add(attributes.GroupNetGeoIP)
 	}
+	if config.Stats.CIDRs.Enabled() {
+		ctxInfo.MetricAttributeGroups.Add(attributes.GroupStatsCIDR)
+	}
+	if config.Stats.GeoIP.Enabled() {
+		ctxInfo.MetricAttributeGroups.Add(attributes.GroupStatsGeoIP)
+	}
 }

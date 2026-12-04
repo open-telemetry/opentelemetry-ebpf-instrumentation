@@ -94,6 +94,7 @@ through language-specific library instrumentation documented later in this file.
 | MQTT | `3.1.1/5.0` | `publish`, `subscribe` | No | No | Only the first topic filter is used for subscribe; payload not captured |
 | NATS | All | `publish`, `process` | No | No | Only `PUB`/`HPUB` and delivered `MSG`/`HMSG` frames are traced; control traffic is ignored; TLS is not parsed |
 | AMQP | `1.0` | `publish`, `process` | No | No | Userspace heuristic only; only transfer performatives create spans |
+| ISO 8583 | 1987, 1993, 2003 MTIs | Multiplexed request/response timing, asynchronous response timing, authorization outcomes | Plaintext tested | No | ASCII and packed-BCD profiles with length prefixes. Spans expose the systems trace audit number (DE11) and, for 1987/1993 profiles, the retrieval reference number (DE37) when captured. Field 11 correlates outstanding requests. Field 7 enables timing of standalone responses. Field 39 supplies outcomes for the 1987 and 1993 profiles. See [ISO 8583](devdocs/protocols/tcp/iso8583.md). |
 | SunRPC (ONC RPC) | All | TCP CALL on common programs (portmapper, mount, nfs, …) | Yes | No | TCP only; kernel + userspace fallback; RPCSEC_GSS hides arguments; procedure names not mapped yet |
 | DNS | All | Lookups | No | No | Not enabled by default for traces; DNS-over-TLS/HTTPS is not parsed |
 | GraphQL | All | All | Yes | No | Requires HTTP payload capture and `ebpf.payload_extraction.http.graphql.enabled` |
@@ -146,6 +147,8 @@ OBI currently documents the following Go library compatibility baselines:
 | `github.com/gorilla/mux` | `>= v1.5.0` |
 | `github.com/gin-gonic/gin` | `>= v1.6.0`, `!= v1.7.5` |
 | `github.com/emicklei/go-restful/v3` | `>= v3.0.0` |
+| `github.com/labstack/echo/v4` | `>= v4.13.4`, built-in router route templates; offsets tracked through `v4.16.6`, runtime-tested at `v4.13.4` |
+| `github.com/labstack/echo/v5` | `>= v5.0.0`, built-in `DefaultRouter` route templates only; offsets tracked through `v5.4.7`, runtime-tested at `v5.0.0`; custom routers are not covered |
 | `google.golang.org/grpc` | `>= 1.40` |
 | `net/rpc/jsonrpc` | `>= 1.17` |
 | `database/sql` | `>= 1.17` |
@@ -226,7 +229,7 @@ OBI currently documents the following statistical instrumentation support:
 | TCP Failed Connections | Node-wide statistical metric collection | Counts TCP failed connections between two endpoints | `src.port` is `0` when the attempt fails before sending its SYN, for example when no ephemeral port is free; see [devdocs/metrics.md](devdocs/metrics.md) |
 | TCP Successful Connections | Node-wide statistical metric collection | Counts completed TCP handshakes between two endpoints | Reports separate client and server observations identified by `network.tcp.handshake.role` |
 | TCP Retransmits | Node-wide statistical metric collection | Counts data-segment and client-SYN retransmits | Server-side SYN-ACK retransmits are a separate event and not counted |
-| TCP IO | Node-wide statistical metric collection | Count bytes transferred at the socket layer. When enabled, the eBPF probes fire on every `tcp_sendmsg` and `tcp_cleanup_rbuf` call, so consider enabling it standalone with `stats_tcp_io` if overhead is a concern. | On kernels older than ~6.5, traffic sent via `sendfile()` is not captured because it went through `tcp_sendpage` rather than `tcp_sendmsg`; on kernels 6.5+ the splice path was unified and `sendfile()` traffic is captured. The internal accumulation map size can be increased via the `ebpf.*` configuration knobs on nodes with many concurrent connections. |
+| TCP IO | Node-wide statistical metric collection | Count bytes transferred at the socket layer. When enabled, the eBPF probes fire on every `tcp_sendmsg_locked` (and `do_tcp_sendpages` before kernel 6.5) and `tcp_cleanup_rbuf` call, so consider enabling it standalone with `stats_tcp_io` if overhead is a concern. | The internal accumulation map size can be increased via the `ebpf.*` configuration knobs on nodes with many concurrent connections. |
 | TCP Resets | Node-wide statistical metric collection | Counts RST segments sent or received after the handshake; selectable only from Config v2 (`tcp_resets`) | Resets a listener sends in reply to an unexpected ACK and resets for ports with no listener are not counted; the inferred cause follows the kernel code path, so `tcp_abort()` (`ss -K`) is reported as `timeout`; see [devdocs/metrics.md](devdocs/metrics.md) |
 
 ## Runtime Metrics
@@ -256,6 +259,7 @@ OBI currently documents the following asynchronous or runtime-specific context p
 | Java thread pool | Java | JDK `8+` | Parent lookup walks up to 3 thread-nesting levels | Stable |
 | Java virtual threads | Java | JDK `21+` | Log enrichment is skipped for requests handled on virtual threads | Stable |
 | Python asyncio | Python | GIL-enabled, 64-bit CPython `3.9` through `3.14` | Free-threaded builds are unsupported; `asyncio.start_server()` is not correlated under uvloop; mutated contexts and cancelled `to_thread` tasks may lose correlation | Stable |
+| Tokio tasks | Rust | rustc `1.97.x`–`1.100.x`; Tokio `1.51`–`1.54` | Off by default; enable with `capture.runtimes.rust.enabled` (Config v2). Requires retained task symbols. See [Rust runtime](devdocs/rust.md) | Experimental |
 
 ## Payload Capture
 

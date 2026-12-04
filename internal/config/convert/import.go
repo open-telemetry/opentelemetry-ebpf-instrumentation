@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
+	_ "time/tzdata" // The standalone scratch image has no system zoneinfo.
 	"unicode/utf8"
 
 	"go.opentelemetry.io/obi/internal/config/schema"
@@ -66,6 +68,9 @@ func V2ToRuntime(src *schema.Extension) (*obi.Config, error) {
 	if src.Capture.Telemetry.Metrics.ConnectionInfoTTL.TimeDuration() < 0 {
 		return nil, errors.New("capture.telemetry.metrics.connection_info_ttl must not be negative")
 	}
+	if src.Capture.Limits.DstNamesPerSource < 0 {
+		return nil, errors.New("capture.limits.dst_names_per_source must be greater than or equal to zero")
+	}
 	if err := validateV2Channels(src.Capture.Channels); err != nil {
 		return nil, err
 	}
@@ -106,8 +111,18 @@ func V2ToRuntime(src *schema.Extension) (*obi.Config, error) {
 	src = &normalized
 
 	cfg := runtimeConfigDefaults()
+	if iso := src.Capture.Instrumentation.ISO8583; iso != nil && iso.TransmissionTimezone != "" && iso.TransmissionTimezone != "UTC" {
+		zone, err := time.LoadLocation(iso.TransmissionTimezone)
+		if err != nil {
+			return nil, fmt.Errorf("capture.instrumentation.iso8583.transmission_timezone: %w", err)
+		}
+		cfg.EBPF.ISO8583TransmissionLocation = zone
+	}
 	cfg.Attributes.UseV2Selection = true
 	applyV2Capture(&cfg, src, policy, complete)
+	if cfg.NetworkFlows.DeduperFollowNAT && cfg.NetworkFlows.Deduper != string(schema.DeduplicationStrategyFirstCome) {
+		return nil, errors.New("capture.network.capture.flow_lifecycle.deduplication.follow_nat requires the first_come strategy")
+	}
 	applyV2Standalone(&cfg, src, complete)
 	if err := applyV2PeerMetadata(&cfg, src.Enrich, complete); err != nil {
 		return nil, err
@@ -285,6 +300,7 @@ func validateUnsupportedV2Fields(src *schema.Extension) error {
 		{path: "capture.runtimes.go.filter", filters: src.Capture.Runtimes.Go.Filter},
 		{path: "capture.runtimes.nodejs.filter", filters: src.Capture.Runtimes.NodeJS.Filter},
 		{path: "capture.runtimes.java.filter", filters: src.Capture.Runtimes.Java.Filter},
+		{path: "capture.runtimes.rust.filter", filters: src.Capture.Runtimes.Rust.Filter},
 	}
 	for _, runtimeFilter := range runtimeFilters {
 		if len(runtimeFilter.filters) != 0 {
@@ -890,6 +906,7 @@ func selectorFromRule(
 		}
 		selector := regexSelectorFromRule(rule)
 		selector.Exceptions = rule.Refine.Exceptions
+		selector.JobTraces = jobTracesFromRule(rule.Refine)
 		selector.ExportModes, selector.Routes = v2RuleRefinement(
 			rule.Refine,
 			completeExports,
@@ -900,12 +917,18 @@ func selectorFromRule(
 
 	selector := globSelectorFromRule(rule)
 	selector.Exceptions = rule.Refine.Exceptions
+	selector.JobTraces = jobTracesFromRule(rule.Refine)
 	selector.ExportModes, selector.Routes = v2RuleRefinement(
 		rule.Refine,
 		completeExports,
 		completeRoutes,
 	)
 	return &selector, nil, true
+}
+
+func jobTracesFromRule(refine schema.RuleRefinement) *services.JobTracesConfig {
+	enabled := refine.GroupJobSpans == nil || *refine.GroupJobSpans
+	return &services.JobTracesConfig{Enabled: enabled}
 }
 
 func ruleMatchOnlyExportsOTLP(match schema.RuleMatch) bool {
@@ -1126,12 +1149,16 @@ func applyV2Limits(cfg *obi.Config, limits schema.CaptureLimits, complete bool) 
 
 	if complete || completeLimits(limits) {
 		cfg.Attributes.MetricSpanNameAggregationLimit = limits.MetricSpanNames
+		cfg.Attributes.DstNamesPerSource = limits.DstNamesPerSource
 		cfg.NetworkFlows.CacheMaxFlows = limits.NetworkPackets
 		return
 	}
 
 	if limits.MetricSpanNames != 0 {
 		cfg.Attributes.MetricSpanNameAggregationLimit = limits.MetricSpanNames
+	}
+	if limits.DstNamesPerSource > 0 {
+		cfg.Attributes.DstNamesPerSource = limits.DstNamesPerSource
 	}
 	if limits.NetworkPackets != 0 {
 		cfg.NetworkFlows.CacheMaxFlows = limits.NetworkPackets
@@ -1268,14 +1295,13 @@ func applyPartialV2Engine(cfg *obi.Config, engine schema.CaptureEngine) {
 }
 
 func instrumentationWithDefaults(instrumentation schema.Instrumentation) schema.Instrumentation {
-	if !completeInstrumentationWithoutAerospike(instrumentation) || instrumentation.Aerospike != nil {
+	if !completeInstrumentationWithoutAerospike(instrumentation) {
 		return instrumentation
 	}
-
-	aerospike := schema.AerospikeInstrumentation{
-		Enabled: schema.ProtocolEnablement{Traces: true, Metrics: true},
+	enabled := schema.ProtocolEnablement{Traces: true, Metrics: true}
+	if instrumentation.Aerospike == nil {
+		instrumentation.Aerospike = &schema.AerospikeInstrumentation{Enabled: enabled}
 	}
-	instrumentation.Aerospike = &aerospike
 	return instrumentation
 }
 
@@ -1301,7 +1327,7 @@ func applyV2Instrumentation(cfg *obi.Config, instrumentation schema.Instrumentat
 func applyFullV2Instrumentation(cfg *obi.Config, instrumentation schema.Instrumentation) {
 	applyFullV2HTTPInstrumentation(cfg, instrumentation.HTTP)
 
-	cfg.Attributes.SanitizeDBQueryText = instrumentation.DB.SanitizeQueryText
+	cfg.EBPF.SanitizeDBQueryText = instrumentation.DB.SanitizeQueryText
 
 	cfg.EBPF.HeuristicSQLDetect = instrumentation.SQL.HeuristicDetect
 	cfg.EBPF.BufferSizes.MySQL = instrumentation.SQL.MySQL.BufferSize
@@ -1333,7 +1359,7 @@ func applyPartialV2Instrumentation(cfg *obi.Config, instrumentation schema.Instr
 	}
 
 	if instrumentation.DB.SanitizeQueryText {
-		cfg.Attributes.SanitizeDBQueryText = true
+		cfg.EBPF.SanitizeDBQueryText = true
 	}
 
 	if !zeroValue(instrumentation.SQL) {
@@ -1698,17 +1724,14 @@ func applySignalEnablement(
 	signal string,
 	complete bool,
 ) []instrumentations.Instrumentation {
-	selected := map[instrumentations.Instrumentation]bool{}
-	hadWildcard := false
-	for _, instr := range current {
-		if instr == instrumentations.InstrumentationALL {
-			hadWildcard = true
-			for _, candidate := range runtimeInstrumentations {
-				selected[candidate] = true
-			}
-			continue
-		}
-		selected[instr] = true
+	newSelection := instrumentations.NewInstrumentationSelection
+	if signal == "metrics" {
+		newSelection = instrumentations.NewMetricInstrumentationSelection
+	}
+	currentSelection := newSelection(current)
+	selected := make(map[instrumentations.Instrumentation]bool, len(runtimeInstrumentations))
+	for _, candidate := range runtimeInstrumentations {
+		selected[candidate] = currentSelection.Enabled(candidate)
 	}
 
 	for _, mapping := range protocolMappings {
@@ -1720,22 +1743,19 @@ func applySignalEnablement(
 		selected[mapping.instr] = enabled
 	}
 
-	allEnabled := true
-	for _, candidate := range runtimeInstrumentations {
-		if !selected[candidate] {
-			allEnabled = false
-			break
-		}
-	}
-	if hadWildcard && allEnabled {
-		return []instrumentations.Instrumentation{instrumentations.InstrumentationALL}
-	}
-
 	out := make([]instrumentations.Instrumentation, 0, len(runtimeInstrumentations))
+	wildcardSelection := newSelection([]instrumentations.Instrumentation{instrumentations.InstrumentationALL})
+	matchesWildcard := slices.Contains(current, instrumentations.InstrumentationALL)
 	for _, candidate := range runtimeInstrumentations {
 		if selected[candidate] {
 			out = append(out, candidate)
 		}
+		if selected[candidate] != wildcardSelection.Enabled(candidate) {
+			matchesWildcard = false
+		}
+	}
+	if matchesWildcard {
+		return []instrumentations.Instrumentation{instrumentations.InstrumentationALL}
 	}
 	return out
 }
@@ -1771,6 +1791,7 @@ func applyFullV2NetworkCapture(cfg *obi.Config, capture schema.NetworkCapture) {
 	cfg.NetworkFlows.CacheActiveTimeout = capture.FlowLifecycle.ActiveTimeout.TimeDuration()
 	cfg.NetworkFlows.Deduper = string(capture.FlowLifecycle.Deduplication.Strategy)
 	cfg.NetworkFlows.DeduperFCTTL = capture.FlowLifecycle.Deduplication.FirstComeTTL.TimeDuration()
+	cfg.NetworkFlows.DeduperFollowNAT = capture.FlowLifecycle.Deduplication.FollowNAT
 	cfg.NetworkFlows.Sampling = capture.FlowLifecycle.Sampling
 	cfg.NetworkFlows.GuessPorts = capture.FlowLifecycle.GuessPorts
 	cfg.NetworkFlows.ListenInterfaces = string(capture.InterfaceDiscovery.Mode)
@@ -1830,6 +1851,9 @@ func applyPartialV2NetworkCapture(cfg *obi.Config, capture schema.NetworkCapture
 	}
 	if !zeroValue(capture.FlowLifecycle.Deduplication.FirstComeTTL) {
 		cfg.NetworkFlows.DeduperFCTTL = capture.FlowLifecycle.Deduplication.FirstComeTTL.TimeDuration()
+	}
+	if capture.FlowLifecycle.Deduplication.FollowNAT {
+		cfg.NetworkFlows.DeduperFollowNAT = true
 	}
 	if capture.FlowLifecycle.Sampling != 0 {
 		cfg.NetworkFlows.Sampling = capture.FlowLifecycle.Sampling
@@ -1979,6 +2003,10 @@ func applyV2Runtimes(cfg *obi.Config, runtimes schema.CaptureRuntimes, complete 
 		return
 	}
 
+	if infer := runtimes.Go.InferServiceNamespace; infer != nil {
+		cfg.Discovery.InferGoServiceNamespace = *infer
+	}
+
 	if enabled := runtimes.Go.ChannelLinks; enabled != nil {
 		cfg.EBPF.DisableGoChannelLinks = !*enabled
 	}
@@ -1998,6 +2026,7 @@ func applyFullV2Runtimes(cfg *obi.Config, runtimes schema.CaptureRuntimes) {
 	cfg.Java.Debug = runtimes.Java.Debug.Enabled
 	cfg.Java.DebugInstrumentation = runtimes.Java.Debug.BytecodeInstrumentation
 	cfg.Java.Timeout = runtimes.Java.AttachTimeout.TimeDuration()
+	cfg.Rust.Enabled = runtimes.Rust.Enabled
 }
 
 func applyPartialV2Runtimes(cfg *obi.Config, runtimes schema.CaptureRuntimes) {
@@ -2018,6 +2047,9 @@ func applyPartialV2Runtimes(cfg *obi.Config, runtimes schema.CaptureRuntimes) {
 	}
 	if !zeroValue(runtimes.Java.AttachTimeout) {
 		cfg.Java.Timeout = runtimes.Java.AttachTimeout.TimeDuration()
+	}
+	if runtimes.Rust.Enabled {
+		cfg.Rust.Enabled = true
 	}
 }
 
@@ -2468,10 +2500,8 @@ func applyV2MetricsEnablement(cfg *obi.Config, src *schema.Extension, complete b
 		return nil
 	}
 
-	appMetricsEnabled, appConfigured := appMetricsEnablement(
-		src.Capture.Instrumentation,
-		complete || completeInstrumentation(src.Capture.Instrumentation),
-	)
+	instrumentation := src.Capture.Instrumentation
+	appMetricsEnabled, appConfigured := appMetricsEnablement(instrumentation, complete || completeInstrumentation(instrumentation))
 	networkConfigured := complete || !zeroValue(src.Capture.Network.Capture)
 	networkMetricsEnabled := src.Capture.Network.Capture.Enabled
 	statsFeatures, statsConfigured := statsMetricsEnablement(src.Capture.Network.Stats)
@@ -2587,6 +2617,7 @@ func completeRuntimes(runtimes schema.CaptureRuntimes) bool {
 		(runtimes.Go.Enabled ||
 			runtimes.NodeJS.Enabled ||
 			runtimes.Java.Enabled ||
+			runtimes.Rust.Enabled ||
 			!zeroValue(runtimes.Java.Debug))
 }
 
@@ -2667,6 +2698,11 @@ func protocolEnablement(instrumentation schema.Instrumentation, name protocolNam
 		return instrumentation.DNS.Enabled, false
 	case protocolGPU:
 		return instrumentation.GPU.Enabled, false
+	case protocolISO8583:
+		if instrumentation.ISO8583 != nil {
+			return instrumentation.ISO8583.Enabled, true
+		}
+		return schema.ProtocolEnablement{}, false
 	case protocolAerospike:
 		if instrumentation.Aerospike != nil {
 			return instrumentation.Aerospike.Enabled, true
@@ -2697,6 +2733,11 @@ func protocolFilters(instrumentation schema.Instrumentation, name protocolName) 
 		return instrumentation.DNS.Filters
 	case protocolGPU:
 		return instrumentation.GPU.Filters
+	case protocolISO8583:
+		if instrumentation.ISO8583 != nil {
+			return instrumentation.ISO8583.Filters
+		}
+		return schema.SignalFilters{}
 	case protocolAerospike:
 		if instrumentation.Aerospike != nil {
 			return instrumentation.Aerospike.Filters

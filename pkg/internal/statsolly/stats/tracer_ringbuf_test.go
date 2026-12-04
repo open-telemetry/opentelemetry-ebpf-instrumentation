@@ -28,7 +28,7 @@ const (
 	wireSizeTCPFailedConnection     = 40
 	wireSizeTCPSuccessfulConnection = 40
 	wireSizeTCPRetransmit           = 40
-	wireSizeTCPIo                   = 80
+	wireSizeTCPIo                   = 72
 	wireSizeTCPReset                = 40
 
 	wireFlagsOffset          = 0
@@ -42,9 +42,11 @@ const (
 	wireSuccessfulConnOffset = 4
 	wireRetransmitConnOffset = 4
 	wireTCPIoDirectionOffset = 1
-	wireTCPIoCountOffset     = 2
-	wireTCPIoBytesOffset     = 4
-	wireTCPIoConnOffset      = 44
+	wireTCPIoRoleOffset      = 2
+	wireTCPIoSockPtrOffset   = 8
+	wireTCPIoStartNsOffset   = 16
+	wireTCPIoBytesOffset     = 24
+	wireTCPIoConnOffset      = 32
 	wireResetDirectionOffset = 1
 	wireResetCauseOffset     = 2
 	wireResetConnOffset      = 4
@@ -111,8 +113,9 @@ func TestParseStatDecodesEveryEventType(t *testing.T) {
 	retransmitRaw[1], retransmitRaw[2], retransmitRaw[3] = 0xc1, 0xc2, 0xc3
 	tcpIoRaw := newWireStat(ebpf.StatTypeTCPIo, wireSizeTCPIo, wireTCPIoConnOffset, ipv4Conn)
 	tcpIoRaw[wireTCPIoDirectionOffset] = uint8(ebpf.CodeDirectionTransmit)
-	tcpIoRaw[wireTCPIoCountOffset], tcpIoRaw[3] = 3, 0xd1
-	putWireBytes(tcpIoRaw, [ebpf.TCPIoBatchSize]uint32{100, 200, 300, 400})
+	tcpIoRaw[wireTCPIoRoleOffset] = uint8(ebpf.CodeRoleClient)
+	tcpIoRaw[3], tcpIoRaw[7] = 0xd1, 0xd2
+	binary.NativeEndian.PutUint64(tcpIoRaw[wireTCPIoBytesOffset:], 5<<30)
 	resetRaw := newWireStat(ebpf.StatTypeTCPReset, wireSizeTCPReset, wireResetConnOffset, ipv6Conn)
 	resetRaw[wireResetDirectionOffset] = uint8(ebpf.CodeDirectionTransmit)
 	resetRaw[wireResetCauseOffset] = uint8(ebpf.CodeResetCauseApplication)
@@ -174,7 +177,8 @@ func TestParseStatDecodesEveryEventType(t *testing.T) {
 				Type: ebpf.StatTypeTCPIo,
 				TCPIo: &ebpf.TCPIo{
 					Direction: uint8(ebpf.CodeDirectionTransmit),
-					Bytes:     600,
+					Role:      uint8(ebpf.CodeRoleClient),
+					Bytes:     5 << 30,
 				},
 				CommonAttrs: commonAttrs(ipv4Conn),
 			},
@@ -195,7 +199,7 @@ func TestParseStatDecodesEveryEventType(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, ignore, err := parseStat(&ringbuf.Record{RawSample: tt.raw})
+			got, ignore, err := parseStat(NewTCPIoTotals(), &ringbuf.Record{RawSample: tt.raw})
 
 			require.NoError(t, err)
 			assert.False(t, ignore)
@@ -218,7 +222,7 @@ func TestParseStatRejectsMalformedRecords(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, ignore, err := parseStat(tt.record)
+			got, ignore, err := parseStat(NewTCPIoTotals(), tt.record)
 
 			require.Error(t, err)
 			assert.False(t, ignore)
@@ -231,7 +235,7 @@ func TestParseStatRejectsEveryTruncatedEventLength(t *testing.T) {
 	for _, tt := range minimalWireStats() {
 		for length := 1; length < len(tt.raw); length++ {
 			t.Run(fmt.Sprintf("%s/length_%d", tt.name, length), func(t *testing.T) {
-				got, ignore, err := parseStat(&ringbuf.Record{RawSample: tt.raw[:length]})
+				got, ignore, err := parseStat(NewTCPIoTotals(), &ringbuf.Record{RawSample: tt.raw[:length]})
 
 				require.Error(t, err)
 				assert.False(t, ignore)
@@ -250,38 +254,8 @@ func TestConnToCommonAttrsDropsUnspecifiedConnection(t *testing.T) {
 	assert.Equal(t, pipe.CommonAttrs{}, connToCommonAttrs(conn))
 }
 
-func TestParseTCPIoBoundsBatchCount(t *testing.T) {
-	bytesByCall := [ebpf.TCPIoBatchSize]uint32{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
-	tests := []struct {
-		count uint8
-		want  uint32
-	}{
-		{count: 0, want: 0},
-		{count: 1, want: 1},
-		{count: ebpf.TCPIoBatchSize - 1, want: 45},
-		{count: ebpf.TCPIoBatchSize, want: 55},
-		{count: ebpf.TCPIoBatchSize + 1, want: 55},
-		{count: 255, want: 55},
-	}
-
-	for _, tt := range tests {
-		t.Run(fmt.Sprintf("count_%d", tt.count), func(t *testing.T) {
-			raw := newWireStat(ebpf.StatTypeTCPIo, wireSizeTCPIo, wireTCPIoConnOffset, ebpf.Conn{})
-			raw[wireTCPIoCountOffset] = tt.count
-			putWireBytes(raw, bytesByCall)
-			got, ignore, err := parseStat(&ringbuf.Record{RawSample: raw})
-
-			require.NoError(t, err)
-			assert.False(t, ignore)
-			require.NotNil(t, got)
-			require.NotNil(t, got.TCPIo)
-			assert.Equal(t, tt.want, got.TCPIo.Bytes)
-		})
-	}
-}
-
 func TestNewRingBufTracerInitializesForwarder(t *testing.T) {
-	tracer := NewRingBufTracer(nil, nil, 0)
+	tracer := NewRingBufTracer(nil, nil, 0, NewTCPIoTotals())
 
 	assert.NotNil(t, tracer.forward)
 }
@@ -341,7 +315,7 @@ func FuzzParseStat(f *testing.F) {
 			}
 		}()
 
-		got, _, err := parseStat(&ringbuf.Record{RawSample: raw})
+		got, _, err := parseStat(NewTCPIoTotals(), &ringbuf.Record{RawSample: raw})
 		if err != nil {
 			assert.Nil(t, got)
 		}
@@ -388,10 +362,4 @@ func newWireStat(statType ebpf.StatType, size, connOffset int, conn ebpf.Conn) [
 	binary.NativeEndian.PutUint16(raw[connOffset+wireConnSrcPortOffset:], conn.S_port)
 	binary.NativeEndian.PutUint16(raw[connOffset+wireConnDstPortOffset:], conn.D_port)
 	return raw
-}
-
-func putWireBytes(raw []byte, values [ebpf.TCPIoBatchSize]uint32) {
-	for i, value := range values {
-		binary.NativeEndian.PutUint32(raw[wireTCPIoBytesOffset+i*4:], value)
-	}
 }

@@ -477,11 +477,19 @@ type Config struct {
 
 	NodeJS NodeJSConfig `yaml:"nodejs"`
 	Java   JavaConfig   `yaml:"javaagent"`
+	Rust   RustConfig   `yaml:"-" env:"-"`
 
 	JVMRuntimeMetrics    JVMRuntimeMetricsConfig    `yaml:"jvm_runtime_metrics"`
 	DotnetRuntimeMetrics DotnetRuntimeMetricsConfig `yaml:"dotnet_runtime_metrics"`
 
 	HealthCheck HealthCheckConfig `yaml:"health_check"`
+}
+
+// InstrumentationSelection includes protocols selected for traces or metrics.
+func (c *Config) InstrumentationSelection() instrumentations.InstrumentationSelection {
+	return instrumentations.NewInstrumentationSelection(c.Traces.Instrumentations) |
+		instrumentations.NewMetricInstrumentationSelection(c.OTELMetrics.Instrumentations) |
+		instrumentations.NewMetricInstrumentationSelection(c.Prometheus.Instrumentations)
 }
 
 // JoinMetricsConfig returns a combination of the base and per-application metrics config.
@@ -534,6 +542,11 @@ func (c *Config) UnmarshalMap(raw map[string]any) error {
 	if raw == nil {
 		return nil
 	}
+
+	// The map decoder reuses slice storage. A receiver can share these lists with DefaultConfig.
+	c.Traces.Instrumentations = slices.Clone(c.Traces.Instrumentations)
+	c.OTELMetrics.Instrumentations = slices.Clone(c.OTELMetrics.Instrumentations)
+	c.Prometheus.Instrumentations = slices.Clone(c.Prometheus.Instrumentations)
 
 	dec, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
 		TagName:          "yaml",
@@ -728,11 +741,15 @@ type Attributes struct {
 	// If the value <= 0, it is disabled.
 	MetricSpanNameAggregationLimit int `yaml:"metric_span_names_limit" env:"OTEL_EBPF_METRIC_SPAN_NAMES_LIMIT"`
 
+	// DstNamesPerSource bounds the dst.name values of each source in the network and stat metrics
+	// of the OTLP and Prometheus exporters.
+	// It is set only by config v2. If the value <= 0, it is disabled.
+	DstNamesPerSource int `yaml:"-" env:"-"`
+
 	// SensitiveQueryParams controls which query-parameter keys are redacted in url.full and url.query.
 	SensitiveQueryParams attributes.SensitiveQueryParamsConfig `yaml:"sensitive_query_params"`
 
-	SanitizeDBQueryText bool `yaml:"-" env:"-" json:"-"`
-	UseV2Selection      bool `yaml:"-" env:"-" json:"-"`
+	UseV2Selection bool `yaml:"-" env:"-" json:"-"`
 }
 
 type HostIDConfig struct {
@@ -749,6 +766,15 @@ type NodeJSConfig struct {
 	// processes, capturing spans the application creates through the
 	// OpenTelemetry API when no OpenTelemetry SDK is registered.
 	ManualSpans bool `yaml:"manual_spans" env:"OTEL_EBPF_NODEJS_MANUAL_SPANS"`
+}
+
+// RustConfig controls the Rust runtime probes. Config v2 only
+// (capture.runtimes.rust.enabled): Config v1 is frozen.
+type RustConfig struct {
+	// Enabled attaches the Tokio task-tracking probes. Off (the default), no Rust
+	// probe is attached, the Rust maps are shrunk at load, and parents are resolved
+	// by thread identity, as for any native binary.
+	Enabled bool
 }
 
 type JavaConfig struct {
@@ -1205,6 +1231,25 @@ func (c *Config) normalize() {
 	if c.NetworkFlows.Enable {
 		c.Metrics.Features |= export.FeatureNetwork
 	}
+}
+
+// JobTracesEnabled reports whether any selected workload groups its job spans, which all do unless a rule turns it off.
+func (c *Config) JobTracesEnabled() bool {
+	// the top-level target options select workloads that no rule refines
+	if c.TargetPIDs.Len() > 0 || c.AutoTargetExe.IsSet() || c.AutoTargetLanguage.IsSet() || c.Exec.IsSet() || c.Port.Len() > 0 {
+		return true
+	}
+	for _, s := range c.Discovery.Instrument {
+		if s.JobTraces.IsEnabled() {
+			return true
+		}
+	}
+	for _, s := range c.Discovery.Services {
+		if s.JobTraces.IsEnabled() {
+			return true
+		}
+	}
+	return false
 }
 
 // ExceptionsEnabled reports whether any selected workload can request capture.

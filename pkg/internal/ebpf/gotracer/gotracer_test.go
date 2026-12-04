@@ -25,6 +25,7 @@ import (
 
 	"go.opentelemetry.io/obi/pkg/appolly/app"
 	"go.opentelemetry.io/obi/pkg/appolly/discover/exec"
+	"go.opentelemetry.io/obi/pkg/appolly/services"
 	"go.opentelemetry.io/obi/pkg/config"
 	ebpfcommon "go.opentelemetry.io/obi/pkg/ebpf/common"
 	"go.opentelemetry.io/obi/pkg/ebpf/ringbuf"
@@ -154,6 +155,52 @@ func TestSetFramerPaddingOffsetUsesExactLayout(t *testing.T) {
 	assert.Equal(t, missingGoOffset, offTable.Table[goexec.FramerPadLengthStackPos])
 }
 
+func TestEchoV4ProbesFollowRouteHarvesting(t *testing.T) {
+	disableContextPropagationForTest(t)
+	const symbol = "github.com/labstack/echo/v4.(*Router).Find"
+	spec, err := LoadBpf()
+	require.NoError(t, err)
+	require.Contains(t, spec.Programs, "obi_uprobe_echoV4Find")
+	require.Contains(t, spec.Programs, "obi_uprobe_echoV4FindReturns")
+	assert.NotContains(t, spec.Maps, "ongoing_echo_v4_routes")
+	assert.NotContains(t, spec.Maps, "ongoing_echo_v5_routes")
+	require.Contains(t, spec.Maps, "ongoing_http_server_requests")
+
+	tracer := &Tracer{log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	entry, exit := new(ebpf.Program), new(ebpf.Program)
+	tracer.bpfObjects.ObiUprobeEchoV4Find = entry
+	tracer.bpfObjects.ObiUprobeEchoV4FindReturns = exit
+	probes := tracer.GoProbes()
+	require.Len(t, probes[symbol], 1)
+	assert.Same(t, entry, probes[symbol][0].Start)
+	assert.Same(t, exit, probes[symbol][0].End)
+	tracer.disabledRouteHarvesting = true
+	assert.NotContains(t, tracer.GoProbes(), symbol)
+}
+
+func TestEchoV5ProbesFollowRouteHarvesting(t *testing.T) {
+	disableContextPropagationForTest(t)
+	const symbol = "github.com/labstack/echo/v5.(*DefaultRouter).Route"
+	spec, err := LoadBpf()
+	require.NoError(t, err)
+	require.Contains(t, spec.Programs, "obi_uprobe_echoV5Route")
+	require.Contains(t, spec.Programs, "obi_uprobe_echoV5RouteReturns")
+	assert.NotContains(t, spec.Maps, "ongoing_echo_v4_routes")
+	assert.NotContains(t, spec.Maps, "ongoing_echo_v5_routes")
+	require.Contains(t, spec.Maps, "ongoing_http_server_requests")
+
+	tracer := &Tracer{log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	entry, exit := new(ebpf.Program), new(ebpf.Program)
+	tracer.bpfObjects.ObiUprobeEchoV5Route = entry
+	tracer.bpfObjects.ObiUprobeEchoV5RouteReturns = exit
+	probes := tracer.GoProbes()
+	require.Len(t, probes[symbol], 1)
+	assert.Same(t, entry, probes[symbol][0].Start)
+	assert.Same(t, exit, probes[symbol][0].End)
+	tracer.disabledRouteHarvesting = true
+	assert.NotContains(t, tracer.GoProbes(), symbol)
+}
+
 func TestGoChannelLinkProbesRequireChannelOffsets(t *testing.T) {
 	disableContextPropagationForTest(t)
 
@@ -256,6 +303,27 @@ func TestMissingGoGRPCBufWriterOffsetsUseSentinel(t *testing.T) {
 	} {
 		assert.Zero(t, offTable.Table[field])
 	}
+}
+
+func TestEchoOffsetsUseSentinelAndPreserveZero(t *testing.T) {
+	var offTable BpfOffTableT
+	setEchoOffsets(&offTable, &goexec.Offsets{})
+	for _, field := range []goexec.GoOffset{
+		goexec.EchoV4ContextPathPos,
+		goexec.EchoV5ContextPathPos,
+		goexec.EchoV4ContextRequestPos,
+		goexec.EchoV5ContextRequestPos,
+	} {
+		assert.Equal(t, missingGoOffset, offTable.Table[field])
+	}
+	setEchoOffsets(&offTable, &goexec.Offsets{Field: goexec.FieldOffsets{
+		goexec.EchoV5ContextRequestPos: uint64(0),
+		goexec.EchoV4ContextPathPos:    uint64(88),
+	}})
+	assert.Zero(t, offTable.Table[goexec.EchoV5ContextRequestPos])
+	assert.Equal(t, uint64(88), offTable.Table[goexec.EchoV4ContextPathPos])
+	assert.Equal(t, missingGoOffset, offTable.Table[goexec.EchoV4ContextRequestPos])
+	assert.Equal(t, missingGoOffset, offTable.Table[goexec.EchoV5ContextPathPos])
 }
 
 func TestGoAutoSDKSpanContextOffsetsUseSentinelAndPreserveZero(t *testing.T) {
@@ -2105,4 +2173,234 @@ func TestRuntimeMetricPIDInfoLeavesHostPIDZero(t *testing.T) {
 	assert.Zero(t, pidInfo.HostPid)
 	assert.Equal(t, ns, pidInfo.Ns)
 	assert.NotZero(t, pidInfo.UserPid)
+}
+
+var errFakeMapFull = errors.New("fake map full")
+
+type fakeGoOffsetsMap struct {
+	maxEntries int
+	entries    map[executableIdentity]BpfOffTableT
+}
+
+func (f *fakeGoOffsetsMap) Put(key, value any) error {
+	if f.entries == nil {
+		f.entries = map[executableIdentity]BpfOffTableT{}
+	}
+	k := key.(executableIdentity)
+	if _, exists := f.entries[k]; !exists && f.maxEntries > 0 && len(f.entries) >= f.maxEntries {
+		return errFakeMapFull
+	}
+	f.entries[k] = value.(BpfOffTableT)
+	return nil
+}
+
+func (f *fakeGoOffsetsMap) Delete(key any) error {
+	k := key.(executableIdentity)
+	if _, ok := f.entries[k]; !ok {
+		return ebpf.ErrKeyNotExist
+	}
+	delete(f.entries, k)
+	return nil
+}
+
+type fakeRuntimeMetricTargetMap struct {
+	entries map[BpfPidInfoT]BpfGoRuntimeMetricTargetT
+}
+
+func (f *fakeRuntimeMetricTargetMap) Put(key, value any) error {
+	if f.entries == nil {
+		f.entries = map[BpfPidInfoT]BpfGoRuntimeMetricTargetT{}
+	}
+	f.entries[key.(BpfPidInfoT)] = value.(BpfGoRuntimeMetricTargetT)
+	return nil
+}
+
+func (f *fakeRuntimeMetricTargetMap) Delete(key any) error {
+	k := key.(BpfPidInfoT)
+	if _, ok := f.entries[k]; !ok {
+		return ebpf.ErrKeyNotExist
+	}
+	delete(f.entries, k)
+	return nil
+}
+
+func TestGoOffsetsMapStaleCleanupAndReplacement(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("skipping test because not on linux")
+	}
+	// Non-zero major device number ensures kernelDeviceNumber conversion is exercised,
+	// and maxEntries: 2 ensures stale entries are drained before Put to avoid E2BIG.
+	const statDev = uint64(0xfc01)
+
+	fakeMap := &fakeGoOffsetsMap{maxEntries: 2}
+	tracer := &Tracer{goOffsetsMap: fakeMap}
+
+	firstFile := exec.New(exec.Init{Dev: statDev, Ino: 10})
+	secondFile := exec.New(exec.Init{Dev: statDev, Ino: 20})
+	firstID := goOffsetsMapKey(firstFile)
+	secondID := goOffsetsMapKey(secondFile)
+	require.NotEqual(t, statDev, firstID.Dev)
+
+	// Register first executable and then replace it (same key: Put -> Unregister -> Register).
+	require.NoError(t, tracer.putGoOffsets(firstID, BpfOffTableT{}))
+	tracer.RegisterExecutable(firstFile)
+	require.NoError(t, tracer.putGoOffsets(firstID, BpfOffTableT{}))
+	tracer.UnregisterExecutable(firstFile.Dev(), firstFile.Ino())
+	tracer.RegisterExecutable(firstFile)
+
+	// Replacement must not leave firstID stale when another executable registers.
+	require.NoError(t, tracer.putGoOffsets(secondID, BpfOffTableT{}))
+	assert.Contains(t, fakeMap.entries, firstID)
+	assert.Contains(t, fakeMap.entries, secondID)
+
+	// Genuine unlink marks firstID stale, and the next putGoOffsets drains it before Put.
+	tracer.UnregisterExecutable(firstFile.Dev(), firstFile.Ino())
+	thirdID := goOffsetsMapKey(exec.New(exec.Init{Dev: statDev, Ino: 30}))
+	require.NoError(t, tracer.putGoOffsets(thirdID, BpfOffTableT{}))
+	assert.NotContains(t, fakeMap.entries, firstID)
+	assert.Contains(t, fakeMap.entries, secondID)
+	assert.Contains(t, fakeMap.entries, thirdID)
+
+	// Close drains any remaining stale entries before closing the shared map handle.
+	tracer.UnregisterExecutable(secondFile.Dev(), secondFile.Ino())
+	require.NoError(t, tracer.Close())
+	assert.NotContains(t, fakeMap.entries, secondID)
+	assert.Contains(t, fakeMap.entries, thirdID)
+}
+
+func TestRollbackUncommittedOffsets(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("skipping test because not on linux")
+	}
+	const (
+		statDev = uint64(0xfc01)
+		ns      = uint32(4026531836)
+	)
+	pid := app.PID(os.Getpid())
+	fileInfo := exec.New(exec.Init{Pid: pid, Ns: ns, Dev: statDev, Ino: 42})
+	identity := goOffsetsMapKey(fileInfo)
+	pidInfo := BpfPidInfoT{UserPid: uint32(pid), Ns: ns}
+
+	t.Run("deletes both maps when executable is not committed and pid is not allowed", func(t *testing.T) {
+		offsetsMap := &fakeGoOffsetsMap{entries: map[executableIdentity]BpfOffTableT{identity: {}}}
+		runtimeMap := &fakeRuntimeMetricTargetMap{entries: map[BpfPidInfoT]BpfGoRuntimeMetricTargetT{pidInfo: {}}}
+		tracer := &Tracer{
+			log:                               slog.Default(),
+			goOffsetsMap:                      offsetsMap,
+			goRuntimeMetricTargetMap:          runtimeMap,
+			runtimeMetricTargetKeys:           map[runtimeMetricTargetKey]BpfPidInfoT{{pid: pid, ns: ns}: pidInfo},
+			goChannelOffsetsByExecutable:      map[executableIdentity]bool{identity: true},
+			goAutoSDKActivationByExecutable:   map[executableIdentity]bool{identity: true},
+			embeddedSDKActivationByExecutable: map[executableIdentity]bool{identity: true},
+			goRuntimeMetricMaskByExecutable:   map[executableIdentity]uint64{identity: 1},
+			goRuntimeGCGoalSourceByExecutable: map[executableIdentity]goRuntimeGCGoalSource{identity: 1},
+		}
+
+		tracer.RollbackUncommittedOffsets(fileInfo, false)
+
+		assert.NotContains(t, offsetsMap.entries, identity)
+		assert.NotContains(t, runtimeMap.entries, pidInfo)
+		assert.NotContains(t, tracer.runtimeMetricTargetKeys, runtimeMetricTargetKey{pid: pid, ns: ns})
+		assert.NotContains(t, tracer.goChannelOffsetsByExecutable, identity)
+		assert.NotContains(t, tracer.goAutoSDKActivationByExecutable, identity)
+		assert.NotContains(t, tracer.embeddedSDKActivationByExecutable, identity)
+		assert.NotContains(t, tracer.goRuntimeMetricMaskByExecutable, identity)
+		assert.NotContains(t, tracer.goRuntimeGCGoalSourceByExecutable, identity)
+	})
+
+	t.Run("preserves executable offsets when keepExecutable is true and runtime target when pid is allowed", func(t *testing.T) {
+		offsetsMap := &fakeGoOffsetsMap{entries: map[executableIdentity]BpfOffTableT{identity: {}}}
+		runtimeMap := &fakeRuntimeMetricTargetMap{entries: map[BpfPidInfoT]BpfGoRuntimeMetricTargetT{pidInfo: {}}}
+		filter := ebpfcommon.NewPIDsFilter(&services.DiscoveryConfig{}, slog.Default(), imetrics.NoopReporter{})
+		filter.AllowPID(pid, ns, fileInfo, ebpfcommon.PIDTypeGo)
+		tracer := &Tracer{
+			log:                      slog.Default(),
+			pidsFilter:               filter,
+			goOffsetsMap:             offsetsMap,
+			goRuntimeMetricTargetMap: runtimeMap,
+			runtimeMetricTargetKeys:  map[runtimeMetricTargetKey]BpfPidInfoT{{pid: pid, ns: ns}: pidInfo},
+		}
+
+		tracer.RollbackUncommittedOffsets(fileInfo, true)
+
+		assert.Contains(t, offsetsMap.entries, identity)
+		assert.Contains(t, runtimeMap.entries, pidInfo)
+		assert.Contains(t, tracer.runtimeMetricTargetKeys, runtimeMetricTargetKey{pid: pid, ns: ns})
+	})
+
+	t.Run("deletes runtime target when pid was blocked within retention window", func(t *testing.T) {
+		offsetsMap := &fakeGoOffsetsMap{entries: map[executableIdentity]BpfOffTableT{identity: {}}}
+		runtimeMap := &fakeRuntimeMetricTargetMap{entries: map[BpfPidInfoT]BpfGoRuntimeMetricTargetT{pidInfo: {}}}
+		filter := ebpfcommon.NewPIDsFilter(&services.DiscoveryConfig{}, slog.Default(), imetrics.NoopReporter{})
+		filter.AllowPID(pid, ns, fileInfo, ebpfcommon.PIDTypeGo)
+		filter.BlockPID(pid, ns)
+		require.True(t, filter.ValidPID(pid, ns, ebpfcommon.PIDTypeGo))
+		tracer := &Tracer{
+			log:                      slog.Default(),
+			pidsFilter:               filter,
+			goOffsetsMap:             offsetsMap,
+			goRuntimeMetricTargetMap: runtimeMap,
+			runtimeMetricTargetKeys:  map[runtimeMetricTargetKey]BpfPidInfoT{{pid: pid, ns: ns}: pidInfo},
+		}
+
+		tracer.RollbackUncommittedOffsets(fileInfo, true)
+
+		assert.Contains(t, offsetsMap.entries, identity)
+		assert.NotContains(t, runtimeMap.entries, pidInfo)
+		assert.NotContains(t, tracer.runtimeMetricTargetKeys, runtimeMetricTargetKey{pid: pid, ns: ns})
+	})
+
+	t.Run("clears all executable state when putGoOffsets fails in RegisterOffsets", func(t *testing.T) {
+		runtimeMap := &fakeRuntimeMetricTargetMap{entries: map[BpfPidInfoT]BpfGoRuntimeMetricTargetT{pidInfo: {}}}
+		tracer := &Tracer{
+			log:                               slog.Default(),
+			goRuntimeMetricTargetMap:          runtimeMap,
+			runtimeMetricTargetKeys:           map[runtimeMetricTargetKey]BpfPidInfoT{{pid: pid, ns: ns}: pidInfo},
+			goChannelOffsetsByExecutable:      map[executableIdentity]bool{},
+			goAutoSDKActivationByExecutable:   map[executableIdentity]bool{identity: true},
+			embeddedSDKActivationByExecutable: map[executableIdentity]bool{identity: true},
+			goRuntimeMetricMaskByExecutable:   map[executableIdentity]uint64{identity: 1},
+			goRuntimeGCGoalSourceByExecutable: map[executableIdentity]goRuntimeGCGoalSource{identity: 1},
+		}
+
+		tracer.RegisterOffsets(fileInfo, &goexec.Offsets{
+			Field: map[goexec.GoOffset]any{
+				goexec.HchanQcountPos:   uint64(1),
+				goexec.HchanDataqsizPos: uint64(2),
+				goexec.HchanSendxPos:    uint64(3),
+				goexec.HchanRecvxPos:    uint64(4),
+			},
+		})
+
+		assert.NotContains(t, runtimeMap.entries, pidInfo)
+		assert.NotContains(t, tracer.runtimeMetricTargetKeys, runtimeMetricTargetKey{pid: pid, ns: ns})
+		assert.NotContains(t, tracer.goChannelOffsetsByExecutable, identity)
+		assert.NotContains(t, tracer.goAutoSDKActivationByExecutable, identity)
+		assert.NotContains(t, tracer.embeddedSDKActivationByExecutable, identity)
+		assert.NotContains(t, tracer.goRuntimeMetricMaskByExecutable, identity)
+		assert.NotContains(t, tracer.goRuntimeGCGoalSourceByExecutable, identity)
+	})
+}
+
+func TestMetadataMapSpecsUseNoPrealloc(t *testing.T) {
+	const bpfFlagNoPrealloc uint32 = 1
+
+	spec, err := LoadBpf()
+	require.NoError(t, err)
+
+	for _, name := range []string{
+		"go_offsets_map",
+		"go_runtime_metric_targets",
+		"go_executable_identity_requests",
+		"pid_samplers",
+		"go_auto_targets",
+		"go_exception_pids",
+	} {
+		m, ok := spec.Maps[name]
+		require.True(t, ok, "expected map %s in gotracer spec", name)
+		assert.Equal(t, ebpf.Hash, m.Type, "map %s should be BPF_MAP_TYPE_HASH", name)
+		assert.NotZero(t, m.Flags&bpfFlagNoPrealloc, "map %s should set BPF_F_NO_PREALLOC", name)
+	}
+
+	assert.Equal(t, uint32(64), spec.Maps["go_executable_identity_requests"].MaxEntries)
 }

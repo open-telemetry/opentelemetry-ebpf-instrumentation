@@ -137,7 +137,8 @@ fmt:
 
 .PHONY: clang-tidy
 clang-tidy:
-	cd bpf && find . -type f \( -name '*.c' -o -name '*.h' \) ! -path "./bpfcore/*" ! -path "./NOTICES/*" ! -path "./tests/*" | xargs $(CLANG_TIDY)
+	cd bpf && find . -type f \( -name '*.c' -o -name '*.h' \) ! -path "./bpfcore/*" ! -path "./NOTICES/*" ! -path "./tests/*" | \
+		xargs -n 8 -P "$$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc)" $(CLANG_TIDY)
 
 .PHONY: docker-clang-tidy
 docker-clang-tidy:
@@ -165,9 +166,9 @@ lint: lint-run
 lint-fix: lint-fix-run
 
 .PHONY: lint-run lint-fix-run
-lint-run: vanity-import-check lint-dependency-policy lint-collectt lint-preempt-guard
+lint-run: vanity-import-check lint-dependency-policy lint-collectt lint-preempt-guard lint-bpf-includes
 lint-fix-run: LINT_EXTRA_ARGS = --fix
-lint-fix-run: vanity-import-fix-check lint-dependency-policy lint-collectt-fix lint-preempt-guard
+lint-fix-run: vanity-import-fix-check lint-dependency-policy lint-collectt-fix lint-preempt-guard lint-bpf-includes
 .NOTPARALLEL: lint-fix-run
 lint-run lint-fix-run:
 	@echo "### Linting code"
@@ -245,6 +246,11 @@ lint-dependency-policy:
 lint-preempt-guard:
 	@echo "### Checking uprobe-context BPF programs are preempt-guarded"
 	@./scripts/lint-preempt-guard.sh
+
+.PHONY: lint-bpf-includes
+lint-bpf-includes:
+	@echo "### Checking shared eBPF headers do not include tracer headers"
+	@./scripts/lint-bpf-includes.sh
 
 .PHONY: lint-collectt
 lint-collectt:
@@ -729,8 +735,8 @@ oats-prepare-obi:
 oats-prereq: oats-prepare-obi fetch-upstream-semconv oats-install-tools $(OATS_FINALIZER)
 	@mkdir -p $(TEST_OUTPUT)/run
 
-.PHONY: oats-test-ai oats-test-amqp oats-test-http oats-test-kafka oats-test-memcached oats-test-mongo oats-test-nats oats-test-redis oats-test-sql
-oats-test-ai oats-test-amqp oats-test-http oats-test-kafka oats-test-memcached oats-test-mongo oats-test-nats oats-test-redis oats-test-sql: oats-test-%: oats-prereq
+.PHONY: oats-test-ai oats-test-amqp oats-test-http oats-test-iso8583 oats-test-kafka oats-test-memcached oats-test-mongo oats-test-nats oats-test-redis oats-test-sql
+oats-test-ai oats-test-amqp oats-test-http oats-test-iso8583 oats-test-kafka oats-test-memcached oats-test-mongo oats-test-nats oats-test-redis oats-test-sql: oats-test-%: oats-prereq
 	@test -f internal/test/oats/$*/oats-config.yaml || (echo "No OATS v3 config for suite $*" >&2; exit 1)
 	@set -e; \
 	cases=(); \
@@ -743,7 +749,7 @@ oats-test-ai oats-test-amqp oats-test-http oats-test-kafka oats-test-memcached o
 	cd internal/test/oats/$* && OATS_ARTIFACT_DIR="$(PROJECT_DIR)/internal/test/oats/$*/build" $(OATS_RUNNER) build/oats.log $(OATS_BIN) run --config oats-config.yaml --container-runtime docker --gcx $(GCX_BIN) --timeout "$${TESTCASE_TIMEOUT:-5m}" --absent-timeout 10s --no-cache -vvv "$${cases[@]}"
 
 .PHONY: oats-test
-oats-test: oats-test-sql oats-test-mongo oats-test-redis oats-test-kafka oats-test-http oats-test-memcached oats-test-ai oats-test-nats oats-test-amqp
+oats-test: oats-test-sql oats-test-mongo oats-test-redis oats-test-kafka oats-test-http oats-test-memcached oats-test-ai oats-test-nats oats-test-amqp oats-test-iso8583
 	$(MAKE) itest-coverage-data
 
 .PHONY: oats-test-debug

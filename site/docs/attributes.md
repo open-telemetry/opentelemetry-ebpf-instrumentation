@@ -79,6 +79,19 @@ Attributes carried by OBI's own internal (obi.*) OTLP metrics. Keys are namespac
 | `subscriber` | string | development | Name of the pipeline stage consuming the internal queue, as given to msg.SubscriberName when the stage subscribed. Subscribers that do not provide a name fall back to the name of the queue they subscribed to. | discover.CriteriaMatcher; traceAttacher |
 | `telemetry.type` | string | development | Which OBI pipeline avoided instrumenting a service that already has OpenTelemetry instrumentation. Value is "metrics" or "traces". | metrics; traces |
 
+## `registry.obi.iso8583`
+
+ISO 8583 attributes defined by OBI.
+
+| Attribute | Type | Stability | Description | Examples |
+| --- | --- | --- | --- | --- |
+| `auth.outcome` | enum | development | Authorization or financial request outcome derived from the reply's DE39. | approved; partially_approved; declined; technical_error; unknown; not_applicable |
+| `duration.source` | enum | development | Source of the ISO 8583 exchange duration. | field_7; capture |
+| `mti` | string | development | Four-digit initiating message type indicator, inferred from the reply when the request was not observed. | 0100; 0200; 0420; 0800 |
+| `request.type` | enum | development | Role of the observed endpoint in the ISO 8583 exchange. | client; server |
+| `rrn` | string | development | Retrieval reference number from ISO 8583 field 37. | 000ABC123456 |
+| `stan` | string | development | Six-digit systems trace audit number from ISO 8583 field 11. | 000123 |
+
 ## `registry.obi.k8s`
 
 Kubernetes metadata OBI's k8s decorator (pkg/transform/k8s.go) attaches to the resource attributes of every decorated signal, beyond the upstream `k8s.*` semconv attributes (`k8s.pod.name`, `k8s.namespace.name`, …) it also sets. Declared here because upstream semconv has no equivalent for the "top-level owner" abstraction OBI uses to name the workload independently of its kind.
@@ -99,7 +112,7 @@ Attributes carried on OBI's network-flow metrics. Emitted when the `network`, `n
 | `dst.asn` | string | development | Autonomous System Number of the destination endpoint, from GeoIP lookup. | AS15169 |
 | `dst.cidr` | string | development | CIDR block matched against the destination IP. | 10.0.0.0/8 |
 | `dst.country` | string | development | ISO country code of the destination endpoint, from GeoIP lookup. | US |
-| `dst.name` | string | development | Resolved name (DNS or workload) for the destination endpoint. | users-api |
+| `dst.name` | string | development | Resolved name (DNS or workload) for the destination endpoint. `~other` when the source reached the `capture.limits.dst_names_per_source` limit. | users-api |
 | `dst.port` | int | development | Destination TCP/UDP port. |  |
 | `dst.zone` | string | development | Zone label attached to the destination side. | us-east-1b |
 | `iface.direction` | enum | development | Direction of the flow relative to the interface. | ingress; egress |

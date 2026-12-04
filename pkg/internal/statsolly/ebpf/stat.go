@@ -133,7 +133,8 @@ type TCPSuccessfulConnection struct {
 
 type TCPIo struct {
 	Direction uint8  `json:"direction"`
-	Bytes     uint32 `json:"bytes"`
+	Role      uint8  `json:"role"`
+	Bytes     uint64 `json:"bytes"`
 }
 
 type TCPReset struct {
@@ -196,11 +197,22 @@ type StatsTCPIo struct {
 	_         structs.HostLayout
 	Flags     uint8
 	Direction uint8
-	Count     uint8
-	Pad       [1]uint8
-	Bytes     [TCPIoBatchSize]uint32
+	Role      uint8
+	Pad0      [5]uint8
+	SockPtr   uint64
+	StartNs   uint64
+	Bytes     uint64
 	Conn
+	Pad1 [4]uint8
 }
 
-// TCPIoBatchSize mirrors k_tcp_io_batch_size in bpf/statsolly/types.h.
-const TCPIoBatchSize = 10
+// TCPIoAccum mirrors tcp_io_accum_t, the value of the tcp_io_accum map.
+type TCPIoAccum struct {
+	_             structs.HostLayout
+	TransmitBytes uint64
+	ReceiveBytes  uint64
+	StartNs       uint64
+	Conn
+	Role uint8
+	Pad  [3]uint8
+}

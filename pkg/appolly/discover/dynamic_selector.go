@@ -4,6 +4,7 @@
 package discover // import "go.opentelemetry.io/obi/pkg/appolly/discover"
 
 import (
+	"cmp"
 	"context"
 	"iter"
 	"maps"
@@ -38,6 +39,10 @@ type dynamicPIDAttributes struct {
 	serviceName        string
 	serviceNamespace   string
 	resourceAttributes map[string]string
+}
+
+func (a dynamicPIDAttributes) namespace() string {
+	return cmp.Or(a.resourceAttributes[string(attr.ServiceNamespace)], a.serviceNamespace)
 }
 
 func (a dynamicPIDAttributes) equal(b dynamicPIDAttributes) bool {
@@ -128,9 +133,11 @@ func (v *dynamicPIDSignalView) AsSelector() services.Selector {
 // Callers may also select Kubernetes workloads via AddK8sWorkload; matching processes are
 // materialized into the PID set so existing signal gates and network/stats IP tracking keep working.
 type DynamicSelector struct {
-	mu         sync.RWMutex
-	byPID      map[app.PID]dynamicPIDRecord
-	byWorkload map[workloadKey]dynamicWorkloadRecord
+	mu             sync.RWMutex
+	byPID          map[app.PID]dynamicPIDRecord
+	byWorkload     map[workloadKey]dynamicWorkloadRecord
+	sampler        *services.SamplerConfig
+	samplerChanged chan struct{}
 
 	fileInfoMu        sync.RWMutex
 	fileInfoByPID     map[app.PID]*exec.FileInfo
@@ -163,6 +170,7 @@ func NewDynamicSelector() *DynamicSelector {
 	d := &DynamicSelector{
 		byPID:                    map[app.PID]dynamicPIDRecord{},
 		byWorkload:               map[workloadKey]dynamicWorkloadRecord{},
+		samplerChanged:           make(chan struct{}),
 		fileInfoByPID:            map[app.PID]*exec.FileInfo{},
 		attrsUpdatedCh:           make(chan app.PID, 64),
 		targetsChangedNotifier:   newDynamicWakeNotifier(),
@@ -175,6 +183,26 @@ func NewDynamicSelector() *DynamicSelector {
 	d.statsMetricsView = newDynamicPIDSignalView(d, signalStatsMetrics)
 	d.appSignalsView = newDynamicPIDSignalView(d, appSignalMask)
 	return d
+}
+
+// SetTraceSampler changes the trace sampler for current and future process matches.
+// Until the first call, processes use the sampler configured at startup.
+func (d *DynamicSelector) SetTraceSampler(sampler services.SamplerConfig) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.sampler != nil && *d.sampler == sampler {
+		return
+	}
+	d.sampler = &sampler
+	close(d.samplerChanged)
+	d.samplerChanged = make(chan struct{})
+}
+
+// traceSampler returns an immutable snapshot and a channel closed on the next change.
+func (d *DynamicSelector) traceSampler() (*services.SamplerConfig, <-chan struct{}) {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.sampler, d.samplerChanged
 }
 
 // SetOnFileInfoUpdated registers a hook invoked after SetPID updates a live FileInfo. OBI uses this
@@ -422,15 +450,8 @@ func (d *DynamicSelector) applyAttrsToInstrumented(pid app.PID, attrs dynamicPID
 		return
 	}
 	updated := false
-	if attrs.serviceName != "" || attrs.serviceNamespace != "" {
-		uid := fi.ServiceAttrs().UID
-		if attrs.serviceName != "" {
-			uid.Name = attrs.serviceName
-		}
-		if attrs.serviceNamespace != "" {
-			uid.Namespace = attrs.serviceNamespace
-		}
-		fi.SetUID(uid)
+	if namespace := attrs.namespace(); attrs.serviceName != "" || namespace != "" {
+		fi.SetSelectedServiceIdentity(attrs.serviceName, namespace)
 		updated = true
 	}
 	if len(attrs.resourceAttributes) > 0 {
@@ -554,7 +575,7 @@ func newDynamicPIDCriteriaAdapter(pid app.PID, attrs dynamicPIDAttributes) *dyna
 }
 
 func (a *dynamicPIDCriteriaAdapter) GetName() string      { return a.attrs.serviceName }
-func (a *dynamicPIDCriteriaAdapter) GetNamespace() string { return a.attrs.serviceNamespace }
+func (a *dynamicPIDCriteriaAdapter) GetNamespace() string { return a.attrs.namespace() }
 func (a *dynamicPIDCriteriaAdapter) GetPath() services.StringMatcher {
 	return &emptyMatcher{}
 }

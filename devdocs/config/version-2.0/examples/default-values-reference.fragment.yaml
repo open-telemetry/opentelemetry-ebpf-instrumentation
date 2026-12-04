@@ -208,6 +208,16 @@ extensions:
         #           patterns:
         #             - /checkout/{id}
         #           unmatched: wildcard
+        #
+        # - action: include
+        #   name: job-workers
+        #   description: Keep each call of a job the workers take off Redis in a trace of its own.
+        #   match:
+        #     kubernetes:
+        #       namespace_glob:
+        #         - jobs
+        #   refine:
+        #     group_job_spans: false
 
       instrumentation:
         # HTTP protocol instrumentation and HTTP-specific enrichment/parsing.
@@ -427,6 +437,14 @@ extensions:
             traces: {}
             metrics: {}
           enabled_mode: auto
+        iso8583:
+          transmission_timezone: UTC
+          enabled:
+            traces: false
+            metrics: false
+          filters:
+            traces: {}
+            metrics: {}
 
       # runtimes controls injection of language-specific runtime instrumentation mechanisms.
       # These are independent from protocol instrumentation (HTTP, gRPC, etc.) and are used
@@ -442,6 +460,7 @@ extensions:
           enabled: true
           # Link spans across goroutines through Go channels.
           channel_links: true
+          infer_service_namespace: false
           # Reserved; keep empty.
           filter: {}
         # Node.js runtime instrumentation allows Node.js services to be instrumented via
@@ -462,6 +481,13 @@ extensions:
             bytecode_instrumentation: false
           # Timeout for Java agent attachment.
           attach_timeout: 10s
+        # Rust Tokio task tracking: probes that carry a request's trace context from task
+        # to task in Tokio binaries. Off, a Rust service is traced like any other native
+        # binary and the Rust maps are shrunk at load.
+        rust:
+          enabled: false
+          # Reserved; keep empty.
+          filter: {}
 
       # network controls how network flow telemetry is captured and interpreted
       # for in-scope workloads (interfaces/protocols/cidrs, dedupe, enrichment, diagnostics).
@@ -513,6 +539,7 @@ extensions:
               # Dedup strategy for multi-interface duplicate flows.
               strategy: first_come
               first_come_ttl: 0s
+              follow_nat: false
             # Packet sampling rate (0 means disabled/default behavior).
             sampling: 0
             # How to assign client/server ports when connection initiator is unknown.
@@ -580,6 +607,7 @@ extensions:
       limits:
         network_packets: 5000
         metric_span_names: 100
+        dst_names_per_source: 0
 
       # engine controls eBPF engine internals.
       engine:

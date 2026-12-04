@@ -811,6 +811,7 @@ func TestAppMetrics_ByInstrumentation(t *testing.T) {
 				"gpu_cuda_memory_copies_bytes_count",
 			},
 			unexpected: []string{
+				"iso8583_request_duration_seconds",
 				"gpu_cuda_kernel_grid_size_total",
 				"gpu_cuda_kernel_block_size_total",
 				"gpu_cuda_memory_copies_bytes_total",
@@ -964,6 +965,21 @@ func TestAppMetrics_ByInstrumentation(t *testing.T) {
 			},
 		},
 		{
+			name:  "ISO 8583 only",
+			instr: []instrumentations.Instrumentation{instrumentations.InstrumentationISO8583},
+			expected: []string{
+				"# TYPE iso8583_request_duration_seconds histogram",
+				`mti="0200"`,
+				`auth_outcome="approved"`,
+				`auth_outcome="declined"`,
+				`duration_source="field_7"`,
+				`duration_source="capture"`,
+				`request_type="client"`,
+				`request_type="server"`,
+			},
+			unexpected: []string{"obi_iso8583_", "span_kind=", "iso8583_mti=", "iso8583_duration_source=", "iso8583_kind="},
+		},
+		{
 			name:  "sunrpc only",
 			instr: []instrumentations.Instrumentation{instrumentations.InstrumentationSunRPC},
 			expected: []string{
@@ -1092,6 +1108,8 @@ func TestAppMetrics_ByInstrumentation(t *testing.T) {
 				{Service: svc.Attrs{Features: export.FeatureApplicationRED, UID: svc.UID{Instance: "foo"}}, Type: request.EventTypeAMQPClient, Method: "process", RequestStart: 150, End: 175},
 				{Service: svc.Attrs{Features: export.FeatureApplicationRED, UID: svc.UID{Instance: "foo"}}, Type: request.EventTypeSunRPCClient, Path: "portmapper", Route: "0", SubType: 2, HostPort: 111, RequestStart: 150, End: 175},
 				{Service: svc.Attrs{Features: export.FeatureApplicationRED, UID: svc.UID{Instance: "foo"}}, Type: request.EventTypeSunRPCServer, Path: "portmapper", Route: "0", SubType: 2, HostPort: 111, RequestStart: 150, End: 175},
+				{Service: svc.Attrs{Features: export.FeatureApplicationRED, UID: svc.UID{Instance: "foo"}}, Type: request.EventTypeISO8583Client, Method: "0200", ISO8583Field7Timing: true, ISO8583Outcome: request.ISO8583Approved, RequestStart: 150, End: 175},
+				{Service: svc.Attrs{Features: export.FeatureApplicationRED, UID: svc.UID{Instance: "foo"}}, Type: request.EventTypeISO8583Server, Method: "0200", ISO8583Outcome: request.ISO8583Declined, RequestStart: 150, End: 175},
 				{Service: svc.Attrs{Features: export.FeatureApplicationRED, UID: svc.UID{Instance: "foo"}}, Type: request.EventTypeMongoClient, Method: "find", RequestStart: 150, End: 175},
 				{Service: svc.Attrs{Features: export.FeatureApplicationRED, UID: svc.UID{Instance: "foo"}}, Type: request.EventTypeGPUCudaKernelLaunch, ContentLength: 100, SubType: 200},
 				{Service: svc.Attrs{Features: export.FeatureApplicationRED, UID: svc.UID{Instance: "foo"}}, Type: request.EventTypeGPUCudaMemcpy, ContentLength: 100, SubType: 1},
@@ -2176,4 +2194,57 @@ func TestSpanMetricsNames(t *testing.T) {
 			assert.Equal(t, tc.expectedCalls, spanMetricsCallsName(mp))
 		})
 	}
+}
+
+func TestSpanMetrics_V2AttributeSelection(t *testing.T) {
+	ctx := t.Context()
+	registry, promURL := newPrometheusTestServer(t)
+	promInput := msg.NewQueue[[]request.Span](msg.ChannelBufferLen(10))
+	processEvents := msg.NewQueue[exec.ProcessEvent](msg.ChannelBufferLen(20))
+	features := export.FeatureApplicationRED | export.FeatureSpanOTel
+	exporter, err := PrometheusEndpoint(
+		&global.ContextInfo{Prometheus: registry.Manager},
+		&PrometheusConfig{
+			Port:                        registry.Port,
+			Path:                        "/metrics",
+			TTL:                         3 * time.Minute,
+			SpanMetricsServiceCacheSize: 10,
+			Instrumentations:            []instrumentations.Instrumentation{instrumentations.InstrumentationHTTP},
+			ExtraSpanResourceLabels:     []string{"deployment_environment"},
+		},
+		&perapp.GlobalMetricsConfig{Features: features},
+		&attributes.SelectorConfig{
+			UseV2Selection: true,
+			SelectionCfg: attributes.Selection{
+				"traces.span.metrics.*": attributes.InclusionLists{Include: []string{"service.version"}},
+			},
+		},
+		request.UnresolvedNames{}, promInput, processEvents, nil,
+	)(ctx)
+	require.NoError(t, err)
+	go exporter(ctx)
+
+	span := request.Span{
+		Type:         request.EventTypeHTTP,
+		Method:       "GET",
+		Path:         "/users",
+		Status:       200,
+		RequestStart: 100,
+		End:          200,
+	}
+	span.Service = svc.Attrs{
+		Features: features,
+		UID:      svc.UID{Name: "users", Instance: "foo"},
+		Metadata: map[attr.Name]string{
+			"service.version":        "1.2.3",
+			"deployment.environment": "prod",
+		},
+	}
+	promInput.Send([]request.Span{span})
+
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		exported := getMetrics(ct, promURL)
+		assert.Regexp(ct, `traces_span_metrics_calls_total\{[^}]*service_version="1.2.3"[^}]*\} 1`, exported)
+		assert.Regexp(ct, `traces_span_metrics_calls_total\{[^}]*deployment_environment="prod"[^}]*\} 1`, exported)
+	}, timeout, 100*time.Millisecond)
 }

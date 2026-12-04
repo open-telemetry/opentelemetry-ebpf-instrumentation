@@ -86,6 +86,40 @@ func TestPopulateTraceContext(t *testing.T) {
 	assert.False(t, manualSpans.PopulateTraceContext())
 }
 
+func TestV1ISO8583Selection(t *testing.T) {
+	require.False(t, DefaultConfig.InstrumentationSelection().ISO8583Enabled())
+
+	for _, tc := range []struct {
+		section, env       string
+		wildcardEnablesISO bool
+	}{
+		{"otel_traces_export", "OTEL_EBPF_TRACES_INSTRUMENTATIONS", true},
+		{"otel_metrics_export", "OTEL_EBPF_METRICS_INSTRUMENTATIONS", false},
+		{"prometheus_export", "OTEL_EBPF_PROMETHEUS_INSTRUMENTATIONS", false},
+	} {
+		for _, value := range []string{"*", "iso8583"} {
+			t.Run(tc.section+"/"+value, func(t *testing.T) {
+				want := tc.wildcardEnablesISO || value == "iso8583"
+
+				cfg, err := LoadConfig(strings.NewReader(tc.section + ": {instrumentations: ['" + value + "']}"))
+				require.NoError(t, err)
+				require.Equal(t, want, cfg.InstrumentationSelection().ISO8583Enabled())
+
+				receiver := DefaultConfig
+				err = receiver.UnmarshalMap(map[string]any{tc.section: map[string]any{"instrumentations": []any{value}}})
+				require.NoError(t, err)
+				require.Equal(t, want, receiver.InstrumentationSelection().ISO8583Enabled())
+				require.False(t, DefaultConfig.InstrumentationSelection().ISO8583Enabled())
+
+				t.Setenv(tc.env, value)
+				cfg, err = LoadConfig(nil)
+				require.NoError(t, err)
+				require.Equal(t, want, cfg.InstrumentationSelection().ISO8583Enabled())
+			})
+		}
+	}
+}
+
 func TestConfig_Overrides(t *testing.T) {
 	userConfig := bytes.NewBufferString(`
 log_format: json

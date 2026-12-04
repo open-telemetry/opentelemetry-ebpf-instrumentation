@@ -1,14 +1,61 @@
-otel_metrics_export:
-  endpoint: http://otelcol:4318
-otel_traces_export:
-  endpoint: http://otelcol:4318
-  otel_sdk_log_level: debug
-attributes:
-  select:
-    "*":
-      include: ["*"]
-discovery:
-  instrument:
-    # test that we can now select by container_name attribute
-    - container_name: "integration-testserver-*"
-
+file_format: "1.0"
+log_level: debug
+resource:
+  attributes:
+    - name: host.name
+      value: obi
+      type: string
+tracer_provider:
+  processors:
+    - batch:
+        schedule_delay: 1
+        exporter:
+          otlp_http:
+            endpoint: http://otelcol:4318
+meter_provider:
+  readers:
+    - periodic:
+        interval: 1000
+        exporter:
+          otlp_http:
+            endpoint: http://otelcol:4318
+            default_histogram_aggregation: explicit_bucket_histogram
+    - pull:
+        exporter:
+          prometheus/development:
+            port: 8999
+extensions:
+  obi:
+    version: "2.0"
+    capture:
+      runtimes:
+        go:
+          infer_service_namespace: true
+      policy:
+        default_action: exclude
+        poll_interval: 500ms
+      rules:
+        - action: include
+          match:
+            kubernetes:
+              metadata_glob:
+                container_name: ["integration-testserver-*"]
+      attributes:
+        select:
+          "*":
+            include: ["*"]
+      metrics:
+        features: [application, application_span_otel, application_service_graph, ebpf]
+      engine:
+        debug:
+          bpf: true
+        batching:
+          wakeup_len: 1
+          batch_timeout: 10ms
+    daemon:
+      logging:
+        debug_trace_output: json
+      internal_metrics:
+        exporter: prometheus
+        prometheus:
+          port: 8999

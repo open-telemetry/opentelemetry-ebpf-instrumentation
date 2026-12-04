@@ -38,6 +38,8 @@ const (
 	GroupNetGeoIP
 	GroupStats
 	GroupStatsKube
+	GroupStatsCIDR
+	GroupStatsGeoIP
 )
 
 func (e *AttrGroups) Has(groups AttrGroups) bool {
@@ -60,6 +62,8 @@ func getDefinitions(
 	ifaceDirEnabled := groups.Has(GroupNetIfaceDirection)
 	cidrEnabled := groups.Has(GroupNetCIDR)
 	geoipEnabled := groups.Has(GroupNetGeoIP)
+	statsCIDREnabled := groups.Has(GroupStatsCIDR)
+	statsGeoIPEnabled := groups.Has(GroupStatsGeoIP)
 
 	// attributes to be reported exclusively for prometheus exporters
 	prometheusAttributes := NewAttrReportGroup(
@@ -184,6 +188,31 @@ func getDefinitions(
 		},
 		extraGroupAttributes[GroupStatsKube],
 	)
+
+	// stat CIDR attributes are only enabled if the stats CIDRs configuration
+	// is defined
+	statsCIDR := NewAttrReportGroup(
+		!statsCIDREnabled,
+		nil,
+		map[attr.Name]Default{
+			attr.DstCIDR: true,
+			attr.SrcCIDR: true,
+		},
+		extraGroupAttributes[GroupStatsCIDR],
+	)
+
+	statsGeoIP := NewAttrReportGroup(
+		!statsGeoIPEnabled,
+		nil,
+		map[attr.Name]Default{
+			attr.SrcCountry: true,
+			attr.DstCountry: true,
+			attr.SrcASN:     true,
+			attr.DstASN:     true,
+		},
+		extraGroupAttributes[GroupStatsGeoIP],
+	)
+
 	// network CIDR attributes are only enabled if the CIDRs configuration
 	// is defined
 	networkCIDR := NewAttrReportGroup(
@@ -242,6 +271,8 @@ func getDefinitions(
 		},
 		extraGroupAttributes[GroupAppKube],
 	)
+
+	spanMetricsAttributes := AttrReportGroup{}
 
 	// The semantic conventions define service.name and service.namespace as
 	// resource attributes, and OBI reports them there. They are also available
@@ -677,6 +708,15 @@ func getDefinitions(
 				attr.ErrorType:       true,
 			},
 		},
+		ISO8583RequestDuration.Section: {
+			SubGroups: []*AttrReportGroup{&appAttributes},
+			Attributes: map[attr.Name]Default{
+				attr.ISO8583MTI:            true,
+				attr.ISO8583DurationSource: true,
+				attr.ISO8583Kind:           true,
+				attr.ISO8583AuthOutcome:    true,
+			},
+		},
 		GenAIClientInputTokenUsage.Section: {
 			SubGroups: []*AttrReportGroup{&appAttributes},
 			Attributes: map[attr.Name]Default{
@@ -952,46 +992,54 @@ func getDefinitions(
 			Attributes: map[attr.Name]Default{},
 		},
 		StatTCPRtt.Section: {
-			SubGroups: []*AttrReportGroup{&statsAttributes, &statsKubeAttributes},
+			SubGroups: []*AttrReportGroup{&statsAttributes, &statsKubeAttributes, &statsCIDR, &statsGeoIP},
 			Attributes: map[attr.Name]Default{
 				attr.NetworkTCPHandshakeRole: false,
 			},
 		},
 		StatTCPFailedConnections.Section: {
-			SubGroups: []*AttrReportGroup{&statsAttributes, &statsKubeAttributes},
+			SubGroups: []*AttrReportGroup{&statsAttributes, &statsKubeAttributes, &statsCIDR, &statsGeoIP},
 			Attributes: map[attr.Name]Default{
 				attr.TCPFailedConnectionReason: false,
 				attr.NetworkTCPHandshakeRole:   false,
 			},
 		},
 		StatTCPRetransmits.Section: {
-			SubGroups:  []*AttrReportGroup{&statsAttributes, &statsKubeAttributes},
+			SubGroups:  []*AttrReportGroup{&statsAttributes, &statsKubeAttributes, &statsCIDR, &statsGeoIP},
 			Attributes: map[attr.Name]Default{},
 		},
 		StatTCPIo.Section: {
-			SubGroups: []*AttrReportGroup{&statsAttributes, &statsKubeAttributes},
+			SubGroups: []*AttrReportGroup{&statsAttributes, &statsKubeAttributes, &statsCIDR, &statsGeoIP},
 			Attributes: map[attr.Name]Default{
-				attr.NetworkIoDirection: true,
+				attr.NetworkIoDirection:      true,
+				attr.NetworkTCPHandshakeRole: false,
 			},
 		},
 		StatTCPSuccessfulConnections.Section: {
-			SubGroups: []*AttrReportGroup{&statsAttributes, &statsKubeAttributes},
+			SubGroups: []*AttrReportGroup{&statsAttributes, &statsKubeAttributes, &statsCIDR, &statsGeoIP},
 			Attributes: map[attr.Name]Default{
 				attr.NetworkTCPHandshakeRole: false,
 			},
 		},
 		StatTCPResets.Section: {
-			SubGroups: []*AttrReportGroup{&statsAttributes, &statsKubeAttributes},
+			SubGroups: []*AttrReportGroup{&statsAttributes, &statsKubeAttributes, &statsCIDR, &statsGeoIP},
 			Attributes: map[attr.Name]Default{
 				attr.NetworkIoDirection:   true,
 				attr.NetworkTCPResetCause: false,
 			},
 		},
 
-		// span and service graph metrics don't yet implement attribute selection,
-		// but their values can still be filtered, so we list them here just to
-		// make the filter recognize its attributes
-		// TODO: when service graph and span metrics implement attribute selection, replace this section by proper metric names
+		SpanMetricsLatencyLegacy.Section: spanMetricsAttributes,
+		SpanMetricsCallsLegacy.Section:   spanMetricsAttributes,
+		SpanMetricsDurationOTel.Section:  spanMetricsAttributes,
+		SpanMetricsCallsOTel.Section:     spanMetricsAttributes,
+		SpanMetricsRequestSize.Section:   spanMetricsAttributes,
+		SpanMetricsResponseSize.Section:  spanMetricsAttributes,
+
+		// service graph metrics don't yet implement attribute selection, and the
+		// fixed span metric dimensions are not selectable, but their values can
+		// still be filtered, so we list them here just to make the filter recognize them
+		// TODO: when service graph metrics implement attribute selection, replace this section by proper metric names
 		"---- temporary placeholder for span and service graph metrics ----": {
 			Attributes: map[attr.Name]Default{
 				attr.Client:               false,

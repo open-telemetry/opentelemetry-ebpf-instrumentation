@@ -104,11 +104,13 @@ func TestRuntimeToV2DefaultConfig(t *testing.T) {
 		string(protocolDNS),
 		string(protocolGPU),
 		string(protocolAerospike),
+		string(protocolISO8583),
 	}, keys(ext.Capture.Instrumentation))
 
 	require.Equal(t, true, value(t, ext.Capture.Runtimes, "go", "enabled"))
 	require.Equal(t, true, value(t, ext.Capture.Runtimes, "nodejs", "enabled"))
 	require.Equal(t, true, value(t, ext.Capture.Runtimes, "java", "enabled"))
+	require.Equal(t, false, value(t, ext.Capture.Runtimes, "rust", "enabled"))
 
 	require.Equal(t, 256, value(t, ext.Capture.Telemetry, "traces", "reporters_cache_len"))
 	require.Equal(t, 256, value(t, ext.Capture.Telemetry, "metrics", "reporters_cache_len"))
@@ -230,6 +232,7 @@ func TestRuntimeToV2CustomConfig(t *testing.T) {
 	cfg.Java.Debug = true
 	cfg.Java.DebugInstrumentation = true
 	cfg.Java.Timeout = 7 * time.Second
+	cfg.Rust.Enabled = true
 
 	cfg.EBPF.BpfDebug = true
 	cfg.EBPF.ProtocolDebug = true
@@ -257,7 +260,7 @@ func TestRuntimeToV2CustomConfig(t *testing.T) {
 	cfg.EBPF.BufferSizes.TCP = 105
 	cfg.EBPF.BufferSizes.Aerospike = 106
 	cfg.EBPF.HeuristicSQLDetect = true
-	cfg.Attributes.SanitizeDBQueryText = true
+	cfg.EBPF.SanitizeDBQueryText = true
 	cfg.EBPF.MySQLPreparedStatementsCacheSize = 200
 	cfg.EBPF.PostgresPreparedStatementsCacheSize = 201
 	cfg.EBPF.MSSQLPreparedStatementsCacheSize = 202
@@ -309,7 +312,6 @@ func TestRuntimeToV2CustomConfig(t *testing.T) {
 	cfg.OTELMetrics.ReportersCacheLen = 915
 	cfg.OTELMetrics.TTL = 916 * time.Second
 	cfg.OTELMetrics.InsecureSkipVerify = true
-	cfg.OTELMetrics.ExtraSpanResourceLabels = []string{"deployment.environment", "service.version"}
 	cfg.OTELMetrics.Instrumentations = []instrumentations.Instrumentation{
 		instrumentations.InstrumentationHTTP,
 	}
@@ -317,7 +319,6 @@ func TestRuntimeToV2CustomConfig(t *testing.T) {
 	cfg.Prometheus.AllowServiceGraphSelfReferences = true
 	cfg.Prometheus.SpanMetricsServiceCacheSize = 918
 	cfg.Prometheus.ExtraResourceLabels = []string{"cloud.region"}
-	cfg.Prometheus.ExtraSpanResourceLabels = []string{"service.version", "k8s.cluster.name"}
 	cfg.Prometheus.Instrumentations = []instrumentations.Instrumentation{
 		instrumentations.InstrumentationRedis,
 		instrumentations.InstrumentationDNS,
@@ -403,6 +404,7 @@ func TestRuntimeToV2CustomConfig(t *testing.T) {
 	require.Equal(t, false, value(t, ext.Capture.Runtimes, "go", "channel_links"))
 	require.Equal(t, false, value(t, ext.Capture.Runtimes, "nodejs", "enabled"))
 	require.Equal(t, false, value(t, ext.Capture.Runtimes, "java", "enabled"))
+	require.Equal(t, true, value(t, ext.Capture.Runtimes, "rust", "enabled"))
 	require.Equal(t, true, value(t, ext.Capture.Runtimes, "java", "debug", "bytecode_instrumentation"))
 	require.Equal(t, schema.Duration(7*time.Second), value(t, ext.Capture.Runtimes, "java", "attach_timeout"))
 	require.Equal(t, 913, value(t, ext.Capture.Telemetry, "traces", "reporters_cache_len"))
@@ -474,7 +476,6 @@ func TestRuntimeToV2CustomConfig(t *testing.T) {
 	require.Equal(t, true, value(t, ext.Daemon, "telemetry", "metrics", "prometheus", "allow_service_graph_self_references"))
 	require.Equal(t, 918, value(t, ext.Daemon, "telemetry", "metrics", "prometheus", "span_metrics_service_cache_size"))
 	require.Equal(t, []string{"cloud.region"}, value(t, ext.Daemon, "telemetry", "metrics", "prometheus", "extra_resource_attributes"))
-	require.Equal(t, []string{"service.version", "k8s.cluster.name", "deployment.environment"}, value(t, ext.Daemon, "telemetry", "metrics", "prometheus", "extra_span_resource_attributes"))
 }
 
 func TestRuntimeToV2NormalizesLogFormat(t *testing.T) {
@@ -1040,6 +1041,21 @@ func TestRuntimeToV2RequestPhaseSpansRoundTrip(t *testing.T) {
 			require.Equal(t, tt.httpDisabled, got.Traces.DisableHTTPRequestPhaseSpans)
 		})
 	}
+}
+
+func TestRuntimeToV2ISO8583TraceWildcard(t *testing.T) {
+	cfg := obi.DefaultConfig
+	cfg.Traces.Instrumentations = []instrumentations.Instrumentation{instrumentations.InstrumentationALL}
+	_, ext := RuntimeToV2(&cfg)
+	iso := ext.Capture.Instrumentation.ISO8583.Enabled
+	require.True(t, iso.Traces)
+	require.False(t, iso.Metrics)
+
+	got, err := V2ToRuntime(ext)
+	require.NoError(t, err)
+	require.True(t, instrumentations.NewInstrumentationSelection(got.Traces.Instrumentations).ISO8583Enabled())
+	require.False(t, instrumentations.NewMetricInstrumentationSelection(got.OTELMetrics.Instrumentations).ISO8583Enabled())
+	require.False(t, instrumentations.NewMetricInstrumentationSelection(got.Prometheus.Instrumentations).ISO8583Enabled())
 }
 
 func TestRuntimeToV2MetricInstrumentationsUseEnabledExporters(t *testing.T) {

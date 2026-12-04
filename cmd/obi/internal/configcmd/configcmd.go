@@ -31,6 +31,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/appolly/services"
 	obiconfig "go.opentelemetry.io/obi/pkg/config"
 	featureexport "go.opentelemetry.io/obi/pkg/export"
+	"go.opentelemetry.io/obi/pkg/export/attributes"
 	"go.opentelemetry.io/obi/pkg/export/instrumentations"
 	"go.opentelemetry.io/obi/pkg/obi"
 	"go.opentelemetry.io/obi/pkg/transform"
@@ -402,11 +403,11 @@ func receiverExporterPaths(data []byte) []string {
 
 func preserveV1DNSMetrics(cfg *obi.Config, ext *schema.Extension) {
 	otelDNS := cfg.OTELMetrics.EndpointEnabled() &&
-		instrumentations.NewInstrumentationSelection(
+		instrumentations.NewMetricInstrumentationSelection(
 			cfg.OTELMetrics.Instrumentations,
 		).DNSEnabled()
 	prometheusDNS := cfg.Prometheus.EndpointEnabled() &&
-		instrumentations.NewInstrumentationSelection(
+		instrumentations.NewMetricInstrumentationSelection(
 			cfg.Prometheus.Instrumentations,
 		).DNSEnabled()
 	if otelDNS || prometheusDNS {
@@ -780,6 +781,11 @@ func changedInputFields(data []byte, before, after *obi.Config) ([]string, error
 	if changedExemplarFilter(before, after) {
 		changed = append(changed, "prometheus_export.exemplar_filter")
 	}
+	spanMetricPaths, err := changedSpanMetricAttributes(before, after)
+	if err != nil {
+		return nil, err
+	}
+	changed = append(changed, spanMetricPaths...)
 	if before.Enabled(obi.FeatureNetO11y) != after.Enabled(obi.FeatureNetO11y) {
 		changed = append(changed, migrationNetworkEnablePath(root))
 	}
@@ -825,6 +831,27 @@ func changedInputFields(data []byte, before, after *obi.Config) ([]string, error
 	return slices.Compact(changed), nil
 }
 
+func changedSpanMetricAttributes(before, after *obi.Config) ([]string, error) {
+	selector, err := attributes.NewAttrSelector(attributes.AttrGroups(-1), &attributes.SelectorConfig{
+		SelectionCfg:            after.Attributes.Select,
+		ExtraGroupAttributesCfg: after.Attributes.ExtraGroupAttributes,
+		UseV2Selection:          after.Attributes.UseV2Selection,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var changed []string
+	for _, exporter := range convert.ActiveSpanMetricExporterAttributes(before) {
+		for _, pair := range convert.EnabledSpanMetricPairs(before) {
+			if !convert.SameSpanMetricAttributes(exporter.Attributes, selector.ForSpanMetrics(nil, pair...)) {
+				changed = append(changed, exporter.Path)
+				break
+			}
+		}
+	}
+	return changed, nil
+}
+
 func changedExemplarFilter(before, after *obi.Config) bool {
 	if before.OTELMetrics.EndpointEnabled() &&
 		effectiveOTLPExemplarFilter(before) != effectiveOTLPExemplarFilter(after) {
@@ -851,9 +878,9 @@ func effectivePrometheusExemplarFilter(cfg *obi.Config) string {
 }
 
 func preservesV1DerivedMetricProtocols(protocols []instrumentations.Instrumentation) bool {
-	selection := instrumentations.NewInstrumentationSelection(protocols)
-	// V1 derived metrics bypass protocol selection. DNS does not emit derived
-	// metrics; protocols without a v2 switch retain their default selection.
+	selection := instrumentations.NewMetricInstrumentationSelection(protocols)
+	// These legacy protocols emit v1 derived metrics even when unselected.
+	// DNS has no derived metrics. ISO 8583 honors selection for all metrics.
 	for _, protocol := range []instrumentations.Instrumentation{
 		instrumentations.InstrumentationHTTP,
 		instrumentations.InstrumentationGRPC,
@@ -1121,6 +1148,8 @@ func migrationAlias(path string) bool {
 		"otel_metrics_export.protocol",
 		"prometheus_export.exemplar_filter",
 		"prometheus_export.features",
+		convert.OTLPSpanMetricAttributesPath,
+		convert.PrometheusSpanMetricAttributesPath,
 		"routes",
 		"otel_traces_export.protocol",
 		"otel_traces_export.sampler",
