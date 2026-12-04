@@ -47,9 +47,8 @@ async fn fetch(request: Request<Incoming>, downstream: &str) {
                 tokio::net::TcpStream::connect((uri.host().unwrap(), uri.port_u16().unwrap()))
                     .await
                     .unwrap();
-            let name = ServerName::try_from(uri.host().unwrap())
-                .unwrap()
-                .to_owned();
+            // Rustls 0.20 only verifies DNS names; the test certificate covers localhost.
+            let name = ServerName::try_from("localhost").unwrap();
             let stream = tokio_rustls::TlsConnector::from(Arc::new(config))
                 .connect(name, socket)
                 .await
