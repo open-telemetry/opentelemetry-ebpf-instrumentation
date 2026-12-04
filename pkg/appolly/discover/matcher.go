@@ -17,6 +17,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/appolly/app"
 	"go.opentelemetry.io/obi/pkg/appolly/services"
 	ebpfcommon "go.opentelemetry.io/obi/pkg/ebpf/common"
+	"go.opentelemetry.io/obi/pkg/internal/nvml"
 	"go.opentelemetry.io/obi/pkg/obi"
 	"go.opentelemetry.io/obi/pkg/pipe/msg"
 	"go.opentelemetry.io/obi/pkg/pipe/swarm"
@@ -26,6 +27,7 @@ var (
 	namespaceFetcherFunc = ebpfcommon.FindNetworkNamespace
 	hasHostPidAccess     = ebpfcommon.HasHostPidAccess
 	osPidFunc            = os.Getpid
+	nvmlHelperFunc       = nvml.IsHelper
 )
 
 // criteriaMatcherProvider filters the processes that match the discovery criteria.
@@ -250,7 +252,7 @@ func (m *Matcher) filterCreated(obj ProcessAttrs, findingCriteria []services.Sel
 		return Event[ProcessMatch]{}, false
 	}
 
-	if startedByOBI(proc) {
+	if isOBIHelper(proc) {
 		return Event[ProcessMatch]{}, false
 	}
 
@@ -557,13 +559,10 @@ func FindingCriteria(cfg *obi.Config) []services.Selector {
 	}
 }
 
-// startedByOBI reports whether OBI started the process itself, as it does with
-// the NVML helper. An OBI that is PID 1 adopts the orphans of its PID namespace,
-// so there the parent does not identify the processes it started.
-func startedByOBI(proc *services.ProcessInfo) bool {
-	self := app.PID(osPidFunc())
-
-	return self != 1 && proc.PPid == self
+// isOBIHelper reports whether the process is a helper that OBI started for
+// itself, such as the NVML one, rather than a workload of the host.
+func isOBIHelper(proc *services.ProcessInfo) bool {
+	return proc.PPid == app.PID(osPidFunc()) && nvmlHelperFunc(int(proc.Pid))
 }
 
 func ExcludingCriteria(cfg *obi.Config) []services.Selector {

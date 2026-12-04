@@ -131,7 +131,7 @@ func (m *DynamicMatcher) filterCreated(obj ProcessAttrs) (Event[ProcessMatch], b
 		return Event[ProcessMatch]{}, false
 	}
 
-	if startedByOBI(proc) {
+	if isOBIHelper(proc) {
 		return Event[ProcessMatch]{}, false
 	}
 

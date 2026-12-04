@@ -108,6 +108,9 @@ func runOnce(ctx context.Context, cfg RunnerConfig, handle func(sample.Sample)) 
 		return fmt.Errorf("starting the NVML helper in %s: %w", cfg.HostRoot, err)
 	}
 
+	running.Store(cmd.Process.Pid, struct{}{})
+	defer running.Delete(cmd.Process.Pid)
+
 	readErr := readSamples(stdout, handle)
 	if readErr != nil {
 		// Nothing reads what the helper writes from here on, so it would block

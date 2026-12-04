@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"sync"
 	"time"
 
 	"go.opentelemetry.io/obi/pkg/internal/nvml/sample"
@@ -27,6 +28,16 @@ type RunnerConfig struct {
 	// DriverRoot is the host directory where the NVIDIA driver files are
 	// installed. When empty, the helper looks in the known locations.
 	DriverRoot string
+}
+
+var running sync.Map
+
+// IsHelper reports whether pid is a running NVML helper that OBI started, which
+// discovery skips instead of instrumenting it as a workload of the host.
+func IsHelper(pid int) bool {
+	_, ok := running.Load(pid)
+
+	return ok
 }
 
 // readSamples passes to handle each sample that the helper wrote to r, one per line.

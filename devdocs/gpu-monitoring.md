@@ -391,6 +391,11 @@ Notes on what the values mean:
 - `hw.energy` and `hw.errors` report the totals that the driver keeps. For
   NVIDIA, the energy and the PCIe replays count since the driver was loaded,
   and the memory errors over the lifetime of the GPU.
+- A counter of a GPU that stops answering, or of a source that reports nothing
+  while it restarts, keeps the total it reached. Its series stays, so a total
+  that merges several GPUs does not go backwards, and an exporter that reports
+  a counter as a difference does not lose its baseline. The gauges of that GPU
+  are no longer reported.
 - `hw.gpu.memory.controller.utilization` is the fraction of the last sample
   period during which the GPU memory was being read or written, which
   `nvidia-smi` shows as memory utilization. `hw.gpu.memory.utilization` is the

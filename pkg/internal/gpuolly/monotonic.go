@@ -30,15 +30,22 @@ type monotonicTotal struct {
 	reported float64
 	// before is what the previous sources of the counter reported in total.
 	before float64
+	// last is the reading that Apply returned, with the value it adjusted.
+	last Reading
 }
 
 func NewMonotonic() *Monotonic {
 	return &Monotonic{totals: map[monotonicKey]monotonicTotal{}}
 }
 
-// Apply adds up the values that a counter reported before it started over.
+// Apply adds up the values that a counter reported before it started over, and
+// repeats the counters that this sample leaves out, so that a GPU that stops
+// answering, or a source that reports nothing while it restarts, neither
+// removes what it counted from a total that merges several GPUs, nor ends the
+// series of a counter that an exporter reports as a difference.
 // The readings of the processes are left alone, as none of them is a counter.
 func (m *Monotonic) Apply(readings []Reading) []Reading {
+	sampled := make(map[monotonicKey]struct{}, len(m.totals))
 	for i := range readings {
 		r := &readings[i]
 		if r.Metric.Type != attributes.InstrumentCounter || r.Process != nil {
@@ -51,9 +58,18 @@ func (m *Monotonic) Apply(readings []Reading) []Reading {
 			total.before += total.reported
 		}
 		total.reported = r.Value
-		m.totals[key] = total
 
 		r.Value += total.before
+
+		total.last = *r
+		m.totals[key] = total
+		sampled[key] = struct{}{}
+	}
+
+	for key, total := range m.totals {
+		if _, ok := sampled[key]; !ok {
+			readings = append(readings, total.last)
+		}
 	}
 
 	return readings
