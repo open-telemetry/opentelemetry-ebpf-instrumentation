@@ -144,8 +144,10 @@ does not rewrite trace IDs, and does not change parent-child relationships.
 The channel-link probes are registered only when Go-specific tracers are active
 and OBI can resolve the `runtime.hchan` offsets required for the target binary.
 If those offsets are unavailable, OBI skips the channel-link probes for that
-binary instead of failing instrumentation. There is no separate user-facing
-configuration flag for this feature; it is enabled by default.
+binary instead of failing instrumentation. The feature is enabled by default
+and can be turned off with `capture.runtimes.go.channel_links: false` (Config
+v2 only). OBI also skips the probes when traces are neither exported nor
+printed, unless spans are read from an overridden export queue (vendored mode).
 
 For implementation details, supported runtime functions, and current
 limitations, see [Go channel span links](go-channel-span-links.md).

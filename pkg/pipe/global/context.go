@@ -68,6 +68,10 @@ type ContextInfo struct {
 	// This is useful when OBI runs in vendored mode
 	OverrideAppExportQueue *msg.Queue[[]request.Span]
 
+	// ExternalSpanExport indicates whether spans are exported
+	// by a consumer outside OBI's own exporters.
+	ExternalSpanExport bool
+
 	// ExceptionInput carries capture-time events independently of span sampling.
 	ExceptionInput *msg.Queue[[]exceptions.Event]
 
