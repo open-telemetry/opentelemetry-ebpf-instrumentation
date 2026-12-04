@@ -55,13 +55,27 @@ func TestRustlsPlaintextCapture(t *testing.T) {
 	for _, runtime := range []string{"multi_thread", "current_thread"} {
 		for _, protocol := range []string{"http1", "http2"} {
 			t.Run(runtime+"/"+protocol, func(t *testing.T) {
-				testRustlsPlaintext(t, binary, runtime == "current_thread", protocol == "http2")
+				testRustlsPlaintext(t, binary, runtime == "current_thread", protocol == "http2", false)
 			})
 		}
 	}
+	t.Run("fallback_send", func(t *testing.T) {
+		testRustlsPlaintext(t, binary, true, false, true)
+	})
 }
 
-func testRustlsPlaintext(t *testing.T, binary string, currentThread, h2 bool) {
+type rustlsFallbackTracer struct{ *Tracer }
+
+func (t *rustlsFallbackTracer) KProbes() map[string]ebpfcommon.ProbeDesc {
+	probes := t.Tracer.KProbes()
+	delete(probes, "tcp_sendmsg")
+	probe := probes["tcp_rate_check_app_limited"]
+	probe.Required = true
+	probes["tcp_rate_check_app_limited"] = probe
+	return probes
+}
+
+func testRustlsPlaintext(t *testing.T, binary string, currentThread, h2, fallbackSend bool) {
 	var received sync.Map
 	var connections atomic.Int32
 	cert := rustTestCertificate(t)
@@ -117,6 +131,9 @@ func testRustlsPlaintext(t *testing.T, binary string, currentThread, h2 bool) {
 	pids := ebpfcommon.NewPIDsFilter(&cfg.Discovery, slog.Default(), rustTestReporter{})
 	tracer := New(pids, &cfg, rustTestReporter{})
 	programs := []ebpftracer.Tracer{tracer, tpinjector.New(&cfg, pids)}
+	if fallbackSend {
+		programs[0] = &rustlsFallbackTracer{Tracer: tracer}
+	}
 	process := ebpftracer.NewProcessTracer(ebpftracer.Generic, programs, &cfg, rustTestReporter{})
 	eventContext := ebpfcommon.NewEBPFEventContext()
 	eventContext.CommonPIDsFilter = pids
@@ -127,6 +144,11 @@ func testRustlsPlaintext(t *testing.T, binary string, currentThread, h2 bool) {
 	var tlsConfig BpfRustlsConfigT
 	require.NoError(t, tracer.bpfObjects.RustlsConfigs.Lookup(uint32(pid), &tlsConfig))
 	require.EqualValues(t, 1, tlsConfig.Enabled)
+	if fallbackSend {
+		// Handshake writes must establish the binding even without deframer support.
+		tlsConfig.TlsExternalDeframer = 0
+		require.NoError(t, tracer.bpfObjects.RustlsConfigs.Put(uint32(pid), tlsConfig))
+	}
 	executable, err := fi.OpenExecutable()
 	require.NoError(t, err)
 	defer executable.Close()

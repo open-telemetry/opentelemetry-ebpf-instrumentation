@@ -670,6 +670,7 @@ int BPF_KPROBE_GUARDED(obi_kprobe_tcp_rate_check_app_limited, struct sock *sk) {
         connect_ssl_to_connection(id, &s_args.p_conn, TCP_SEND, orig_dport);
         setup_connection_to_pid_mapping(id, &s_args.p_conn, orig_dport);
         cp_support_established(&s_args.p_conn);
+        rustls_save_send(id, &s_args.p_conn, orig_dport);
 
         u64 *ssl = is_ssl_connection(&s_args.p_conn);
         if (!ssl) {
