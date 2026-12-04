@@ -28,7 +28,7 @@ const (
 	wireSizeTCPFailedConnection     = 40
 	wireSizeTCPSuccessfulConnection = 40
 	wireSizeTCPRetransmit           = 40
-	wireSizeTCPIo                   = 72
+	wireSizeTCPIo                   = 80
 	wireSizeTCPReset                = 40
 
 	wireFlagsOffset          = 0
@@ -46,7 +46,7 @@ const (
 	wireTCPIoSockPtrOffset   = 8
 	wireTCPIoStartNsOffset   = 16
 	wireTCPIoBytesOffset     = 24
-	wireTCPIoConnOffset      = 32
+	wireTCPIoConnOffset      = 40
 	wireResetDirectionOffset = 1
 	wireResetCauseOffset     = 2
 	wireResetConnOffset      = 4
