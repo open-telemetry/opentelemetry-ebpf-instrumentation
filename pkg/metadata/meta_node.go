@@ -104,9 +104,14 @@ type NodeMeta struct {
 	// KubernetesClusterName retains a cluster name from explicit shared-resource detection.
 	KubernetesClusterName string
 
-	// Cluster and Region provide resolver defaults and are also retained in Metadata.
-	Cluster  string
-	Region   string
+	// Cluster is the detected AWS ECS cluster ARN (aws.ecs.cluster.arn),
+	// used as the default cluster for ECS service-name resolution.
+	Cluster string
+
+	// Region is the detected cloud.region value, also retained in Metadata.
+	// It provides the default AWS region for ECS and Route53 lookups.
+	Region string
+
 	Metadata []Entry
 }
 
