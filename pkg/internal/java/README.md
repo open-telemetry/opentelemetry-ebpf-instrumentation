@@ -220,7 +220,10 @@ the missing agent and skips Java injection. The lightweight
 Java integration suites use `Dockerfile-with-javaagent` to build a real agent.
 
 Rebuild the agent after Java or JNI source changes. Do not commit the generated
-JAR; restore the text placeholder before committing.
+JAR; restore the text placeholder before staging this file.
+`make check-java-agent-placeholder` checks the Git index and runs in `make verify`,
+PR CI, and the optional pre-commit hook. A locally generated JAR is allowed while
+the staged file remains the placeholder.
 
 #### Option A: Local Gradle
 

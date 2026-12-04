@@ -422,7 +422,7 @@ docker-generate:
 		make generate
 
 .PHONY: verify
-verify: prereqs go-mod-tidy lint test license-header-check
+verify: check-java-agent-placeholder prereqs go-mod-tidy lint test license-header-check
 
 .PHONY: build
 build: docker-generate verify compile
@@ -504,6 +504,13 @@ JAVA_AGENT_JAVA_HOME_CANDIDATES := /usr/lib/jvm/java-$(JAVA_AGENT_JAVA_VERSION)-
 JAVA_AGENT_JAVA_HOME_FALLBACK := $(shell ls -d /usr/lib/jvm/java-*-openjdk* 2>/dev/null | sort -V | tail -n 1)
 JAVA_AGENT_JAVA_HOME ?= $(or $(shell for d in $(JAVA_AGENT_JAVA_HOME_CANDIDATES); do [ -d "$$d" ] && { echo "$$d"; break; }; done),$(JAVA_AGENT_JAVA_HOME_FALLBACK))
 JAVA_AGENT_GRADLE_ENV := $(if $(JAVA_AGENT_JAVA_HOME),JAVA_HOME=$(JAVA_AGENT_JAVA_HOME) PATH=$(JAVA_AGENT_JAVA_HOME)/bin:$$PATH,)
+
+.PHONY: check-java-agent-placeholder
+check-java-agent-placeholder:
+	@if ! git show ':pkg/internal/java/embedded/obi-java-agent.jar' | cmp -s - <(printf '%s' 'OBI_JAVA_AGENT_PLACEHOLDER'); then \
+		echo 'Commit only the text placeholder for pkg/internal/java/embedded/obi-java-agent.jar; keep generated JARs unstaged.' >&2; \
+		exit 1; \
+	fi
 
 .PHONY: java-ensure-built
 java-ensure-built:
