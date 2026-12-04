@@ -1,0 +1,32 @@
+name: Rustls offset canary
+
+on:
+  pull_request:
+    branches: [main, release-*]
+  push:
+    branches: [main, release-*]
+
+permissions:
+  contents: read
+
+jobs:
+  canary:
+    name: Rustls offsets (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-26.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Compare fresh Rustls measurements with the checked-in offsets
+        run: |
+          rustup update stable --no-self-update
+          go test -tags=rust_offset_canary -run '^TestRustlsOffsetCanary$' -count=1 -v ./scripts/rust-offsets

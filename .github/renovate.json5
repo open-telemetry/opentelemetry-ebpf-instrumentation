@@ -258,7 +258,7 @@
       "allowedVersions": "/^1\\.17\\./"
     },
     {
-      "description": "Block rust image minor and major upgrades of the Tokio task-tracking fixture (its rustc line must be one OBI has offsets for, see configs/offsets/rust_versions.json)",
+      "description": "Keep the Tokio task-tracking fixture on a Rust compiler line covered by the rust-context integration matrix",
       "matchManagers": ["dockerfile"],
       "matchFileNames": ["internal/test/integration/components/rusttokiotest/Dockerfile"],
       "matchPackageNames": [

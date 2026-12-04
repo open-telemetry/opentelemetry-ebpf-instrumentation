@@ -1,7 +1,7 @@
 # Rust runtime instrumentation
 
 OBI tracks spawned Tokio tasks on Linux amd64 and arm64 with stable rustc
-1.97.x through 1.100.x. OBI reads the compiler version from the executable.
+1.97 or later. OBI reads the compiler version from the executable.
 If the version string is absent, OBI can identify the compiler from a known
 standard-library commit. The executable must retain the Tokio function symbols
 used for poll and task creation or deallocation. Debug information is optional.
@@ -113,6 +113,64 @@ with the same context. OBI looks up the context when the write occurs, so a
 logger that queues records for a dedicated writer thread loses the originating
 task’s context.
 See [trace-log correlation](trace-log-correlation.md#rust-tokio-task-polls).
+
+## Rustls offset generation
+
+The Rustls offset database measures the plaintext reader, cipher pointers,
+input buffer for received plaintext (`received_plaintext`), TLS output buffer
+(`sendable_tls`), and fixed client/server connection state.
+`sendable_plaintext` is not measured. The separate encrypted input buffer used
+by Rustls 0.22.1+ is measured too.
+
+`make update-rust-offsets` discovers every stable patch in the latest four Rustls
+minors, excluding yanked releases, and the latest stable Rust compiler. It measures
+each Rustls version and feature variant once on amd64 and arm64 using that compiler,
+and updates `configs/offsets/rust_versions.json`, the consolidated dependency snapshot
+`configs/offsets/rust_dependencies.json`, and
+`pkg/internal/ebpf/generictracer/rust_offsets.json`. The updater reads that database
+once and skips architecture/version/feature combinations already recorded.
+`make update-offsets` includes this target. `make docker-update-rust-offsets`
+provides the cross compilers in a container; the scheduled CI job runs the native
+target with its build tools installed.
+The CI update has a four-hour generation budget and saves completed measurements
+and Cargo dependencies even after failure. A later run on the same checked-in
+baseline restores that checkpoint and skips completed cases; incomplete updates
+do not open a PR or prune the database. Logs include measurement timings.
+`-clean-builds` bounds disk use by removing previous Rustls build products and
+each generated fixture directory after its target measurements finish, including
+already measured cases and failed or cancelled measurements. Dependency snapshots and saved
+measurements remain available for the next run.
+Generator source changes do not trigger rebuilds. Use `-force` to remeasure
+recorded cases after an extractor or fixture correction; combine it with `-case`
+and `-targets` to limit the work. A forced measurement replaces the offsets
+recorded for its architecture, Rustls version, and feature variant by any
+compiler.
+
+The database stores each distinct type layout once, keyed by architecture,
+Rustls version, and feature coverage independently of the compiler version.
+Compiler records retain measurements and identify executables
+that retain only a compiler commit. Stable Rust 1.97+ support is checked separately.
+On each pull request targeting `main` or a release branch, and on pushes to those
+branches, CI builds the newest recorded Rustls release with the latest stable
+rustc on amd64 and arm64. The canary uses the recorded dependency locks and
+compares every measured field for each feature variant with the checked-in offsets.
+A mismatch fails CI. Run the native check locally with:
+
+```sh
+rustup update stable --no-self-update
+go test -tags=rust_offset_canary -run '^TestRustlsOffsetCanary$' -count=1 -v ./scripts/rust-offsets
+```
+
+The scheduled updater still measures each Rustls patch individually because
+private layouts can change within a minor release.
+Conflicting measurements for the same architecture, library version, and feature
+variant are rejected, including conflicts measured with different compilers.
+`-force` replaces the recorded offsets once per case and target, so compilers
+measured later in the same run are still checked against the replacement.
+
+The fixtures measure combinations of `tls12`, `quic` (before 0.22), and
+`secret_extraction` (0.20.7 through 0.21). `std` is required for the buffered
+reader in 0.23. New Rustls minors require an audit of feature-dependent fields.
 
 ## Testing wrong parents
 
