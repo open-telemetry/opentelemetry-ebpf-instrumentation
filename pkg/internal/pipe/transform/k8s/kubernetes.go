@@ -119,20 +119,37 @@ func (n *decorator) transform(a *pipe.CommonAttrs) bool {
 	return srcOk && dstOk
 }
 
-// decorateSrc labels a socket of a hostNetwork pod with the pod instead of the Node that has
-// its IP, when the tracer knows the socket's process. A socket whose IP matches nothing, such
-// as a loopback one, stays unlabeled.
+// decorateSrc labels a socket of a hostNetwork pod with its pod, when the tracer knows the
+// socket's process.
 func (n *decorator) decorateSrc(a *pipe.CommonAttrs) bool {
 	ip := a.SrcAddr.IP().String()
 	byIP := n.store.ObjectMetaByIP(ip)
-	if byIP != nil && byIP.Meta.Kind == "Node" && (a.SrcCgroupID != 0 || a.SrcPID != 0) {
-		if pod := n.processLookup().pod(a.SrcCgroupID, a.SrcPID, a.SrcStartNs); pod != nil {
-			serviceName, serviceNamespace := n.store.ServiceNameNamespaceForMetadata(pod.Meta, "")
-			n.apply(a, attrPrefixSrc, pod.Meta, serviceName, serviceNamespace)
-			return true
-		}
+	if pod := n.hostNetworkPod(a, byIP); pod != nil {
+		serviceName, serviceNamespace := n.store.ServiceNameNamespaceForMetadata(pod.Meta, "")
+		n.apply(a, attrPrefixSrc, pod.Meta, serviceName, serviceNamespace)
+		return true
 	}
 	return n.decorateObject(a, attrPrefixSrc, ip, byIP)
+}
+
+// hostNetworkPod returns the pod of the socket's process when the socket has a host address:
+// its Node's, or one the informer doesn't know, such as the CNI gateway address the kernel
+// picks to reach a pod on the same node. An unknown address counts only for a pod without an
+// IP of its own (the informer drops a pod IP equal to its host IP), so the loopback socket of
+// an ordinary pod stays unlabeled.
+func (n *decorator) hostNetworkPod(a *pipe.CommonAttrs, byIP *ikube.CachedObjMeta) *ikube.CachedObjMeta {
+	if a.SrcCgroupID == 0 && a.SrcPID == 0 {
+		return nil
+	}
+	if byIP != nil && byIP.Meta.Kind != "Node" {
+		return nil
+	}
+
+	pod := n.processLookup().pod(a.SrcCgroupID, a.SrcPID, a.SrcStartNs)
+	if pod == nil || (byIP == nil && len(pod.Meta.Ips) > 0) {
+		return nil
+	}
+	return pod
 }
 
 // processLookup is created on the first item that carries a process: network flows never do.

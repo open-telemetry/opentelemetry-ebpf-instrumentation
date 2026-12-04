@@ -272,19 +272,40 @@ func TestTransform_HostNetworkSrcIsItsPodNotTheNode(t *testing.T) {
 	assert.Equal(t, "backend", a.Metadata[attr.ServicePeerName])
 }
 
-func TestTransform_SrcWithoutIPMatchStaysUnlabeled(t *testing.T) {
+func TestTransform_HostNetworkSrcWithAGatewayAddressIsItsPod(t *testing.T) {
 	store := newTestStore()
 	addHostNetworkPod(store)
 	addPod(store, "backend", "10.0.0.20")
 	dec := newTestDecorator(t, store)
-	procs := inTestContainer(testPID)
-	dec.processes = newTestProcessPods(store, true, procs)
+	dec.processes = newTestProcessPods(store, true, inTestContainer(testPID))
 	a := hostNetworkSocket()
-	a.SrcAddr = ipAddr("127.0.0.1")
+	a.SrcAddr = ipAddr("10.244.0.1") // e.g. kindnet's gateway, the source towards a pod on the node
+
+	require.True(t, dec.transform(a), "the src side counts as found for DropExternal")
+	assert.Equal(t, testHostNetPod, a.Metadata["k8s.src.name"])
+	assert.Equal(t, testHostNetPodApp, a.Metadata[attr.ServiceName])
+}
+
+func TestTransform_LoopbackOfAPodWithItsOwnIPStaysUnlabeled(t *testing.T) {
+	store := newTestStore()
+	addPod(store, "backend", "10.0.0.20")
+	_ = store.On(&informer.Event{Type: informer.EventType_CREATED, Resource: &informer.ObjectMeta{
+		Name:      "meshed",
+		Namespace: "api",
+		Ips:       []string{"10.0.0.30"},
+		Kind:      "Pod",
+		Pod: &informer.PodInfo{
+			Owners:     []*informer.Owner{{Kind: "Deployment", Name: "meshed"}},
+			Containers: []*informer.ContainerInfo{{Id: testContainerID, Name: "main"}},
+		},
+	}})
+	dec := newTestDecorator(t, store)
+	dec.processes = newTestProcessPods(store, true, inTestContainer(testPID))
+	a := hostNetworkSocket()
+	a.SrcAddr = ipAddr("127.0.0.6") // Istio's sidecar source address
 
 	require.False(t, dec.transform(a))
 	assert.Empty(t, a.Metadata["k8s.src.name"])
-	assert.Equal(t, 0, procs.calls)
 }
 
 func TestTransform_PodFoundByIPIsKept(t *testing.T) {
