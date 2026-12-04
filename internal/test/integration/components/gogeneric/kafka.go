@@ -68,12 +68,12 @@ func prepareKafkaProducer(ctx context.Context, client *kgo.Client, topics ...str
 }
 
 func producerHandler(client *kgo.Client) fiber.Handler {
-	return func(c *fiber.Ctx) error {
+	return func(c fiber.Ctx) error {
 		record := &kgo.Record{
 			Key:   []byte(fmt.Sprintf("address-%s", c.IP())),
 			Value: c.Body(),
 		}
-		results := client.ProduceSync(c.Context(), record)
+		results := client.ProduceSync(c.RequestCtx(), record)
 		if err := results.FirstErr(); err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
@@ -82,13 +82,13 @@ func producerHandler(client *kgo.Client) fiber.Handler {
 }
 
 func producerHandlerWithTopic(client *kgo.Client, topic string) fiber.Handler {
-	return func(c *fiber.Ctx) error {
+	return func(c fiber.Ctx) error {
 		record := &kgo.Record{
 			Key:   []byte(fmt.Sprintf("address-%s", c.IP())),
 			Value: c.Body(),
 			Topic: topic,
 		}
-		results := client.ProduceSync(c.Context(), record)
+		results := client.ProduceSync(c.RequestCtx(), record)
 		if err := results.FirstErr(); err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
@@ -121,8 +121,8 @@ func stdProducerHandlerWithTopic(client *kgo.Client, topic string) http.HandlerF
 // consumerHandler polls for available records and returns them.
 // The client must be created with kgo.ConsumeTopics(...) or kgo.ConsumePartitions(...).
 func consumerHandler(client *kgo.Client) fiber.Handler {
-	return func(c *fiber.Ctx) error {
-		fetches := client.PollFetches(c.Context())
+	return func(c fiber.Ctx) error {
+		fetches := client.PollFetches(c.RequestCtx())
 		if errs := fetches.Errors(); len(errs) > 0 {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": errs[0].Err.Error()})
 		}
