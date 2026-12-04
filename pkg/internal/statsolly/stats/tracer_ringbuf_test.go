@@ -117,6 +117,7 @@ func TestParseStatDecodesEveryEventType(t *testing.T) {
 	tcpIoRaw[wireTCPIoDirectionOffset] = uint8(ebpf.CodeDirectionTransmit)
 	tcpIoRaw[wireTCPIoRoleOffset] = uint8(ebpf.CodeRoleClient)
 	tcpIoRaw[3], tcpIoRaw[7] = 0xd1, 0xd2
+	binary.NativeEndian.PutUint64(tcpIoRaw[wireTCPIoStartNsOffset:], testStartNs)
 	binary.NativeEndian.PutUint64(tcpIoRaw[wireTCPIoBytesOffset:], 5<<30)
 	binary.NativeEndian.PutUint64(tcpIoRaw[wireTCPIoCgroupIDOffset:], testCgroupID)
 	binary.NativeEndian.PutUint32(tcpIoRaw[wireTCPIoPIDOffset:], testPID)
@@ -344,6 +345,7 @@ func commonAttrs(conn ebpf.Conn) pipe.CommonAttrs {
 func withProcess(attrs pipe.CommonAttrs) pipe.CommonAttrs {
 	attrs.SrcCgroupID = testCgroupID
 	attrs.SrcPID = testPID
+	attrs.SrcStartNs = testStartNs
 	return attrs
 }
 

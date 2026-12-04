@@ -126,7 +126,7 @@ func (n *decorator) decorateSrc(a *pipe.CommonAttrs) bool {
 	ip := a.SrcAddr.IP().String()
 	byIP := n.store.ObjectMetaByIP(ip)
 	if byIP != nil && byIP.Meta.Kind == "Node" && (a.SrcCgroupID != 0 || a.SrcPID != 0) {
-		if pod := n.processLookup().pod(a.SrcCgroupID, a.SrcPID); pod != nil {
+		if pod := n.processLookup().pod(a.SrcCgroupID, a.SrcPID, a.SrcStartNs); pod != nil {
 			serviceName, serviceNamespace := n.store.ServiceNameNamespaceForMetadata(pod.Meta, "")
 			n.apply(a, attrPrefixSrc, pod.Meta, serviceName, serviceNamespace)
 			return true

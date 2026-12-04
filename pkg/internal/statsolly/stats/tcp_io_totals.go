@@ -181,7 +181,7 @@ func (t *TCPIoTotals) sweepDirection(
 			Role:      entry.accum.Role,
 			Bytes:     total - last.total,
 		},
-		CommonAttrs: tcpIoCommonAttrs(entry.accum.Conn, entry.accum.CgroupID, entry.accum.PID),
+		CommonAttrs: tcpIoCommonAttrs(entry.accum.Conn, entry.accum.CgroupID, entry.accum.PID, entry.accum.StartNs),
 	})
 }
 

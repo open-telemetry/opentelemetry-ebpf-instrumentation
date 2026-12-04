@@ -170,14 +170,15 @@ func readTCPIoIntoStat(ioTotals *TCPIoTotals, record *ringbuf.Record) (ebpf.Stat
 			Role:      event.Role,
 			Bytes:     ioTotals.closeDelta(key, event.Bytes),
 		},
-		CommonAttrs: tcpIoCommonAttrs(event.Conn, event.CgroupID, event.PID),
+		CommonAttrs: tcpIoCommonAttrs(event.Conn, event.CgroupID, event.PID, event.StartNs),
 	}, nil
 }
 
-func tcpIoCommonAttrs(conn ebpf.Conn, cgroupID uint64, pid uint32) pipe.CommonAttrs {
+func tcpIoCommonAttrs(conn ebpf.Conn, cgroupID uint64, pid uint32, startNs uint64) pipe.CommonAttrs {
 	attrs := connToCommonAttrs(conn)
 	attrs.SrcCgroupID = cgroupID
 	attrs.SrcPID = pid
+	attrs.SrcStartNs = startNs
 	return attrs
 }
 
