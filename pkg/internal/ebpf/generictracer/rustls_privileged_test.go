@@ -55,12 +55,15 @@ func TestRustlsPlaintextCapture(t *testing.T) {
 	for _, runtime := range []string{"multi_thread", "current_thread"} {
 		for _, protocol := range []string{"http1", "http2"} {
 			t.Run(runtime+"/"+protocol, func(t *testing.T) {
-				testRustlsPlaintext(t, binary, runtime == "current_thread", protocol == "http2", false)
+				testRustlsPlaintext(t, binary, runtime == "current_thread", protocol == "http2", false, false)
 			})
 		}
 	}
+	t.Run("reader_consume", func(t *testing.T) {
+		testRustlsPlaintext(t, binary, true, false, false, true)
+	})
 	t.Run("fallback_send", func(t *testing.T) {
-		testRustlsPlaintext(t, binary, true, false, true)
+		testRustlsPlaintext(t, binary, true, false, true, false)
 	})
 }
 
@@ -75,7 +78,7 @@ func (t *rustlsFallbackTracer) KProbes() map[string]ebpfcommon.ProbeDesc {
 	return probes
 }
 
-func testRustlsPlaintext(t *testing.T, binary string, currentThread, h2, fallbackSend bool) {
+func testRustlsPlaintext(t *testing.T, binary string, currentThread, h2, fallbackSend, readerConsume bool) {
 	var received sync.Map
 	var connections atomic.Int32
 	cert := rustTestCertificate(t)
@@ -121,6 +124,10 @@ func testRustlsPlaintext(t *testing.T, binary string, currentThread, h2, fallbac
 	require.True(t, output.Scan())
 	address, ok := strings.CutPrefix(output.Text(), "READY ")
 	require.True(t, ok)
+	listener, err := net.ResolveTCPAddr("tcp", address)
+	require.NoError(t, err)
+	const ephemeralPortMin = 32768 // EPHEMERAL_PORT_MIN in bpf/common/protocol_defs.h.
+	require.Less(t, listener.Port, ephemeralPortMin, "ephemeral listener ports can collide in the generic trace map")
 
 	cfg := obi.DefaultConfig
 	cfg.Rust.Enabled = true
@@ -137,9 +144,24 @@ func testRustlsPlaintext(t *testing.T, binary string, currentThread, h2, fallbac
 	process := ebpftracer.NewProcessTracer(ebpftracer.Generic, programs, &cfg, rustTestReporter{})
 	eventContext := ebpfcommon.NewEBPFEventContext()
 	eventContext.CommonPIDsFilter = pids
-	require.NoError(t, process.Init(eventContext, &cfg))
 	pid := app.PID(cmd.Process.Pid)
 	fi := rustProcessFileInfo(t, pid)
+	if readerConsume {
+		executable, err := fi.OpenExecutable()
+		require.NoError(t, err)
+		analysis := analyzeRustExecutable(tracer.rustRuntime.executables, executable)
+		require.NoError(t, executable.Close())
+		require.NoError(t, analysis.err)
+		if len(analysis.probes.addresses[rustlsReaderConsume]) == 0 {
+			t.Skip("fixture has no retained Reader::consume")
+		}
+		require.NotEmpty(t, analysis.probes.addresses[rustlsChunk])
+		// Reproduce release builds that inline all other plaintext read hooks.
+		analysis.probes.addresses[rustlsConsume] = nil
+		analysis.probes.addresses[rustlsRead] = nil
+		analysis.probes.addresses[rustlsReaderRead] = nil
+	}
+	require.NoError(t, process.Init(eventContext, &cfg))
 	process.AllowPID(pid, fi.Ns(), fi)
 	var tlsConfig BpfRustlsConfigT
 	require.NoError(t, tracer.bpfObjects.RustlsConfigs.Lookup(uint32(pid), &tlsConfig))

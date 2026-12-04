@@ -469,10 +469,9 @@ int GUARDED_PROG(obi_rustls_first_chunk_ret, struct pt_regs *, ctx) {
 
 // Feeds the consumed portion of the saved peeked slice to the generic TLS parser
 // and advances the slice so partial consumes do not replay the same plaintext.
-SEC("uprobe/rust:rustls_consume")
-int GUARDED_PROG(obi_rustls_consume, struct pt_regs *, ctx) {
+static __always_inline int rustls_consume(struct pt_regs *ctx, u64 address, u64 consumed) {
     const u64 id = bpf_get_current_pid_tgid();
-    const rust_task_key_t key = {.pid = obi_pid(id), .addr = PT_REGS_PARM1(ctx)};
+    const rust_task_key_t key = {.pid = obi_pid(id), .addr = address};
     rustls_buffer_t *buffer = bpf_map_lookup_elem(&rustls_read_buffers, &key);
 
     if (!buffer) {
@@ -488,7 +487,7 @@ int GUARDED_PROG(obi_rustls_consume, struct pt_regs *, ctx) {
     }
 
     const u64 data = buffer->data;
-    const u32 amount = rustls_accepted_len(PT_REGS_PARM2(ctx), buffer->len);
+    const u32 amount = rustls_accepted_len(consumed, buffer->len);
     buffer->data += amount;
     buffer->len -= amount;
     bpf_dbg_printk("consume common=%llx, bytes=%u", buffer->common, amount);
@@ -500,6 +499,25 @@ int GUARDED_PROG(obi_rustls_consume, struct pt_regs *, ctx) {
                                TCP_RECV,
                                connection->orig_dport,
                                0);
+    return 0;
+}
+
+SEC("uprobe/rust:rustls_consume")
+int GUARDED_PROG(obi_rustls_consume, struct pt_regs *, ctx) {
+    return rustls_consume(ctx, PT_REGS_PARM1(ctx), PT_REGS_PARM2(ctx));
+}
+
+// Reader::consume remains available when ChunkVecBuffer::consume_first_chunk is inlined.
+SEC("uprobe/rust:rustls_reader_consume")
+int GUARDED_PROG(obi_rustls_reader_consume, struct pt_regs *, ctx) {
+    const u64 id = bpf_get_current_pid_tgid();
+    const rustls_config_t *config = rustls_enabled_config(id);
+    u64 buffer = 0;
+    if (config && bpf_probe_read_user(&buffer,
+                                      sizeof(buffer),
+                                      (void *)(PT_REGS_PARM1(ctx) + config->reader_buffer)) == 0) {
+        return rustls_consume(ctx, buffer, PT_REGS_PARM2(ctx));
+    }
     return 0;
 }
 

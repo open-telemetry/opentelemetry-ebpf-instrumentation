@@ -75,7 +75,7 @@ func planRustProbes(symbols rustProbeSymbols, config BpfRustlsConfigT) []rustPro
 			flush = append(flush, []rustProbeKind{rustlsFlushBuffer})
 		}
 		add("Rustls encrypted I/O binding", "tls-bind", addresses, flush...)
-		add("Rustls peek/consume", "tls-read", addresses, []rustProbeKind{rustlsChunk, rustlsConsume})
+		add("Rustls peek/consume", "tls-read", addresses, []rustProbeKind{rustlsChunk, rustlsConsume}, []rustProbeKind{rustlsChunk, rustlsReaderConsume})
 		add("Rustls read", "tls-read", addresses, []rustProbeKind{rustlsRead}, []rustProbeKind{rustlsReaderRead})
 		add("Rustls scalar write", "tls-write", addresses, []rustProbeKind{rustlsWrite})
 		add("Rustls vectored write", "tls-write", addresses, []rustProbeKind{rustlsWriteVectored})

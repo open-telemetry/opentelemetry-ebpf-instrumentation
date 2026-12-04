@@ -95,3 +95,29 @@ func TestRustlsFlushReceivers(t *testing.T) {
 		})
 	}
 }
+
+func TestRustlsReaderConsumeFallback(t *testing.T) {
+	for _, name := range []string{
+		"<rustls::conn::connection::Reader as std::io::BufRead>::consume",
+		"<rustls::conn::connection::Reader as alloc::io::buf_read::BufRead>::consume",
+	} {
+		t.Run(name, func(t *testing.T) {
+			kind, ok := rustSymbolKind(name)
+			require.True(t, ok, "the retained Reader::consume must cover an inlined ChunkVecBuffer::consume_first_chunk")
+			var symbols rustProbeSymbols
+			symbols.addresses[rustlsChunk] = []uint64{1}
+			symbols.addresses[kind] = []uint64{2}
+			groups := planRustProbes(symbols, BpfRustlsConfigT{Enabled: 1})
+			require.Len(t, groups, 1)
+			require.Equal(t, "tls-read", groups[0].feature)
+			require.Equal(t, []rustProbeAlternative{{rustlsChunk: {1}, kind: {2}}}, groups[0].alternatives)
+
+			symbols.addresses[rustlsConsume] = []uint64{3}
+			groups = planRustProbes(symbols, BpfRustlsConfigT{Enabled: 1})
+			require.Equal(t, []rustProbeAlternative{
+				{rustlsChunk: {1}, rustlsConsume: {3}},
+				{rustlsChunk: {1}, kind: {2}},
+			}, groups[0].alternatives, "attach only one consume hook to avoid duplicate capture")
+		})
+	}
+}

@@ -38,6 +38,7 @@ const (
 	rustlsServerLegacyProcess
 	rustlsChunk
 	rustlsConsume
+	rustlsReaderConsume
 	rustlsWrite
 	rustlsWriteVectored
 	rustlsRead
@@ -163,6 +164,10 @@ func rustlsSymbolKind(name string) (rustProbeKind, bool) {
 
 	if name == "<rustls::vecbuf::ChunkVecBuffer>::consume_first_chunk" {
 		return rustlsConsume, true
+	}
+
+	if strings.HasPrefix(name, "<rustls::conn::connection::Reader as ") && strings.HasSuffix(name, "::BufRead>::consume") {
+		return rustlsReaderConsume, true
 	}
 
 	if (strings.HasPrefix(name, "<rustls::conn::Reader as ") || strings.HasPrefix(name, "<rustls::conn::connection::Reader as ")) &&

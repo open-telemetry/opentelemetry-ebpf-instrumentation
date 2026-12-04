@@ -110,8 +110,21 @@ fn alpn() -> Vec<u8> {
     }
 }
 
+async fn fixture_listener() -> TcpListener {
+    // The generic trace map drops the lower sorted port. Keep the listener below
+    // EPHEMERAL_PORT_MIN so concurrent clients retain distinct trace keys.
+    for port in 18080..18180 {
+        match TcpListener::bind(("127.0.0.1", port)).await {
+            Ok(listener) => return listener,
+            Err(err) if err.kind() == std::io::ErrorKind::AddrInUse => continue,
+            Err(err) => panic!("failed to bind Rustls fixture: {err}"),
+        }
+    }
+    panic!("no available Rustls fixture port in 18080..18180");
+}
+
 async fn serve() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let listener = fixture_listener().await;
     let downstream = Arc::new(std::env::args().nth(1).expect("downstream URL"));
     let cert = std::fs::read(std::env::var("OBI_RUST_CERT").unwrap()).unwrap();
     let key = std::fs::read(std::env::var("OBI_RUST_KEY").unwrap()).unwrap();
