@@ -46,7 +46,9 @@ const (
 	wireTCPIoSockPtrOffset   = 8
 	wireTCPIoStartNsOffset   = 16
 	wireTCPIoBytesOffset     = 24
+	wireTCPIoCgroupIDOffset  = 32
 	wireTCPIoConnOffset      = 40
+	wireTCPIoPIDOffset       = 76
 	wireResetDirectionOffset = 1
 	wireResetCauseOffset     = 2
 	wireResetConnOffset      = 4
@@ -116,6 +118,8 @@ func TestParseStatDecodesEveryEventType(t *testing.T) {
 	tcpIoRaw[wireTCPIoRoleOffset] = uint8(ebpf.CodeRoleClient)
 	tcpIoRaw[3], tcpIoRaw[7] = 0xd1, 0xd2
 	binary.NativeEndian.PutUint64(tcpIoRaw[wireTCPIoBytesOffset:], 5<<30)
+	binary.NativeEndian.PutUint64(tcpIoRaw[wireTCPIoCgroupIDOffset:], testCgroupID)
+	binary.NativeEndian.PutUint32(tcpIoRaw[wireTCPIoPIDOffset:], testPID)
 	resetRaw := newWireStat(ebpf.StatTypeTCPReset, wireSizeTCPReset, wireResetConnOffset, ipv6Conn)
 	resetRaw[wireResetDirectionOffset] = uint8(ebpf.CodeDirectionTransmit)
 	resetRaw[wireResetCauseOffset] = uint8(ebpf.CodeResetCauseApplication)
@@ -180,7 +184,7 @@ func TestParseStatDecodesEveryEventType(t *testing.T) {
 					Role:      uint8(ebpf.CodeRoleClient),
 					Bytes:     5 << 30,
 				},
-				CommonAttrs: commonAttrs(ipv4Conn),
+				CommonAttrs: withProcess(commonAttrs(ipv4Conn)),
 			},
 		},
 		{
@@ -335,6 +339,12 @@ func commonAttrs(conn ebpf.Conn) pipe.CommonAttrs {
 		SrcPort: conn.S_port,
 		DstPort: conn.D_port,
 	}
+}
+
+func withProcess(attrs pipe.CommonAttrs) pipe.CommonAttrs {
+	attrs.SrcCgroupID = testCgroupID
+	attrs.SrcPID = testPID
+	return attrs
 }
 
 func minimalWireStats() []struct {
