@@ -792,6 +792,124 @@ func TestJavaInjector_NewExecutableReportsWithheldSignal(t *testing.T) {
 	assert.Equal(t, 1, attacher.attempts)
 }
 
+type loadedAgentAttacher struct {
+	properties string
+	loads      []string
+	commands   [][]string
+}
+
+func (*loadedAgentAttacher) Init()                         {}
+func (*loadedAgentAttacher) Cleanup(context.Context) error { return nil }
+func (*loadedAgentAttacher) Terminate() error              { return nil }
+func (a *loadedAgentAttacher) Attach(
+	_ context.Context,
+	_ *procs.ProcessHandle,
+	command []string,
+	_ bool,
+) (io.ReadCloser, error) {
+	a.commands = append(a.commands, append([]string(nil), command...))
+	switch strings.Join(command, " ") {
+	case "jcmd VM.version":
+		return io.NopCloser(strings.NewReader("JDK 17\n")), nil
+	case "jcmd VM.class_hierarchy":
+		return io.NopCloser(strings.NewReader("io.opentelemetry.obi.java.Agent/0x1234\n")), nil
+	case "jcmd VM.system_properties":
+		return io.NopCloser(strings.NewReader(a.properties)), nil
+	default:
+		if len(command) == 4 && command[0] == "load" && command[1] == "instrument" {
+			a.loads = append(a.loads, command[3])
+			return io.NopCloser(strings.NewReader("return code: 0\n")), nil
+		}
+		return nil, fmt.Errorf("unexpected JVM attach command: %v", command)
+	}
+}
+
+func TestJavaInjector_NewExecutableReconcilesLoadedAgentDynamicSpans(t *testing.T) {
+	pid := app.PID(os.Getpid())
+	startTime, err := procs.StartTime(pid)
+	require.NoError(t, err)
+	process, err := procs.OpenProcessHandle(pid, startTime)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, process.Close()) })
+
+	selected := []dynamicspan.Span{{Name: "selected", FunctionReference: "com.example.Selected#run()"}}
+	tests := []struct {
+		name              string
+		spans             []dynamicspan.Span
+		update            bool
+		capability        bool
+		wantError         string
+		wantLoad          bool
+		wantUpdateOptions string
+	}{
+		{
+			name:      "nonempty spans require update capability",
+			spans:     selected,
+			wantError: "does not support live dynamic-span updates",
+		},
+		{
+			name:              "nonempty spans reselect",
+			spans:             selected,
+			capability:        true,
+			wantLoad:          true,
+			wantUpdateOptions: "dynamicSpans=" + encodeDynamicSpans(selected) + ",updateDynamicSpans=true",
+		},
+		{
+			name: "ordinary empty target is a no-op",
+		},
+		{
+			name:              "explicit clear reconciles",
+			update:            true,
+			capability:        true,
+			wantLoad:          true,
+			wantUpdateOptions: "updateDynamicSpans=true",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			properties := agentVersionProperty + "=3\n"
+			if tc.capability {
+				properties += dynamicSpanUpdateProperty + "=true\n"
+			}
+			attacher := &loadedAgentAttacher{properties: properties}
+			injector := &JavaInjector{
+				log:          slog.Default(),
+				cfg:          &obi.Config{Java: obi.JavaConfig{Enabled: true, Timeout: time.Hour}},
+				agentVersion: "3",
+				newAttacher: func(*slog.Logger, int64, func(int64, func() error) error) jvmAttacher {
+					return attacher
+				},
+			}
+			target := InjectionTarget{
+				Type:              svc.InstrumentableJava,
+				Pid:               pid,
+				StartTime:         startTime,
+				Process:           process,
+				DynamicSpans:      tc.spans,
+				DynamicSpanUpdate: tc.update,
+				TempDirEnv:        t.TempDir(),
+			}
+
+			err := injector.NewExecutable(context.Background(), target)
+			if tc.wantError != "" {
+				require.ErrorContains(t, err, tc.wantError)
+			} else {
+				require.NoError(t, err)
+			}
+			if tc.wantLoad {
+				require.Len(t, attacher.loads, 1)
+				assert.Contains(t, attacher.loads[0], tc.wantUpdateOptions)
+			} else {
+				assert.Empty(t, attacher.loads)
+			}
+			if len(tc.spans) > 0 || tc.update {
+				assert.Contains(t, attacher.commands, []string{"jcmd", "VM.system_properties"})
+			}
+		})
+	}
+}
+
 // The queue is only serialized if cancellation joins the response reader. A
 // returned outer call with this read still alive could overlap the next JVM's
 // credentials and outlive pipeline shutdown.

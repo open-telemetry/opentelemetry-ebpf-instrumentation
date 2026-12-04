@@ -282,11 +282,12 @@ func (i *JavaInjector) NewExecutable(ctx context.Context, target InjectionTarget
 		if loaded {
 			// java.net.http.HttpClient was introduced after Java 8.
 			checkPropagation := !jdk8 && i.cfg.EBPF.ContextPropagation.HasHeaders() && supportsHeaderPropagation(i.log)
-			if err := i.verifyLoadedAgent(ctx, attacher, target.Process, target.Pid, checkPropagation, target.DynamicSpanUpdate); err != nil {
+			updateDynamicSpans := target.DynamicSpanUpdate || len(target.DynamicSpans) > 0
+			if err := i.verifyLoadedAgent(ctx, attacher, target.Process, target.Pid, checkPropagation, updateDynamicSpans); err != nil {
 				resultChan <- result{err: err}
 				return
 			}
-			if target.DynamicSpanUpdate {
+			if updateDynamicSpans {
 				i.log.Info("updating dynamic Java spans for attached process", "pid", target.Pid)
 				if err := verifyTargetIdentity(target); err != nil {
 					resultChan <- result{err: err}
@@ -313,7 +314,7 @@ func (i *JavaInjector) NewExecutable(ctx context.Context, target InjectionTarget
 				}
 			}
 
-			if !target.DynamicSpanUpdate {
+			if !updateDynamicSpans {
 				i.log.Info("OpenTelemetry eBPF Java Agent already loaded, not reloading")
 			}
 			resultChan <- result{attached: false}
