@@ -230,6 +230,9 @@ var DefaultConfig = Config{
 		InstrumentCuda: config.CudaModeAuto,
 	},
 	PeerMetadata: peer.DefaultConfig(),
+	GPUDevices: config.GPUDeviceMetrics{
+		Interval: 30 * time.Second,
+	},
 	CloudMetadata: transform.CloudMetadataConfig{
 		DetectionEnabled: true,
 		RefreshInterval:  30 * time.Second,
@@ -407,6 +410,9 @@ type Config struct {
 	// Exceptions and Logs are set only by config v2.
 	Exceptions services.ExceptionsConfig `yaml:"-" env:"-"`
 	Logs       otelcfg.LogsConfig        `yaml:"-" env:"-"`
+
+	// GPUDevices is set only by config v2.
+	GPUDevices config.GPUDeviceMetrics `yaml:"-" env:"-"`
 
 	// Exec allows selecting the instrumented executable whose complete path contains the Exec value.
 	//
@@ -913,7 +919,7 @@ func (c *Config) validate(context validationContext) error {
 	networkEnabled := c.enabledForValidation(FeatureNetO11y, context)
 	applicationEnabled := context.applicationPipelineInitialized || c.enabledForValidation(FeatureAppO11y, context)
 	statsEnabled := c.enabledForValidation(FeatureStatsO11y, context)
-	if !networkEnabled && !applicationEnabled && !statsEnabled {
+	if !networkEnabled && !applicationEnabled && !statsEnabled && !c.GPUDevices.Enabled {
 		return ConfigError("at least one of 'network', 'application' or 'stats' features must be enabled. " +
 			"Enable an OpenTelemetry or Prometheus metrics export, then enable any of the network*, application* or stats*" +
 			"features using the 'OTEL_EBPF_METRICS_FEATURES=network,application,stats' environment variable " +
@@ -934,6 +940,12 @@ func (c *Config) validate(context validationContext) error {
 	}
 	otelMetricsEnabled := context.hostMetricsSink || c.OTELMetrics.EndpointEnabled()
 	tracesEnabled := context.hostTracesSink || c.Traces.Enabled()
+
+	if c.GPUDevices.Enabled && !otelMetricsEnabled && !c.Prometheus.EndpointEnabled() {
+		return ConfigError("enabling the GPU device metrics requires to enable at least the OpenTelemetry" +
+			" metrics exporter: otel_metrics_export or prometheus_export sections in the YAML configuration file; or the" +
+			" OTEL_EXPORTER_OTLP_ENDPOINT, OTEL_EXPORTER_OTLP_METRICS_ENDPOINT or OTEL_EBPF_PROMETHEUS_PORT environment variables")
+	}
 
 	if networkEnabled && !otelMetricsEnabled &&
 		!c.Prometheus.EndpointEnabled() && !c.NetworkFlows.Print {
@@ -1135,6 +1147,15 @@ func (c *Config) Enabled(feature Feature) bool {
 		return c.promStatsO11yEnabled() || c.otelStatsO11yEnabled()
 	}
 	return false
+}
+
+// EBPFPipelinesEnabled reports whether a feature that loads eBPF programs is
+// enabled. The GPU device metrics are the only feature that does not. The
+// selected metrics are taken into account as well, as the pipeline they
+// describe can be enabled by whatever consumes them, such as a Collector.
+func (c *Config) EBPFPipelinesEnabled() bool {
+	return c.Enabled(FeatureAppO11y) || c.Enabled(FeatureNetO11y) || c.Enabled(FeatureStatsO11y) ||
+		c.Metrics.Features.AnyNetwork() || c.Metrics.Features.StatMetrics()
 }
 
 func (c *Config) SpanMetricsEnabledForTraces() bool {

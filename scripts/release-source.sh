@@ -33,6 +33,13 @@ readonly GENERATED_PATTERN
 JAVA_AGENT_EMBED_PATH="pkg/internal/java/embedded/obi-java-agent.jar"
 readonly JAVA_AGENT_EMBED_PATH
 
+# Built by nvml-helper-build; never committed to git.
+NVML_HELPER_EMBED_PATHS=(
+  "pkg/internal/nvml/embedded/amd64/obi-nvml-helper"
+  "pkg/internal/nvml/embedded/arm64/obi-nvml-helper"
+)
+readonly NVML_HELPER_EMBED_PATHS
+
 # Placeholder value committed to git; replaced by java-docker-build.
 JAVA_AGENT_PLACEHOLDER="OBI_JAVA_AGENT_PLACEHOLDER"
 readonly JAVA_AGENT_PLACEHOLDER
@@ -229,6 +236,19 @@ copy_java_agent() {
   cp -a "$JAVA_AGENT_EMBED_PATH" "$source_dir/$JAVA_AGENT_EMBED_PATH"
 }
 
+copy_nvml_helpers() {
+  local source_dir="$1"
+  local path=""
+
+  for path in "${NVML_HELPER_EMBED_PATHS[@]}"; do
+    [[ -f "$path" ]] \
+      || die "NVML helper not found: $path. Run 'make nvml-helper-build' first."
+
+    mkdir -p "$source_dir/$(dirname "$path")"
+    cp -a "$path" "$source_dir/$path"
+  done
+}
+
 count_generated_in_archive() {
   local archive_path="$1"
   tar -tf "$archive_path" | grep -Ec "$GENERATED_PATTERN" || true
@@ -284,6 +304,9 @@ main() {
 
   copy_java_agent "$source_dir"
   log_info "Added Java agent JAR to source archive"
+
+  copy_nvml_helpers "$source_dir"
+  log_info "Added NVML helpers to source archive"
 
   archive_path="$RELEASE_DIR_ARG/obi-${version_slug}-source-generated.tar.gz"
   rm -f "$RELEASE_DIR_ARG"/obi-*-source-generated.tar.gz

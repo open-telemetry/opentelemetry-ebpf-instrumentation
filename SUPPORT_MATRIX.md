@@ -286,6 +286,20 @@ OBI currently documents the following GPU execution instrumentation support:
 
 Since the CUDA runtime implements the driver API, launches in a process that maps both libraries would be observed twice; OBI deduplicates them in the eBPF programs by suppressing the driver API call that a runtime API call on the same thread is still executing.
 
+### GPU device metrics
+
+The opt-in GPU device metrics are `development` stability:
+
+| Requirement | Supported |
+|:------------|:----------|
+| GPU vendor | NVIDIA, through the `libnvidia-ml.so.1` (NVML) that the driver installs on the host; AMD, through the sysfs files of the `amdgpu` driver; Intel, through the sysfs files of the `i915` and `xe` drivers |
+| Host C library (NVIDIA only) | GNU C library |
+| Deployment (NVIDIA only) | OBI runs as root, shares the PID namespace of the host, and has the `SYS_CHROOT` and `SYS_PTRACE` capabilities; on hosts that use AppArmor, it runs with the `unconfined` profile |
+| Deployment (AMD and Intel) | Read access to `/sys` |
+| Configuration | Config v2 only, `capture.instrumentation.gpu.device_metrics` |
+
+See [devdocs/gpu-monitoring.md](devdocs/gpu-monitoring.md#device-metrics) for the metrics and their limitations.
+
 ## Explicitly Out Of Scope
 
 The following environments are outside the documented OBI support matrix:
