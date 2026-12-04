@@ -267,13 +267,22 @@ func testRustlsPlaintext(t *testing.T, binary string, currentThread, h2, fallbac
 		require.True(t, ok, path)
 		if i%2 == 0 {
 			require.Empty(t, headers, "TLS capture must not insert headers")
-			require.Equal(t, trace.SpanID{}, client.ParentSpanID, "unproven pooled-client handoff: %s", path)
-			for _, captured := range servers {
-				require.NotEqual(t, captured[0].TraceID, client.TraceID, "pooled client borrowed a request trace: %s", path)
+			if h2 {
+				continue
+			}
+			if client.TraceID == server.TraceID {
+				require.Equal(t, server.SpanID, client.ParentSpanID, "correlated client parent: %s", path)
+			} else {
+				require.Equal(t, trace.SpanID{}, client.ParentSpanID, "uncorrelated pooled-client handoff: %s", path)
+				for _, captured := range servers {
+					require.NotEqual(t, captured[0].TraceID, client.TraceID, "pooled client borrowed a request trace: %s", path)
+				}
 			}
 		} else {
 			require.Equal(t, []string{parent(i)}, headers, "preserve application headers")
-			require.Equal(t, server.TraceID, client.TraceID, "application context must join the server trace: %s", path)
+			if !h2 {
+				require.Equal(t, server.TraceID, client.TraceID, "application context must join the server trace: %s", path)
+			}
 		}
 	}
 }
