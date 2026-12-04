@@ -19,7 +19,7 @@ type rustProbeGroup struct {
 	alternatives []rustProbeAlternative
 }
 
-func planRustProbes(symbols rustProbeSymbols) []rustProbeGroup {
+func planRustProbes(symbols rustProbeSymbols, config BpfRustlsConfigT) []rustProbeGroup {
 	var groups []rustProbeGroup
 	add := func(name, feature string, addresses map[rustProbeKind][]uint64, alternatives ...[]rustProbeKind) {
 		group := rustProbeGroup{name: name, feature: feature}
@@ -65,6 +65,20 @@ func planRustProbes(symbols rustProbeSymbols) []rustProbeGroup {
 		add("Tokio spawn scheduling", "task-create", addresses,
 			append([]rustProbeKind{rustTaskSpawn}, scheduling...),
 			append([]rustProbeKind{rustTaskSpawnPublic}, scheduling...))
+	}
+
+	if config.Enabled != 0 {
+		add("Rustls client processing", "tls-bind", addresses, []rustProbeKind{rustlsClientProcess}, []rustProbeKind{rustlsClientLegacyProcess})
+		add("Rustls server processing", "tls-bind", addresses, []rustProbeKind{rustlsServerProcess}, []rustProbeKind{rustlsServerLegacyProcess})
+		flush := [][]rustProbeKind{{rustlsFlushConnection}, {rustlsFlush}}
+		if config.TlsSendable != 0 {
+			flush = append(flush, []rustProbeKind{rustlsFlushBuffer})
+		}
+		add("Rustls encrypted I/O binding", "tls-bind", addresses, flush...)
+		add("Rustls peek/consume", "tls-read", addresses, []rustProbeKind{rustlsChunk, rustlsConsume}, []rustProbeKind{rustlsChunk, rustlsReaderConsume})
+		add("Rustls read", "tls-read", addresses, []rustProbeKind{rustlsRead}, []rustProbeKind{rustlsReaderRead})
+		add("Rustls scalar write", "tls-write", addresses, []rustProbeKind{rustlsWrite})
+		add("Rustls vectored write", "tls-write", addresses, []rustProbeKind{rustlsWriteVectored})
 	}
 	return groups
 }
