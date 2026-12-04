@@ -149,8 +149,19 @@ The database stores each distinct type layout once. Runtime offset selection use
 architecture, Rustls version, and feature coverage independently of the compiler
 version. Compiler records retain measurement provenance and identify executables
 that retain only a compiler commit. Stable Rust 1.97+ support is checked separately.
-A compiler upgrade alone does not rebuild existing measurements. Rustls patch releases are measured
-individually because their private layouts can change within a minor release.
+On each pull request targeting `main` or a release branch, and on pushes to those
+branches, CI builds the newest recorded Rustls release with the latest stable
+rustc on amd64 and arm64. The canary uses the recorded dependency locks and
+compares every measured field for each feature variant with the checked-in offsets.
+A mismatch fails CI. Run the native check locally with:
+
+```sh
+rustup update stable --no-self-update
+go test -tags=rust_offset_canary -run '^TestRustlsOffsetCanary$' -count=1 -v ./scripts/rust-offsets
+```
+
+The scheduled updater still measures each Rustls patch individually because
+private layouts can change within a minor release.
 Conflicting measurements for the same architecture, library version, and feature
 variant are rejected, including conflicts measured with different compilers.
 
