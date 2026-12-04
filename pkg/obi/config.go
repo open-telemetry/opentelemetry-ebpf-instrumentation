@@ -234,9 +234,8 @@ var DefaultConfig = Config{
 		Interval: 30 * time.Second,
 	},
 	CloudMetadata: transform.CloudMetadataConfig{
-		DetectionEnabled: true,
-		RefreshInterval:  30 * time.Second,
-		Route53:          transform.Route53MetadataConfig{RefreshInterval: cloud.DefaultRoute53RefreshInterval},
+		RefreshInterval: 30 * time.Second,
+		Route53:         transform.Route53MetadataConfig{RefreshInterval: cloud.DefaultRoute53RefreshInterval},
 	},
 	NameResolver: &transform.NameResolverConfig{
 		Sources: []transform.Source{
@@ -397,6 +396,8 @@ type Config struct {
 
 	Attributes    Attributes                    `yaml:"attributes"`
 	CloudMetadata transform.CloudMetadataConfig `yaml:"cloud_metadata"`
+
+	ResourceDetectors metadata.ResourceDetectors `yaml:"-" env:"-" jsonschema:"-" validate:"-"`
 
 	PeerMetadata peer.MetadataConfig `yaml:"-" env:"-" jsonschema:"-" validate:"-"`
 	// Routes configures URL path grouping. If not set, data will be directly forwarded to exporters.

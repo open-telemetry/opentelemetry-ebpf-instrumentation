@@ -20,7 +20,7 @@ func otelNodeFetcher(clusterKind NodeFeatures, detector resource.Detector) fetch
 		"detector", fmt.Sprintf("%T", detector)[1:])
 
 	return func(ctx context.Context) (NodeMeta, error) {
-		// we expect very short response time in a cloud environment
+		// Bound metadata queries so unavailable endpoints cannot delay startup.
 		ctx, cancel := context.WithTimeout(ctx, connectionTimeout)
 		defer cancel()
 		// running asynchronously to avoid that any connection issue blocks the main goroutine
@@ -41,7 +41,7 @@ func otelNodeFetcher(clusterKind NodeFeatures, detector resource.Detector) fetch
 				}
 				// none of the other errors from the detector are retriable, so we just log them.
 				if err != nil {
-					log.Debug("can't detect Cloud metadata", "error", err)
+					log.Debug("can't detect resource metadata", "error", err)
 				}
 				resCh <- res
 				return
@@ -52,15 +52,14 @@ func otelNodeFetcher(clusterKind NodeFeatures, detector resource.Detector) fetch
 		select {
 		case resource = <-resCh:
 			if resource == nil || resource.Len() == 0 {
-				// everything is fine, we might have asked for a Cloud resource from a baremetal machine
 				return NodeMeta{}, nil
 			}
 		case <-ctx.Done():
-			log.Warn("timed out while waiting for Cloud metadata. Ignoring")
+			log.Warn("timed out waiting for resource metadata")
 			return NodeMeta{}, nil
 		}
 
-		log.Info("detected Cloud metadata")
+		log.Info("detected resource metadata")
 		attrs := resource.Iter()
 		store := NodeMeta{Features: clusterKind, Metadata: make([]Entry, 0, attrs.Len())}
 		for attrs.Next() {
@@ -75,7 +74,10 @@ func otelNodeFetcher(clusterKind NodeFeatures, detector resource.Detector) fetch
 					store.AzureInstanceID = store.HostID
 				}
 				continue
-				// TODO: add cluster names from other cloud providers
+			case semconv.K8SClusterNameKey:
+				if clusterKind == 0 {
+					store.KubernetesClusterName = at.Value.AsString()
+				}
 			case semconv.AWSECSClusterARNKey:
 				store.Cluster = at.Value.AsString()
 			case semconv.CloudRegionKey:
@@ -84,7 +86,7 @@ func otelNodeFetcher(clusterKind NodeFeatures, detector resource.Detector) fetch
 			store.Metadata = append(store.Metadata,
 				Entry{Key: attr.Name(at.Key), Value: at.Value.Emit()})
 		}
-		log.Debug("cloud metadata", "metadata", fmt.Sprintf("%+v", store))
+		log.Debug("resource metadata", "metadata", fmt.Sprintf("%+v", store))
 		return store, nil
 	}
 }

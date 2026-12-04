@@ -8,8 +8,15 @@
 log_level: info
 
 # The target adapter applies string host.name, host.id, service.name, and
-# service.namespace attributes. Other attributes, resource detection, and
-# resource schema URLs are rejected.
+# service.namespace attributes. Other attributes and resource schema URLs
+# are rejected. Omission of detection/development preserves automatic cloud detection.
+# detection/development is experimental and may change in minor releases.
+# Use detection/development: {} to disable optional detection, or select named detectors:
+# resource:
+#   detection/development:
+#     detectors:
+#       - aws.ec2: {}
+#       - aws.ecs: {}
 resource: {}
 # Keep empty. A non-empty propagator is rejected by the target adapter.
 propagator: {}
@@ -705,9 +712,6 @@ extensions:
               # Overrides the host from address when checking the k8s-cache certificate.
               server_name: ""
         cloud:
-          # Set to false to skip cloud metadata detection at startup.
-          detection:
-            enabled: true
           # Overrides automatic cloud cluster and region detection.
           cluster_name: ""
           region: ""

@@ -18,6 +18,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/export/imetrics"
 	"go.opentelemetry.io/obi/pkg/kube"
 	"go.opentelemetry.io/obi/pkg/metadata"
+	"go.opentelemetry.io/obi/pkg/pipe/global"
 )
 
 func newTestKubeConfig(t *testing.T, serverURL string) string {
@@ -111,10 +112,7 @@ func TestFetchClusterNameOpenShiftWithCloudDetectionDisabled(t *testing.T) {
 		KubeConfigPath: newTestKubeConfig(t, server.URL),
 	}, imetrics.NoopReporter{})
 
-	name := fetchClusterName(t.Context(), &metadata.MetadataProvider{
-		K8sInformer:   mp,
-		CloudMetadata: CloudMetadataConfig{DetectionEnabled: false},
-	})
+	name := fetchClusterName(t.Context(), mp, metadata.ResourceDetectors{})
 
 	assert.Equal(t, "my-cluster", name)
 }
@@ -149,19 +147,15 @@ func TestFetchClusterNameCloudDetection(t *testing.T) {
 
 	tests := []struct {
 		name             string
-		enabled          bool
+		detectors        metadata.ResourceDetectors
 		expectedRequests int32
 	}{
-		{
-			name:             "disabled",
-			enabled:          false,
-			expectedRequests: 0,
-		},
-		{
-			name:             "enabled",
-			enabled:          true,
-			expectedRequests: 2,
-		},
+		{name: "omitted", expectedRequests: 2},
+		{name: "empty", detectors: metadata.ResourceDetectors{}},
+		{name: "host only", detectors: metadata.ResourceDetectors{"host"}},
+		{name: "GCP", detectors: metadata.ResourceDetectors{metadata.ResourceDetectorGCP}, expectedRequests: 1},
+		{name: "Azure", detectors: metadata.ResourceDetectors{metadata.ResourceDetectorAzureVM}, expectedRequests: 1},
+		{name: "EC2 and ECS", detectors: metadata.ResourceDetectors{metadata.ResourceDetectorEC2, metadata.ResourceDetectorECS}},
 	}
 
 	for _, tt := range tests {
@@ -172,10 +166,7 @@ func TestFetchClusterNameCloudDetection(t *testing.T) {
 				KubeConfigPath: newTestKubeConfig(t, kubeServer.URL),
 			}, imetrics.NoopReporter{})
 
-			name := fetchClusterName(t.Context(), &metadata.MetadataProvider{
-				K8sInformer:   mp,
-				CloudMetadata: CloudMetadataConfig{DetectionEnabled: tt.enabled},
-			})
+			name := fetchClusterName(t.Context(), mp, tt.detectors)
 
 			assert.Empty(t, name)
 			assert.Equal(t, tt.expectedRequests, cloudRequests.Load())
@@ -188,9 +179,7 @@ func TestKubeClusterNameConfiguredWithCloudDetectionDisabled(t *testing.T) {
 		ClusterName: "configured-cluster",
 	}
 
-	name := KubeClusterNameWithMetadataProvider(t.Context(), cfg, &metadata.MetadataProvider{
-		CloudMetadata: CloudMetadataConfig{DetectionEnabled: false},
-	})
+	name := KubeClusterNameWithDetectors(t.Context(), cfg, &global.ContextInfo{}, metadata.ResourceDetectors{})
 
 	assert.Equal(t, "configured-cluster", name)
 }
@@ -222,7 +211,21 @@ func TestKubeClusterNameCloudDetectionEnabledByDefault(t *testing.T) {
 		KubeConfigPath: newTestKubeConfig(t, kubeServer.URL),
 	}, imetrics.NoopReporter{})
 
-	name := KubeClusterName(t.Context(), &KubernetesDecorator{}, mp)
+	t.Run("legacy defaults", func(t *testing.T) {
+		name := KubeClusterName(t.Context(), &KubernetesDecorator{}, mp)
+		assert.Equal(t, "cloud-cluster", name)
+	})
+	t.Run("explicit detectors", func(t *testing.T) {
+		ctxInfo := &global.ContextInfo{K8sInformer: mp}
+		name := KubeClusterNameWithDetectors(t.Context(), &KubernetesDecorator{}, ctxInfo,
+			metadata.ResourceDetectors{metadata.ResourceDetectorGCP})
+		assert.Equal(t, "cloud-cluster", name)
+	})
+}
 
-	assert.Equal(t, "cloud-cluster", name)
+func TestKubeClusterNameReusesDetectedResource(t *testing.T) {
+	// No informer is needed: a detected name avoids any secondary lookup.
+	ctxInfo := &global.ContextInfo{NodeMeta: metadata.NodeMeta{KubernetesClusterName: "detected-cluster"}}
+	require.Equal(t, "detected-cluster", KubeClusterNameWithDetectors(t.Context(), &KubernetesDecorator{}, ctxInfo, metadata.ResourceDetectors{}))
+	require.Equal(t, "configured-cluster", KubeClusterNameWithDetectors(t.Context(), &KubernetesDecorator{ClusterName: "configured-cluster"}, ctxInfo, metadata.ResourceDetectors{}))
 }

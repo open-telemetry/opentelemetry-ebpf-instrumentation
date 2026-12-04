@@ -42,10 +42,6 @@ var defaultV2ServiceNameSourcesWithCloud = []transform.Source{
 	transform.SourceRoute53,
 }
 
-var defaultV2ServiceNameSourcesWithoutCloud = []transform.Source{
-	transform.SourceK8s,
-}
-
 // V2ToRuntime converts a config v2 extension shape into an OBI runtime
 // configuration.
 func V2ToRuntime(src *schema.Extension) (*obi.Config, error) {
@@ -57,8 +53,6 @@ func V2ToRuntime(src *schema.Extension) (*obi.Config, error) {
 	defaults.Enrich.ServiceName.Sources = cloneSources(defaultV2ServiceNameSourcesWithCloud)
 	// Omitted features retain the protocol and network enablement mapping.
 	defaults.Capture.Metrics.Features = nil
-	// Check before applying defaults to distinguish omitted sources from explicit ones.
-	serviceNameSourcesOmitted := src.Enrich == nil || src.Enrich.ServiceName.Sources == nil
 	var complete bool
 	var err error
 	src, complete, err = src.WithDefaults(defaults)
@@ -137,20 +131,8 @@ func V2ToRuntime(src *schema.Extension) (*obi.Config, error) {
 	if err := cfg.EBPF.LogEnricher.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid log trace annotation: %w", err)
 	}
-	if !cfg.CloudMetadata.DetectionEnabled {
-		if serviceNameSourcesOmitted {
-			cfg.NameResolver.Sources = cloneSources(defaultV2ServiceNameSourcesWithoutCloud)
-		}
-
-		for _, source := range cfg.NameResolver.Sources {
-			switch transform.Source(strings.ToLower(string(source))) {
-			case transform.SourceECS, transform.SourceRoute53, transform.SourceGCE, transform.SourceAzure:
-				return nil, fmt.Errorf(
-					"enrich.service_name.sources: %q requires enrich.enrichers.cloud.detection.enabled to be true",
-					source,
-				)
-			}
-		}
+	if cfg.NameResolver != nil {
+		cfg.NameResolver.UseV2CloudSources = true
 	}
 
 	if cfg.NameResolver != nil && len(cfg.CloudMetadata.Route53.HostedZoneIDs) == 0 {
@@ -2242,9 +2224,6 @@ func applyV2CloudEnricher(cfg *obi.Config, enrich *schema.Enrich, complete bool)
 	}
 
 	cloud := enrich.Enrichers.Cloud
-	if cloud.Detection.Enabled != nil {
-		cfg.CloudMetadata.DetectionEnabled = *cloud.Detection.Enabled
-	}
 
 	if complete || completeCloudEnricher(cloud) {
 		applyFullV2CloudEnricher(cfg, cloud)
