@@ -15,6 +15,32 @@ import (
 	"go.opentelemetry.io/otel/sdk/resource"
 )
 
+// ResourceDetector identifies a shared resource detector by its declarative name.
+type ResourceDetector string
+
+const (
+	ResourceDetectorAzureVM ResourceDetector = "azure.vm"
+	ResourceDetectorGCP     ResourceDetector = "gcp"
+	ResourceDetectorEC2     ResourceDetector = "aws.ec2"
+	ResourceDetectorECS     ResourceDetector = "aws.ecs"
+)
+
+// ResourceDetectors is an ordered selection of shared resource detectors.
+// Nil uses automatic detection; an empty selection disables optional detection.
+type ResourceDetectors []ResourceDetector
+
+var defaultResourceDetectors = ResourceDetectors{
+	ResourceDetectorAzureVM, ResourceDetectorGCP, ResourceDetectorEC2, ResourceDetectorECS,
+}
+
+// Enabled applies the automatic selection when detectors is nil.
+func (detectors ResourceDetectors) Enabled(detector ResourceDetector) bool {
+	if detectors == nil {
+		detectors = defaultResourceDetectors
+	}
+	return slices.Contains(detectors, detector)
+}
+
 // ValidateResourceDetector rejects detectors whose identity describes the OBI
 // process or container rather than the host shared by instrumented services.
 func ValidateResourceDetector(name string) error {

@@ -115,7 +115,7 @@ func KubeDecoratorProvider(
 	}, cfg, input, output)
 }
 
-// KubeDecoratorProviderWithMetadataProvider applies the provider's cloud detection settings
+// KubeDecoratorProviderWithMetadataProvider applies the provider's resource detector selection
 // when looking up the cluster name.
 func KubeDecoratorProviderWithMetadataProvider(
 	provider *metadata.MetadataProvider,
@@ -152,8 +152,8 @@ func KubeProcessEventDecoratorProvider(
 	}, cfg, input, output)
 }
 
-// KubeProcessEventDecoratorProviderWithMetadataProvider applies the provider's cloud detection
-// settings when looking up the cluster name.
+// KubeProcessEventDecoratorProviderWithMetadataProvider applies the provider's resource detector
+// selection when looking up the cluster name.
 func KubeProcessEventDecoratorProviderWithMetadataProvider(
 	provider *metadata.MetadataProvider,
 	cfg *KubernetesDecorator,
@@ -558,7 +558,7 @@ func KubeClusterName(ctx context.Context, cfg *KubernetesDecorator, k8sInformer 
 	})
 }
 
-// KubeClusterNameWithMetadataProvider applies the provider's cloud detection settings
+// KubeClusterNameWithMetadataProvider applies the provider's resource detector selection
 // when looking up the cluster name.
 func KubeClusterNameWithMetadataProvider(ctx context.Context, cfg *KubernetesDecorator, provider *metadata.MetadataProvider) string {
 	log := klog().With("func", "KubeClusterName")

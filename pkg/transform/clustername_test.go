@@ -112,8 +112,8 @@ func TestFetchClusterNameOpenShiftWithCloudDetectionDisabled(t *testing.T) {
 	}, imetrics.NoopReporter{})
 
 	name := fetchClusterName(t.Context(), &metadata.MetadataProvider{
-		K8sInformer:   mp,
-		CloudMetadata: CloudMetadataConfig{Detectors: []metadata.CloudDetector{}},
+		K8sInformer:       mp,
+		ResourceDetectors: metadata.ResourceDetectors{},
 	})
 
 	assert.Equal(t, "my-cluster", name)
@@ -149,14 +149,15 @@ func TestFetchClusterNameCloudDetection(t *testing.T) {
 
 	tests := []struct {
 		name             string
-		detectors        []metadata.CloudDetector
+		detectors        metadata.ResourceDetectors
 		expectedRequests int32
 	}{
 		{name: "omitted", expectedRequests: 2},
-		{name: "empty", detectors: []metadata.CloudDetector{}},
-		{name: "GCP", detectors: []metadata.CloudDetector{metadata.CloudDetectorGCP}, expectedRequests: 1},
-		{name: "Azure", detectors: []metadata.CloudDetector{metadata.CloudDetectorAzureVM}, expectedRequests: 1},
-		{name: "EC2 and ECS", detectors: []metadata.CloudDetector{metadata.CloudDetectorEC2, metadata.CloudDetectorECS}},
+		{name: "empty", detectors: metadata.ResourceDetectors{}},
+		{name: "host only", detectors: metadata.ResourceDetectors{"host"}},
+		{name: "GCP", detectors: metadata.ResourceDetectors{metadata.ResourceDetectorGCP}, expectedRequests: 1},
+		{name: "Azure", detectors: metadata.ResourceDetectors{metadata.ResourceDetectorAzureVM}, expectedRequests: 1},
+		{name: "EC2 and ECS", detectors: metadata.ResourceDetectors{metadata.ResourceDetectorEC2, metadata.ResourceDetectorECS}},
 	}
 
 	for _, tt := range tests {
@@ -168,8 +169,8 @@ func TestFetchClusterNameCloudDetection(t *testing.T) {
 			}, imetrics.NoopReporter{})
 
 			name := fetchClusterName(t.Context(), &metadata.MetadataProvider{
-				K8sInformer:   mp,
-				CloudMetadata: CloudMetadataConfig{Detectors: tt.detectors},
+				K8sInformer:       mp,
+				ResourceDetectors: tt.detectors,
 			})
 
 			assert.Empty(t, name)
@@ -184,7 +185,7 @@ func TestKubeClusterNameConfiguredWithCloudDetectionDisabled(t *testing.T) {
 	}
 
 	name := KubeClusterNameWithMetadataProvider(t.Context(), cfg, &metadata.MetadataProvider{
-		CloudMetadata: CloudMetadataConfig{Detectors: []metadata.CloudDetector{}},
+		ResourceDetectors: metadata.ResourceDetectors{},
 	})
 
 	assert.Equal(t, "configured-cluster", name)

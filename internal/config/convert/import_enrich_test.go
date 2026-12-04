@@ -110,7 +110,7 @@ func TestDocumentToRuntimeCloudEnricherRoundTrip(t *testing.T) {
 	t.Parallel()
 
 	cfg := defaultRuntimeConfig()
-	cfg.CloudMetadata.Detectors = []metadata.CloudDetector{}
+	cfg.ResourceDetectors = metadata.ResourceDetectors{}
 	cfg.CloudMetadata.ClusterName = "cluster-a"
 	cfg.CloudMetadata.Region = "us-gov-west-1"
 	cfg.CloudMetadata.RefreshInterval = 45 * time.Second
@@ -123,6 +123,7 @@ func TestDocumentToRuntimeCloudEnricherRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, cfg.CloudMetadata, got.CloudMetadata)
+	require.Equal(t, cfg.ResourceDetectors, got.ResourceDetectors)
 }
 
 func TestDocumentToRuntimeCloudEnricher(t *testing.T) {
@@ -172,8 +173,8 @@ extensions:
 	got, err := DocumentToRuntime(doc)
 	require.NoError(t, err)
 
-	require.NotNil(t, got.CloudMetadata.Detectors)
-	require.Empty(t, got.CloudMetadata.Detectors)
+	require.NotNil(t, got.ResourceDetectors)
+	require.Empty(t, got.ResourceDetectors)
 	require.True(t, got.CloudMetadata.Route53.DiscoverHostedZones)
 	require.Equal(t, defaultV2ServiceNameSourcesWithCloud, got.NameResolver.Sources)
 }
@@ -200,8 +201,8 @@ extensions:
 			require.NoError(t, err)
 			require.Equal(t, []transform.Source{source}, cfg.NameResolver.Sources)
 			require.True(t, cfg.NameResolver.UseV2CloudSources)
-			require.NotNil(t, cfg.CloudMetadata.Detectors)
-			require.Empty(t, cfg.CloudMetadata.Detectors)
+			require.NotNil(t, cfg.ResourceDetectors)
+			require.Empty(t, cfg.ResourceDetectors)
 		})
 	}
 }

@@ -64,7 +64,7 @@ func (s *Stats) buildPipeline(ctx, readerCtx context.Context) (*swarm.Runner, er
 		&metadata.MetadataProvider{
 			K8sInformer:         s.ctxInfo.K8sInformer,
 			DetectedClusterName: s.ctxInfo.NodeMeta.KubernetesClusterName,
-			CloudMetadata:       s.cfg.CloudMetadata,
+			ResourceDetectors:   s.cfg.ResourceDetectors,
 		},
 		statAttrs, ebpfStats, kubeDecoratedStats), swarm.WithID("K8sMetadataDecorator"))
 

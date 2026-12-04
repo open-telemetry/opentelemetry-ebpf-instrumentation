@@ -19,43 +19,51 @@ import (
 func TestResourceDetectionRoundTrip(t *testing.T) {
 	t.Parallel()
 
+	const document = "file_format: '1.0'\nextensions:\n  obi:\n    version: '2.0'\n"
+	baselineDoc, _, err := schema.ParseStandaloneYAML([]byte(document))
+	require.NoError(t, err)
+	baseline, err := DocumentToRuntime(baselineDoc)
+	require.NoError(t, err)
+
 	for _, tc := range []struct {
 		name      string
 		resource  string
-		detectors []metadata.CloudDetector
+		detectors metadata.ResourceDetectors
 	}{
 		{name: "resource absent"},
 		{name: "resource null", resource: "resource: null"},
 		{name: "detection absent", resource: "resource: {}"},
 		{name: "detection null", resource: "resource: {detection/development: null}"},
-		{name: "empty block", resource: "resource: {detection/development: {}}", detectors: []metadata.CloudDetector{}},
-		{name: "empty list", resource: "resource: {detection/development: {detectors: []}}", detectors: []metadata.CloudDetector{}},
-		{name: "null list", resource: "resource: {detection/development: {detectors: null}}", detectors: []metadata.CloudDetector{}},
-		{name: "EC2", resource: "resource: {detection/development: {detectors: [{aws.ec2: {}}]}}", detectors: []metadata.CloudDetector{metadata.CloudDetectorEC2}},
-		{name: "ECS", resource: "resource: {detection/development: {detectors: [{aws.ecs: null}]}}", detectors: []metadata.CloudDetector{metadata.CloudDetectorECS}},
-		{name: "Azure", resource: "resource: {detection/development: {detectors: [{azure.vm: {}}]}}", detectors: []metadata.CloudDetector{metadata.CloudDetectorAzureVM}},
-		{name: "GCP", resource: "resource: {detection/development: {detectors: [{gcp: {}}]}}", detectors: []metadata.CloudDetector{metadata.CloudDetectorGCP}},
-		{name: "EKS", resource: "resource: {detection/development: {detectors: [{aws.eks: {}}]}}", detectors: []metadata.CloudDetector{"aws.eks"}},
-		{name: "Hetzner", resource: "resource: {detection/development: {detectors: [{hetzner: {}}]}}", detectors: []metadata.CloudDetector{"hetzner"}},
-		{name: "Vultr null options", resource: "resource: {detection/development: {detectors: [{vultr: null}]}}", detectors: []metadata.CloudDetector{"vultr"}},
-		{name: "host", resource: "resource: {detection/development: {detectors: [{host: {}}]}}", detectors: []metadata.CloudDetector{"host"}},
-		{name: "OS description", resource: "resource: {detection/development: {detectors: [{os.description: {}}]}}", detectors: []metadata.CloudDetector{"os.description"}},
-		{name: "aliased null options", resource: "resource: {detection/development: {detectors: [ &platform {aws.ec2: null}, *platform ]}}", detectors: []metadata.CloudDetector{metadata.CloudDetectorEC2, metadata.CloudDetectorEC2}},
-		{name: "aliased entries", resource: "resource: {detection/development: {detectors: [ &platform {hetzner: {}}, *platform ]}}", detectors: []metadata.CloudDetector{"hetzner", "hetzner"}},
-		{name: "mixed model fields", resource: "resource: {detection/development: {detectors: [{hetzner: {}}, {aws.ec2: {}}]}}", detectors: []metadata.CloudDetector{"hetzner", metadata.CloudDetectorEC2}},
+		{name: "empty block", resource: "resource: {detection/development: {}}", detectors: metadata.ResourceDetectors{}},
+		{name: "empty list", resource: "resource: {detection/development: {detectors: []}}", detectors: metadata.ResourceDetectors{}},
+		{name: "null list", resource: "resource: {detection/development: {detectors: null}}", detectors: metadata.ResourceDetectors{}},
+		{name: "EC2", resource: "resource: {detection/development: {detectors: [{aws.ec2: {}}]}}", detectors: metadata.ResourceDetectors{metadata.ResourceDetectorEC2}},
+		{name: "ECS", resource: "resource: {detection/development: {detectors: [{aws.ecs: null}]}}", detectors: metadata.ResourceDetectors{metadata.ResourceDetectorECS}},
+		{name: "Azure", resource: "resource: {detection/development: {detectors: [{azure.vm: {}}]}}", detectors: metadata.ResourceDetectors{metadata.ResourceDetectorAzureVM}},
+		{name: "GCP", resource: "resource: {detection/development: {detectors: [{gcp: {}}]}}", detectors: metadata.ResourceDetectors{metadata.ResourceDetectorGCP}},
+		{name: "EKS", resource: "resource: {detection/development: {detectors: [{aws.eks: {}}]}}", detectors: metadata.ResourceDetectors{"aws.eks"}},
+		{name: "Hetzner", resource: "resource: {detection/development: {detectors: [{hetzner: {}}]}}", detectors: metadata.ResourceDetectors{"hetzner"}},
+		{name: "Vultr null options", resource: "resource: {detection/development: {detectors: [{vultr: null}]}}", detectors: metadata.ResourceDetectors{"vultr"}},
+		{name: "host", resource: "resource: {detection/development: {detectors: [{host: {}}]}}", detectors: metadata.ResourceDetectors{"host"}},
+		{name: "cloud and OS", resource: "resource: {detection/development: {detectors: [{aws.ecs: {}}, {os.type: {}}]}}", detectors: metadata.ResourceDetectors{metadata.ResourceDetectorECS, "os.type"}},
+		{name: "OS description", resource: "resource: {detection/development: {detectors: [{os.description: {}}]}}", detectors: metadata.ResourceDetectors{"os.description"}},
+		{name: "aliased null options", resource: "resource: {detection/development: {detectors: [ &platform {aws.ec2: null}, *platform ]}}", detectors: metadata.ResourceDetectors{metadata.ResourceDetectorEC2, metadata.ResourceDetectorEC2}},
+		{name: "aliased entries", resource: "resource: {detection/development: {detectors: [ &platform {hetzner: {}}, *platform ]}}", detectors: metadata.ResourceDetectors{"hetzner", "hetzner"}},
+		{name: "mixed model fields", resource: "resource: {detection/development: {detectors: [{hetzner: {}}, {aws.ec2: {}}]}}", detectors: metadata.ResourceDetectors{"hetzner", metadata.ResourceDetectorEC2}},
 		{
 			name:      "ordered selection",
 			resource:  "resource: {detection/development: {detectors: [{aws.ecs: {}}, {aws.ec2: {}}]}}",
-			detectors: []metadata.CloudDetector{metadata.CloudDetectorECS, metadata.CloudDetectorEC2},
+			detectors: metadata.ResourceDetectors{metadata.ResourceDetectorECS, metadata.ResourceDetectorEC2},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			doc, _, err := schema.ParseStandaloneYAML([]byte("file_format: '1.0'\n" + tc.resource + "\nextensions:\n  obi:\n    version: '2.0'\n"))
+			doc, _, err := schema.ParseStandaloneYAML([]byte(document + tc.resource))
 			require.NoError(t, err)
 			cfg, err := DocumentToRuntime(doc)
 			require.NoError(t, err)
-			require.Equal(t, tc.detectors, cfg.CloudMetadata.Detectors)
+			require.Equal(t, tc.detectors, cfg.ResourceDetectors)
+			require.Equal(t, baseline.CloudMetadata, cfg.CloudMetadata)
 
 			exported, _ := RuntimeToV2(cfg)
 			if tc.detectors == nil {
@@ -78,6 +86,7 @@ func TestResourceDetectionRoundTrip(t *testing.T) {
 			require.NoError(t, err)
 			roundTrip, err := DocumentToRuntime(doc)
 			require.NoError(t, err)
+			require.Equal(t, cfg.ResourceDetectors, roundTrip.ResourceDetectors)
 			require.Equal(t, cfg.CloudMetadata, roundTrip.CloudMetadata)
 			require.Equal(t, cfg.NameResolver.Sources, roundTrip.NameResolver.Sources)
 		})
@@ -157,5 +166,5 @@ func TestMigratedV1PreservesAutomaticDetection(t *testing.T) {
 	require.NoError(t, err)
 	got, err := DocumentToRuntime(parsed)
 	require.NoError(t, err)
-	require.Nil(t, got.CloudMetadata.Detectors)
+	require.Nil(t, got.ResourceDetectors)
 }

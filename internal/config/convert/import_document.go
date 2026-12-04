@@ -131,11 +131,11 @@ func applyV2Resource(cfg *obi.Config, resource *otelconfx.Resource) error {
 	if resource == nil {
 		return nil
 	}
-	detectors, err := cloudDetectors(resource.DetectionDevelopment)
+	detectors, err := resourceDetectors(resource.DetectionDevelopment)
 	if err != nil {
 		return err
 	}
-	cfg.CloudMetadata.Detectors = detectors
+	cfg.ResourceDetectors = detectors
 	if resource.SchemaUrl != nil {
 		return unsupportedV2Field("resource.schema_url")
 	}
