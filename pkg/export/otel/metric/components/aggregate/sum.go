@@ -18,6 +18,7 @@ type sumValue[N int64 | float64] struct {
 	n     N
 	res   exemplar.FilteredReservoir[N]
 	attrs attribute.Set
+	start time.Time
 }
 
 // valueMap is the storage for sums.
@@ -40,17 +41,24 @@ func (s *valueMap[N]) measure(ctx context.Context, value N, fltrAttr attribute.S
 	s.Lock()
 	defer s.Unlock()
 
+	s.measureLocked(ctx, value, fltrAttr, droppedAttr)
+}
+
+func (s *valueMap[N]) measureLocked(ctx context.Context, value N, fltrAttr attribute.Set, droppedAttr []attribute.KeyValue) attribute.Distinct {
 	attr := s.limit.Attributes(fltrAttr, s.values)
-	v, ok := s.values[attr.Equivalent()]
+	key := attr.Equivalent()
+	v, ok := s.values[key]
 	if !ok {
 		v.res = s.newRes()
+		v.start = now()
 	}
 
 	v.attrs = attr
 	v.n += value
 	v.res.Offer(ctx, value, droppedAttr)
 
-	s.values[attr.Equivalent()] = v
+	s.values[key] = v
+	return key
 }
 
 func (s *valueMap[N]) remove(_ context.Context, fltrAttr attribute.Set) {
@@ -116,8 +124,6 @@ func (s *sum[N]) delta(dest *sdkmetricdata.Aggregation) int {
 }
 
 func (s *sum[N]) cumulative(dest *sdkmetricdata.Aggregation) int {
-	t := now()
-
 	// If *dest is not a metricdata.Sum, memory reuse is missed. In that case,
 	// use the zero-value sData and hope for better alignment next cycle.
 	sData, _ := (*dest).(sdkmetricdata.Sum[N])
@@ -127,13 +133,14 @@ func (s *sum[N]) cumulative(dest *sdkmetricdata.Aggregation) int {
 	s.Lock()
 	defer s.Unlock()
 
+	t := now()
 	n := len(s.values)
 	dPts := reset(sData.DataPoints, n, n)
 
 	var i int
 	for _, value := range s.values {
 		dPts[i].Attributes = value.attrs
-		dPts[i].StartTime = s.start
+		dPts[i].StartTime = value.start
 		dPts[i].Time = t
 		dPts[i].Value = value.n
 		collectExemplars(&dPts[i].Exemplars, value.res.Collect)
@@ -158,6 +165,7 @@ func newPrecomputedSum[N int64 | float64](monotonic bool, limit int, r func() ex
 		valueMap:  newValueMap[N](limit, r),
 		monotonic: monotonic,
 		start:     now(),
+		starts:    make(map[attribute.Distinct]time.Time),
 	}
 }
 
@@ -168,7 +176,28 @@ type precomputedSum[N int64 | float64] struct {
 	monotonic bool
 	start     time.Time
 
+	starts   map[attribute.Distinct]time.Time
 	reported map[attribute.Distinct]N
+}
+
+func (s *precomputedSum[N]) measure(ctx context.Context, value N, fltrAttr attribute.Set, droppedAttr []attribute.KeyValue) {
+	s.Lock()
+	defer s.Unlock()
+
+	key := s.measureLocked(ctx, value, fltrAttr, droppedAttr)
+	if _, ok := s.starts[key]; !ok {
+		s.starts[key] = now()
+	}
+}
+
+func (s *precomputedSum[N]) remove(_ context.Context, fltrAttr attribute.Set) {
+	s.Lock()
+	defer s.Unlock()
+
+	key := fltrAttr.Equivalent()
+	delete(s.values, key)
+	delete(s.starts, key)
+	delete(s.reported, key)
 }
 
 func (s *precomputedSum[N]) delta(dest *sdkmetricdata.Aggregation) int {
@@ -213,8 +242,6 @@ func (s *precomputedSum[N]) delta(dest *sdkmetricdata.Aggregation) int {
 }
 
 func (s *precomputedSum[N]) cumulative(dest *sdkmetricdata.Aggregation) int {
-	t := now()
-
 	// If *dest is not a metricdata.Sum, memory reuse is missed. In that case,
 	// use the zero-value sData and hope for better alignment next cycle.
 	sData, _ := (*dest).(sdkmetricdata.Sum[N])
@@ -224,13 +251,14 @@ func (s *precomputedSum[N]) cumulative(dest *sdkmetricdata.Aggregation) int {
 	s.Lock()
 	defer s.Unlock()
 
+	t := now()
 	n := len(s.values)
 	dPts := reset(sData.DataPoints, n, n)
 
 	var i int
-	for _, val := range s.values {
+	for key, val := range s.values {
 		dPts[i].Attributes = val.attrs
-		dPts[i].StartTime = s.start
+		dPts[i].StartTime = s.starts[key]
 		dPts[i].Time = t
 		dPts[i].Value = val.n
 		collectExemplars(&dPts[i].Exemplars, val.res.Collect)
