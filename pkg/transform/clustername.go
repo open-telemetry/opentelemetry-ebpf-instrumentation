@@ -45,21 +45,21 @@ type clusterNameFetcher func(context.Context) (string, error)
 // fetchClusterName tries to automatically guess the cluster name from
 // node labels, cloud providers (EC2, GCP, Azure), or OpenShift.
 // TODO: consider other providers (Alibaba, Oracle, etc...)
-func fetchClusterName(ctx context.Context, provider *metadata.MetadataProvider) string {
+func fetchClusterName(ctx context.Context, k8sInformer *kube.MetadataProvider, detectors metadata.ResourceDetectors) string {
 	log := klog().With("func", "fetchClusterName")
 	clusterNameFetchers := []struct {
 		provider string
 		fetch    clusterNameFetcher
 		detector metadata.ResourceDetector
 	}{
-		{"Label", nodeLabelsClusterNameFetcher(provider.K8sInformer), ""},
-		{"OpenShift", openshiftClusterNameFetcher(provider.K8sInformer), ""},
+		{"Label", nodeLabelsClusterNameFetcher(k8sInformer), ""},
+		{"OpenShift", openshiftClusterNameFetcher(k8sInformer), ""},
 		{"EC2", eksClusterNameFetcher, metadata.ResourceDetectorEC2},
 		{"GCP", gcpClusterNameFetcher, metadata.ResourceDetectorGCP},
 		{"Azure", azureClusterNameFetcher, metadata.ResourceDetectorAzureVM},
 	}
 	for _, f := range clusterNameFetchers {
-		if f.detector != "" && !provider.ResourceDetectors.Enabled(f.detector) {
+		if f.detector != "" && !detectors.Enabled(f.detector) {
 			continue
 		}
 		provider, fetch := f.provider, f.fetch

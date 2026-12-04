@@ -130,9 +130,9 @@ func TestNewNodeMetaECS(t *testing.T) {
 			},
 		},
 		{
-			name: "metadata provider",
+			name: "automatic detectors",
 			get: func(ctx context.Context) NodeMeta {
-				return NewNodeMetaWithMetadataProvider(ctx, "host-override", &MetadataProvider{}, DefaultRetryConfig)
+				return NewNodeMetaWithDetectors(ctx, "host-override", nil, nil, DefaultRetryConfig)
 			},
 		},
 	} {
@@ -160,9 +160,7 @@ func TestNewNodeMetaECSDetectionDisabled(t *testing.T) {
 	t.Setenv("ECS_CONTAINER_METADATA_URI_V4", server.URL)
 	t.Setenv("ECS_CONTAINER_METADATA_URI", "")
 
-	got := NewNodeMetaWithMetadataProvider(t.Context(), "host-override", &MetadataProvider{
-		ResourceDetectors: ResourceDetectors{},
-	}, DefaultRetryConfig)
+	got := NewNodeMetaWithDetectors(t.Context(), "host-override", nil, ResourceDetectors{}, DefaultRetryConfig)
 
 	assert.Zero(t, requests.Load())
 	assert.Equal(t, "host-override", got.HostID)

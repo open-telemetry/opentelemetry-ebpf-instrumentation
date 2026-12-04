@@ -72,9 +72,7 @@ func TestNodeMetaSelectedCloudRequests(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ec2Requests.Store(0)
 			ecsRequests.Store(0)
-			node := NewNodeMetaWithMetadataProvider(t.Context(), "host-override", &MetadataProvider{
-				ResourceDetectors: tc.detectors,
-			}, DefaultRetryConfig)
+			node := NewNodeMetaWithDetectors(t.Context(), "host-override", nil, tc.detectors, DefaultRetryConfig)
 			assert.Equal(t, "host-override", node.HostID)
 			assert.Equal(t, tc.features, node.Features)
 			assert.Equal(t, tc.region, node.Region)

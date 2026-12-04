@@ -315,13 +315,11 @@ func BuildCommonContextInfo(
 		ServiceNameTemplate:      templ,
 	}, imetrics.NoopReporter{})
 
-	ctxInfo.NodeMeta = metadata.NewNodeMetaWithMetadataProvider(
+	ctxInfo.NodeMeta = metadata.NewNodeMetaWithDetectors(
 		ctx,
 		config.Attributes.HostID.Override,
-		&metadata.MetadataProvider{
-			K8sInformer:       ctxInfo.K8sInformer,
-			ResourceDetectors: config.ResourceDetectors,
-		},
+		ctxInfo.K8sInformer,
+		config.ResourceDetectors,
 		config.Attributes.MetadataRetry,
 	)
 

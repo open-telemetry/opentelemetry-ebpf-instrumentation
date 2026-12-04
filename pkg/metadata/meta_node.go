@@ -121,16 +121,16 @@ func NewNodeMeta(
 	kubeInformer *kube.MetadataProvider,
 	retryCfg RetryConfig,
 ) NodeMeta {
-	return NewNodeMetaWithMetadataProvider(ctx, overrideHost, &MetadataProvider{
-		K8sInformer: kubeInformer,
-	}, retryCfg)
+	return NewNodeMetaWithDetectors(ctx, overrideHost, kubeInformer, nil, retryCfg)
 }
 
-// NewNodeMetaWithMetadataProvider applies the provider's resource detector selection.
-func NewNodeMetaWithMetadataProvider(
+// NewNodeMetaWithDetectors uses the selected resource detectors in list order.
+// Nil selects the automatic detectors; an empty selection disables them.
+func NewNodeMetaWithDetectors(
 	ctx context.Context,
 	overrideHost string,
-	provider *MetadataProvider,
+	kubeInformer *kube.MetadataProvider,
+	detectors ResourceDetectors,
 	retryCfg RetryConfig,
 ) NodeMeta {
 	// some fetchers will only retrieve the host name while others
@@ -138,10 +138,9 @@ func NewNodeMetaWithMetadataProvider(
 	// in order of the priority below (the later the highest)
 	fetchers := []fetcher{
 		linuxLocalFetcher,
-		kubeNodeFetcher(provider.K8sInformer),
+		kubeNodeFetcher(kubeInformer),
 	}
 
-	detectors := provider.ResourceDetectors
 	if detectors == nil {
 		detectors = defaultResourceDetectors
 	}

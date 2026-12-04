@@ -51,9 +51,8 @@ func TestNodeMetaRegisteredDetectors(t *testing.T) {
 			})
 		})
 	}
-	node := NewNodeMetaWithMetadataProvider(t.Context(), "host-override", &MetadataProvider{
-		ResourceDetectors: ResourceDetectors{ResourceDetector(prefix + "/first"), ResourceDetector(prefix + "/second")},
-	}, DefaultRetryConfig)
+	detectors := ResourceDetectors{ResourceDetector(prefix + "/first"), ResourceDetector(prefix + "/second")}
+	node := NewNodeMetaWithDetectors(t.Context(), "host-override", nil, detectors, DefaultRetryConfig)
 	require.EqualValues(t, 2, selectedCalls.Load())
 	require.Zero(t, unselectedCalls.Load())
 	require.Equal(t, prefix+"/second", node.Region)
@@ -67,9 +66,7 @@ func TestNodeMetaRegisteredDetectors(t *testing.T) {
 }
 
 func TestNodeMetaUpstreamHostDetector(t *testing.T) {
-	node := NewNodeMetaWithMetadataProvider(t.Context(), "", &MetadataProvider{
-		ResourceDetectors: ResourceDetectors{"host.id"},
-	}, DefaultRetryConfig)
+	node := NewNodeMetaWithDetectors(t.Context(), "", nil, ResourceDetectors{"host.id"}, DefaultRetryConfig)
 	expected, err := resource.New(t.Context(), resource.WithHostID())
 	require.NoError(t, err)
 	host, _ := expected.Set().Value("host.id")
@@ -84,9 +81,7 @@ func TestNodeMetaHostDetectorIncludesOS(t *testing.T) {
 	require.True(t, ok)
 	require.NotEmpty(t, description.AsString())
 
-	node := NewNodeMetaWithMetadataProvider(t.Context(), "host-override", &MetadataProvider{
-		ResourceDetectors: ResourceDetectors{"host"},
-	}, DefaultRetryConfig)
+	node := NewNodeMetaWithDetectors(t.Context(), "host-override", nil, ResourceDetectors{"host"}, DefaultRetryConfig)
 	require.Equal(t, "host-override", node.HostID)
 	require.Contains(t, node.Metadata, Entry{Key: "os.description", Value: description.AsString()})
 }
