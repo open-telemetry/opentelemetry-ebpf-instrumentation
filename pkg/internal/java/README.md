@@ -216,8 +216,9 @@ also build the agent from source. The generated source archive includes the JAR
 for downstream Go builds without a Java toolchain. For direct `go build` commands,
 generate the agent first with one of the commands below; otherwise OBI reports
 the missing agent and skips Java injection. The lightweight
-`compile-for-coverage` target permits the placeholder for tests without Java;
-Java integration suites use `Dockerfile-with-javaagent` to build a real agent.
+`compile-for-coverage` target permits the placeholder for tests without Java.
+Both the shared integration test image and `Dockerfile-with-javaagent` build a
+real agent from source before compiling OBI.
 
 Rebuild the agent after Java or JNI source changes. Do not commit the generated
 JAR; restore the text placeholder before staging this file.
