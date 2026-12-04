@@ -209,6 +209,19 @@ Note: the Java agent bytecode target is Java 8, but Gradle itself requires JDK 1
 
 Run these commands from the repository root.
 
+`embedded/obi-java-agent.jar` is a text placeholder in Git, not a prebuilt agent.
+`make compile` and `make debug` automatically build a missing or placeholder agent
+with Docker. The production image, release binaries, and generated source archive
+also build the agent from source. The generated source archive includes the JAR
+for downstream Go builds without a Java toolchain. For direct `go build` commands,
+generate the agent first with one of the commands below; otherwise OBI reports
+the missing agent and skips Java injection. The lightweight
+`compile-for-coverage` target permits the placeholder for tests without Java;
+Java integration suites use `Dockerfile-with-javaagent` to build a real agent.
+
+Rebuild the agent after Java or JNI source changes. Do not commit the generated
+JAR; restore the text placeholder before committing.
+
 #### Option A: Local Gradle
 
 ```bash

@@ -32,7 +32,7 @@ ENV TOOLS_DIR=/go/bin
 RUN --mount=type=cache,target=/gomod-cache --mount=type=cache,target=/go-cache \
     cd internal/tools/debug && go build -o /go/bin/dlv github.com/go-delve/delve/cmd/dlv
 
-# Prior to using this debug.Dockerfile, you should manually run `make docker-generate`
+# Before building this image, run `make docker-generate java-docker-build`.
 RUN --mount=type=cache,target=/gomod-cache --mount=type=cache,target=/go-cache \
     make debug
 
