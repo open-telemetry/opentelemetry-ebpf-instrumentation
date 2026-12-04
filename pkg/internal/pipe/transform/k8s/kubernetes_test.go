@@ -232,6 +232,7 @@ func hostNetworkSocket() *pipe.CommonAttrs {
 		DstAddr:     ipAddr("10.0.0.20"),
 		SrcCgroupID: testCgroupID,
 		SrcPID:      testPID,
+		SrcStartNs:  testSocketStartNs,
 	}
 }
 
