@@ -19,7 +19,7 @@ func measuredDatabase(t *testing.T) (Database, Build) {
 	require.NoError(t, err)
 	var database Database
 	addFeatureVariants(t, &database, measured)
-	return database, Build{Arch: measured.Compiler.Arch, Rustc: measured.Compiler.Rustc, Crates: CrateVersions{"rustls": {"0.23.47"}}}
+	return database, Build{Arch: measured.Compiler.Arch, Rustc: measured.Compiler.Rustc, Crates: CrateVersions{"rustls": {fixtureRustlsVersion}}}
 }
 
 func TestSelectRustlsIndependentOfHTTPStack(t *testing.T) {
@@ -66,13 +66,13 @@ func TestSelectMultipleRustlsVersionsMustAgree(t *testing.T) {
 		other, err := Inspect("testdata/rustls/rustls.elf")
 		require.NoError(t, err)
 		for i := range other.Types {
-			other.Types[i].Version = "0.23.48"
+			other.Types[i].Version = "0.23.47"
 			if conflict && other.Types[i].Type == deframerType {
 				other.Types[i].Fields["used"]++
 			}
 		}
 		addFeatureVariants(t, &database, other)
-		build.Crates["rustls"] = []string{"0.23.47", "0.23.48"}
+		build.Crates["rustls"] = []string{"0.23.47", fixtureRustlsVersion}
 		config, err := SelectLayouts(build, database)
 		if conflict {
 			require.ErrorContains(t, err, "conflicting recorded offsets")
@@ -87,7 +87,7 @@ func TestSelectMultipleRustlsVersionsMustAgree(t *testing.T) {
 func TestSelectRequiresCompleteUnambiguousFeatureCoverage(t *testing.T) {
 	measured, err := Inspect("testdata/rustls/rustls.elf")
 	require.NoError(t, err)
-	build := Build{Arch: measured.Compiler.Arch, Rustc: measured.Compiler.Rustc, Crates: CrateVersions{"rustls": {"0.23.47"}}}
+	build := Build{Arch: measured.Compiler.Arch, Rustc: measured.Compiler.Rustc, Crates: CrateVersions{"rustls": {fixtureRustlsVersion}}}
 	var database Database
 	measured.Variant = "minimal"
 	require.NoError(t, database.Add(measured))
@@ -242,10 +242,10 @@ func TestHasRustlsOffsetsChecksRecordedMeasurement(t *testing.T) {
 	measured.Variant = "minimal"
 	var database Database
 	require.NoError(t, database.Add(measured))
-	require.True(t, database.HasRustlsOffsets("amd64", "0.23.47", "minimal"))
-	require.False(t, database.HasRustlsOffsets("arm64", "0.23.47", "minimal"))
-	require.False(t, database.HasRustlsOffsets("amd64", "0.23.48", "minimal"))
-	require.False(t, database.HasRustlsOffsets("amd64", "0.23.47", "tls12"))
+	require.True(t, database.HasRustlsOffsets("amd64", fixtureRustlsVersion, "minimal"))
+	require.False(t, database.HasRustlsOffsets("arm64", fixtureRustlsVersion, "minimal"))
+	require.False(t, database.HasRustlsOffsets("amd64", "0.23.47", "minimal"))
+	require.False(t, database.HasRustlsOffsets("amd64", fixtureRustlsVersion, "tls12"))
 
 	for _, fieldMissing := range []bool{false, true} {
 		t.Run(fmt.Sprintf("missing_field=%t", fieldMissing), func(t *testing.T) {
@@ -259,13 +259,13 @@ func TestHasRustlsOffsetsChecksRecordedMeasurement(t *testing.T) {
 			}
 			var database Database
 			addFeatureVariants(t, &database, measured)
-			require.True(t, database.HasRustlsOffsets("amd64", "0.23.47", "minimal"))
-			build := Build{Arch: measured.Compiler.Arch, Rustc: measured.Compiler.Rustc, Crates: CrateVersions{"rustls": {"0.23.47"}}}
+			require.True(t, database.HasRustlsOffsets("amd64", fixtureRustlsVersion, "minimal"))
+			build := Build{Arch: measured.Compiler.Arch, Rustc: measured.Compiler.Rustc, Crates: CrateVersions{"rustls": {fixtureRustlsVersion}}}
 			layouts, err := SelectLayouts(build, database)
 			require.ErrorContains(t, err, readerType)
 			require.Zero(t, layouts.Rustls)
 		})
 	}
 	compilerOnly := Database{Profiles: database.Profiles}
-	require.False(t, compilerOnly.HasRustlsOffsets("amd64", "0.23.47", "minimal"))
+	require.False(t, compilerOnly.HasRustlsOffsets("amd64", fixtureRustlsVersion, "minimal"))
 }

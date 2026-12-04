@@ -143,7 +143,9 @@ already measured cases and failed or cancelled measurements. Dependency snapshot
 measurements remain available for the next run.
 Generator source changes do not trigger rebuilds. Use `-force` to remeasure
 recorded cases after an extractor or fixture correction; combine it with `-case`
-and `-targets` to limit the work. `-refresh-locks` also remeasures selected cases.
+and `-targets` to limit the work. A forced measurement replaces the offsets
+recorded for its architecture, Rustls version, and feature variant by any
+compiler.
 
 The database stores each distinct type layout once. Runtime offset selection uses
 architecture, Rustls version, and feature coverage independently of the compiler
@@ -164,6 +166,8 @@ The scheduled updater still measures each Rustls patch individually because
 private layouts can change within a minor release.
 Conflicting measurements for the same architecture, library version, and feature
 variant are rejected, including conflicts measured with different compilers.
+`-force` replaces the recorded offsets once per case and target, so compilers
+measured later in the same run are still checked against the replacement.
 
 The fixtures measure combinations of `tls12`, `quic` (before 0.22), and
 `secret_extraction` (0.20.7 through 0.21). `std` is required for the buffered

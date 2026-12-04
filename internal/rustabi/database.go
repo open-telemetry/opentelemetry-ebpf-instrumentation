@@ -172,6 +172,45 @@ func (d *Database) Add(measured Measurement) error {
 	return nil
 }
 
+// Replace adds measured in place of the layouts it would conflict with: those recorded for
+// its library versions and variant on its architecture, by any compiler. Compiler profiles
+// are kept, because they identify executables that record only a compiler commit.
+func (d *Database) Replace(measured Measurement) error {
+	next := *d
+	for _, record := range measured.Types {
+		next.Libraries = next.withoutArch(record.Library, record.Version, measured.Variant, measured.Compiler.Arch)
+	}
+
+	if err := next.Add(measured); err != nil {
+		return err
+	}
+
+	*d = next
+	return nil
+}
+
+// withoutArch splits the measured version out of shared records, so other versions keep their builds.
+func (d Database) withoutArch(library, version, variant, arch string) []LibraryOffsets {
+	var libraries []LibraryOffsets
+	for _, entry := range d.Libraries {
+		if entry.Library != library || entry.Variant != variant || !slices.Contains(entry.Versions, version) {
+			libraries = append(libraries, entry)
+			continue
+		}
+
+		others := entry
+		others.Versions = slices.DeleteFunc(slices.Clone(entry.Versions), func(v string) bool { return v == version })
+
+		measured := entry
+		measured.Versions = []string{version}
+		measured.Builds = slices.DeleteFunc(slices.Clone(entry.Builds), func(index int) bool { return d.Profiles[index].Arch == arch })
+
+		libraries = append(libraries, others, measured)
+	}
+
+	return libraries
+}
+
 func (d *Database) addLibrary(entry LibraryOffsets, compiler Profile) error {
 	version := entry.Versions[0]
 	matching := -1

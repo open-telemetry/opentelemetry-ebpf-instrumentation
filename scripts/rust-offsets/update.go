@@ -96,7 +96,7 @@ func (b *cargoBuilder) measureAll(ctx context.Context, compilers, targets []stri
 		return nil, err
 	}
 
-	active := map[string]bool{}
+	active, measured := map[string]bool{}, map[string]bool{}
 	var failures []error
 	for _, compiler := range compilers {
 		if err := ctx.Err(); err != nil {
@@ -120,7 +120,7 @@ func (b *cargoBuilder) measureAll(ctx context.Context, compilers, targets []stri
 			if err := ctx.Err(); err != nil {
 				return active, err
 			}
-			err := b.measureCase(ctx, c, compiler, targets, opts, &database, active)
+			err := b.measureCase(ctx, c, compiler, targets, opts, &database, active, measured)
 			if b.cleanBuilds {
 				err = errors.Join(err, os.RemoveAll(filepath.Join(b.work, compiler, c.Name)))
 			}
@@ -145,7 +145,7 @@ func hasMeasurement(database rustabi.Database, target string, c fixtureCase) boo
 	return false
 }
 
-func (b *cargoBuilder) measureCase(ctx context.Context, c fixtureCase, compiler string, targets []string, opts options, database *rustabi.Database, active map[string]bool) error {
+func (b *cargoBuilder) measureCase(ctx context.Context, c fixtureCase, compiler string, targets []string, opts options, database *rustabi.Database, active, measured map[string]bool) error {
 	var pending []string
 	for _, target := range targets {
 		key := measurementKey(target, c.Name)
@@ -173,9 +173,13 @@ func (b *cargoBuilder) measureCase(ctx context.Context, c fixtureCase, compiler 
 			continue
 		}
 		key := measurementKey(target, c.Name)
-		if err := b.measure(ctx, binary, c.Variant, opts.output, database, key); err != nil {
+		// Only the run's first measurement replaces, so later compilers are checked against it.
+		replace := opts.force && !measured[key]
+		if err := b.measure(ctx, binary, c.Variant, opts.output, database, key, replace); err != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", key, err))
+			continue
 		}
+		measured[key] = true
 	}
 	fmt.Fprintf(b.log, "Finished %s (%s) in %s\n", c.Name, strings.Join(pending, ", "), time.Since(started).Round(time.Millisecond))
 	return errors.Join(failures...)
@@ -220,7 +224,7 @@ func (b *cargoBuilder) recordCompiler(ctx context.Context, compiler string, targ
 			return fmt.Errorf("unsupported Rust target %q", target)
 		}
 
-		saved, err := saveMeasurement(ctx, output, rustabi.Measurement{Compiler: profile})
+		saved, err := saveMeasurement(ctx, output, rustabi.Measurement{Compiler: profile}, false)
 		if err != nil {
 			return err
 		}
@@ -230,13 +234,13 @@ func (b *cargoBuilder) recordCompiler(ctx context.Context, compiler string, targ
 	return nil
 }
 
-func (b *cargoBuilder) measure(ctx context.Context, binary, variant, output string, database *rustabi.Database, key string) error {
+func (b *cargoBuilder) measure(ctx context.Context, binary, variant, output string, database *rustabi.Database, key string, replace bool) error {
 	measured, err := rustabi.Inspect(binary)
 	if err != nil {
 		return err
 	}
 	measured.Variant = variant
-	saved, err := saveMeasurement(ctx, output, measured)
+	saved, err := saveMeasurement(ctx, output, measured, replace)
 	if err != nil {
 		return err
 	}

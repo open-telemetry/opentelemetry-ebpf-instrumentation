@@ -118,6 +118,8 @@ func (d *fixtureDWARF) structure(name string, size uint16, fields ...fixtureMemb
 	d.info = append(d.info, 0)
 }
 
+const fixtureRustlsVersion = "0.23.48"
+
 func TestInspectRustcRustls(t *testing.T) {
 	measured, err := Inspect("testdata/rustls/rustls.elf")
 	require.NoError(t, err)
@@ -130,7 +132,7 @@ func TestInspectRustcRustls(t *testing.T) {
 	require.Len(t, measured.Types, len(expected))
 	for _, record := range measured.Types {
 		require.Equal(t, "rustls", record.Library)
-		require.Equal(t, "0.23.47", record.Version)
+		require.Equal(t, fixtureRustlsVersion, record.Version)
 		require.Equal(t, expected[record.Type], record.Fields, record.Type)
 	}
 }

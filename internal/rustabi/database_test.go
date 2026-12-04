@@ -116,6 +116,44 @@ func TestDatabaseRejectsCompilerDependentLayouts(t *testing.T) {
 	}
 }
 
+func TestDatabaseReplaceSupersedesRecordsOnItsArchitecture(t *testing.T) {
+	measurement := func(arch, rustc, version, variant string) Measurement {
+		m := sampleMeasurement()
+		m.Compiler = Profile{Arch: arch, Rustc: rustc, CompilerCommit: arch + "-" + rustc}
+		m.Variant = variant
+		m.Types[0].Version = version
+		return m
+	}
+
+	var database Database
+	for _, compiler := range []Profile{{Arch: "amd64", Rustc: "1.99.0"}, {Arch: "amd64", Rustc: "1.100.0"}, {Arch: "arm64", Rustc: "1.100.0"}} {
+		for _, version := range []string{"0.22.4", "0.23.47"} {
+			require.NoError(t, database.Add(measurement(compiler.Arch, compiler.Rustc, version, "minimal")))
+		}
+	}
+	require.NoError(t, database.Add(measurement("amd64", "1.100.0", "0.23.47", "tls12")))
+	profiles := slices.Clone(database.Profiles)
+
+	corrected := measurement("amd64", "1.101.0", "0.23.47", "minimal")
+	corrected.Types[0].Fields["buffer"] = 8
+	require.NoError(t, database.Replace(corrected))
+
+	for _, tc := range []struct {
+		arch, version, variant string
+		buffer                 uint32
+	}{
+		{"amd64", "0.23.47", "minimal", 8},
+		{"amd64", "0.22.4", "minimal", 0},
+		{"amd64", "0.23.47", "tls12", 0},
+		{"arm64", "0.23.47", "minimal", 0},
+	} {
+		selected, err := selectVariantType(Build{Arch: tc.arch}, database, readerMeasurement, tc.version, tc.variant)
+		require.NoError(t, err, "%s %s %s", tc.arch, tc.version, tc.variant)
+		require.Equal(t, map[string]uint32{"buffer": tc.buffer}, selected.Fields, "%s %s %s", tc.arch, tc.version, tc.variant)
+	}
+	require.Subset(t, database.Profiles, profiles, "compiler records identify executables, so replacement keeps them")
+}
+
 func TestDatabaseWriteDeterministic(t *testing.T) {
 	first := sampleMeasurement()
 	second := sampleMeasurement()

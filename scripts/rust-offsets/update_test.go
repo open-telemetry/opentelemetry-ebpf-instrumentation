@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"debug/elf"
 	"encoding/binary"
@@ -35,7 +36,7 @@ func TestConcurrentMeasurementsPreserveCompilerSupport(t *testing.T) {
 			m := measured
 			m.Compiler.CompilerCommit = fmt.Sprintf("compiler-%d", i)
 			m.Types = slices.Clone(m.Types)
-			_, err := saveMeasurement(t.Context(), path, m)
+			_, err := saveMeasurement(t.Context(), path, m, false)
 			results <- err
 		}()
 	}
@@ -56,12 +57,12 @@ func TestFailedMeasurementPreservesDatabase(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "offsets.json")
 	measured, err := rustabi.Inspect("../../internal/rustabi/testdata/rustls/rustls.elf")
 	require.NoError(t, err)
-	_, err = saveMeasurement(t.Context(), path, measured)
+	_, err = saveMeasurement(t.Context(), path, measured, false)
 	require.NoError(t, err)
 	before, err := os.ReadFile(path)
 	require.NoError(t, err)
 	measured.Types[0].Fields["buffer"]++
-	_, err = saveMeasurement(t.Context(), path, measured)
+	_, err = saveMeasurement(t.Context(), path, measured, false)
 	require.ErrorContains(t, err, "conflicting offsets")
 	after, err := os.ReadFile(path)
 	require.NoError(t, err)
@@ -79,7 +80,7 @@ func TestBuildDirectoryCanContainDatabase(t *testing.T) {
 	result := make(chan error, 1)
 	go func() {
 		result <- withBuildLock(t.Context(), work, func() error {
-			_, err := saveMeasurement(t.Context(), filepath.Join(work, "offsets.json"), measured)
+			_, err := saveMeasurement(t.Context(), filepath.Join(work, "offsets.json"), measured, false)
 			return err
 		})
 	}()
@@ -213,7 +214,7 @@ for target in $targets; do
     printf '{"reason":"compiler-artifact","executable":"%s"}\n' "$binary"
 done
 `)
-	versions := releaseConfig{Toolchains: []string{"1.100.0"}, Targets: []string{amd64Target, arm64Target}, Rustls: []string{"0.23.47"}}
+	versions := releaseConfig{Toolchains: []string{"1.100.0"}, Targets: []string{amd64Target, arm64Target}, Rustls: []string{fixtureRustlsVersion}}
 	opts := options{output: filepath.Join(builder.root, offsetsPath)}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -221,16 +222,16 @@ done
 	require.ErrorIs(t, builder.update(ctx, versions, opts), context.Canceled)
 	database, err := rustabi.Load(opts.output)
 	require.NoError(t, err)
-	require.True(t, database.HasRustlsOffsets("amd64", "0.23.47", "minimal"))
-	require.True(t, database.HasRustlsOffsets("arm64", "0.23.47", "minimal"))
-	require.False(t, database.HasRustlsOffsets("amd64", "0.23.47", "tls12"))
-	require.NoDirExists(t, filepath.Join(builder.work, "1.100.0", "rustls-0.23.47-minimal"))
+	require.True(t, database.HasRustlsOffsets("amd64", fixtureRustlsVersion, "minimal"))
+	require.True(t, database.HasRustlsOffsets("arm64", fixtureRustlsVersion, "minimal"))
+	require.False(t, database.HasRustlsOffsets("amd64", fixtureRustlsVersion, "tls12"))
+	require.NoDirExists(t, filepath.Join(builder.work, "1.100.0", "rustls-"+fixtureRustlsVersion+"-minimal"))
 	builder.log = io.Discard
 	require.NoError(t, builder.update(t.Context(), versions, opts))
 	database, err = rustabi.Load(opts.output)
 	require.NoError(t, err)
-	require.True(t, database.HasRustlsOffsets("amd64", "0.23.47", "tls12"))
-	require.True(t, database.HasRustlsOffsets("arm64", "0.23.47", "tls12"))
+	require.True(t, database.HasRustlsOffsets("amd64", fixtureRustlsVersion, "tls12"))
+	require.True(t, database.HasRustlsOffsets("arm64", fixtureRustlsVersion, "tls12"))
 	projects, err := filepath.Glob(filepath.Join(builder.work, "1.100.0", "rustls-*"))
 	require.NoError(t, err)
 	require.Empty(t, projects)
@@ -248,7 +249,7 @@ done
 		build := rustabi.Build{Arch: arch, CompilerCommit: newCommit}
 		require.Equal(t, "1.101.0", database.InferBuild(build).Rustc)
 		require.NoError(t, database.CheckCompiler(build))
-		require.True(t, database.HasRustlsOffsets(arch, "0.23.47", "tls12"))
+		require.True(t, database.HasRustlsOffsets(arch, fixtureRustlsVersion, "tls12"))
 	}
 	built, err := os.ReadFile(calls)
 	require.NoError(t, err)
@@ -364,7 +365,7 @@ func TestRecordedOffsetsSkipFixtureAndSourceChanges(t *testing.T) {
 func TestPartialBuildSavesOnlyReportedTargets(t *testing.T) {
 	builder := testBuilder(t)
 	fakeRustc(t, "1.100.1", "20ddd01716a87c0fcf06ae4752d85a4abc15bcdf")
-	c := fixtureCase{Name: "rustls-0.23.47-minimal", Library: "rustls", Version: "0.23.47", Variant: "minimal"}
+	c := fixtureCase{Name: "rustls-" + fixtureRustlsVersion + "-minimal", Library: "rustls", Version: fixtureRustlsVersion, Variant: "minimal"}
 	var versions releaseConfig
 	require.NoError(t, readJSON(filepath.Join(builder.root, versionsPath), &versions))
 	opts := options{output: filepath.Join(builder.root, offsetsPath), cases: []string{c.Name}}
@@ -411,6 +412,86 @@ exit "$RUST_TEST_EXIT"
 	require.Equal(t, arm64Target+"\n", string(built), "resume must build only the missing target")
 }
 
+func TestForcedUpdateReplacesRecordedOffsets(t *testing.T) {
+	builder := testBuilder(t)
+	toolchains := []string{"1.100.0", "1.101.0"}
+	fixture := filepath.Join(fixtureBinaries(t), amd64Target)
+	data, err := os.ReadFile(fixture)
+	require.NoError(t, err)
+	fixtures := t.TempDir()
+	for _, toolchain := range toolchains {
+		// Each toolchain's executable must identify its own compiler, as a real build would.
+		renamed := bytes.ReplaceAll(data, []byte("rustc version "+toolchains[0]), []byte("rustc version "+toolchain))
+		require.NoError(t, os.WriteFile(filepath.Join(fixtures, toolchain), renamed, 0o644))
+	}
+	t.Setenv("RUST_TEST_FIXTURES", fixtures)
+	fakeCargo(t, `
+test "$2" = build
+toolchain="${1#+}"
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --target-dir) shift; target_dir="$1" ;;
+        --target=*) target="${1#--target=}" ;;
+    esac
+    shift
+done
+binary="$target_dir/$target/debug/rustls-offsets"
+mkdir -p "${binary%/*}"
+cp "$RUST_TEST_FIXTURES/$toolchain" "$binary"
+printf '{"reason":"compiler-artifact","executable":"%s"}\n' "$binary"
+`)
+	bin := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "rustc"), []byte(`#!/bin/sh
+set -eu
+test "$2" = -vV
+printf 'release: %s\ncommit-hash: 0ef1bc386059596dada8fb65b50425aab2ea637a\n' "${1#+}"
+`), 0o755))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	stale, err := rustabi.Inspect(fixture)
+	require.NoError(t, err)
+	version := stale.Types[0].Version
+	c := fixtureCase{Name: "rustls-" + version + "-minimal", Library: "rustls", Version: version, Variant: "minimal"}
+	opts := options{
+		output: filepath.Join(builder.root, offsetsPath), force: true,
+		toolchains: toolchains, targets: []string{amd64Target}, cases: []string{c.Name},
+	}
+	stale.Compiler.Rustc = "1.99.0"
+	stale.Variant = c.Variant
+	stale.Types[0].Fields["buffer"]++
+	_, err = saveMeasurement(t.Context(), opts.output, stale, false)
+	require.NoError(t, err)
+
+	var versions releaseConfig
+	require.NoError(t, readJSON(filepath.Join(builder.root, versionsPath), &versions))
+	require.NoError(t, builder.update(t.Context(), versions, opts))
+
+	database, err := rustabi.Load(opts.output)
+	require.NoError(t, err)
+	require.Equal(t, toolchains, recordedCompilers(database, "amd64", version, c.Variant),
+		"the first forced measurement replaces the stale record and later compilers in the run add to it")
+	corrected, err := rustabi.Inspect(fixture)
+	require.NoError(t, err)
+	corrected.Variant = c.Variant
+	require.NoError(t, database.Add(corrected), "the recorded layout must be the remeasured one")
+}
+
+func recordedCompilers(database rustabi.Database, arch, version, variant string) []string {
+	var compilers []string
+	for _, entry := range database.Libraries {
+		if entry.Library != "rustls" || entry.Variant != variant || !slices.Contains(entry.Versions, version) {
+			continue
+		}
+		for _, index := range entry.Builds {
+			if profile := database.Profiles[index]; profile.Arch == arch {
+				compilers = append(compilers, profile.Rustc)
+			}
+		}
+	}
+	slices.Sort(compilers)
+	return slices.Compact(compilers)
+}
+
 func BenchmarkCachedUpdate(b *testing.B) {
 	builder := testBuilder(b)
 	builder.cleanBuilds = true
@@ -425,6 +506,8 @@ func BenchmarkCachedUpdate(b *testing.B) {
 		require.NoError(b, builder.update(b.Context(), versions, opts))
 	}
 }
+
+const fixtureRustlsVersion = "0.23.48"
 
 func fixtureBinaries(t *testing.T) string {
 	t.Helper()

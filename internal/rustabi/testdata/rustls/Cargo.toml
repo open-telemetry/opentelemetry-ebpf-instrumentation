@@ -5,7 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
-rustls = { version = "=0.23.47", default-features = false, features = ["std"] }
+rustls = { version = "=0.23.48", default-features = false, features = ["std"] }
 
 [profile.dev]
 strip = false

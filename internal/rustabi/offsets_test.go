@@ -413,12 +413,12 @@ func TestMixedRustlsSourcesCannotSelectRegistryOffsets(t *testing.T) {
 		{"untracked dependency", jsonString("local"), "runtime", "serde", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			registry := rustAuditablePackage{Name: "rustls", Version: "0.23.47", Source: jsonString("crates.io"), Kind: "runtime"}
-			other := rustAuditablePackage{Name: tc.library, Version: "0.23.47", Source: tc.source, Kind: tc.kind}
+			registry := rustAuditablePackage{Name: "rustls", Version: fixtureRustlsVersion, Source: jsonString("crates.io"), Kind: "runtime"}
+			other := rustAuditablePackage{Name: tc.library, Version: fixtureRustlsVersion, Source: tc.source, Kind: tc.kind}
 			// Identical versions from different sources must not be deduplicated into a registry release.
 			for _, packages := range [][]rustAuditablePackage{{registry, other}, {other, registry}} {
 				f := testELF(t, []testELFSection{
-					{Name: ".rodata", Data: []byte("/vendor/rustls-0.23.47/src/lib.rs")},
+					{Name: ".rodata", Data: []byte("/vendor/rustls-" + fixtureRustlsVersion + "/src/lib.rs")},
 					{Name: rustAuditableSection, Data: zlibData(t, auditableData(t, packages...))},
 				})
 				database, build := measuredDatabase(t)

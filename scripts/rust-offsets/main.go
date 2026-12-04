@@ -72,7 +72,7 @@ func parseOptions(args []string, stderr io.Writer) (options, error) {
 	flags.BoolVar(&opts.offline, "offline", false, "use installed compilers and cached Cargo dependencies")
 	flags.DurationVar(&opts.maxDuration, "max-duration", 0, "stop after this duration, preserving completed measurements (0 means unlimited)")
 	flags.BoolVar(&opts.cleanBuilds, "clean-builds", false, "discard Rustls build artifacts and generated fixture directories to bound disk use")
-	flags.BoolVar(&opts.force, "force", false, "remeasure recorded fixtures")
+	flags.BoolVar(&opts.force, "force", false, "remeasure recorded fixtures and replace their offsets")
 	flags.BoolVar(&opts.refreshLocks, "refresh-locks", false, "refresh dependency snapshots")
 	if err := flags.Parse(args); err != nil {
 		return opts, err
@@ -148,11 +148,11 @@ func inspect(ctx context.Context, binary, output, variant string) error {
 		return err
 	}
 	measured.Variant = variant
-	_, err = saveMeasurement(ctx, output, measured)
+	_, err = saveMeasurement(ctx, output, measured, false)
 	return err
 }
 
-func saveMeasurement(ctx context.Context, output string, measured rustabi.Measurement) (rustabi.Database, error) {
+func saveMeasurement(ctx context.Context, output string, measured rustabi.Measurement, replace bool) (rustabi.Database, error) {
 	var database rustabi.Database
 	err := withDirectoryLock(ctx, filepath.Dir(output), func() error {
 		var err error
@@ -160,7 +160,11 @@ func saveMeasurement(ctx context.Context, output string, measured rustabi.Measur
 		if err != nil {
 			return err
 		}
-		if err := database.Add(measured); err != nil {
+		save := database.Add
+		if replace {
+			save = database.Replace
+		}
+		if err := save(measured); err != nil {
 			return err
 		}
 		return database.Write(output)
