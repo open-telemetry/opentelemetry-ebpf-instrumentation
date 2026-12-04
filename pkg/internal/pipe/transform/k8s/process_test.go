@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app"
+	ebpfcommon "go.opentelemetry.io/obi/pkg/ebpf/common"
 	"go.opentelemetry.io/obi/pkg/export/imetrics"
 	"go.opentelemetry.io/obi/pkg/internal/helpers/container"
 	"go.opentelemetry.io/obi/pkg/kube"
@@ -89,12 +90,13 @@ func (f *fakeProcesses) startTime(pid app.PID) (uint64, error) {
 
 func newTestProcessPods(store *kube.Store, byCgroup bool, procs *fakeProcesses) *processPods {
 	return &processPods{
-		log:          log(),
-		store:        store,
-		infoForPID:   procs.infoForPID,
-		startTime:    procs.startTime,
-		byCgroup:     byCgroup,
-		containerIDs: newContainerIDCache(byCgroup),
+		log:               log(),
+		store:             store,
+		infoForPID:        procs.infoForPID,
+		startTime:         procs.startTime,
+		byCgroup:          byCgroup,
+		pidNamespaceKnown: true,
+		containerIDs:      newContainerIDCache(byCgroup),
 	}
 }
 
@@ -287,4 +289,21 @@ func TestProcessPodsSkipsAHostProcessThatReusedThePid(t *testing.T) {
 	assert.Nil(t, pods.pod(testRootCgroupID, testHostPID, testSocketStartNs))
 	assert.Nil(t, pods.pod(testRootCgroupID, testHostPID, testSocketStartNs))
 	assert.Equal(t, 2, procs.calls, "the answer of a later process is not cached")
+}
+
+func TestProcessPodsWithoutPIDNamespaceReadsNothing(t *testing.T) {
+	store := newTestStore()
+	addHostNetworkPod(store)
+	procs := inTestContainer(testPID)
+	pods := newTestProcessPods(store, true, procs)
+	pods.pidNamespaceKnown = false
+
+	assert.Nil(t, pods.pod(testCgroupID, testPID, testSocketStartNs))
+	assert.Equal(t, 0, procs.calls)
+}
+
+func TestNewProcessPodsFollowsThePIDNamespace(t *testing.T) {
+	pods := newProcessPods(newTestStore())
+
+	assert.Equal(t, ebpfcommon.PIDNamespaceKnown(), pods.pidNamespaceKnown)
 }

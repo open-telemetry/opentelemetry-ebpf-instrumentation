@@ -12,6 +12,7 @@ import (
 	"github.com/hashicorp/golang-lru/v2/expirable"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app"
+	ebpfcommon "go.opentelemetry.io/obi/pkg/ebpf/common"
 	"go.opentelemetry.io/obi/pkg/internal/helpers/container"
 	ikube "go.opentelemetry.io/obi/pkg/internal/kube"
 	"go.opentelemetry.io/obi/pkg/internal/procs"
@@ -38,6 +39,8 @@ type processPods struct {
 	startTime  func(app.PID) (uint64, error)
 	// on cgroup v1 and hybrid hosts processes of different containers can share a cgroup id
 	byCgroup bool
+	// false when the recorded pids may be host pids that /proc numbers as other processes
+	pidNamespaceKnown bool
 	// keyed by the cgroup id where it names a container (pure cgroup v2), else by the pid;
 	// "" when the process is not in a container
 	containerIDs *expirable.LRU[uint64, string]
@@ -45,13 +48,18 @@ type processPods struct {
 
 func newProcessPods(store *kube.Store) *processPods {
 	byCgroup, _ := cgroupv2.Enabled()
+	pidNamespaceKnown := ebpfcommon.PIDNamespaceKnown()
+	if !pidNamespaceKnown {
+		log().Info("can't read the pid namespace of /proc: hostNetwork pods keep the labels of their Node")
+	}
 	return &processPods{
-		log:          log(),
-		store:        store,
-		infoForPID:   container.InfoForPID,
-		startTime:    procs.StartTime,
-		byCgroup:     byCgroup,
-		containerIDs: newContainerIDCache(byCgroup),
+		log:               log(),
+		store:             store,
+		infoForPID:        container.InfoForPID,
+		startTime:         procs.StartTime,
+		byCgroup:          byCgroup,
+		pidNamespaceKnown: pidNamespaceKnown,
+		containerIDs:      newContainerIDCache(byCgroup),
 	}
 }
 
@@ -69,6 +77,10 @@ func containerIDCacheTTL(byCgroup bool) time.Duration {
 
 // socketStartNs is when the tracer recorded pid: a process that started after it only reused the pid.
 func (p *processPods) pod(cgroupID uint64, pid uint32, socketStartNs uint64) *ikube.CachedObjMeta {
+	if !p.pidNamespaceKnown {
+		return nil
+	}
+
 	key := uint64(pid)
 	if p.byCgroup {
 		key = cgroupID
