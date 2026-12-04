@@ -160,12 +160,16 @@ func (s *sum[N]) cumulative(dest *sdkmetricdata.Aggregation) int {
 // newPrecomputedSum returns an aggregator that summarizes a set of
 // observatrions as their arithmetic sum. Each sum is scoped by attributes and
 // the aggregation cycle the measurements were made in.
-func newPrecomputedSum[N int64 | float64](monotonic bool, limit int, r func() exemplar.FilteredReservoir[N]) *precomputedSum[N] {
+func newPrecomputedSum[N int64 | float64](temporality sdkmetricdata.Temporality, monotonic bool, limit int, r func() exemplar.FilteredReservoir[N]) *precomputedSum[N] {
+	var starts map[attribute.Distinct]time.Time
+	if temporality != sdkmetricdata.DeltaTemporality {
+		starts = make(map[attribute.Distinct]time.Time)
+	}
 	return &precomputedSum[N]{
 		valueMap:  newValueMap[N](limit, r),
 		monotonic: monotonic,
 		start:     now(),
-		starts:    make(map[attribute.Distinct]time.Time),
+		starts:    starts,
 	}
 }
 
@@ -185,8 +189,10 @@ func (s *precomputedSum[N]) measure(ctx context.Context, value N, fltrAttr attri
 	defer s.Unlock()
 
 	key := s.measureLocked(ctx, value, fltrAttr, droppedAttr)
-	if _, ok := s.starts[key]; !ok {
-		s.starts[key] = now()
+	if s.starts != nil {
+		if _, ok := s.starts[key]; !ok {
+			s.starts[key] = now()
+		}
 	}
 }
 
@@ -254,20 +260,24 @@ func (s *precomputedSum[N]) cumulative(dest *sdkmetricdata.Aggregation) int {
 	t := now()
 	n := len(s.values)
 	dPts := reset(sData.DataPoints, n, n)
+	newStarts := make(map[attribute.Distinct]time.Time, n)
 
 	var i int
 	for key, val := range s.values {
+		start := s.starts[key]
 		dPts[i].Attributes = val.attrs
-		dPts[i].StartTime = s.starts[key]
+		dPts[i].StartTime = start
 		dPts[i].Time = t
 		dPts[i].Value = val.n
 		collectExemplars(&dPts[i].Exemplars, val.res.Collect)
 
+		newStarts[key] = start
 		i++
 	}
 
 	// Unused attribute sets do not report.
 	clear(s.values)
+	s.starts = newStarts
 
 	sData.DataPoints = dPts
 	*dest = sData

@@ -5,6 +5,7 @@ package aggregate
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -284,4 +285,83 @@ func TestDeltaStartTimeAdvancesPerCycle(t *testing.T) {
 	if !ok || !dp2.StartTime.Equal(t1) || !dp2.Time.Equal(t2) {
 		t.Fatalf("cycle 2 = (%+v, ok=%v), want start=%v time=%v", dp2, ok, t1, t2)
 	}
+}
+
+func TestPrecomputedSumChurnBoundsState(t *testing.T) {
+	t0 := time.Unix(1_700_000_000, 0).UTC()
+	ctx := context.Background()
+	steady := attribute.NewSet(attribute.String("route", "/steady"))
+
+	t.Run("Cumulative", func(t *testing.T) {
+		advance := withFakeClock(t, t0)
+		s := newPrecomputedSum[int64](sdkmetricdata.CumulativeTemporality, true, 0, Builder[int64]{}.resFunc())
+
+		steadyStart := advance(time.Minute)
+		var agg sdkmetricdata.Aggregation
+		for i := range 50 {
+			churn := attribute.NewSet(attribute.String("route", fmt.Sprintf("/churn-%d", i)))
+			s.measure(ctx, int64(i+1), steady, nil)
+			s.measure(ctx, 1, churn, nil)
+
+			advance(time.Minute)
+			s.cumulative(&agg)
+
+			if got := len(s.starts); got != 2 {
+				t.Fatalf("cycle %d: len(starts) = %d, want 2", i, got)
+			}
+			dp, ok := findSumPoint[int64](t, agg, "/steady")
+			if !ok || !dp.StartTime.Equal(steadyStart) {
+				t.Fatalf("cycle %d: /steady = (%+v, ok=%v), want start=%v", i, dp, ok, steadyStart)
+			}
+		}
+
+		// Omitting transient attribute sets drops them cleanly; re-observing gets a new start.
+		advance(time.Minute)
+		s.measure(ctx, 99, steady, nil)
+		s.cumulative(&agg)
+		if got := len(s.starts); got != 1 {
+			t.Fatalf("after omitting churn: len(starts) = %d, want 1", got)
+		}
+
+		reobservedStart := advance(time.Minute)
+		reobserved := attribute.NewSet(attribute.String("route", "/churn-0"))
+		s.measure(ctx, 7, steady, nil)
+		s.measure(ctx, 3, reobserved, nil)
+		s.cumulative(&agg)
+		dp, ok := findSumPoint[int64](t, agg, "/churn-0")
+		if !ok || !dp.StartTime.Equal(reobservedStart) {
+			t.Fatalf("reobserved /churn-0 = (%+v, ok=%v), want start=%v", dp, ok, reobservedStart)
+		}
+	})
+
+	t.Run("Delta", func(t *testing.T) {
+		advance := withFakeClock(t, t0)
+		s := newPrecomputedSum[int64](sdkmetricdata.DeltaTemporality, true, 0, Builder[int64]{}.resFunc())
+		if s.starts != nil {
+			t.Fatalf("delta precomputedSum allocated starts map")
+		}
+
+		prevEnd := t0
+		var agg sdkmetricdata.Aggregation
+		for i := range 50 {
+			churn := attribute.NewSet(attribute.String("route", fmt.Sprintf("/churn-%d", i)))
+			s.measure(ctx, int64(i+1), steady, nil)
+			s.measure(ctx, 1, churn, nil)
+
+			cycleEnd := advance(time.Minute)
+			s.delta(&agg)
+
+			if s.starts != nil {
+				t.Fatalf("cycle %d: delta precomputedSum retains starts map", i)
+			}
+			if got := len(s.reported); got != 2 {
+				t.Fatalf("cycle %d: len(reported) = %d, want 2", i, got)
+			}
+			dp, ok := findSumPoint[int64](t, agg, "/steady")
+			if !ok || dp.Value != 1 || !dp.StartTime.Equal(prevEnd) || !dp.Time.Equal(cycleEnd) {
+				t.Fatalf("cycle %d: /steady = (%+v, ok=%v), want value=1 start=%v time=%v", i, dp, ok, prevEnd, cycleEnd)
+			}
+			prevEnd = cycleEnd
+		}
+	})
 }
