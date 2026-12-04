@@ -110,8 +110,8 @@ const (
 )
 
 // eventTypeCustomSpan is private transport plumbing, not a public event type.
-// Keep its wire value in sync with k_event_type_custom_span in event_defs.h.
-const eventTypeCustomSpan uint8 = 35
+// Keep its high wire value in sync with k_event_type_custom_span in event_defs.h.
+const eventTypeCustomSpan uint8 = 240
 
 // Kernel-side classification. These alias the bpf2go-generated constants
 // derived from enum protocol_type in bpf/common/connection_info.h, so kernel

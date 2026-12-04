@@ -43,6 +43,6 @@ enum event_type : u8 {
     k_event_type_process_exec = 34,
 };
 
-// Custom spans use an internal transport event ID. Keep this outside
-// event_type so bpf2go does not expose it as part of the generated API.
-#define k_event_type_custom_span 35
+// Custom spans use a private high-valued transport ID, outside the sequential
+// event_type range. Reserve this value for private transport use.
+#define k_event_type_custom_span 240

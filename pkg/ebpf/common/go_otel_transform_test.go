@@ -77,7 +77,7 @@ func TestReadBPFTraceAsSpanGoAutoSpan(t *testing.T) {
 }
 
 func TestReadBPFTraceAsSpanCustomSpan(t *testing.T) {
-	assert.Equal(t, uint8(35), eventTypeCustomSpan)
+	assert.Equal(t, uint8(240), eventTypeCustomSpan)
 	payload := marshalAutoSpanPayload(t, validAutoSpanTraces())
 	record := goAutoSpanRecord(payload, uint32(len(payload)))
 	record.RawSample[0] = eventTypeCustomSpan
