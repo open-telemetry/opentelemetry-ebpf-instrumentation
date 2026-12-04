@@ -43,6 +43,6 @@ enum event_type : u8 {
     k_event_type_process_exec = 34,
 };
 
-// Custom spans use a private high-valued transport ID, outside the sequential
-// event_type range. Reserve this value for private transport use.
-#define k_event_type_custom_span 240
+// Keep this private transport ID outside event_type so it is not exposed as a
+// public Go event constant.
+enum private_custom_span_event_type : u8 { k_event_type_custom_span = 240 };
