@@ -422,6 +422,74 @@ func TestCumulativeMetricsResetStartTimeOnRemove(t *testing.T) {
 	}
 }
 
+func TestObservableCounterOmittedSeriesResetsStartTime(t *testing.T) {
+	reader := NewManualReader()
+	meter := NewMeterProvider(WithReader(reader)).Meter("observable-churn")
+	obsCounter, err := meter.Int64ObservableCounter("async_requests")
+	if err != nil {
+		t.Fatalf("create observable counter: %v", err)
+	}
+
+	steadyAttrs := attribute.NewSet(attribute.String("route", "/steady"))
+	transientAttrs := attribute.NewSet(attribute.String("route", "/transient"))
+	var includeTransient atomic.Bool
+	includeTransient.Store(true)
+
+	_, err = meter.RegisterCallback(func(_ context.Context, o api.Observer) error {
+		o.ObserveInt64(obsCounter, 10, api.WithAttributeSet(steadyAttrs))
+		if includeTransient.Load() {
+			o.ObserveInt64(obsCounter, 5, api.WithAttributeSet(transientAttrs))
+		}
+		return nil
+	}, obsCounter)
+	if err != nil {
+		t.Fatalf("register callback: %v", err)
+	}
+
+	findPoint := func(data metricdata.ResourceMetrics, route string) metricdata.DataPoint[int64] {
+		t.Helper()
+		for _, dp := range findMetricByName(t, data, "async_requests").Data.(metricdata.Sum[int64]).DataPoints {
+			if val, ok := dp.Attributes.Value("route"); ok && val.AsString() == route {
+				return dp
+			}
+		}
+		t.Fatalf("route %q not found", route)
+		return metricdata.DataPoint[int64]{}
+	}
+
+	var first metricdata.ResourceMetrics
+	if err := reader.Collect(t.Context(), &first); err != nil {
+		t.Fatalf("first collect: %v", err)
+	}
+	firstSteady := findPoint(first, "/steady")
+	firstTransient := findPoint(first, "/transient")
+
+	// Cycle 2 omits /transient so its cumulative start tracking is pruned.
+	includeTransient.Store(false)
+	var omitted metricdata.ResourceMetrics
+	if err := reader.Collect(t.Context(), &omitted); err != nil {
+		t.Fatalf("second collect: %v", err)
+	}
+
+	time.Sleep(2 * time.Millisecond)
+
+	// Cycle 3 re-observes /transient; /steady keeps its start while /transient resets.
+	includeTransient.Store(true)
+	var third metricdata.ResourceMetrics
+	if err := reader.Collect(t.Context(), &third); err != nil {
+		t.Fatalf("third collect: %v", err)
+	}
+	thirdSteady := findPoint(third, "/steady")
+	thirdTransient := findPoint(third, "/transient")
+
+	if !thirdSteady.StartTime.Equal(firstSteady.StartTime) {
+		t.Errorf("steady StartTime changed after sibling omission: first=%v third=%v", firstSteady.StartTime, thirdSteady.StartTime)
+	}
+	if !thirdTransient.StartTime.After(firstTransient.StartTime) {
+		t.Errorf("re-observed transient StartTime did not reset: first=%v third=%v", firstTransient.StartTime, thirdTransient.StartTime)
+	}
+}
+
 func findMetricByName(t *testing.T, data metricdata.ResourceMetrics, name string) metricdata.Metrics {
 	t.Helper()
 	for _, scope := range data.ScopeMetrics {
