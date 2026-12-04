@@ -203,6 +203,17 @@ With `stats.cidrs` configured, every stat metric carries `src.cidr` and `dst.cid
 
 With a stats GeoIP database configured (`stats.geo_ip` in Config v1, `capture.network.stats.enrichment.geo_ip` in Config v2), every stat metric carries `src.country`, `dst.country`, `src.asn` and `dst.asn`, looked up the same way as for network flows. Addresses the database does not know, such as private ranges, get empty values.
 
+#### Kubernetes source of hostNetwork pods in `obi_stat_tcp_io_bytes_total`
+
+The Kubernetes decorator finds the object of each side by IP. A pod with `hostNetwork: true` has the IP of its node, so by IP alone its traffic is labeled as the Node. For `obi_stat_tcp_io_bytes_total`, the first send or receive of a socket records the cgroup id and the pid of the current task, the pid as OBI's `/proc` numbers it ([bpf/pid/pid_ns.h](../bpf/pid/pid_ns.h)). User space maps them to a container with `/proc/<pid>/cgroup`, caches the container by cgroup id on cgroup v2 hosts and by pid for one minute on v1 and hybrid hosts, and takes the pod from the informer. When the IP gives a Node and the process is in a pod, that pod is the source ([pkg/internal/pipe/transform/k8s/process.go](../pkg/internal/pipe/transform/k8s/process.go)). A source IP that matches nothing, such as a loopback address, stays unlabeled as before. The source stays the Node, as before, in these cases:
+
+- Other metrics: the other `obi.stat.tcp.*` metrics and the network flow metrics record no process, so they still label hostNetwork traffic as the Node.
+- The remote side: the process is the one that owns the local socket, so a hostNetwork pod on the other end of a connection (`k8s.dst.*`) is still its node.
+- Short-lived processes: the process has to exist when user space first sees the socket, unless another process of its container was resolved before. On cgroup v1 and hybrid hosts processes of different containers can share a cgroup id, so the cache is by pid and only the process itself can answer.
+- Processes OBI cannot see: OBI resolves the pid in its own `/proc`. With `hostPID` it sees every process on the node; without it, or as a sidecar, only the processes in its pid namespace and below, and a socket of any other process records pid `0`.
+
+The first send or receive can also run in kernel context, for example a receive from `tcp_read_sock()` in a kernel worker (sunrpc, iSCSI) or in softirq. The task recorded then is not the owner of the socket: a kernel thread, whose source stays the Node, or the task the softirq interrupted, which can label the socket with the pod of an unrelated process. A sockmap redirect is similar: an `sk_msg` redirect sends on the target socket in the sender's syscall and records the sender, and an `sk_skb` redirect sends from a kernel worker.
+
 ### Performance considerations
 
 Some stat metrics attach to kernel functions that are called very frequently (e.g. `tcp_sendmsg_locked`, `tcp_cleanup_rbuf` for TCP IO). These probes add a small overhead on every call, so the aggregate cost is proportional to the rate of TCP sends/receives on the node. Consider:
