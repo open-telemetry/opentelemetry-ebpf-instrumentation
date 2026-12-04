@@ -62,6 +62,21 @@ func TestProcessesSkipServicesThatExportNoMetrics(t *testing.T) {
 	assert.Nil(t, processes.Get(uint32(testPID)))
 }
 
+func TestProcessesIgnoreTheLateCreationOfAnEarlierProcess(t *testing.T) {
+	service := svc.Attrs{UID: svc.UID{Name: "training", Namespace: "ml"}}
+
+	processes := NewProcesses()
+	processes.update(processEvent(exec.ProcessEventCreated, 100, service))
+
+	earlier := svc.Attrs{UID: svc.UID{Name: "earlier"}, ExportModes: services.NewExportModes()}
+	earlier.ExportModes.AllowTraces()
+	processes.update(processEvent(exec.ProcessEventCreated, 50, earlier))
+
+	process := processes.Get(uint32(testPID))
+	require.NotNil(t, process)
+	assert.Equal(t, service.UID, process.Service)
+}
+
 // A worker that inherits the service of an ancestor must report the service of
 // that ancestor, which is what decides whether its metrics are exported.
 func TestProcessesFollowTheServiceOfAnAncestor(t *testing.T) {

@@ -39,6 +39,10 @@ func main() {
 }
 
 func run(interval time.Duration, driverRoot string) error {
+	if interval <= 0 {
+		return fmt.Errorf("the interval must be positive, and it is %s", interval)
+	}
+
 	lib, err := openLibrary(driverRoot)
 	if err != nil {
 		return err

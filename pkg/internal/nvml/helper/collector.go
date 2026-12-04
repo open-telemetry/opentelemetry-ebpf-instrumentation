@@ -196,7 +196,7 @@ func (c *collector) sampleDevice(dev device) sample.Device {
 	add("hw.gpu.memory.usage", "", used)
 	add("hw.gpu.memory.reserved", "", reserved)
 	add("hw.gpu.memory.limit", "", total)
-	if used != nil && *total > 0 {
+	if used != nil && total != nil && *total > 0 {
 		add("hw.gpu.memory.utilization", "", new(*used / *total))
 	}
 
@@ -335,14 +335,16 @@ func runningProcesses(h uintptr, list func(device uintptr, count *uint32, infos 
 		return nil
 	}
 
-	// Leaves room for the processes that start between the two calls.
-	count *= 2
-	infos := make([]nvmlProcessInfo, count)
+	// Leaves room for the processes that start between the two calls. The
+	// wider type keeps a count that NVML reports close to its maximum from
+	// wrapping around to an empty slice.
+	infos := make([]nvmlProcessInfo, 2*uint64(count))
+	count = uint32(len(infos))
 	if list(h, &count, &infos[0]) != nvmlSuccess {
 		return nil
 	}
 
-	return infos[:count]
+	return infos[:min(count, uint32(len(infos)))]
 }
 
 // pollUtilization adds up the utilization that the processes had since the previous poll.
@@ -408,6 +410,11 @@ func (c *collector) recentUtilization(h uintptr, since uint64) map[uint32]usage 
 }
 
 func (c *collector) countXidErrors() {
+	// NVML reports no event without a set, which it only creates on the GPUs that support them.
+	if c.eventSet == 0 {
+		return
+	}
+
 	for range maxEventsPerSample {
 		var data nvmlEventData
 		if c.lib.EventSetWait(c.eventSet, &data, 0) != nvmlSuccess {

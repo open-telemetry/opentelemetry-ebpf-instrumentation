@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/obi/pkg/internal/nvml/sample"
@@ -30,14 +31,22 @@ type RunnerConfig struct {
 	DriverRoot string
 }
 
-var running sync.Map
+var (
+	running sync.Map
+	// starting counts the helpers that were forked and have no PID yet.
+	starting atomic.Int64
+)
 
-// IsHelper reports whether pid is a running NVML helper that OBI started, which
-// discovery skips instead of instrumenting it as a workload of the host.
+// IsHelper reports whether pid, which is a child of the OBI process, is an
+// NVML helper that OBI started, so that discovery skips it instead of
+// instrumenting it as a workload of the host. A helper that is being started
+// has no PID yet, so every child counts as one until it has.
 func IsHelper(pid int) bool {
-	_, ok := running.Load(pid)
+	if _, ok := running.Load(pid); ok {
+		return true
+	}
 
-	return ok
+	return starting.Load() > 0
 }
 
 // readSamples passes to handle each sample that the helper wrote to r, one per line.

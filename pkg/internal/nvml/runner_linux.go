@@ -104,11 +104,18 @@ func runOnce(ctx context.Context, cfg RunnerConfig, handle func(sample.Sample)) 
 		return fmt.Errorf("creating the NVML helper output pipe: %w", err)
 	}
 
-	if err := cmd.Start(); err != nil {
+	// Discovery can see the helper as soon as it is forked, before its PID is known.
+	starting.Add(1)
+	err = cmd.Start()
+	if err == nil {
+		running.Store(cmd.Process.Pid, struct{}{})
+	}
+	starting.Add(-1)
+
+	if err != nil {
 		return fmt.Errorf("starting the NVML helper in %s: %w", cfg.HostRoot, err)
 	}
 
-	running.Store(cmd.Process.Pid, struct{}{})
 	defer running.Delete(cmd.Process.Pid)
 
 	readErr := readSamples(stdout, handle)

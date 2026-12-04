@@ -66,8 +66,15 @@ func (p *Processes) update(event exec.ProcessEvent) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
+	tracked, isTracked := p.byPID[pid]
+
 	switch event.Type {
 	case exec.ProcessEventCreated:
+		// A late creation of an earlier process must not replace or remove the one that reused its PID.
+		if isTracked && tracked.startTime > startTime {
+			return
+		}
+
 		// A worker that inherits the service of an ancestor, such as a Python
 		// worker, reports the attributes of that ancestor, as the other
 		// metric exporters do.
@@ -84,7 +91,7 @@ func (p *Processes) update(event exec.ProcessEvent) {
 		}
 	case exec.ProcessEventTerminated:
 		// A late termination of an earlier process must not remove the one that reused its PID.
-		if tracked, ok := p.byPID[pid]; ok && tracked.startTime == startTime {
+		if isTracked && tracked.startTime == startTime {
 			delete(p.byPID, pid)
 		}
 	}

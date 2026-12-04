@@ -8,6 +8,7 @@ package agent // import "go.opentelemetry.io/obi/pkg/internal/gpuolly/agent"
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -40,6 +41,11 @@ func alog() *slog.Logger {
 // Run reports the GPU device metrics through the enabled metric exporters
 // until ctx is done.
 func Run(ctx context.Context, ctxInfo *global.ContextInfo, cfg *obi.Config) error {
+	// Config.Validate rejects it, but a program that embeds OBI as a library can skip it.
+	if cfg.GPUDevices.Interval <= 0 {
+		return fmt.Errorf("the GPU device metrics interval must be positive, and it is %s", cfg.GPUDevices.Interval)
+	}
+
 	alog().Info("starting GPU device metrics", "interval", cfg.GPUDevices.Interval)
 
 	snapshot := &gpuolly.Snapshot{}
