@@ -1,0 +1,123 @@
+name: PR CI
+
+on: # zizmor: ignore[dangerous-triggers] only reads workflow metadata and publishes checks; never checks out PR code
+  workflow_run:
+    workflows:
+      - PR CI trigger
+      - PR checks
+      - Lint
+      - Unit tests
+      - Unit tests (privileged)
+      - BPF unit tests
+      - Build test
+      - Integration tests
+      - Integration tests K8S
+      - OATS tests
+      - Integration tests VM
+      - Java Agent CI
+      - Node.js Span Bridge CI
+      - GitHub Actions Security Analysis with zizmor 🌈
+      - Markdown
+      - Go Trace API example
+      - Store Demo Architecture
+    types: [in_progress, completed]
+
+permissions: {}
+
+jobs:
+  aggregate:
+    name: Aggregate workflows
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: write
+    concurrency:
+      group: pr-ci-${{ github.event.workflow_run.head_sha }}
+      cancel-in-progress: false
+    steps:
+      - name: Mark required checks as pending
+        id: check
+        uses: LouisBrunner/checks-action@937cbbcde3259005b50746dc91cde29098aac2ff # v3.1.0
+        with:
+          token: ${{ github.token }}
+          sha: ${{ github.event.workflow_run.head_sha }}
+          name: Required checks
+          status: in_progress
+          details_url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+      - name: Evaluate required workflows
+        id: aggregate
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        env:
+          REQUIRED_WORKFLOWS: |
+            PR CI trigger
+            PR checks
+            Lint
+            Unit tests
+            Unit tests (privileged)
+            BPF unit tests
+            Build test
+            Integration tests
+            Integration tests K8S
+            OATS tests
+            Integration tests VM
+            Java Agent CI
+            Node.js Span Bridge CI
+            GitHub Actions Security Analysis with zizmor 🌈
+            Markdown
+            Go Trace API example
+            Store Demo Architecture
+        with:
+          script: |
+            const source = context.payload.workflow_run;
+            const required = new Set(process.env.REQUIRED_WORKFLOWS.trim().split('\n'));
+            const runs = await github.paginate(github.rest.actions.listWorkflowRunsForRepo, {
+              ...context.repo,
+              event: 'pull_request',
+              head_sha: source.head_sha,
+              per_page: 100,
+            });
+            const sourceIndex = runs.findIndex(run => run.id === source.id && required.has(run.name));
+            const maxFilteredRuns = 1000;
+            if (sourceIndex < 0 || runs.length >= maxFilteredRuns) {
+              throw new Error('Cannot confirm a complete set of workflow runs');
+            }
+            const current = runs[sourceIndex];
+            if (source.run_attempt > current.run_attempt ||
+                (source.run_attempt === current.run_attempt && source.status === 'completed')) {
+              runs[sourceIndex] = source;
+            }
+
+            const latest = new Map();
+            for (const run of runs.filter(run => required.has(run.name))) {
+              const pr = run.pull_requests?.length === 1 ? run.pull_requests[0] : undefined;
+              // Fork runs can omit PR identity. Keep those runs separate rather than hiding failures.
+              const key = pr
+                ? `${run.workflow_id}:${pr.number}:${pr.base.ref}:${pr.base.sha}`
+                : `run:${run.id}`;
+              if (!latest.has(key) || run.id > latest.get(key).id) {
+                latest.set(key, run);
+              }
+            }
+
+            const selected = [...latest.values()];
+            const passing = new Set(['success', 'neutral', 'skipped']);
+            core.setOutput('completed', selected.every(run => run.status === 'completed'));
+            for (const run of selected) {
+              core.info(`${run.name}: ${run.status} ${run.conclusion || ''} ${run.html_url}`);
+              if (run.status === 'completed' && !passing.has(run.conclusion)) {
+                core.setFailed(`Required workflow did not pass: ${run.html_url}`);
+              }
+            }
+
+      - name: Publish required check result
+        if: >-
+          always() && steps.check.outputs.check_id != '' &&
+          (steps.aggregate.outputs.completed == 'true' || job.status != 'success')
+        uses: LouisBrunner/checks-action@937cbbcde3259005b50746dc91cde29098aac2ff # v3.1.0
+        with:
+          token: ${{ github.token }}
+          check_id: ${{ steps.check.outputs.check_id }}
+          conclusion: ${{ job.status }}
