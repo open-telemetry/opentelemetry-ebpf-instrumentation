@@ -688,7 +688,7 @@
       "delegate": {
         "versions": {
           "oldest": "1.10.0",
-          "newest": "1.47.0"
+          "newest": "1.48.0"
         },
         "offsets": [
           {
@@ -706,7 +706,7 @@
       "spanID": {
         "versions": {
           "oldest": "1.0.0",
-          "newest": "1.47.0"
+          "newest": "1.48.0"
         },
         "offsets": [
           {
@@ -718,7 +718,7 @@
       "traceFlags": {
         "versions": {
           "oldest": "1.0.0",
-          "newest": "1.47.0"
+          "newest": "1.48.0"
         },
         "offsets": [
           {
@@ -730,7 +730,7 @@
       "traceID": {
         "versions": {
           "oldest": "1.0.0",
-          "newest": "1.47.0"
+          "newest": "1.48.0"
         },
         "offsets": [
           {
@@ -744,7 +744,7 @@
       "spanContext": {
         "versions": {
           "oldest": "1.35.0",
-          "newest": "1.47.0"
+          "newest": "1.48.0"
         },
         "offsets": [
           {
