@@ -288,6 +288,51 @@ func TestV2ToRuntimeRejectsNegativeChannelBufferLength(t *testing.T) {
 	require.EqualError(t, err, "capture.channels.buffer_len must be greater than or equal to zero")
 }
 
+func TestV2ToRuntimeRejectsNegativeDstNamesPerSource(t *testing.T) {
+	t.Parallel()
+
+	_, err := V2ToRuntime(&schema.Extension{
+		Version: schema.SupportedVersion,
+		Capture: schema.Capture{
+			Limits: schema.CaptureLimits{DstNamesPerSource: -1},
+		},
+	})
+	require.EqualError(t, err, "capture.limits.dst_names_per_source must be greater than or equal to zero")
+}
+
+func TestV2ToRuntimeFollowNATRequiresFirstCome(t *testing.T) {
+	t.Parallel()
+
+	parse := func(strategy string) *schema.Extension {
+		_, ext, err := schema.ParseStandaloneYAML([]byte(`file_format: "1.0"
+extensions:
+  obi:
+    version: "2.0"
+    capture:
+      network:
+        capture:
+          flow_lifecycle:
+            deduplication:
+              ` + strategy + `
+              follow_nat: true
+`))
+		require.NoError(t, err)
+		return ext
+	}
+
+	got, err := V2ToRuntime(parse(""))
+	require.NoError(t, err)
+	require.True(t, got.NetworkFlows.DeduperFollowNAT)
+
+	got, err = V2ToRuntime(parse("strategy: first_come"))
+	require.NoError(t, err)
+	require.True(t, got.NetworkFlows.DeduperFollowNAT)
+
+	_, err = V2ToRuntime(parse("strategy: none"))
+	require.EqualError(t, err,
+		"capture.network.capture.flow_lifecycle.deduplication.follow_nat requires the first_come strategy")
+}
+
 // A parsed v2 document that never mentions body_size_metrics inherits the default, which
 // matches what v1 emits for the "application" bundle. Existing v2 documents keep their
 // telemetry unchanged.
@@ -475,6 +520,52 @@ func TestV2ToRuntimeCompleteInstrumentationCanDisableAerospike(t *testing.T) {
 	require.NotContains(t, got.Prometheus.Instrumentations, instrumentations.InstrumentationAerospike)
 }
 
+func TestV2ISO8583Enablement(t *testing.T) {
+	for _, tc := range []struct {
+		section         string
+		traces, metrics bool
+	}{
+		{"", false, false},
+		{"{}", false, false},
+		{"{transmission_timezone: UTC}", false, false},
+		{"{enabled: {traces: true}}", true, false},
+		{"{enabled: {metrics: true}}", false, true},
+		{"{enabled: {traces: true, metrics: true}}", true, true},
+		{"{enabled: {traces: false, metrics: false}}", false, false},
+	} {
+		t.Run(tc.section, func(t *testing.T) {
+			doc := "version: \"2.0\"\n"
+			if tc.section != "" {
+				doc += "instrumentation:\n  iso8583: " + tc.section + "\n"
+			}
+			ext, err := schema.ParseReceiverYAML([]byte(doc))
+			require.NoError(t, err)
+			cfg, err := V2ToRuntime(ext)
+			require.NoError(t, err)
+			require.Equal(t, tc.traces || tc.metrics, cfg.InstrumentationSelection().ISO8583Enabled())
+			const iso = instrumentations.InstrumentationISO8583
+			require.Equal(t, tc.traces, instrumentations.NewInstrumentationSelection(cfg.Traces.Instrumentations).Enabled(iso))
+			require.Equal(t, tc.metrics, instrumentations.NewMetricInstrumentationSelection(cfg.OTELMetrics.Instrumentations).Enabled(iso))
+			require.Equal(t, tc.metrics, instrumentations.NewMetricInstrumentationSelection(cfg.Prometheus.Instrumentations).Enabled(iso))
+		})
+	}
+}
+
+func TestV2ISO8583TransmissionTimezone(t *testing.T) {
+	ext, err := schema.ParseReceiverYAML([]byte("version: \"2.0\"\ninstrumentation:\n  iso8583:\n    transmission_timezone: Asia/Shanghai\n"))
+	require.NoError(t, err)
+	cfg, err := V2ToRuntime(ext)
+	require.NoError(t, err)
+	require.Equal(t, "Asia/Shanghai", cfg.EBPF.ISO8583TransmissionLocation.String())
+	_, exported := RuntimeToV2(cfg)
+	require.Equal(t, "Asia/Shanghai", exported.Capture.Instrumentation.ISO8583.TransmissionTimezone)
+
+	ext, err = schema.ParseReceiverYAML([]byte("version: \"2.0\"\ninstrumentation:\n  iso8583:\n    transmission_timezone: Unknown/Zone\n"))
+	require.NoError(t, err)
+	_, err = V2ToRuntime(ext)
+	require.ErrorContains(t, err, "iso8583.transmission_timezone")
+}
+
 func TestV2ToRuntimePartialInstrumentationCanDisableAerospike(t *testing.T) {
 	t.Parallel()
 
@@ -535,9 +626,9 @@ func TestV2ToRuntimePartialAerospikeDefaultsOmittedSignals(t *testing.T) {
 			require.Equal(t, test.tracesEnabled,
 				instrumentations.NewInstrumentationSelection(got.Traces.Instrumentations).AerospikeEnabled())
 			require.Equal(t, test.metricsEnabled,
-				instrumentations.NewInstrumentationSelection(got.OTELMetrics.Instrumentations).AerospikeEnabled())
+				instrumentations.NewMetricInstrumentationSelection(got.OTELMetrics.Instrumentations).AerospikeEnabled())
 			require.Equal(t, test.metricsEnabled,
-				instrumentations.NewInstrumentationSelection(got.Prometheus.Instrumentations).AerospikeEnabled())
+				instrumentations.NewMetricInstrumentationSelection(got.Prometheus.Instrumentations).AerospikeEnabled())
 		})
 	}
 }
@@ -1534,7 +1625,8 @@ func TestV2ToRuntimePartialCaptureSectionsPreserveDefaults(t *testing.T) {
 				MinProcessAge: schema.Duration(6 * time.Second),
 			},
 			Limits: schema.CaptureLimits{
-				MetricSpanNames: 400,
+				MetricSpanNames:   400,
+				DstNamesPerSource: 50,
 			},
 			Safety: schema.CaptureSafety{
 				EnforceSystemCapabilities: true,
@@ -1585,6 +1677,7 @@ func TestV2ToRuntimePartialCaptureSectionsPreserveDefaults(t *testing.T) {
 	require.Equal(t, 6*time.Second, got.Discovery.MinProcessAge)
 	require.Equal(t, obi.DefaultConfig.Discovery.PollInterval, got.Discovery.PollInterval)
 	require.Equal(t, 400, got.Attributes.MetricSpanNameAggregationLimit)
+	require.Equal(t, 50, got.Attributes.DstNamesPerSource)
 	require.Equal(t, obi.DefaultConfig.NetworkFlows.CacheMaxFlows, got.NetworkFlows.CacheMaxFlows)
 	require.True(t, got.EnforceSysCaps)
 

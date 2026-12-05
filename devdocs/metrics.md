@@ -9,6 +9,7 @@
 - [NetO11y](#neto11y)
 - [AppO11y](#appo11y)
 - [StatsO11y](#statso11y)
+- [GPU device metrics](#gpu-device-metrics)
 - [General notes](#general-notes)
 
 Each component has its own pipeline, described in the [pipeline-map doc](pipeline-map.md). In short, each component has its own maps, events, and a set of userspace nodes that add, modify, and export the data obtained from eBPF probes.
@@ -99,7 +100,7 @@ To add a new application metric, follow these guidelines:
 
 **StatsO11y** is the component responsible for calculating statistical metrics — for example, TCP RTT or failed-connection counts — across all applications running on a node, regardless of which PID triggered the event. The probes live in [bpf/statsolly](../bpf/statsolly/).
 
-In [pkg/export/attributes/attr_defs.go](../pkg/export/attributes/attr_defs.go) some `AttrReportGroup` type structures are defined for stat metrics in both the k8s and non-k8s environment: `statsAttributes` and `statsKubeAttributes`, plus `statsCIDR`, enabled when `stats.cidrs` is configured. Here too, ad hoc attributes can be added for each metric. There are attributes that default to true and others to false, but which can be enabled by the user during configuration.
+In [pkg/export/attributes/attr_defs.go](../pkg/export/attributes/attr_defs.go) some `AttrReportGroup` type structures are defined for stat metrics in both the k8s and non-k8s environment: `statsAttributes` and `statsKubeAttributes`, plus `statsCIDR`, enabled when `stats.cidrs` is configured, and `statsGeoIP`, enabled when the stats GeoIP database is configured. Here too, ad hoc attributes can be added for each metric. There are attributes that default to true and others to false, but which can be enabled by the user during configuration.
 
 ### BPF program naming convention
 
@@ -198,6 +199,10 @@ With `stats.cidrs` configured, every stat metric carries `src.cidr` and `dst.cid
 - The peer is the address the socket is connected to. Traffic sent through a forward proxy, an egress gateway or a sidecar is classified by the address of that proxy.
 - An address that matches no entry gets an empty value. Add `0.0.0.0/0` and `::/0` entries for a complete split.
 
+#### GeoIP attributes on stat metrics
+
+With a stats GeoIP database configured (`stats.geo_ip` in Config v1, `capture.network.stats.enrichment.geo_ip` in Config v2), every stat metric carries `src.country`, `dst.country`, `src.asn` and `dst.asn`, looked up the same way as for network flows. Addresses the database does not know, such as private ranges, get empty values.
+
 ### Performance considerations
 
 Some stat metrics attach to kernel functions that are called very frequently (e.g. `tcp_sendmsg_locked`, `tcp_cleanup_rbuf` for TCP IO). These probes add a small overhead on every call, so the aggregate cost is proportional to the rate of TCP sends/receives on the node. Consider:
@@ -212,6 +217,23 @@ Some stat metrics attach to kernel functions that are called very frequently (e.
 We decided to create a component separate from **AppO11y** and **NetO11y**, focusing only on **statistical metrics** calculated for all applications running on the node. This is because statistical metrics are important if correlated to all applications, and also because some hook points can cause unreliable PID calculations and lead to false positives.
 
 The user can then filter the metrics in userspace using appropriate filters or even the collector.
+
+## GPU device metrics
+
+The GPU device metrics do not come from eBPF: a helper process reads the
+NVIDIA GPUs through NVML, and OBI reads the AMD and Intel GPUs from sysfs.
+[gpu-monitoring.md](gpu-monitoring.md#device-metrics) describes how. To add
+one:
+
+1. Define its `Name` in `pkg/export/attributes/metric.go`, add it to the table
+   in `addGPUDefinitions` in `attr_defs.go`, and to `gpuolly.Metrics`. Both
+   exporters report every metric in that list.
+2. For NVIDIA, write its value in `sampleDevice` or `processes` in
+   `pkg/internal/nvml/helper/collector.go`, in the unit of the metric. Add any
+   NVML function it needs to the `library` struct in `library.go`.
+3. For AMD and Intel, add its value in the `Sample` method of the device in
+   `pkg/internal/gpuolly/sysfs/`, in the unit of the metric.
+4. Declare it in `schemas/obi/groups/gpu/`.
 
 ## General notes
 

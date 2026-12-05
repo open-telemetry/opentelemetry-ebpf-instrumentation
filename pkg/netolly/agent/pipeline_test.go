@@ -20,6 +20,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/filter"
 	"go.opentelemetry.io/obi/pkg/internal/netolly/ebpf"
 	"go.opentelemetry.io/obi/pkg/internal/netolly/flow/transport"
+	"go.opentelemetry.io/obi/pkg/internal/pipe/dstlimit"
 	"go.opentelemetry.io/obi/pkg/internal/testutil"
 	"go.opentelemetry.io/obi/pkg/obi"
 	"go.opentelemetry.io/obi/pkg/pipe/global"
@@ -104,6 +105,80 @@ func TestFilter(t *testing.T) {
 			{Name: "promhttp_metric_handler_errors_total", Labels: map[string]string{"cause": "gathering"}},
 		}, metrics)
 	}, timeout, 100*time.Millisecond)
+}
+
+func TestDstNamesLimit(t *testing.T) {
+	ctx := t.Context()
+	promServer := testutil.NewPrometheusServer(t)
+
+	flows := Flows{
+		agentIP: net.ParseIP("1.2.3.4"),
+		ctxInfo: &global.ContextInfo{Prometheus: promServer.Manager},
+		cfg: &obi.Config{
+			Prometheus: prom.PrometheusConfig{
+				Port: promServer.Port,
+				Path: "/metrics",
+				TTL:  time.Hour,
+			},
+			Metrics: perapp.GlobalMetricsConfig{Features: export.FeatureNetwork},
+			Attributes: obi.Attributes{
+				DstNamesPerSource: 1,
+				Select: attributes.Selection{
+					attributes.NetworkFlow.Section: attributes.InclusionLists{Include: []string{"src.name", "dst.name"}},
+				},
+			},
+		},
+		interfaceNamer: func(_ int) string { return "fakeiface" },
+	}
+
+	ringBuf := make(chan []*ebpf.Record, 10)
+	origMapTracer, origRingBufTracer := newMapTracer, newRingBufTracer
+	t.Cleanup(func() { newMapTracer, newRingBufTracer = origMapTracer, origRingBufTracer })
+	newMapTracer = func(_ *Flows, _ *msg.Queue[[]*ebpf.Record]) swarm.RunFunc {
+		return func(_ context.Context) {}
+	}
+	newRingBufTracer = func(_ *Flows, out *msg.Queue[[]*ebpf.Record]) swarm.RunFunc {
+		return func(_ context.Context) {
+			for i := range ringBuf {
+				out.Send(i)
+			}
+		}
+	}
+
+	runner, err := flows.buildPipeline(ctx)
+	require.NoError(t, err)
+	go runner.Start(ctx)
+
+	ringBuf <- []*ebpf.Record{
+		fakeRecordWithAddrs("10.0.0.5", "10.0.0.9", 700),
+		fakeRecordWithAddrs("10.0.0.5", "140.82.112.3", 1500),
+		fakeRecordWithAddrs("10.0.0.6", "140.82.112.3", 300),
+	}
+
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		metrics, err := promtest.Scrape(promServer.URL)
+		require.NoError(ct, err)
+
+		var bytes []promtest.ScrapedMetric
+		for _, m := range metrics {
+			if m.Name == "obi_network_flow_bytes_total" {
+				bytes = append(bytes, m)
+			}
+		}
+		assert.ElementsMatch(ct, []promtest.ScrapedMetric{
+			{Name: "obi_network_flow_bytes_total", Value: 700, Labels: map[string]string{"src_name": "10.0.0.5", "dst_name": "10.0.0.9"}},
+			{Name: "obi_network_flow_bytes_total", Value: 1500, Labels: map[string]string{"src_name": "10.0.0.5", "dst_name": dstlimit.OtherName}},
+			{Name: "obi_network_flow_bytes_total", Value: 300, Labels: map[string]string{"src_name": "10.0.0.6", "dst_name": "140.82.112.3"}},
+		}, bytes)
+	}, timeout, 100*time.Millisecond)
+}
+
+func fakeRecordWithAddrs(src, dst string, bytes uint64) *ebpf.Record {
+	record := fakeRecord(transport.TCP, 40000, 443)
+	record.Metrics.Bytes = bytes
+	copy(record.CommonAttrs.SrcAddr[:], net.ParseIP(src).To16())
+	copy(record.CommonAttrs.DstAddr[:], net.ParseIP(dst).To16())
+	return record
 }
 
 func fakeRecord(protocol transport.Protocol, srcPort, dstPort uint16) *ebpf.Record {

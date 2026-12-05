@@ -86,6 +86,40 @@ func TestPopulateTraceContext(t *testing.T) {
 	assert.False(t, manualSpans.PopulateTraceContext())
 }
 
+func TestV1ISO8583Selection(t *testing.T) {
+	require.False(t, DefaultConfig.InstrumentationSelection().ISO8583Enabled())
+
+	for _, tc := range []struct {
+		section, env       string
+		wildcardEnablesISO bool
+	}{
+		{"otel_traces_export", "OTEL_EBPF_TRACES_INSTRUMENTATIONS", true},
+		{"otel_metrics_export", "OTEL_EBPF_METRICS_INSTRUMENTATIONS", false},
+		{"prometheus_export", "OTEL_EBPF_PROMETHEUS_INSTRUMENTATIONS", false},
+	} {
+		for _, value := range []string{"*", "iso8583"} {
+			t.Run(tc.section+"/"+value, func(t *testing.T) {
+				want := tc.wildcardEnablesISO || value == "iso8583"
+
+				cfg, err := LoadConfig(strings.NewReader(tc.section + ": {instrumentations: ['" + value + "']}"))
+				require.NoError(t, err)
+				require.Equal(t, want, cfg.InstrumentationSelection().ISO8583Enabled())
+
+				receiver := DefaultConfig
+				err = receiver.UnmarshalMap(map[string]any{tc.section: map[string]any{"instrumentations": []any{value}}})
+				require.NoError(t, err)
+				require.Equal(t, want, receiver.InstrumentationSelection().ISO8583Enabled())
+				require.False(t, DefaultConfig.InstrumentationSelection().ISO8583Enabled())
+
+				t.Setenv(tc.env, value)
+				cfg, err = LoadConfig(nil)
+				require.NoError(t, err)
+				require.Equal(t, want, cfg.InstrumentationSelection().ISO8583Enabled())
+			})
+		}
+	}
+}
+
 func TestConfig_Overrides(t *testing.T) {
 	userConfig := bytes.NewBufferString(`
 log_format: json
@@ -398,6 +432,9 @@ discovery:
 			CacheTTL: 5 * time.Minute,
 		},
 		PeerMetadata: DefaultConfig.PeerMetadata,
+		GPUDevices: config.GPUDeviceMetrics{
+			Interval: 30 * time.Second,
+		},
 		CloudMetadata: transform.CloudMetadataConfig{
 			DetectionEnabled: true,
 			Route53:          transform.Route53MetadataConfig{RefreshInterval: 5 * time.Minute},
@@ -1243,6 +1280,14 @@ func TestConfigValidateForReceiverUsesHostMetricsForStats(t *testing.T) {
 
 	require.ErrorContains(t, cfg.Validate(), "at least one of 'network', 'application' or 'stats'")
 	require.NoError(t, cfg.ValidateForReceiver())
+}
+
+func TestConfigValidateAcceptsOnlyGPUDeviceMetrics(t *testing.T) {
+	cfg := loadConfig(t, envMap{"OTEL_EBPF_PROMETHEUS_PORT": "8080"})
+	require.ErrorContains(t, cfg.Validate(), "at least one of 'network', 'application' or 'stats'")
+
+	cfg.GPUDevices.Enabled = true
+	require.NoError(t, cfg.Validate())
 }
 
 func TestConfigValidateStaticSkipsHostCompatibility(t *testing.T) {
@@ -2149,4 +2194,22 @@ func TestConfigV1IgnoresAzure(t *testing.T) {
 	cfg = &Config{}
 	require.NoError(t, cfg.UnmarshalMap(map[string]any{"name_resolver": map[string]any{"sources": []any{"azure", "rdns"}}}))
 	require.Equal(t, []transform.Source{transform.SourceRDNS}, cfg.NameResolver.Sources)
+}
+
+func TestEBPFPipelinesEnabled(t *testing.T) {
+	cfg := loadConfig(t, envMap{"OTEL_EBPF_PROMETHEUS_PORT": "8080"})
+	cfg.GPUDevices.Enabled = true
+	assert.False(t, cfg.EBPFPipelinesEnabled(), "the GPU device metrics load no eBPF program")
+
+	withNetwork := loadConfig(t, envMap{"OTEL_EBPF_PROMETHEUS_PORT": "8080", "OTEL_EBPF_METRICS_FEATURES": "network"})
+	assert.True(t, withNetwork.EBPFPipelinesEnabled())
+
+	withApp := loadConfig(t, envMap{"OTEL_EBPF_PROMETHEUS_PORT": "8080", "OTEL_EBPF_AUTO_TARGET_EXE": "*"})
+	assert.True(t, withApp.EBPFPipelinesEnabled())
+}
+
+func TestConfigValidateRejectsGPUDeviceMetricsWithoutExporter(t *testing.T) {
+	cfg := loadConfig(t, envMap{})
+	cfg.GPUDevices.Enabled = true
+	require.ErrorContains(t, cfg.Validate(), "GPU device metrics requires")
 }

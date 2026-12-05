@@ -267,6 +267,9 @@ instrumentation:
                 http.request.method:
                     not_match: OPTIONS
         enabled_mode: auto
+        device_metrics:
+            enabled: false
+            interval: 30s
     aerospike:
         enabled:
             traces: true
@@ -279,6 +282,17 @@ instrumentation:
                 http.request.method:
                     not_match: OPTIONS
         buffer_size: 0
+    iso8583:
+        enabled:
+            traces: false
+            metrics: false
+        filters:
+            traces:
+                http.request.method:
+                    not_match: OPTIONS
+            metrics:
+                http.request.method:
+                    not_match: OPTIONS
 runtimes:
     go:
         enabled: true
@@ -322,6 +336,7 @@ network:
             deduplication:
                 strategy: first_come
                 first_come_ttl: 0s
+                follow_nat: false
             sampling: 0
             guess_ports: disable
         interface_discovery:
@@ -381,6 +396,7 @@ metrics:
 limits:
     network_packets: 5000
     metric_span_names: 100
+    dst_names_per_source: 0
 engine:
     debug:
         bpf: false

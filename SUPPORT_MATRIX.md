@@ -94,6 +94,7 @@ through language-specific library instrumentation documented later in this file.
 | MQTT | `3.1.1/5.0` | `publish`, `subscribe` | No | No | Only the first topic filter is used for subscribe; payload not captured |
 | NATS | All | `publish`, `process` | No | No | Only `PUB`/`HPUB` and delivered `MSG`/`HMSG` frames are traced; control traffic is ignored; TLS is not parsed |
 | AMQP | `1.0` | `publish`, `process` | No | No | Userspace heuristic only; only transfer performatives create spans |
+| ISO 8583 | 1987, 1993, 2003 MTIs | Multiplexed request/response timing, asynchronous response timing, authorization outcomes | Plaintext tested | No | ASCII and packed-BCD profiles with length prefixes. Spans expose the systems trace audit number (DE11) and, for 1987/1993 profiles, the retrieval reference number (DE37) when captured. Field 11 correlates outstanding requests. Field 7 enables timing of standalone responses. Field 39 supplies outcomes for the 1987 and 1993 profiles. See [ISO 8583](devdocs/protocols/tcp/iso8583.md). |
 | SunRPC (ONC RPC) | All | TCP CALL on common programs (portmapper, mount, nfs, …) | Yes | No | TCP only; kernel + userspace fallback; RPCSEC_GSS hides arguments; procedure names not mapped yet |
 | DNS | All | Lookups | No | No | Not enabled by default for traces; DNS-over-TLS/HTTPS is not parsed |
 | GraphQL | All | All | Yes | No | Requires HTTP payload capture and `ebpf.payload_extraction.http.graphql.enabled` |
@@ -146,6 +147,8 @@ OBI currently documents the following Go library compatibility baselines:
 | `github.com/gorilla/mux` | `>= v1.5.0` |
 | `github.com/gin-gonic/gin` | `>= v1.6.0`, `!= v1.7.5` |
 | `github.com/emicklei/go-restful/v3` | `>= v3.0.0` |
+| `github.com/labstack/echo/v4` | `>= v4.13.4`, built-in router route templates; offsets tracked through `v4.16.6`, runtime-tested at `v4.13.4` |
+| `github.com/labstack/echo/v5` | `>= v5.0.0`, built-in `DefaultRouter` route templates only; offsets tracked through `v5.4.7`, runtime-tested at `v5.0.0`; custom routers are not covered |
 | `google.golang.org/grpc` | `>= 1.40` |
 | `net/rpc/jsonrpc` | `>= 1.17` |
 | `database/sql` | `>= 1.17` |
@@ -250,13 +253,13 @@ OBI currently documents the following asynchronous or runtime-specific context p
 | Framework | Runtime | Baseline | Limitations | Status |
 |:----------|:--------|:---------|:------------|:-------|
 | Go goroutines | Go | Go `1.18+` | Up to 6 nested levels of goroutines | Stable |
-| Go channel span links | Go | Go `1.17+` | Receiver-side links only; supports `runtime.chansend1`, `runtime.chanrecv1`, and `runtime.chanrecv2`; `select` paths are not supported; requires `runtime.hchan` offsets | Experimental |
+| Go channel span links | Go | Go `1.17+` | Receiver-side links only; supports `runtime.chansend1`, `runtime.chanrecv1`, and `runtime.chanrecv2`; `select` paths are not supported; requires `runtime.hchan` offsets; skipped when traces are neither exported nor printed | Experimental |
 | Node.js async hooks | Node.js | Node.js `12.17+`, excluding `13.0`–`13.9` | The injected agent uses `AsyncLocalStorage`, added in `13.10.0` and backported to `12.17.0`, so the 13.x releases below `13.10` are unsupported; the injector reads the runtime version from the executable and skips anything older without signalling it. Custom handling of `SIGUSR1` might interfere | Stable |
 | Ruby Puma server | Ruby | Ruby applications served by Puma | Only works with Puma server | Stable |
 | Java thread pool | Java | JDK `8+` | Parent lookup walks up to 3 thread-nesting levels | Stable |
 | Java virtual threads | Java | JDK `21+` | Log enrichment is skipped for requests handled on virtual threads | Stable |
 | Python asyncio | Python | GIL-enabled, 64-bit CPython `3.9` through `3.14` | Free-threaded builds are unsupported; `asyncio.start_server()` is not correlated under uvloop; mutated contexts and cancelled `to_thread` tasks may lose correlation | Stable |
-| Tokio tasks | Rust | rustc `1.97.x`–`1.100.x`; Tokio `1.51`–`1.54` | Off by default; enable with `capture.runtimes.rust.enabled` (Config v2). Requires retained task symbols. See [Rust runtime](devdocs/rust.md) | Experimental |
+| Tokio tasks | Rust | rustc `1.97+`; Tokio `1.51`–`1.54` | Off by default; enable with `capture.runtimes.rust.enabled` (Config v2). Requires retained task symbols. See [Rust runtime](devdocs/rust.md) | Experimental |
 
 ## Payload Capture
 
@@ -282,6 +285,20 @@ OBI currently documents the following GPU execution instrumentation support:
 | `libcuda` | `>= 7.0` | `cuLaunchKernel`, `cuLaunchKernelEx`, `cuGraphLaunch`, and the per-thread default stream variants `cuLaunchKernel_ptsz`, `cuLaunchKernelEx_ptsz`, `cuGraphLaunch_ptsz` | None documented |
 
 Since the CUDA runtime implements the driver API, launches in a process that maps both libraries would be observed twice; OBI deduplicates them in the eBPF programs by suppressing the driver API call that a runtime API call on the same thread is still executing.
+
+### GPU device metrics
+
+The opt-in GPU device metrics are `development` stability:
+
+| Requirement | Supported |
+|:------------|:----------|
+| GPU vendor | NVIDIA, through the `libnvidia-ml.so.1` (NVML) that the driver installs on the host; AMD, through the sysfs files of the `amdgpu` driver; Intel, through the sysfs files of the `i915` and `xe` drivers |
+| Host C library (NVIDIA only) | GNU C library |
+| Deployment (NVIDIA only) | OBI runs as root, shares the PID namespace of the host, and has the `SYS_CHROOT` and `SYS_PTRACE` capabilities; on hosts that use AppArmor, it runs with the `unconfined` profile |
+| Deployment (AMD and Intel) | Read access to `/sys` |
+| Configuration | Config v2 only, `capture.instrumentation.gpu.device_metrics` |
+
+See [devdocs/gpu-monitoring.md](devdocs/gpu-monitoring.md#device-metrics) for the metrics and their limitations.
 
 ## Explicitly Out Of Scope
 

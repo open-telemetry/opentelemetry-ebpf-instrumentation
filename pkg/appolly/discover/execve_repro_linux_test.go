@@ -50,7 +50,7 @@ func TestExecveDiscovery(t *testing.T) {
 	require.NoError(t, err)
 	acc := pollAccounter{cfg: &obi.Config{}, executableReady: ExecutableReady}
 	snapshot := func() []Event[ProcessAttrs] {
-		all, err := fetchProcessPorts(false)
+		all, err := fetchProcessInfo(false)
 		require.NoError(t, err)
 		require.Contains(t, all, pid)
 		return acc.snapshot(all, false)

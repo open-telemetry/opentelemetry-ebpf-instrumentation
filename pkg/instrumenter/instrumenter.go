@@ -25,6 +25,8 @@ import (
 	"go.opentelemetry.io/obi/pkg/health"
 	"go.opentelemetry.io/obi/pkg/internal/appolly"
 	"go.opentelemetry.io/obi/pkg/internal/ebpf/tracefs"
+	"go.opentelemetry.io/obi/pkg/internal/gpuolly"
+	gpuagent "go.opentelemetry.io/obi/pkg/internal/gpuolly/agent"
 	"go.opentelemetry.io/obi/pkg/internal/pipe/rdns"
 	"go.opentelemetry.io/obi/pkg/internal/shutdown"
 	"go.opentelemetry.io/obi/pkg/kube"
@@ -93,6 +95,9 @@ func runWithContextInfo(
 	for _, opt := range opts {
 		opt(ctxInfo)
 	}
+	if ctxInfo.OverrideAppExportQueue != nil {
+		ctxInfo.ExternalSpanExport = true
+	}
 
 	if ctxInfo.CriteriaUpdates != nil && ctxInfo.DynamicSelector != nil {
 		return errors.New("criteria updates cannot be combined with a dynamic PID selector")
@@ -118,6 +123,10 @@ func runWithContextInfo(
 
 	startHealthCheck(ctx, g, cfg.HealthCheck)
 
+	if cfg.GPUDevices.Enabled {
+		ctxInfo.GPUProcesses = gpuolly.NewProcesses()
+	}
+
 	if app {
 		g.Go(func() error {
 			if err := setupAppO11y(ctx, ctxInfo, cfg, selection); err != nil {
@@ -140,6 +149,15 @@ func runWithContextInfo(
 		g.Go(func() error {
 			if err := setupStatsO11y(ctx, ctxInfo, cfg); err != nil {
 				return fmt.Errorf("setupStatsO11y: %w", err)
+			}
+			return nil
+		})
+	}
+
+	if cfg.GPUDevices.Enabled {
+		g.Go(func() error {
+			if err := gpuagent.Run(ctx, ctxInfo, cfg); err != nil {
+				return fmt.Errorf("GPU device metrics: %w", err)
 			}
 			return nil
 		})
@@ -377,5 +395,8 @@ func attributeGroups(config *obi.Config, ctxInfo *global.ContextInfo) {
 	}
 	if config.Stats.CIDRs.Enabled() {
 		ctxInfo.MetricAttributeGroups.Add(attributes.GroupStatsCIDR)
+	}
+	if config.Stats.GeoIP.Enabled() {
+		ctxInfo.MetricAttributeGroups.Add(attributes.GroupStatsGeoIP)
 	}
 }

@@ -714,6 +714,12 @@
               "minimum": 0,
               "default": 100,
               "description": "Maximum tracked span-name cardinality for derived metrics.\nValue must be non-negative.\nA value of `0` disables span-name limiting.\nIf omitted, `100` is used.\n"
+            },
+            "dst_names_per_source": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "description": "Maximum number of `dst.name` values per source in each network and stat metric of the OTLP and Prometheus exporters. Further names of that source are reported as `~other` until the exporter has not reported a name for twice its metrics TTL.\nValue must be non-negative.\nA value of `0` disables destination-name limiting.\nIf omitted, `0` is used.\n"
             }
           }
         },
@@ -1888,6 +1894,28 @@
           "type": "string",
           "default": "auto",
           "description": "GPU instrumentation mode.\nIf omitted, `auto` is used.\n"
+        },
+        "device_metrics": {
+          "type": "object",
+          "description": "Metrics that describe the GPUs of the host: the NVIDIA ones, read through the NVIDIA Management Library (NVML), and the AMD and Intel ones, read from sysfs.",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": false,
+              "description": "Report the GPU device metrics.\nIf omitted, false is used.\n"
+            },
+            "interval": {
+              "type": "string",
+              "default": "30s",
+              "description": "Time between two readings of the GPUs.\nIf omitted, `30s` is used.\n"
+            },
+            "driver_root": {
+              "type": "string",
+              "default": "",
+              "description": "Host directory where the NVIDIA driver files are installed, such as `/run/nvidia/driver`.\nIf omitted, OBI looks in the loader search path of the host and in the locations it knows.\n"
+            }
+          }
         }
       }
     },
@@ -2089,6 +2117,27 @@
             },
             "filters": {}
           }
+        },
+        "iso8583": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Userspace ISO 8583 decoding is enabled when either signal is explicitly selected.",
+          "properties": {
+            "enabled": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "traces": {"type": "boolean", "default": false},
+                "metrics": {"type": "boolean", "default": false}
+              }
+            },
+            "filters": {"$ref": "#/$defs/SignalFilters"},
+            "transmission_timezone": {
+              "type": "string",
+              "default": "UTC",
+              "description": "IANA timezone of the transmission timestamp echoed in field 7."
+            }
+          }
         }
       },
       "default": {
@@ -2162,6 +2211,14 @@
             "metrics": true
           },
           "filters": {}
+        },
+        "iso8583": {
+          "enabled": {
+            "traces": false,
+            "metrics": false
+          },
+          "filters": {},
+          "transmission_timezone": "UTC"
         }
       }
     },
@@ -2309,6 +2366,11 @@
                     "first_come_ttl": {
                       "type": "string",
                       "default": "0s"
+                    },
+                    "follow_nat": {
+                      "type": "boolean",
+                      "default": false,
+                      "description": "Counts flows the node translates (SNAT, Service DNAT) once by following the host's conntrack table.\nRequires the `first_come` strategy and `CAP_NET_ADMIN`.\nIf omitted, `false` is used.\n"
                     }
                   }
                 },

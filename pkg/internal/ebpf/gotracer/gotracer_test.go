@@ -29,7 +29,9 @@ import (
 	"go.opentelemetry.io/obi/pkg/config"
 	ebpfcommon "go.opentelemetry.io/obi/pkg/ebpf/common"
 	"go.opentelemetry.io/obi/pkg/ebpf/ringbuf"
+	"go.opentelemetry.io/obi/pkg/export/debug"
 	"go.opentelemetry.io/obi/pkg/export/imetrics"
+	"go.opentelemetry.io/obi/pkg/export/otel/otelcfg"
 	ebpfconvenience "go.opentelemetry.io/obi/pkg/internal/ebpf/convenience"
 	"go.opentelemetry.io/obi/pkg/internal/goexec"
 	"go.opentelemetry.io/obi/pkg/obi"
@@ -100,13 +102,13 @@ func TestGRPCCorrelationMapsUseProcessScopedKeys(t *testing.T) {
 }
 
 func TestRingbufMetricsConstant(t *testing.T) {
-	tracer := New(nil, &obi.Config{}, imetrics.NoopReporter{})
+	tracer := New(nil, &obi.Config{}, imetrics.NoopReporter{}, false)
 	assert.Equal(t, false, tracer.constants(0)["ringbuf_metrics_enabled"])
 
-	tracer = New(nil, &obi.Config{}, struct{ imetrics.NoopReporter }{})
+	tracer = New(nil, &obi.Config{}, struct{ imetrics.NoopReporter }{}, false)
 	assert.Equal(t, false, tracer.constants(0)["ringbuf_metrics_enabled"])
 
-	tracer = New(nil, &obi.Config{}, bpfMetricsReporter{})
+	tracer = New(nil, &obi.Config{}, bpfMetricsReporter{}, false)
 	assert.Equal(t, true, tracer.constants(0)["ringbuf_metrics_enabled"])
 }
 
@@ -121,7 +123,7 @@ func TestWakeupDataBytesUsesScaledRingBufSize(t *testing.T) {
 	cfg := &obi.Config{}
 	cfg.EBPF.WakeupLen = 500
 	cfg.EBPF.MapsConfig.GlobalScaleFactor = -3
-	tracer := New(nil, cfg, imetrics.NoopReporter{})
+	tracer := New(nil, cfg, imetrics.NoopReporter{}, false)
 
 	bundles, err := tracer.LoadSpecs()
 	require.NoError(t, err)
@@ -155,11 +157,58 @@ func TestSetFramerPaddingOffsetUsesExactLayout(t *testing.T) {
 	assert.Equal(t, missingGoOffset, offTable.Table[goexec.FramerPadLengthStackPos])
 }
 
+func TestEchoV4ProbesFollowRouteHarvesting(t *testing.T) {
+	disableContextPropagationForTest(t)
+	const symbol = "github.com/labstack/echo/v4.(*Router).Find"
+	spec, err := LoadBpf()
+	require.NoError(t, err)
+	require.Contains(t, spec.Programs, "obi_uprobe_echoV4Find")
+	require.Contains(t, spec.Programs, "obi_uprobe_echoV4FindReturns")
+	assert.NotContains(t, spec.Maps, "ongoing_echo_v4_routes")
+	assert.NotContains(t, spec.Maps, "ongoing_echo_v5_routes")
+	require.Contains(t, spec.Maps, "ongoing_http_server_requests")
+
+	tracer := &Tracer{log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	entry, exit := new(ebpf.Program), new(ebpf.Program)
+	tracer.bpfObjects.ObiUprobeEchoV4Find = entry
+	tracer.bpfObjects.ObiUprobeEchoV4FindReturns = exit
+	probes := tracer.GoProbes()
+	require.Len(t, probes[symbol], 1)
+	assert.Same(t, entry, probes[symbol][0].Start)
+	assert.Same(t, exit, probes[symbol][0].End)
+	tracer.disabledRouteHarvesting = true
+	assert.NotContains(t, tracer.GoProbes(), symbol)
+}
+
+func TestEchoV5ProbesFollowRouteHarvesting(t *testing.T) {
+	disableContextPropagationForTest(t)
+	const symbol = "github.com/labstack/echo/v5.(*DefaultRouter).Route"
+	spec, err := LoadBpf()
+	require.NoError(t, err)
+	require.Contains(t, spec.Programs, "obi_uprobe_echoV5Route")
+	require.Contains(t, spec.Programs, "obi_uprobe_echoV5RouteReturns")
+	assert.NotContains(t, spec.Maps, "ongoing_echo_v4_routes")
+	assert.NotContains(t, spec.Maps, "ongoing_echo_v5_routes")
+	require.Contains(t, spec.Maps, "ongoing_http_server_requests")
+
+	tracer := &Tracer{log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	entry, exit := new(ebpf.Program), new(ebpf.Program)
+	tracer.bpfObjects.ObiUprobeEchoV5Route = entry
+	tracer.bpfObjects.ObiUprobeEchoV5RouteReturns = exit
+	probes := tracer.GoProbes()
+	require.Len(t, probes[symbol], 1)
+	assert.Same(t, entry, probes[symbol][0].Start)
+	assert.Same(t, exit, probes[symbol][0].End)
+	tracer.disabledRouteHarvesting = true
+	assert.NotContains(t, tracer.GoProbes(), symbol)
+}
+
 func TestGoChannelLinkProbesRequireChannelOffsets(t *testing.T) {
 	disableContextPropagationForTest(t)
 
 	tracer := &Tracer{
 		log:                          slog.New(slog.NewTextHandler(io.Discard, nil)),
+		traceOutputEnabled:           true,
 		goChannelOffsetsByExecutable: map[executableIdentity]bool{},
 	}
 
@@ -213,7 +262,7 @@ func TestCasgstatusProbeFollowsContextAndExceptionCapture(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tracer := New(nil, tc.cfg, nil)
+			tracer := New(nil, tc.cfg, nil, false)
 
 			require.Equal(t, tc.expectedContext, tracer.constants(0)["g_traces_ctx_v1_enabled"])
 
@@ -257,6 +306,27 @@ func TestMissingGoGRPCBufWriterOffsetsUseSentinel(t *testing.T) {
 	} {
 		assert.Zero(t, offTable.Table[field])
 	}
+}
+
+func TestEchoOffsetsUseSentinelAndPreserveZero(t *testing.T) {
+	var offTable BpfOffTableT
+	setEchoOffsets(&offTable, &goexec.Offsets{})
+	for _, field := range []goexec.GoOffset{
+		goexec.EchoV4ContextPathPos,
+		goexec.EchoV5ContextPathPos,
+		goexec.EchoV4ContextRequestPos,
+		goexec.EchoV5ContextRequestPos,
+	} {
+		assert.Equal(t, missingGoOffset, offTable.Table[field])
+	}
+	setEchoOffsets(&offTable, &goexec.Offsets{Field: goexec.FieldOffsets{
+		goexec.EchoV5ContextRequestPos: uint64(0),
+		goexec.EchoV4ContextPathPos:    uint64(88),
+	}})
+	assert.Zero(t, offTable.Table[goexec.EchoV5ContextRequestPos])
+	assert.Equal(t, uint64(88), offTable.Table[goexec.EchoV4ContextPathPos])
+	assert.Equal(t, missingGoOffset, offTable.Table[goexec.EchoV4ContextRequestPos])
+	assert.Equal(t, missingGoOffset, offTable.Table[goexec.EchoV5ContextPathPos])
 }
 
 func TestGoAutoSDKSpanContextOffsetsUseSentinelAndPreserveZero(t *testing.T) {
@@ -715,6 +785,7 @@ func TestGoRuntimeMetricMaskKeepsHistogramsWithSchedulerSymbol(t *testing.T) {
 
 func TestProcessBinarySelectsRecordedChannelOffsetState(t *testing.T) {
 	tracer := &Tracer{
+		traceOutputEnabled: true,
 		goChannelOffsetsByExecutable: map[executableIdentity]bool{
 			{Ino: 1}: true,
 			{Ino: 2}: false,
@@ -741,6 +812,43 @@ func TestGoChannelLinkProbesCanBeDisabled(t *testing.T) {
 
 	tracer.ProcessBinary(exec.New(exec.Init{Ino: 1}))
 	assert.False(t, tracer.goChannelLinkProbesEnabled())
+}
+
+func TestGoChannelLinkProbesFollowTraceOutput(t *testing.T) {
+	traces := otelcfg.TracesConfig{TracesEndpoint: "http://localhost:4318"}
+
+	for _, tc := range []struct {
+		name     string
+		cfg      obi.Config
+		external bool
+		want     bool
+	}{
+		{name: "no trace output", want: false},
+		{name: "spans exported outside OBI", external: true, want: true},
+		{
+			name:     "option disables links with spans exported outside OBI",
+			cfg:      obi.Config{EBPF: config.EBPFTracer{DisableGoChannelLinks: true}},
+			external: true,
+			want:     false,
+		},
+		{name: "traces exported", cfg: obi.Config{Traces: traces}, want: true},
+		{name: "traces printed", cfg: obi.Config{TracePrinter: debug.TracePrinterText}, want: true},
+		{name: "trace printer disabled", cfg: obi.Config{TracePrinter: debug.TracePrinterDisabled}, want: false},
+		{
+			name: "option disables links with traces exported",
+			cfg:  obi.Config{Traces: traces, EBPF: config.EBPFTracer{DisableGoChannelLinks: true}},
+			want: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tracer := New(nil, &tc.cfg, nil, tc.external)
+			tracer.goChannelOffsetsByExecutable[executableIdentity{Ino: 1}] = true
+
+			tracer.ProcessBinary(exec.New(exec.Init{Ino: 1}))
+
+			assert.Equal(t, tc.want, tracer.goChannelLinkProbesEnabled())
+		})
+	}
 }
 
 func TestGoAutoSDKActivationProbeGroupRequiresSpanContextOffsets(t *testing.T) {

@@ -20,6 +20,7 @@ through language-specific library instrumentation documented later in this file.
 | MQTT          |    All    |   3.1.1/5.0 | publish, subscribe                                                                       |   No   |                 No |                                                            For subscribe, only first topic filter is used; payload not captured
 | NATS          |    All    |         All | publish, process                                                                         |   No   |                 No |                                  Only `PUB`/`HPUB` and delivered `MSG`/`HMSG` frames are traced; control traffic is ignored; TLS is not parsed
 | AMQP          |    All    |       1.0   | publish, process                                                                         |   No   |                 No |                  Userspace heuristic only; transfer frames are traced while handshake and flow-control performatives are ignored
+| ISO 8583      |    All    | 1987, 1993, 2003 MTIs | Request/response and asynchronous response timing, authorization outcomes | Plaintext tested | No | Detects length-prefixed ASCII and packed-BCD messages. Outcomes cover the 1987 and 1993 profiles. See [ISO 8583 over TCP](protocols/tcp/iso8583.md).
 | SunRPC (ONC RPC) | All    |         All | CALL procedures on known TCP programs (for example portmapper, mount, nfs)               |  Yes   |                 No | TCP only; kernel + userspace fallback; RPCSEC_GSS hides arguments; procedure names not mapped yet
 | DNS           |    All    |         All | lookups                                                                                  |   No   |                 No | Not enabled by default for traces; DNS-over-TLS/HTTPS is not parsed
 | GraphQL       |    All    |         All | All                                                                                      |  Yes   |                 No | Requires HTTP payload capture (`OTEL_EBPF_BPF_BUFFER_SIZE_HTTP`)
@@ -112,6 +113,8 @@ To turn this off and fallback to the normal network based instrumentation for Go
 | github.com/gorilla/mux         |    HTTP    |             >= v1.5.0 | All     |  Yes   |                Yes |         N/A
 | github.com/gin-gonic/gin       |    HTTP    |   >= v1.6.0,!= v1.7.5 | All     |  Yes   |                Yes |         N/A
 | github.com/emicklei/go-restful/v3 |    HTTP    |             >= v3.0.0 | All     |  Yes   |                Yes |         N/A
+| github.com/labstack/echo/v4 | HTTP | >= v4.13.4 | All | Yes | Yes | Built-in router templates; offsets tracked through v4.16.6, runtime-tested at v4.13.4 |
+| github.com/labstack/echo/v5 | HTTP | >= v5.0.0 | All | Yes | Yes | Built-in `DefaultRouter` templates; offsets tracked through v5.4.7, runtime-tested at v5.0.0; custom routers are not covered |
 | google.golang.org/grpc         |    gRPC    |               >= 1.40 | All     |  Yes   |                Yes |         N/A
 | net/rpc/jsonrpc                |  JsonRPC   |               >= 1.17 | All     |  Yes   |                 No |         N/A
 | database/sql                   |    SQL     |               >= 1.17 | All     |  Yes   |                 No |         N/A
@@ -141,8 +144,10 @@ does not rewrite trace IDs, and does not change parent-child relationships.
 The channel-link probes are registered only when Go-specific tracers are active
 and OBI can resolve the `runtime.hchan` offsets required for the target binary.
 If those offsets are unavailable, OBI skips the channel-link probes for that
-binary instead of failing instrumentation. There is no separate user-facing
-configuration flag for this feature; it is enabled by default.
+binary instead of failing instrumentation. The feature is enabled by default
+and can be turned off with `capture.runtimes.go.channel_links: false` (Config
+v2 only). OBI also skips the probes when traces are neither exported nor
+printed, unless spans are read from an overridden export queue (vendored mode).
 
 For implementation details, supported runtime functions, and current
 limitations, see [Go channel span links](go-channel-span-links.md).
@@ -204,6 +209,11 @@ Enablement is controlled by `ebpf.instrument_cuda` (`OTEL_EBPF_INSTRUMENT_CUDA`)
 instrumentation when `nvidia-smi` is on the `PATH` of the OBI process. Spans and metrics are labelled with the device
 index, UUID, and model. See [gpu-monitoring.md](gpu-monitoring.md) for the emitted metrics and the full design.
 
+GPU device metrics, such as utilization, memory, power and temperature, are a separate opt-in feature that reads the
+NVIDIA Management Library (NVML) for NVIDIA GPUs and sysfs for AMD and Intel GPUs. It is enabled through
+`capture.instrumentation.gpu.device_metrics` in Config v2 only.
+See [gpu-monitoring.md](gpu-monitoring.md#device-metrics).
+
 # Supported Context propagation frameworks
 
 For Inter-process context propagation, OBI by default assumes actions happening the same thread are part of the same
@@ -221,4 +231,4 @@ OBI has support for several asynchronous frameworks that allow it to propagate c
 | Java Thread pool    |   Java    |           JDK 8+ | Parent lookup walks up to 3 thread-nesting levels; `-Xrs` or `-XX:+DisableAttachMechanism` prevents agent attachment | Stable
 | Java Virtual Threads |  Java    |          JDK 21+ | Log enrichment is skipped on virtual threads; `-Xrs` or `-XX:+DisableAttachMechanism` prevents agent attachment | Stable
 | Python asyncio      |  Python   | GIL-enabled, 64-bit CPython 3.9 through 3.14 | Free-threaded builds are unsupported; `asyncio.start_server()` is not correlated under uvloop; mutated contexts and cancelled `to_thread` tasks may lose correlation | Stable
-| Tokio tasks | Rust | rustc `1.97.x`–`1.100.x`, Tokio `1.51`–`1.54` | Off by default; enable with `capture.runtimes.rust.enabled` (Config v2). Requires retained Tokio task symbols on Linux amd64 or arm64. Tracks up to 8 nested task polls. See [Rust runtime](rust.md). | Experimental
+| Tokio tasks | Rust | rustc `1.97+`, Tokio `1.51`–`1.54` | Off by default; enable with `capture.runtimes.rust.enabled` (Config v2). Requires retained Tokio task symbols on Linux amd64 or arm64. Tracks up to 8 nested task polls. See [Rust runtime](rust.md). | Experimental

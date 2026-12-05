@@ -742,29 +742,17 @@ jobs:
           path: /tmp/bpf-aggregate/
           retention-days: 30
 
-  rust-context-matrix:
-    name: Rust compiler matrix
-    runs-on: ubuntu-26.04
-    outputs:
-      toolchains: ${{ steps.matrix.outputs.toolchains }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.ref || github.sha }}
-          persist-credentials: false
-      - name: Read supported Rust compilers
-        id: matrix
-        run: echo "toolchains=$(jq -c '.toolchains' configs/offsets/rust_versions.json)" >> "$GITHUB_OUTPUT"
-
   rust-context:
     name: "Rust context (${{ matrix.rustc }}, ${{ matrix.platform.arch }})"
-    needs: [generate-bpf, rust-context-matrix]
+    needs: generate-bpf
     runs-on: ${{ matrix.platform.runner }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        rustc: ${{ fromJson(needs.rust-context-matrix.outputs.toolchains) }}
+        # Keep Tokio coverage independent of the compiler used to generate Rustls offsets.
+        # "stable" tracks newly released compilers that CheckCompiler already accepts.
+        rustc: ["1.97.0", "1.97.1", "1.98.0", "1.98.1", "1.99.0", "1.99.1", "1.100.0", "1.100.1", "stable"]
         platform:
           - runner: ubuntu-26.04
             arch: amd64

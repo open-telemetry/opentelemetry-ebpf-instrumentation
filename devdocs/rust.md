@@ -1,7 +1,7 @@
 # Rust runtime instrumentation
 
 OBI tracks spawned Tokio tasks on Linux amd64 and arm64 with stable rustc
-1.97.x through 1.100.x. OBI reads the compiler version from the executable.
+1.97 or later. OBI reads the compiler version from the executable.
 If the version string is absent, OBI can identify the compiler from a known
 standard-library commit. The executable must retain the Tokio function symbols
 used for poll and task creation or deallocation. Debug information is optional.
@@ -80,6 +80,30 @@ request's calls in the first request's trace. Known limits:
   In a binary that links hyper, that request's next call is then matched by
   thread and can get another request as its parent.
 
+## Work that task tracking does not follow
+
+OBI passes a request on only when a task is created, and only where it has a
+probe on that creation. In these cases the request does not follow the work,
+and a call can get no parent or the request of another task:
+
+- Work handed to a task that outlives the request: a call on a pooled
+  connection of a shared `reqwest::Client` that another request opened, or a
+  job sent over a channel to a long-lived worker task. The hand-off is not a
+  spawn, so the request does not reach that task. The call has no parent once
+  the request that spawned the task has answered, and that request as its
+  parent until then: see
+  [Tasks that outlive their request](#tasks-that-outlive-their-request).
+- A `std::thread` that a handler starts, or a thread pool started inside a
+  request. The thread never polls a task, so its calls take the request that
+  the thread that created it is serving at that moment.
+- A task made with `tokio::task::spawn_local`, which `actix_web::rt::spawn`
+  also calls, in an optimized build. OBI sees such a task only where it is
+  allocated, and the compiler can inline that function: the release build of
+  the test server inlines it for every task on a `LocalSet`. A debug build is
+  covered.
+- A `spawn_blocking` closure whose task allocation the compiler inlines, for
+  the same reason. Whether it does depends on the closure.
+
 ## Log enrichment
 
 When log enrichment and Tokio task tracking are both enabled for a Rust
@@ -89,3 +113,112 @@ with the same context. OBI looks up the context when the write occurs, so a
 logger that queues records for a dedicated writer thread loses the originating
 task’s context.
 See [trace-log correlation](trace-log-correlation.md#rust-tokio-task-polls).
+
+## Rustls offset generation
+
+The Rustls offset database measures the plaintext reader, cipher pointers,
+input buffer for received plaintext (`received_plaintext`), TLS output buffer
+(`sendable_tls`), and fixed client/server connection state.
+`sendable_plaintext` is not measured. The separate encrypted input buffer used
+by Rustls 0.22.1+ is measured too.
+
+`make update-rust-offsets` discovers every stable patch in the latest four Rustls
+minors, excluding yanked releases, and the latest stable Rust compiler. It measures
+each Rustls version and feature variant once on amd64 and arm64 using that compiler,
+and updates `configs/offsets/rust_versions.json`, the consolidated dependency snapshot
+`configs/offsets/rust_dependencies.json`, and
+`pkg/internal/ebpf/generictracer/rust_offsets.json`. The updater reads that database
+once and skips architecture/version/feature combinations already recorded.
+`make update-offsets` includes this target. `make docker-update-rust-offsets`
+provides the cross compilers in a container; the scheduled CI job runs the native
+target with its build tools installed.
+The CI update has a four-hour generation budget and saves completed measurements
+and Cargo dependencies even after failure. A later run on the same checked-in
+baseline restores that checkpoint and skips completed cases; incomplete updates
+do not open a PR or prune the database. Logs include measurement timings.
+`-clean-builds` bounds disk use by removing previous Rustls build products and
+each generated fixture directory after its target measurements finish, including
+already measured cases and failed or cancelled measurements. Dependency snapshots and saved
+measurements remain available for the next run.
+Generator source changes do not trigger rebuilds. Use `-force` to remeasure
+recorded cases after an extractor or fixture correction; combine it with `-case`
+and `-targets` to limit the work. A forced measurement replaces the offsets
+recorded for its architecture, Rustls version, and feature variant by any
+compiler.
+
+The database stores each distinct type layout once, keyed by architecture,
+Rustls version, and feature coverage independently of the compiler version.
+Compiler records retain measurements and identify executables
+that retain only a compiler commit. Stable Rust 1.97+ support is checked separately.
+On each pull request targeting `main` or a release branch, and on pushes to those
+branches, CI builds the newest recorded Rustls release with the latest stable
+rustc on amd64 and arm64. The canary uses the recorded dependency locks and
+compares every measured field for each feature variant with the checked-in offsets.
+A mismatch fails CI. Run the native check locally with:
+
+```sh
+rustup update stable --no-self-update
+go test -tags=rust_offset_canary -run '^TestRustlsOffsetCanary$' -count=1 -v ./scripts/rust-offsets
+```
+
+The scheduled updater still measures each Rustls patch individually because
+private layouts can change within a minor release.
+Conflicting measurements for the same architecture, library version, and feature
+variant are rejected, including conflicts measured with different compilers.
+`-force` replaces the recorded offsets once per case and target, so compilers
+measured later in the same run are still checked against the replacement.
+
+The fixtures measure combinations of `tls12`, `quic` (before 0.22), and
+`secret_extraction` (0.20.7 through 0.21). `std` is required for the buffered
+reader in 0.23. New Rustls minors require an audit of feature-dependent fields.
+
+## Testing wrong parents
+
+A worker runs unrelated requests in turn, so a wrong parent only shows under
+concurrent load. The `TestRustTokio*` suites in
+`internal/test/integration/rust_tokio_test.go` send a burst of concurrent
+requests for one request shape at a time: `tokio::spawn`, `spawn_blocking`, a
+`std::thread`, a pooled client and others. Every request carries its own trace
+ID and makes one backend call. The backend answers with the `traceparent` it
+received, so the test sees which request’s trace each call carried.
+
+No call may carry the trace of another request. The shapes task tracking covers
+must also reach a floor of calls that carry their own request’s trace: 90% of
+them. A local run reaches all of them, and the rest is room for a loaded CI
+runner, where a call may lose its parent. The other shapes may leave a call in
+a trace that no request sent. The test compares trace IDs only, so it does not
+see the parent span of such a call. A shape that waits for a fix logs its
+counts and is skipped: see
+[Work that task tracking does not follow](#work-that-task-tracking-does-not-follow).
+
+The pooled client runs twice. With one request at a time, no call may carry
+another request’s trace; before OBI ended a copied request at its response,
+every call on a reused connection did. Under concurrent load, a connection
+opened while another request runs still gives a few such calls (see
+[Tasks that outlive their request](#tasks-that-outlive-their-request)), so
+that run only logs its counts.
+
+`TestRustTokioMultiThread` runs axum on a multi-thread runtime and
+`TestRustTokioCurrentThread` runs actix-web, which has one current-thread
+runtime per worker. Their `Debug` variants run the same shapes against a debug
+build, where none of the Tokio functions OBI attaches to is inlined. A shape
+that fails only because of inlining is skipped in the release suite and gated
+in the debug one. `spawn_blocking` is gated in both: the release build of the
+test server keeps the task allocation of its closure out of line. If a
+compiler or dependency update inlines it, the release case fails and needs the
+same skip.
+
+The axum suites are skipped on a kernel without `bpf_loop` (before 5.17).
+`axum::serve` first detects the HTTP version of a connection: hyper-util's
+`auto` connection builder reads up to 24 bytes alone. OBI finds a
+`traceparent` inside a later read only with its `bpf_loop` header scan: see
+[HTTP/1 header scan window](context-propagation.md#http1-header-scan-window).
+On such a kernel the first request of a connection to a service that uses
+`axum::serve` starts a new trace instead of joining the caller's, when its
+context comes only in the `traceparent` header.
+
+Run the suites with:
+
+```sh
+go test -v -run '^TestRustTokio' -timeout 30m ./internal/test/integration/
+```

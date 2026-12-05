@@ -176,7 +176,7 @@ Each release archive (`obi-v<version>-linux-<arch>.tar.gz`) contains:
 The release also includes a custom source archive, `obi-v<version>-source-generated.tar.gz`, which contains:
 
 - Source files from the exact tagged revision
-- Generated artifacts produced by the release generation pipeline (including bpf2go-generated `.go` and `.o` outputs and the Java agent JAR `obi-java-agent.jar`)
+- Generated artifacts produced by the release generation pipeline (including bpf2go-generated `.go` and `.o` outputs, the Java agent JAR `obi-java-agent.jar` and the NVML helper `obi-nvml-helper` of each architecture)
 
 ### Building Release Artifacts Locally
 
