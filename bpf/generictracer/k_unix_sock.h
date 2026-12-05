@@ -23,7 +23,7 @@
 #include <maps/active_unix_socks.h>
 #include <maps/ongoing_tcp_req.h>
 
-#include <pid/pid.h>
+#include <pid/valid_pid.h>
 
 static __always_inline struct unix_sock *unix_sock_from_socket(struct socket *sock) {
     struct sock *sk;

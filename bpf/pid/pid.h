@@ -7,8 +7,6 @@
 #include <bpfcore/bpf_helpers.h>
 #include <bpfcore/bpf_core_read.h>
 
-#include <pid/maps/valid_pids.h>
-
 #include <pid/pid_helpers.h>
 
 #include <pid/types/pid_filter.h>
@@ -137,8 +135,4 @@ static __always_inline u32 pid_in_filter(void *bitmap, u64 id) {
     }
 
     return 0;
-}
-
-static __always_inline u32 valid_pid(u64 id) {
-    return pid_in_filter(&valid_pids, id);
 }
