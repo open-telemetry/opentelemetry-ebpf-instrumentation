@@ -29,6 +29,7 @@
 #include <generictracer/send_buffer.h>
 #include <generictracer/k_tracer_defs.h>
 #include <generictracer/k_unix_sock.h>
+#include <generictracer/msghdr_buf.h>
 #include <generictracer/maps/active_accept_args.h>
 #include <generictracer/maps/active_connect_args.h>
 #include <generictracer/maps/java_http1_requests.h>
