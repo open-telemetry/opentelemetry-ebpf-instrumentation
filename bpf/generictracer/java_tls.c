@@ -19,6 +19,7 @@
 #include <generictracer/jvm.h>
 #include <generictracer/k_tracer_defs.h>
 #include <generictracer/maps/java_http1_requests.h>
+#include <generictracer/java_http1_reserve.h>
 #include <generictracer/maps/pid_tid_to_conn.h>
 
 #include <logger/bpf_dbg.h>
