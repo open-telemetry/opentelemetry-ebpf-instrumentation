@@ -28,7 +28,7 @@
 #include <maps/java_vt_threads.h>
 #include <maps/tp_char_buf_mem.h>
 
-#include <pid/pid.h>
+#include <pid/valid_pid.h>
 
 #include <shared/obi_ctx.h>
 

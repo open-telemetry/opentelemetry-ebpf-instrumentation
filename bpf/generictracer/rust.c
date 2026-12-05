@@ -8,7 +8,7 @@
 
 #include <common/rust_task.h>
 #include <common/preempt_guard.h>
-#include <pid/pid.h>
+#include <pid/valid_pid.h>
 #include <shared/obi_ctx.h>
 
 // Returns the worker's poll state, creating it the first time the worker runs a task.

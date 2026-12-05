@@ -17,7 +17,7 @@
 
 #include <maps/nginx_upstream.h>
 
-#include <pid/pid.h>
+#include <pid/valid_pid.h>
 
 volatile const s32 ngx_http_request_s_conn = 0x8;
 volatile const s32 ngx_http_request_s_upstream = 0x48;

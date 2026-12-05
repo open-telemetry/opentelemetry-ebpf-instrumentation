@@ -21,7 +21,7 @@
 
 #include <generictracer/maps/pid_tid_to_conn.h>
 
-#include <pid/pid.h>
+#include <pid/valid_pid.h>
 
 #include <shared/obi_ctx.h>
 
