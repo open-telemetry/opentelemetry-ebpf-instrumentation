@@ -10,6 +10,7 @@
 #include <common/preempt_guard.h>
 
 #include <generictracer/python_exception.h>
+#include <generictracer/python_exception_capture.h>
 #include <pid/pid.h>
 
 // Entry of _PyErr_SetObject(tstate, type, value), which every new raise passes
