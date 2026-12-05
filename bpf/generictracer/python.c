@@ -10,6 +10,7 @@
 #include <logger/bpf_dbg.h>
 
 #include <maps/python_context_task.h>
+#include <maps/python_task_generation.h>
 #include <maps/python_task_state.h>
 #include <maps/python_thread_state.h>
 #include <maps/connection_tracker.h>
