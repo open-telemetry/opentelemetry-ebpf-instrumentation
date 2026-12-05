@@ -43,6 +43,14 @@ static void test_known_methods_detected(void) {
     check("OPTIONS /users/7 HTTP/1.1", 1);
     check("TRACE /users/7 HTTP/1.1", 1);
     check("QUERY /users HTTP/1.1", 1);
+    check("PURGE / HTTP/1.1", 1);
+    check("BAN / HTTP/1.1", 1);
+    check("PROPFIND / HTTP/1.1", 1);
+    check("MKCOL / HTTP/1.1", 1);
+    check("COPY / HTTP/1.1", 1);
+    check("MOVE / HTTP/1.1", 1);
+    check("LOCK / HTTP/1.1", 1);
+    check("REPORT / HTTP/1.1", 1);
 }
 
 static void test_absolute_form_detected(void) {
@@ -74,7 +82,7 @@ static void test_invalid_requests_rejected(void) {
     check("OPTIONS users HTTP/1.1", 0);
     check("CONNECTX example.com:443", 0);
     check("trace / HTTP/1.1", 0);
-    check("PROPFIND / HTTP/1.1", 0);
+    check("PROPFINDX / HTTP/1.1", 0);
     check("HTTP/1.1 200 OK", 0);
 }
 
