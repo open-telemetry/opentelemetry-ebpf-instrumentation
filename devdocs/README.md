@@ -28,6 +28,7 @@ follow the [Config v1 to v2 migration guide](config/version-2.0/migration.md).
 - [Java TLS IOCTL Security Notes](java-tls-ioctl-security.md): rationale for the localized Java TLS `ioctl` hardening and why OBI keeps this fix in `java_tls.c`.
 - [AI Tooling](ai-tooling.md): recommendations for configuring agent tooling for this repository.
 - [BPF print format](bpf-print-format.md): it explains a uniform standard for all BPF print debug statements across the project.
+- [Unused BPF maps](bpf-unused-maps.md): why a header can make an object emit a map it never uses, the unit test that catches it, and how to fix a failure.
 - [Dependency Integrity Policy](dependency-integrity-policy.md): required dependency pinning and verification rules for Dockerfiles.
 - [Python asyncio and uvloop Context Propagation](python-asyncio-context-propagation.md): architecture and implementation of Python async context propagation for `asyncio` workloads, including applications running on `uvloop`.
 - [Go Channel Span Links](go-channel-span-links.md): receiver-side span links for supported Go channel handoffs.
