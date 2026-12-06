@@ -145,7 +145,7 @@ jobs:
 
       - name: Build and save OBI test image
         run: |
-          docker build --build-arg JAVA_AGENT_SOURCE=javaagent-prebuilt -t hatest-obi -f internal/test/integration/components/obi/Dockerfile .
+          docker build -t hatest-obi -f internal/test/integration/components/obi/Dockerfile .
           docker save hatest-obi -o /tmp/hatest-obi.tar
 
       - name: Upload OBI test image
@@ -238,6 +238,13 @@ jobs:
         run: |
           docker load -i /tmp/obi-image/hatest-obi.tar
           rm -f /tmp/obi-image/hatest-obi.tar
+
+      - name: Download Java agent for HTTP fixtures
+        if: matrix.shard.suite == 'http'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: oats-java-agent-${{ github.run_id }}
+          path: pkg/internal/java/embedded
 
       - name: Run oats tests
         env:

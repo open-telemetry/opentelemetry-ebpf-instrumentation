@@ -142,9 +142,13 @@ its test resources before and after the run. Its preparation step also deletes
 existing files under `testoutput/`, so save logs there elsewhere before running
 it. On a fresh checkout, run `make prereqs` first; it creates the test output
 directory and fetches the local Weaver schema registry required by these tests.
-Then run one test directly while iterating, for example:
+Build the embedded Java agent before running tests directly; the shared test
+image consumes the JAR exported by the canonical `javaagent.Dockerfile`.
+The `make integration-test` and `make integration-test-k8s` targets do this
+automatically. Then run one test directly while iterating, for example:
 
 ```sh
+make java-ensure-built
 go test -v -count=1 -run '^TestMultiProcess$' -timeout 60m ./internal/test/integration
 go test -v -count=1 -run '^TestSuite_ConfigV2Standalone$' -timeout 60m ./internal/test/integration
 ```

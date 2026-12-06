@@ -111,7 +111,7 @@ jobs:
 
       - name: Build and save shared test images
         run: |
-          docker build --build-arg JAVA_AGENT_SOURCE=javaagent-prebuilt -t obi:dev -f internal/test/integration/components/obi/Dockerfile .
+          docker build -t obi:dev -f internal/test/integration/components/obi/Dockerfile .
           docker build -t testserver:dev -f internal/test/integration/components/testserver/Dockerfile .
           docker build -t httppinger:dev -f internal/test/integration/components/httppinger/Dockerfile .
           docker save obi:dev testserver:dev httppinger:dev -o /tmp/k8s-test-images.tar

@@ -217,8 +217,10 @@ for downstream Go builds without a Java toolchain. For direct `go build` command
 generate the agent first with one of the commands below; otherwise OBI reports
 the missing agent and skips Java injection. The lightweight
 `compile-for-coverage` target permits the placeholder for tests without Java.
-Both the shared integration test image and `Dockerfile-with-javaagent` build a
-real agent from source before compiling OBI.
+Both integration test images consume the JAR exported by `javaagent.Dockerfile`.
+The `make integration-test`, `make integration-test-k8s`, and `make oats-test`
+targets prepare it automatically. Before building either image directly,
+run `make java-docker-build`.
 CI caches the JAR by its tracked Java/JNI sources, build files, and pinned
 builder images, then shares it across the image jobs in each workflow.
 A cache miss builds the agent once per workflow; image jobs skip Java compilation.

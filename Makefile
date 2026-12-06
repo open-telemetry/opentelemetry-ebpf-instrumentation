@@ -603,7 +603,7 @@ generator-image-build:
 
 
 .PHONY: prepare-integration-test
-prepare-integration-test:
+prepare-integration-test: java-ensure-built
 	@echo "### Removing resources from previous integration tests, if any"
 	rm -rf $(TEST_OUTPUT)/* || true
 	$(MAKE) cleanup-integration-test
@@ -757,7 +757,7 @@ oats-prepare-obi:
 		$(OCI_BIN) image inspect hatest-obi >/dev/null 2>&1 || { echo 'PREBUILT_IMAGES includes hatest-obi, but that image is not loaded' >&2; exit 1; }; \
 		echo 'Using prebuilt hatest-obi image'; \
 	else \
-		$(MAKE) docker-generate && \
+		$(MAKE) docker-generate java-ensure-built && \
 		$(OCI_BIN) build -t hatest-obi -f internal/test/integration/components/obi/Dockerfile .; \
 	fi
 

@@ -258,7 +258,7 @@ jobs:
       # most expensive compose build
       - name: Build and save OBI test image
         run: |
-          docker build --build-arg JAVA_AGENT_SOURCE=javaagent-prebuilt -t hatest-obi -f internal/test/integration/components/obi/Dockerfile .
+          docker build -t hatest-obi -f internal/test/integration/components/obi/Dockerfile .
           docker save hatest-obi -o /tmp/hatest-obi.tar
 
       - name: Upload OBI test image
@@ -293,7 +293,7 @@ jobs:
 
       - name: Build and save OBI javaagent test image
         run: |
-          docker build --build-arg JAVA_AGENT_SOURCE=javaagent-prebuilt -t hatest-obi-javaagent -f internal/test/integration/components/obi/Dockerfile-with-javaagent .
+          docker build -t hatest-obi-javaagent -f internal/test/integration/components/obi/Dockerfile-with-javaagent .
           docker save hatest-obi-javaagent -o /tmp/hatest-obi-javaagent.tar
 
       - name: Upload OBI javaagent test image
