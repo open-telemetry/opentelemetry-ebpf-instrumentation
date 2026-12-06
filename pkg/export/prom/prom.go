@@ -2008,6 +2008,17 @@ func (r *metricsReporter) handleProcessEvent(pe exec.ProcessEvent, log *slog.Log
 	uid := snap.UID
 
 	if pe.Type == exec.ProcessEventCreated {
+		currentAttrs, hasCurrent := r.serviceMap[uid]
+		// A generic process takes the language its service instance already reports, so
+		// discovery order does not decide it.
+		inheritsLanguage := hasCurrent && currentAttrs.ExportModes.CanExportMetrics() &&
+			snap.SDKLanguage == svc.InstrumentableGeneric &&
+			currentAttrs.SDKLanguage != svc.InstrumentableGeneric &&
+			currentAttrs.SDKLanguage != svc.InstrumentableUnknown
+		if inheritsLanguage {
+			snap.SDKLanguage = currentAttrs.SDKLanguage
+		}
+
 		trackedUID, pidTracked := r.pidsTracker.TracksPID(pid)
 		// Handle the case when the PID changed its feathers, e.g. got new metadata impacting the service name.
 		// There's no new PID, just an update to the metadata.
@@ -2017,6 +2028,11 @@ func (r *metricsReporter) handleProcessEvent(pe exec.ProcessEvent, log *slog.Log
 			if origAttrs, ok := r.serviceMap[trackedUID]; ok {
 				log.Debug("updating service attributes for", "service", uid)
 				r.deleteMetricsForAttributeUpdate(&origAttrs, &snap)
+				// Another PID may already report the new UID. That PID still reports its own
+				// runtime series, so only its target info is replaced.
+				if hasCurrent && snap.ExportModes.CanExportMetrics() {
+					r.deleteTargetInfoMetrics(&currentAttrs)
+				}
 				delete(r.serviceMap, trackedUID)
 				r.serviceMap[uid] = snap
 				r.createEventMetrics(&snap)
@@ -2028,9 +2044,14 @@ func (r *metricsReporter) handleProcessEvent(pe exec.ProcessEvent, log *slog.Log
 		// Handle the case when we have new labels for same service
 		// It could be a brand new PID with this information, so we fall through after deleting
 		// the old target info
-		if origAttrs, ok := r.serviceMap[uid]; ok {
+		if hasCurrent {
 			log.Debug("updating stale attributes for", "service", uid)
-			r.deleteMetricsForAttributeUpdate(&origAttrs, &snap)
+			if inheritsLanguage {
+				// The runtime process still reports its own runtime series.
+				r.deleteTargetInfoMetrics(&currentAttrs)
+			} else {
+				r.deleteMetricsForAttributeUpdate(&currentAttrs, &snap)
+			}
 		}
 
 		r.createEventMetrics(&snap)

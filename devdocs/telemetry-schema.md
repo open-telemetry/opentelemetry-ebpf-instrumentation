@@ -249,6 +249,13 @@ section empty once drained.
   flows where either peer has no known zone, such as traffic to external addresses. Those
   series, with an empty `src.zone` or `dst.zone`, disappear; their bytes are still in
   `obi.network.flow.bytes`.
+- When several processes share a service instance, such as a container whose shell
+  entrypoint launches Java, `telemetry.sdk.language` (`telemetry_sdk_language` in
+  Prometheus) on `target.info` and `traces.target.info` reports the detected runtime
+  instead of `generic`, whatever order the processes are discovered in. This holds when
+  the instance runs one detected runtime and that runtime exports metrics. Prometheus
+  also drops the previous `target_info` and `traces_target_info` series when a process
+  that exports metrics moves into an already reported service instance.
 
 ## Hosting notes
 
