@@ -40,10 +40,12 @@ var (
 
 var metadataClient = http.Client{Timeout: time.Second}
 
+var newEKSResourceDetector = eks.NewResourceDetector
+
 type clusterNameFetcher func(context.Context) (string, error)
 
 // fetchClusterName tries to automatically guess the cluster name from
-// node labels, cloud providers (EC2, GCP, Azure), or OpenShift.
+// node labels, cloud providers (EKS, GCP, Azure), or OpenShift.
 // TODO: consider other providers (Alibaba, Oracle, etc...)
 func fetchClusterName(ctx context.Context, k8sInformer *kube.MetadataProvider, detectors metadata.ResourceDetectors) string {
 	log := klog().With("func", "fetchClusterName")
@@ -54,12 +56,12 @@ func fetchClusterName(ctx context.Context, k8sInformer *kube.MetadataProvider, d
 	}{
 		{"Label", nodeLabelsClusterNameFetcher(k8sInformer), ""},
 		{"OpenShift", openshiftClusterNameFetcher(k8sInformer), ""},
-		{"EC2", eksClusterNameFetcher, metadata.ResourceDetectorEC2},
+		{"EKS", eksClusterNameFetcher, "aws.eks"},
 		{"GCP", gcpClusterNameFetcher, metadata.ResourceDetectorGCP},
 		{"Azure", azureClusterNameFetcher, metadata.ResourceDetectorAzureVM},
 	}
 	for _, f := range clusterNameFetchers {
-		if f.detector != "" && !detectors.Enabled(f.detector) {
+		if detectors != nil && f.detector != "" && !detectors.Enabled(f.detector) {
 			continue
 		}
 		provider, fetch := f.provider, f.fetch
@@ -120,7 +122,7 @@ func azureClusterNameFetcher(ctx context.Context) (string, error) {
 
 func eksClusterNameFetcher(ctx context.Context) (string, error) {
 	// Instantiate a new EKS Resource detector
-	eksResourceDetector := eks.NewResourceDetector()
+	eksResourceDetector := newEKSResourceDetector()
 	resource, err := eksResourceDetector.Detect(ctx)
 	if err != nil {
 		return "", err
