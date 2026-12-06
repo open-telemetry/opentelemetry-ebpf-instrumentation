@@ -151,6 +151,14 @@ async fn serve() {
         let acceptor = acceptor.clone();
         tokio::spawn(async move {
             let stream = acceptor.accept(stream).await.unwrap();
+            #[cfg(feature = "rustls_023")]
+            let stream = {
+                let mut stream = stream;
+                if std::env::var_os("OBI_RUST_KEY_UPDATE").is_some() {
+                    stream.get_mut().1.refresh_traffic_keys().unwrap();
+                }
+                stream
+            };
             let service = hyper::service::service_fn(move |request: Request<Incoming>| {
                 let downstream = downstream.clone();
                 async move {

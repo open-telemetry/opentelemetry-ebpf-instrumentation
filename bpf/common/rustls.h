@@ -47,3 +47,71 @@ static __always_inline void rustls_save_send(u64 id, const pid_connection_info_t
         flush->connection.orig_dport = port;
     }
 }
+
+static __always_inline bool rustls_has_cipher(const rustls_connection_ciphers_t *ciphers,
+                                              const rust_task_key_t *key) {
+    return key->addr &&
+           ((ciphers->encrypter.addr == key->addr && ciphers->encrypter.pid == key->pid) ||
+            (ciphers->decrypter.addr == key->addr && ciphers->decrypter.pid == key->pid));
+}
+
+static __always_inline void rustls_forget_cipher(const pid_connection_info_t *conn,
+                                                 const rust_task_key_t *key) {
+    if (!key->addr) {
+        return;
+    }
+
+    const ssl_pid_connection_info_t *binding = bpf_map_lookup_elem(&rustls_connections, key);
+    // An address may have been rebound to another socket before the old one closes.
+    if (binding && __builtin_memcmp(&binding->p_conn, conn, sizeof(*conn)) == 0) {
+        bpf_map_delete_elem(&rustls_connections, key);
+    }
+}
+
+static __always_inline void rustls_forget_connection(const pid_connection_info_t *conn) {
+    const rustls_connection_ciphers_t *ciphers =
+        bpf_map_lookup_elem(&rustls_connection_ciphers, conn);
+    if (!ciphers) {
+        return;
+    }
+
+    rustls_forget_cipher(conn, &ciphers->encrypter);
+    rustls_forget_cipher(conn, &ciphers->decrypter);
+    bpf_map_delete_elem(&rustls_connection_ciphers, conn);
+}
+
+static __always_inline bool rustls_track_connection(const pid_connection_info_t *conn,
+                                                    const rustls_connection_ciphers_t *ciphers) {
+    const rustls_connection_ciphers_t *previous =
+        bpf_map_lookup_elem(&rustls_connection_ciphers, conn);
+
+    if (previous) {
+        if (!rustls_has_cipher(ciphers, &previous->encrypter)) {
+            rustls_forget_cipher(conn, &previous->encrypter);
+        }
+
+        if (!rustls_has_cipher(ciphers, &previous->decrypter)) {
+            rustls_forget_cipher(conn, &previous->decrypter);
+        }
+    }
+
+    return bpf_map_update_elem(&rustls_connection_ciphers, conn, ciphers, BPF_ANY) == 0;
+}
+
+static __always_inline ssl_pid_connection_info_t *
+rustls_bound_connection(const rust_task_key_t *key) {
+    ssl_pid_connection_info_t *binding = bpf_map_lookup_elem(&rustls_connections, key);
+    if (!binding) {
+        return NULL;
+    }
+
+    const rustls_connection_ciphers_t *ciphers =
+        bpf_map_lookup_elem(&rustls_connection_ciphers, &binding->p_conn);
+
+    if (!ciphers || !rustls_has_cipher(ciphers, key)) {
+        bpf_map_delete_elem(&rustls_connections, key);
+        return NULL;
+    }
+
+    return binding;
+}

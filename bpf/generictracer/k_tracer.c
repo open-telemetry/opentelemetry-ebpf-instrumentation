@@ -146,6 +146,8 @@ int BPF_KRETPROBE_GUARDED(obi_kretprobe_sys_accept4, s32 fd) {
         info.p_conn.pid = host_pid;
         info.orig_dport = orig_dport;
 
+        rustls_forget_connection(&info.p_conn);
+
         // to support SSL on missing handshake
         bpf_map_update_elem(&pid_tid_to_conn, &id, &info, BPF_ANY);
 
@@ -411,6 +413,8 @@ int BPF_KRETPROBE_GUARDED(obi_kretprobe_sys_connect, int res) {
         dbg_print_http_connection_info(&info.p_conn.conn);
         sort_connection_info(&info.p_conn.conn);
         info.orig_dport = orig_dport;
+
+        rustls_forget_connection(&info.p_conn);
 
         bpf_map_update_elem(&pid_tid_to_conn, &id, &info, BPF_ANY); // Support SSL lookup
 
@@ -872,10 +876,12 @@ static __always_inline void finish_tcp_close(struct sock *sk) {
         finish_ongoing_tcp_req(&info, req);
         bpf_map_delete_elem(&ongoing_http2_connections, &info);
         bpf_map_delete_elem(&connection_tracker, &info.conn);
+        rustls_forget_connection(&info);
 
         // Final reads can use port zero. Clean up their trace before recovering the old port.
         if (local_port == 0) {
             finish_released_tcp_multiplex_req(sk, &info);
+            rustls_forget_connection(&info);
         }
     }
 

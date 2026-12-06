@@ -14,6 +14,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -21,6 +22,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,6 +32,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/rlimit"
 	"github.com/stretchr/testify/require"
 
@@ -55,15 +58,18 @@ func TestRustlsPlaintextCapture(t *testing.T) {
 	for _, runtime := range []string{"multi_thread", "current_thread"} {
 		for _, protocol := range []string{"http1", "http2"} {
 			t.Run(runtime+"/"+protocol, func(t *testing.T) {
-				testRustlsPlaintext(t, binary, runtime == "current_thread", protocol == "http2", false, false)
+				testRustlsPlaintext(t, binary, runtime == "current_thread", protocol == "http2", false, false, false)
 			})
 		}
 	}
+	t.Run("connection_churn", func(t *testing.T) {
+		testRustlsPlaintext(t, binary, true, false, false, false, true)
+	})
 	t.Run("reader_consume", func(t *testing.T) {
-		testRustlsPlaintext(t, binary, true, false, false, true)
+		testRustlsPlaintext(t, binary, true, false, false, true, false)
 	})
 	t.Run("fallback_send", func(t *testing.T) {
-		testRustlsPlaintext(t, binary, true, false, true, false)
+		testRustlsPlaintext(t, binary, true, false, true, false, false)
 	})
 }
 
@@ -78,8 +84,9 @@ func (t *rustlsFallbackTracer) KProbes() map[string]ebpfcommon.ProbeDesc {
 	return probes
 }
 
-func testRustlsPlaintext(t *testing.T, binary string, currentThread, h2, fallbackSend, readerConsume bool) {
+func testRustlsPlaintext(t *testing.T, binary string, currentThread, h2, fallbackSend, readerConsume, churn bool) {
 	var received sync.Map
+	var peerPorts sync.Map
 	var connections atomic.Int32
 	cert := rustTestCertificate(t)
 	downstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -108,6 +115,9 @@ func testRustlsPlaintext(t *testing.T, binary string, currentThread, h2, fallbac
 		path := filepath.Join(t.TempDir(), name+".der")
 		require.NoError(t, os.WriteFile(path, data, 0o600))
 		cmd.Env = append(cmd.Env, "OBI_RUST_"+name+"="+path)
+	}
+	if churn {
+		cmd.Env = append(cmd.Env, "OBI_RUST_KEY_UPDATE=1")
 	}
 	if currentThread {
 		cmd.Env = append(cmd.Env, "OBI_RUST_CURRENT_THREAD=1")
@@ -203,6 +213,13 @@ func testRustlsPlaintext(t *testing.T, binary string, currentThread, h2, fallbac
 		if err != nil {
 			return err
 		}
+		if churn {
+			req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+				GotConn: func(info httptrace.GotConnInfo) {
+					peerPorts.Store(i, info.Conn.LocalAddr().(*net.TCPAddr).Port)
+				},
+			}))
+		}
 		req.Header.Set("traceparent", parent(i))
 		if i%2 != 0 {
 			req.Header.Set("x-application-traceparent", parent(i))
@@ -218,20 +235,54 @@ func testRustlsPlaintext(t *testing.T, binary string, currentThread, h2, fallbac
 		_, err = io.Copy(io.Discard, resp.Body)
 		return err
 	}
-	require.NoError(t, send(0))
-	require.NoError(t, send(1))
-	require.EqualValues(t, 1, connections.Load(), "reuse the Rustls client connection")
-	// Stay within the generic HTTP/2 decoder's per-buffer stream limit.
-	const requests = 6
-	errors := make(chan error, requests)
-	var wg sync.WaitGroup
-	for i := 2; i < requests; i++ {
-		wg.Go(func() { errors <- send(i) })
-	}
-	wg.Wait()
-	close(errors)
-	for err := range errors {
-		require.NoError(t, err)
+	requests := 6
+	if churn {
+		requests = 32
+		seen := map[uint64]bool{}
+		reused := 0
+		for i := range requests {
+			require.NoError(t, send(i))
+			var keys []BpfRustTaskKeyT
+			var key BpfRustTaskKeyT
+			var binding BpfSslPidConnectionInfoT
+			entries := tracer.bpfObjects.RustlsConnections.Iterate()
+			for entries.Next(&key, &binding) {
+				if key.Pid == uint32(pid) && binding.P_conn.Conn.D_port == uint16(listener.Port) {
+					keys = append(keys, key)
+					if seen[key.Addr] {
+						reused++
+					}
+					seen[key.Addr] = true
+				}
+			}
+			require.NoError(t, entries.Err())
+			require.Len(t, keys, 2, "only the current encrypter and decrypter may remain bound after handshake/key replacement")
+			client.CloseIdleConnections()
+			require.Eventually(t, func() bool {
+				for _, key := range keys {
+					if !errors.Is(tracer.bpfObjects.RustlsConnections.Lookup(key, &binding), ebpf.ErrKeyNotExist) {
+						return false
+					}
+				}
+				return true
+			}, 2*time.Second, 10*time.Millisecond, "request %d left cipher bindings after the Rustls connection was dropped", i)
+		}
+		t.Logf("reused %d cipher addresses across %d connections", reused, requests)
+	} else {
+		require.NoError(t, send(0))
+		require.NoError(t, send(1))
+		require.EqualValues(t, 1, connections.Load(), "reuse the Rustls client connection")
+		// Stay within the generic HTTP/2 decoder's per-buffer stream limit.
+		requestErrors := make(chan error, requests)
+		var wg sync.WaitGroup
+		for i := 2; i < requests; i++ {
+			wg.Go(func() { requestErrors <- send(i) })
+		}
+		wg.Wait()
+		close(requestErrors)
+		for err := range requestErrors {
+			require.NoError(t, err)
+		}
 	}
 	servers, clients := map[string][]request.Span{}, map[string][]request.Span{}
 	collect := func(batch []request.Span) {
@@ -275,6 +326,12 @@ func testRustlsPlaintext(t *testing.T, binary string, currentThread, h2, fallbac
 		require.Len(t, servers[path], 1, "server spans for %s", path)
 		require.Len(t, clients[path], 1, "client spans for %s", path)
 		server, client := servers[path][0], clients[path][0]
+		if churn {
+			port, found := peerPorts.Load(i)
+			require.True(t, found)
+			require.Equal(t, port, server.PeerPort, "cipher binding must use the current socket for %s", path)
+			require.Equal(t, listener.Port, server.HostPort)
+		}
 		for _, span := range []request.Span{server, client} {
 			require.Equal(t, "GET", span.Method, path)
 			require.Equal(t, 200, span.Status, path)

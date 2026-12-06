@@ -42,15 +42,6 @@ struct {
     __uint(pinning, OBI_PIN_INTERNAL);
 } rustls_process_args SEC(".maps");
 
-// Keyed by both the encrypter and decrypter address, like a connection's two BIOs.
-struct {
-    __uint(type, BPF_MAP_TYPE_LRU_HASH);
-    __type(key, rust_task_key_t);
-    __type(value, ssl_pid_connection_info_t);
-    __uint(max_entries, MAX_CONCURRENT_TLS_BIOS);
-    __uint(pinning, OBI_PIN_INTERNAL);
-} rustls_connections SEC(".maps");
-
 struct {
     __uint(type, BPF_MAP_TYPE_LRU_HASH);
     __type(key, u64);
@@ -139,7 +130,7 @@ rustls_lookup_anchor(u64 id, u64 common, u32 offset) {
         return NULL;
     }
 
-    return bpf_map_lookup_elem(&rustls_connections, &key);
+    return rustls_bound_connection(&key);
 }
 
 // Finds the connection info associated with a Rustls CommonState.
@@ -164,19 +155,17 @@ static __always_inline ssl_pid_connection_info_t *rustls_connection(u64 id, u64 
     return NULL;
 }
 
-static __always_inline void
-rustls_bind_anchor(u64 id, u64 common, u32 offset, const ssl_pid_connection_info_t *connection) {
-    rust_task_key_t key = {};
-    if (!rustls_anchor(id, common, offset, &key)) {
+static __always_inline void rustls_bind_anchor(const rust_task_key_t *key,
+                                               const ssl_pid_connection_info_t *connection) {
+    if (!key->addr) {
         return;
     }
 
-    const long result = bpf_map_update_elem(&rustls_connections, &key, connection, BPF_ANY);
-    bpf_dbg_printk("bind key=%llx, err=%ld", key.addr, result);
-    bpf_map_update_elem(&active_ssl_connections, &connection->p_conn, &key.addr, BPF_ANY);
+    const long result = bpf_map_update_elem(&rustls_connections, key, connection, BPF_ANY);
+    bpf_dbg_printk("bind key=%llx, err=%ld", key->addr, result);
+    bpf_map_update_elem(&active_ssl_connections, &connection->p_conn, &key->addr, BPF_ANY);
 }
 
-// Associates a connection info with both the encrypt and decrypt Rustls cipher objects.
 static __always_inline void
 rustls_bind_connection(u64 id, u64 common, const ssl_pid_connection_info_t *connection) {
     const rustls_config_t *config = rustls_config(id);
@@ -184,8 +173,21 @@ rustls_bind_connection(u64 id, u64 common, const ssl_pid_connection_info_t *conn
         return;
     }
 
-    rustls_bind_anchor(id, common, config->tls_encrypter, connection);
-    rustls_bind_anchor(id, common, config->tls_decrypter, connection);
+    rustls_connection_ciphers_t ciphers = {};
+    if (!rustls_anchor(id, common, config->tls_encrypter, &ciphers.encrypter)) {
+        ciphers.encrypter.addr = 0;
+    }
+
+    if (!rustls_anchor(id, common, config->tls_decrypter, &ciphers.decrypter)) {
+        ciphers.decrypter.addr = 0;
+    }
+
+    if (!rustls_track_connection(&connection->p_conn, &ciphers)) {
+        return;
+    }
+
+    rustls_bind_anchor(&ciphers.encrypter, connection);
+    rustls_bind_anchor(&ciphers.decrypter, connection);
 }
 
 // We setup metadata so the generic tracer can help us associate the socket information.

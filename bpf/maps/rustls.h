@@ -48,3 +48,26 @@ struct {
     __uint(max_entries, MAX_CONCURRENT_TLS_CONNECTIONS);
     __uint(pinning, OBI_PIN_INTERNAL);
 } rustls_reads SEC(".maps");
+
+// Reverse ownership lets socket lifecycle probes retire the current cipher pair.
+typedef struct rustls_connection_ciphers {
+    rust_task_key_t encrypter;
+    rust_task_key_t decrypter;
+} rustls_connection_ciphers_t;
+
+// Keyed by both the encrypter and decrypter address, like a connection's two BIOs.
+struct {
+    __uint(type, BPF_MAP_TYPE_LRU_HASH);
+    __type(key, rust_task_key_t);
+    __type(value, ssl_pid_connection_info_t);
+    __uint(max_entries, MAX_CONCURRENT_TLS_BIOS);
+    __uint(pinning, OBI_PIN_INTERNAL);
+} rustls_connections SEC(".maps");
+
+struct {
+    __uint(type, BPF_MAP_TYPE_LRU_HASH);
+    __type(key, pid_connection_info_t);
+    __type(value, rustls_connection_ciphers_t);
+    __uint(max_entries, MAX_CONCURRENT_TLS_CONNECTIONS);
+    __uint(pinning, OBI_PIN_INTERNAL);
+} rustls_connection_ciphers SEC(".maps");
