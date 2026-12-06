@@ -5,6 +5,7 @@ package prom
 
 import (
 	"fmt"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.opentelemetry.io/obi/pkg/appolly/app"
 	"go.opentelemetry.io/obi/pkg/appolly/app/request"
 	"go.opentelemetry.io/obi/pkg/appolly/app/svc"
 	"go.opentelemetry.io/obi/pkg/appolly/discover/exec"
@@ -114,4 +116,141 @@ func TestTargetInfoDisabledKeepsRuntimeMetricLabels(t *testing.T) {
 	assert.Equal(t, enabled, disabled)
 	assert.Equal(t, "orders", disabled[0]["service_name"])
 	assert.Equal(t, "prod/orders", disabled[0]["job"])
+}
+
+func TestTargetInfoLanguageIgnoresDiscoveryOrder(t *testing.T) {
+	containerUID := svc.UID{Name: "orders", Namespace: "prod", Instance: "prod.orders-1.app"}
+	provisionalUID := svc.UID{Name: "orders", Namespace: "prod", Instance: "orders-1"}
+	created := func(pid app.PID, language svc.InstrumentableType, uid svc.UID) exec.ProcessEvent {
+		return exec.ProcessEvent{Type: exec.ProcessEventCreated, File: exec.New(exec.Init{
+			Pid: pid,
+			Service: svc.Attrs{
+				UID:         uid,
+				ProcPID:     pid,
+				SDKLanguage: language,
+				Features:    targetInfoTestFeatures,
+			},
+		})}
+	}
+	entrypoint := created(1, svc.InstrumentableGeneric, containerUID)
+	script := created(10, svc.InstrumentableGeneric, containerUID)
+	java := created(372, svc.InstrumentableJava, containerUID)
+
+	tests := []struct {
+		name   string
+		events []exec.ProcessEvent
+	}{
+		{name: "shells first", events: []exec.ProcessEvent{entrypoint, script, java}},
+		{name: "java first", events: []exec.ProcessEvent{java, script, entrypoint}},
+		{name: "shell moves to the container after java", events: []exec.ProcessEvent{
+			created(1, svc.InstrumentableGeneric, provisionalUID), java, entrypoint,
+		}},
+		{name: "java moves to the container after the shells", events: []exec.ProcessEvent{
+			created(372, svc.InstrumentableJava, provisionalUID), entrypoint, script, java,
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reporter, registry := newTargetInfoTestReporter(t, true)
+			for _, event := range tt.events {
+				reporter.handleProcessEvent(event, slog.Default())
+			}
+
+			assertTargetInfoLanguages(t, registry, "java")
+		})
+	}
+}
+
+func TestTargetInfoLanguageFollowsExec(t *testing.T) {
+	uid := svc.UID{Name: "orders", Namespace: "prod", Instance: "prod.orders-1.app"}
+	process := func(language svc.InstrumentableType) *exec.FileInfo {
+		return exec.New(exec.Init{Pid: 1, Service: svc.Attrs{
+			UID:         uid,
+			ProcPID:     1,
+			SDKLanguage: language,
+			Features:    targetInfoTestFeatures,
+		}})
+	}
+	reporter, registry := newTargetInfoTestReporter(t, true)
+	shell := process(svc.InstrumentableGeneric)
+
+	reporter.handleProcessEvent(exec.ProcessEvent{Type: exec.ProcessEventCreated, File: shell}, slog.Default())
+	assertTargetInfoLanguages(t, registry, "generic")
+
+	// Discovery reports an exec under the same PID as a termination followed by a new process.
+	reporter.handleProcessEvent(exec.ProcessEvent{Type: exec.ProcessEventTerminated, File: shell}, slog.Default())
+	reporter.handleProcessEvent(exec.ProcessEvent{Type: exec.ProcessEventCreated, File: process(svc.InstrumentableJava)}, slog.Default())
+	assertTargetInfoLanguages(t, registry, "java")
+}
+
+func TestTargetInfoLanguageRuntimeMetrics(t *testing.T) {
+	tests := []struct {
+		name            string
+		moves           bool
+		shellHostName   string
+		shellFeatures   export.Features
+		wantRuntime     int
+		wantTracesInfos int
+	}{
+		{name: "same labels keep the runtime series", wantRuntime: 1, wantTracesInfos: 1},
+		{name: "same labels after a move keep the runtime series", moves: true, wantRuntime: 1, wantTracesInfos: 1},
+		// Changed labels go through the existing attribute update cleanup.
+		{name: "changed labels drop the old runtime series", shellHostName: "new-host", wantTracesInfos: 1},
+		{name: "changed labels after a move drop the old runtime series", moves: true, shellHostName: "new-host", wantTracesInfos: 1},
+		{
+			name:          "shell without span metrics drops the traces target info",
+			shellFeatures: export.FeatureApplicationRED | export.FeatureApplicationRuntime,
+			wantRuntime:   1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reporter, registry := newTargetInfoTestReporter(t, true)
+			runtime := targetInfoTestService()
+			shell := runtime
+			shell.ProcPID = 1
+			shell.SDKLanguage = svc.InstrumentableGeneric
+			if tt.shellHostName != "" {
+				shell.HostName = tt.shellHostName
+			}
+			if tt.shellFeatures != 0 {
+				shell.Features = tt.shellFeatures
+			}
+			created := func(service svc.Attrs) {
+				reporter.handleProcessEvent(exec.ProcessEvent{
+					Type: exec.ProcessEventCreated,
+					File: exec.New(exec.Init{Pid: service.ProcPID, Service: service}),
+				}, slog.Default())
+			}
+
+			if tt.moves {
+				provisional := shell
+				provisional.UID.Instance = "provisional"
+				created(provisional)
+			}
+			created(runtime)
+			goroutines := int64(12)
+			reporter.collectRuntimeMetrics([]runtimemetrics.RuntimeMetricSnapshot{{
+				Service: runtime,
+				Go:      &runtimemetrics.GoRuntimeMetricSnapshot{GoroutineCount: &goroutines},
+			}})
+			created(shell)
+
+			families := gatheredFamilies(t, registry)
+			assert.Len(t, families["go_goroutine_count"], tt.wantRuntime)
+			assert.Len(t, families[TracesTargetInfo], tt.wantTracesInfos)
+			require.Len(t, families[TargetInfo], 1)
+			assert.Equal(t, "go", families[TargetInfo][0]["telemetry_sdk_language"])
+		})
+	}
+}
+
+func assertTargetInfoLanguages(t *testing.T, registry prometheus.Gatherer, language string) {
+	t.Helper()
+
+	families := gatheredFamilies(t, registry)
+	for _, name := range []string{TargetInfo, TracesTargetInfo} {
+		require.Len(t, families[name], 1, name)
+		assert.Equal(t, language, families[name][0]["telemetry_sdk_language"], name)
+	}
 }
