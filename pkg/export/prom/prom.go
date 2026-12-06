@@ -2008,6 +2008,18 @@ func (r *metricsReporter) handleProcessEvent(pe exec.ProcessEvent, log *slog.Log
 	uid := snap.UID
 
 	if pe.Type == exec.ProcessEventCreated {
+		currentAttrs, hasCurrent := r.serviceMap[uid]
+		// Processes in a container share its UID. A generic process, such as the shell
+		// entrypoint, must not replace the language of the runtime it launched.
+		inheritsLanguage := hasCurrent && snap.SDKLanguage == svc.InstrumentableGeneric &&
+			currentAttrs.SDKLanguage != svc.InstrumentableGeneric &&
+			currentAttrs.SDKLanguage != svc.InstrumentableUnknown
+		if inheritsLanguage {
+			snap.SDKLanguage = currentAttrs.SDKLanguage
+		}
+		sameSeries := hasCurrent &&
+			expire.LabelsKey(r.labelValuesTargetInfo(&currentAttrs)) == expire.LabelsKey(r.labelValuesTargetInfo(&snap))
+
 		trackedUID, pidTracked := r.pidsTracker.TracksPID(pid)
 		// Handle the case when the PID changed its feathers, e.g. got new metadata impacting the service name.
 		// There's no new PID, just an update to the metadata.
@@ -2017,6 +2029,13 @@ func (r *metricsReporter) handleProcessEvent(pe exec.ProcessEvent, log *slog.Log
 			if origAttrs, ok := r.serviceMap[trackedUID]; ok {
 				log.Debug("updating service attributes for", "service", uid)
 				r.deleteMetricsForAttributeUpdate(&origAttrs, &snap)
+				// Other PIDs may already report the new UID. With unchanged labels, their
+				// runtime series are still live.
+				if sameSeries {
+					r.deleteTargetInfoMetrics(&currentAttrs)
+				} else if hasCurrent {
+					r.deleteMetricsForAttributeUpdate(&currentAttrs, &snap)
+				}
 				delete(r.serviceMap, trackedUID)
 				r.serviceMap[uid] = snap
 				r.createEventMetrics(&snap)
@@ -2028,9 +2047,15 @@ func (r *metricsReporter) handleProcessEvent(pe exec.ProcessEvent, log *slog.Log
 		// Handle the case when we have new labels for same service
 		// It could be a brand new PID with this information, so we fall through after deleting
 		// the old target info
-		if origAttrs, ok := r.serviceMap[uid]; ok {
+		if hasCurrent {
 			log.Debug("updating stale attributes for", "service", uid)
-			r.deleteMetricsForAttributeUpdate(&origAttrs, &snap)
+			if inheritsLanguage && sameSeries {
+				// The runtime process still reports its runtime series. Other new PIDs
+				// keep the existing cleanup.
+				r.deleteTargetInfoMetrics(&currentAttrs)
+			} else {
+				r.deleteMetricsForAttributeUpdate(&currentAttrs, &snap)
+			}
 		}
 
 		r.createEventMetrics(&snap)
