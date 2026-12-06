@@ -150,8 +150,8 @@ func (GlobAttr) JSONSchema() *jsonschema.Schema {
 }
 
 // NewGlob compiles pattern into a GlobAttr. It panics if pattern is not a
-// valid glob, because it uses glob.MustCompile. Use UnmarshalText to parse a
-// pattern and get an error back instead.
+// valid glob, because it uses glob.MustCompile. Use [GlobAttr.UnmarshalText]
+// to parse a pattern and get an error back instead.
 func NewGlob(pattern string) GlobAttr {
 	return GlobAttr{str: pattern, glob: glob.MustCompile(pattern)}
 }
@@ -189,7 +189,7 @@ func (p GlobAttr) MarshalYAML() (any, error) {
 // UnmarshalText implements encoding.TextUnmarshaler. Empty text clears the
 // stored pattern and matcher, leaving p unset. Otherwise text is compiled as a
 // glob and an error is returned if its syntax is invalid. On success the
-// pattern is kept so MarshalYAML can write it back.
+// pattern is kept so [GlobAttr.MarshalYAML] can write it back.
 func (p *GlobAttr) UnmarshalText(text []byte) error {
 	if len(text) == 0 {
 		p.str = ""
@@ -207,7 +207,7 @@ func (p *GlobAttr) UnmarshalText(text []byte) error {
 }
 
 // MatchString reports whether input matches the glob. An unset GlobAttr (see
-// IsSet) matches every input.
+// [GlobAttr.IsSet]) matches every input.
 func (p *GlobAttr) MatchString(input string) bool {
 	// no glob means "empty glob", so anything will match it
 	if p.glob == nil {
