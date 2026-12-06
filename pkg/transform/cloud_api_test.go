@@ -5,6 +5,7 @@ package transform_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -121,7 +122,7 @@ func TestV2CloudSourcesReportMissingScope(t *testing.T) {
 			source: transform.SourceECS,
 			cloud:  transform.CloudMetadataConfig{ClusterName: "cluster"},
 			want:   "region",
-			node:   metadata.NodeMeta{Region: "foreign-region"},
+			node:   metadata.NodeMeta{Features: metadata.ClusterGCP, Region: "foreign-region"},
 		},
 		{
 			source: transform.SourceGCE,
@@ -165,4 +166,77 @@ func TestCloudAPIsWithoutCloudMetadata(t *testing.T) {
 	run, err := provider(t.Context())
 	require.NoError(t, err)
 	require.NotNil(t, run)
+}
+
+func TestV2CloudSourcesReuseAWSRegion(t *testing.T) {
+	t.Setenv("AWS_ACCESS_KEY_ID", "test")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
+	t.Setenv("AWS_SESSION_TOKEN", "")
+	t.Setenv("AWS_REGION", "")
+	t.Setenv("AWS_DEFAULT_REGION", "")
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+	t.Setenv("AWS_MAX_ATTEMPTS", "1")
+
+	for _, tc := range []struct {
+		name     string
+		source   transform.Source
+		features metadata.NodeFeatures
+		region   string
+		override string
+	}{
+		{"ECS region for Route53", transform.SourceRoute53, metadata.ClusterECS, "us-gov-west-1", ""},
+		{"EC2 region for ECS", transform.SourceECS, metadata.ClusterEC2, "us-west-2", ""},
+		{"Ignore GCP region for Route53", transform.SourceRoute53, metadata.ClusterGCP, "europe-west1", ""},
+		{"Route53 region override", transform.SourceRoute53, metadata.ClusterECS, "us-gov-west-1", "us-east-1"},
+		{"ECS region override", transform.SourceECS, metadata.ClusterEC2, "us-west-2", "us-east-1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wantRegion := tc.region
+			if tc.features == metadata.ClusterGCP {
+				wantRegion = "us-east-1"
+			}
+			if tc.override != "" {
+				wantRegion = tc.override
+			}
+			var requests atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				if tc.source == transform.SourceECS {
+					assert.Contains(t, r.Header.Get("Authorization"), "/"+wantRegion+"/ecs/aws4_request")
+					var input struct{ Cluster string }
+					assert.NoError(t, json.NewDecoder(r.Body).Decode(&input))
+					assert.Equal(t, "configured-cluster", input.Cluster)
+					w.Header().Set("Content-Type", "application/x-amz-json-1.1")
+					fmt.Fprint(w, `{"taskArns":[]}`)
+				} else {
+					assert.Equal(t, "/2013-04-01/hostedzone/test-zone/rrset", r.URL.Path)
+					assert.Contains(t, r.Header.Get("Authorization"), "/"+wantRegion+"/route53/aws4_request")
+					w.Header().Set("Content-Type", "text/xml")
+					fmt.Fprint(w, `<ListResourceRecordSetsResponse xmlns="https://route53.amazonaws.com/doc/2013-04-01/"><ResourceRecordSets/><IsTruncated>false</IsTruncated></ListResourceRecordSetsResponse>`)
+				}
+			}))
+			t.Cleanup(server.Close)
+			t.Setenv("AWS_ENDPOINT_URL_ECS", server.URL)
+			t.Setenv("AWS_ENDPOINT_URL_ROUTE_53", server.URL)
+			node := metadata.NodeMeta{Features: tc.features, Region: tc.region, Cluster: "unrelated-cluster", EC2VPCID: "unrelated-vpc"}
+			cloudCfg := transform.CloudMetadataConfig{
+				RefreshInterval: time.Second,
+				Region:          tc.override,
+				Route53:         transform.Route53MetadataConfig{HostedZoneIDs: []string{"test-zone"}, RefreshInterval: time.Second},
+			}
+			if tc.source == transform.SourceECS {
+				cloudCfg.ClusterName = "configured-cluster"
+			}
+			cfg := &transform.NameResolverConfig{UseV2CloudSources: true, Sources: []transform.Source{tc.source}}
+			refreshers := transform.CloudMetadataRefreshersWithConfig(t.Context(), &node, cfg, cloudCfg)
+			require.Len(t, refreshers, 1)
+			if inventory, ok := refreshers[0].(*cloud.Route53Inventory); ok {
+				require.Empty(t, inventory.VPCID)
+			}
+			require.NoError(t, refreshers[0].Refresh(t.Context(), &cloud.MetadataSnapshot{}))
+			require.Equal(t, int32(1), requests.Load())
+			require.Equal(t, tc.region, node.Region)
+			require.Equal(t, "unrelated-vpc", node.EC2VPCID)
+		})
+	}
 }

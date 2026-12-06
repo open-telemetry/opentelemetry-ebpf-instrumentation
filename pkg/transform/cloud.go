@@ -58,6 +58,9 @@ func CloudMetadataRefreshersWithConfig(
 		scope := nodeMeta
 		if !nodeMeta.Features.Has(metadata.ClusterEC2) {
 			scope = &metadata.NodeMeta{}
+			if nodeMeta.Features.Has(metadata.ClusterECS) {
+				scope.Region = nodeMeta.Region
+			}
 		}
 		if refresher, err := route53InventoryRefresher(ctx, scope, cloudCfg); err != nil {
 			rlog().Warn("cloud metadata not available", "source", SourceRoute53, "error", err)
@@ -78,6 +81,9 @@ func CloudMetadataRefreshersWithConfig(
 		scope := nodeMeta
 		if !nodeMeta.Features.Has(metadata.ClusterECS) {
 			scope = &metadata.NodeMeta{}
+			if nodeMeta.Features.Has(metadata.ClusterEC2) {
+				scope.Region = nodeMeta.Region
+			}
 		}
 		if refresher, err := ecsInventoryRefresher(ctx, scope, cloudCfg); err != nil {
 			rlog().Warn("cloud metadata not available", "source", SourceECS, "error", err)
