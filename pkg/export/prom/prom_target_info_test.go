@@ -17,14 +17,54 @@ import (
 	"go.opentelemetry.io/obi/pkg/appolly/discover/exec"
 	"go.opentelemetry.io/obi/pkg/export"
 	"go.opentelemetry.io/obi/pkg/export/attributes"
+	attr "go.opentelemetry.io/obi/pkg/export/attributes/names"
 	"go.opentelemetry.io/obi/pkg/export/otel/perapp"
 	"go.opentelemetry.io/obi/pkg/internal/testutil"
+	"go.opentelemetry.io/obi/pkg/metadata"
 	"go.opentelemetry.io/obi/pkg/pipe/global"
 	"go.opentelemetry.io/obi/pkg/pipe/msg"
 	"go.opentelemetry.io/obi/pkg/runtimemetrics"
 )
 
 const targetInfoTestFeatures = export.FeatureApplicationRED | export.FeatureSpanOTel | export.FeatureApplicationRuntime
+
+func TestDetectedClusterNamePrecedence(t *testing.T) {
+	node := metadata.NodeMeta{
+		KubernetesClusterName: "detected-cluster",
+		Metadata:              []metadata.Entry{{Key: attr.K8sClusterName, Value: "detected-cluster"}},
+	}
+	for _, tc := range []struct {
+		name        string
+		kubeEnabled bool
+		configured  string
+		decorated   bool
+	}{
+		{name: "decoration disabled"},
+		{name: "detected", kubeEnabled: true},
+		{name: "configured", kubeEnabled: true, decorated: true, configured: "configured-cluster"},
+		{name: "empty decoration", kubeEnabled: true, decorated: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			service := targetInfoTestService()
+			service.Metadata = map[attr.Name]string{}
+			want := "detected-cluster"
+			if tc.decorated {
+				service.Metadata[attr.K8sClusterName] = tc.configured
+				want = tc.configured
+			}
+			names := labelNamesTargetInfo(tc.kubeEnabled, false, &node, nil, nil)
+			reporter := &metricsReporter{nodeMeta: node, kubeEnabled: tc.kubeEnabled}
+			values := reporter.labelValuesTargetInfo(&service)
+			require.Len(t, values, len(names))
+			gauge := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: TargetInfo}, names)
+			registry := prometheus.NewRegistry()
+			require.NoError(t, registry.Register(gauge))
+			gauge.WithLabelValues(values...).Set(1)
+			families := gatheredFamilies(t, registry)
+			require.Equal(t, want, families[TargetInfo][0]["k8s_cluster_name"])
+		})
+	}
+}
 
 func newTargetInfoTestReporter(t *testing.T, enabled bool) (*metricsReporter, prometheus.Gatherer) {
 	t.Helper()

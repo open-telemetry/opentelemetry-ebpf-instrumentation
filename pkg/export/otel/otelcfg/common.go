@@ -178,6 +178,9 @@ func resourceAttrs(nodeMeta *metadata.NodeMeta, service *svc.Attrs) []attribute.
 	}
 
 	for _, entry := range nodeMeta.Metadata {
+		if _, decorated := service.Metadata[entry.Key]; entry.Key == attr.K8sClusterName && decorated {
+			continue
+		}
 		attrs = append(attrs, entry.Key.OTEL().String(entry.Value))
 	}
 	return attrs

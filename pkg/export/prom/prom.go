@@ -1739,6 +1739,9 @@ func targetInfoLabelNames(kubeEnabled, dockerEnabled bool, nodeMeta *metadata.No
 	}
 
 	for _, entry := range nodeMeta.Metadata {
+		if kubeEnabled && entry.Key == attr.K8sClusterName {
+			continue
+		}
 		names = append(names, entry.Key)
 	}
 
@@ -1787,7 +1790,11 @@ func (r *metricsReporter) labelValuesForNodeMeta(service *svc.Attrs, nodeMeta *m
 
 	if r.kubeEnabled {
 		for _, name := range k8sTargetInfoLabelNames() {
-			labels = append(labels, targetInfoResourceLabel{name: name, value: service.Metadata[name]})
+			value, decorated := service.Metadata[name]
+			if name == attr.K8sClusterName && !decorated {
+				value = nodeMeta.KubernetesClusterName
+			}
+			labels = append(labels, targetInfoResourceLabel{name: name, value: value})
 		}
 	}
 
@@ -1799,6 +1806,9 @@ func (r *metricsReporter) labelValuesForNodeMeta(service *svc.Attrs, nodeMeta *m
 	}
 
 	for _, entry := range nodeMeta.Metadata {
+		if r.kubeEnabled && entry.Key == attr.K8sClusterName {
+			continue
+		}
 		labels = append(labels, targetInfoResourceLabel{name: entry.Key, value: entry.Value})
 	}
 
