@@ -203,9 +203,9 @@ func (p *RegexpAttr) UnmarshalText(text []byte) error {
 	return nil
 }
 
-// MatchString reports whether input contains a match of the regular
-// expression, as [regexp.Regexp.MatchString] does; it only matches the whole
-// input if the expression is anchored. An unset RegexpAttr (see
+// MatchString reports whether input contains any match of the regular
+// expression, as [regexp.Regexp.MatchString] does. To require the whole input
+// to match, anchor the expression with ^ and $. An unset RegexpAttr (see
 // [RegexpAttr.IsSet]) matches every input.
 func (p *RegexpAttr) MatchString(input string) bool {
 	// no regexp means "empty regexp", so anything will match it
