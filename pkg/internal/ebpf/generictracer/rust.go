@@ -245,7 +245,7 @@ func (c *rustController) attach(pid app.PID, fi *exec.FileInfo) (rustAttachment,
 		{rustTaskPoll, objects.ObiRustTaskPoll, false},
 	}
 
-	attachAlternative := func(alternative rustProbeAlternative) ([]io.Closer, error) {
+	attachAlternative := func(alternative rustProbeSet) ([]io.Closer, error) {
 		var attached []io.Closer
 		for _, probe := range programs {
 			addresses := alternative[probe.kind]
@@ -284,6 +284,7 @@ func (c *rustController) attach(pid app.PID, fi *exec.FileInfo) (rustAttachment,
 	}
 
 	// Binding suppresses ciphertext capture, so plaintext needs both directions.
+	// Refresh-only process hooks cannot establish the initial socket binding.
 	if !features["tls-bind"] || !features["tls-read"] || !features["tls-write"] {
 		tls.Enabled = 0
 	}
