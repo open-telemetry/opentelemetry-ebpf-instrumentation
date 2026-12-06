@@ -1142,6 +1142,9 @@ func (mr *MetricsReporter) tracesResourceAttributes(service *svc.Attrs) attribut
 	}
 
 	for _, entry := range mr.nodeMeta.Metadata {
+		if _, decorated := service.Metadata[entry.Key]; entry.Key == attr.K8sClusterName && decorated {
+			continue
+		}
 		extraAttrs = append(extraAttrs, entry.Key.OTEL().String(entry.Value))
 	}
 
