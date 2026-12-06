@@ -153,7 +153,7 @@ func (RegexpAttr) JSONSchema() *jsonschema.Schema {
 
 // NewRegexp compiles pattern into a RegexpAttr. It panics if pattern is not a
 // valid regular expression, because it uses regexp.MustCompile. Use
-// UnmarshalText to parse a pattern and get an error back instead.
+// [RegexpAttr.UnmarshalText] to parse a pattern and get an error back instead.
 func NewRegexp(pattern string) RegexpAttr {
 	return RegexpAttr{re: regexp.MustCompile(pattern)}
 }
@@ -204,9 +204,9 @@ func (p *RegexpAttr) UnmarshalText(text []byte) error {
 }
 
 // MatchString reports whether input contains a match of the regular
-// expression, as regexp.Regexp.MatchString does; it only matches the whole
-// input if the expression is anchored. An unset RegexpAttr (see IsSet) matches
-// every input.
+// expression, as [regexp.Regexp.MatchString] does; it only matches the whole
+// input if the expression is anchored. An unset RegexpAttr (see
+// [RegexpAttr.IsSet]) matches every input.
 func (p *RegexpAttr) MatchString(input string) bool {
 	// no regexp means "empty regexp", so anything will match it
 	if p.re == nil {
