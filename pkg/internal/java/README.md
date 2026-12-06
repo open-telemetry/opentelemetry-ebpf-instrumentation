@@ -213,9 +213,12 @@ Run these commands from the repository root.
 `make compile` and `make debug` automatically build a missing or placeholder agent
 with Docker. The production image, release binaries, and generated source archive
 also build the agent from source. The generated source archive includes the JAR
-for downstream Go builds without a Java toolchain. For direct `go build` commands,
-generate the agent first with one of the commands below; otherwise OBI reports
-the missing agent and skips Java injection. The lightweight
+for downstream Go builds without a Java toolchain. Downstream module and Collector
+Builder builds must consume those prepared sources through a local replacement,
+or generate both BPF and the agent in a checkout before compiling. See
+[Consuming OBI as a Go module](../../../CONTRIBUTING.md#consuming-obi-as-a-go-module).
+Go build commands do not generate the agent; compiling with the placeholder
+leaves agent-backed Java instrumentation unavailable. The lightweight
 `compile-for-coverage` target permits the placeholder for tests without Java.
 Both integration test images consume the JAR exported by `javaagent.Dockerfile`.
 The `make integration-test`, `make integration-test-k8s`, and `make oats-test`

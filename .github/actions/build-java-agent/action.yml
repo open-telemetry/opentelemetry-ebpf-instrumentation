@@ -1,5 +1,5 @@
 name: Build Java agent
-description: Cache the source-built Java agent with both JNI architectures and share it with test image jobs.
+description: Cache the source-built Java agent with both JNI architectures and share it with CI test builds.
 
 inputs:
   artifact-name:
@@ -22,7 +22,7 @@ runs:
 
     - name: Cache Java agent
       id: cache
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 # zizmor: ignore[cache-poisoning] exact source/build input hash; the artifact only feeds test images
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 # zizmor: ignore[cache-poisoning] exact source/build input hash; the artifact only feeds CI test builds
       with:
         path: pkg/internal/java/embedded/obi-java-agent.jar
         key: ${{ steps.cache-key.outputs.key }}

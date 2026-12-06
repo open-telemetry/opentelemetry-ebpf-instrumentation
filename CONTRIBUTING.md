@@ -74,6 +74,31 @@ A convenience `Makefile` target called `dev` which invokes both the generation a
 make dev
 ```
 
+#### Consuming OBI as a Go module
+
+OBI needs generated eBPF bindings and an embedded Java agent in addition to its
+Go sources. Go module downloads do not run the generation steps. The eBPF
+bindings are not committed to Git, so a module download alone is insufficient
+for a Linux build of OBI's instrumentation.
+
+Use the `obi-v<version>-source-generated.tar.gz` archive from the matching
+release, which includes both the eBPF artifacts and the source-built Java agent.
+Extract it and point the consuming module at that directory:
+
+```sh
+go mod edit -replace=go.opentelemetry.io/obi=/absolute/path/to/obi-source
+```
+
+When consuming a Git checkout instead, check out the desired revision and run
+`make docker-generate java-docker-build` in it before adding the replacement.
+With local eBPF and Java build tools installed, use `make generate java-build`.
+Rebuild the artifacts after their sources change. Do not build a distribution
+with the Java placeholder: Go compilation succeeds once BPF is generated, but
+agent-backed Java instrumentation will be unavailable.
+
+The [Collector Builder example](examples/otel-collector/README.md) uses local
+replacements for both OBI modules and follows the same preparation steps.
+
 #### Installing `clang-format` hooks
 
 OBI relies on `clang-format` for linting the C code, and as such, ships a convenience _pre-commit_ git hook that formats the code during the commit process. To enable/install this hook, simply do:
