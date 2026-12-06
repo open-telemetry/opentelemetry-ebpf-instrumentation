@@ -16,6 +16,7 @@
 #include <common/msg_buffer.h>
 #include <common/preempt_guard.h>
 #include <common/protocol_defs.h>
+#include <common/rustls.h>
 #include <common/sock_port_ns.h>
 #include <common/sockaddr.h>
 #include <common/ssl_connection.h>
@@ -144,6 +145,8 @@ int BPF_KRETPROBE_GUARDED(obi_kretprobe_sys_accept4, s32 fd) {
         sort_connection_info(&info.p_conn.conn);
         info.p_conn.pid = host_pid;
         info.orig_dport = orig_dport;
+
+        rustls_forget_connection(&info.p_conn);
 
         // to support SSL on missing handshake
         bpf_map_update_elem(&pid_tid_to_conn, &id, &info, BPF_ANY);
@@ -411,6 +414,8 @@ int BPF_KRETPROBE_GUARDED(obi_kretprobe_sys_connect, int res) {
         sort_connection_info(&info.p_conn.conn);
         info.orig_dport = orig_dport;
 
+        rustls_forget_connection(&info.p_conn);
+
         bpf_map_update_elem(&pid_tid_to_conn, &id, &info, BPF_ANY); // Support SSL lookup
 
         setup_cp_support_conn_info(&info.p_conn, true);
@@ -514,6 +519,10 @@ int BPF_KPROBE_GUARDED(obi_kprobe_tcp_sendmsg, struct sock *sk, struct msghdr *m
         cp_support_established(&s_args.p_conn);
         connect_ssl_to_connection(id, &s_args.p_conn, TCP_SEND, orig_dport);
         setup_connection_to_pid_mapping(id, &s_args.p_conn, orig_dport);
+
+        if (size > 0) {
+            rustls_save_send(id, &s_args.p_conn, orig_dport);
+        }
 
         u64 *ssl = is_ssl_connection(&s_args.p_conn);
 
@@ -665,6 +674,7 @@ int BPF_KPROBE_GUARDED(obi_kprobe_tcp_rate_check_app_limited, struct sock *sk) {
         connect_ssl_to_connection(id, &s_args.p_conn, TCP_SEND, orig_dport);
         setup_connection_to_pid_mapping(id, &s_args.p_conn, orig_dport);
         cp_support_established(&s_args.p_conn);
+        rustls_save_send(id, &s_args.p_conn, orig_dport);
 
         u64 *ssl = is_ssl_connection(&s_args.p_conn);
         if (!ssl) {
@@ -725,6 +735,7 @@ int BPF_KPROBE_GUARDED(obi_kprobe_tcp_rate_check_app_limited, struct sock *sk) {
 
         if (ssl) {
             tcp_send_ssl_check(id, (void *)(*ssl), &s_args.p_conn, orig_dport);
+            bpf_map_delete_elem(&active_send_args, &id);
         }
     }
 
@@ -865,10 +876,12 @@ static __always_inline void finish_tcp_close(struct sock *sk) {
         finish_ongoing_tcp_req(&info, req);
         bpf_map_delete_elem(&ongoing_http2_connections, &info);
         bpf_map_delete_elem(&connection_tracker, &info.conn);
+        rustls_forget_connection(&info);
 
         // Final reads can use port zero. Clean up their trace before recovering the old port.
         if (local_port == 0) {
             finish_released_tcp_multiplex_req(sk, &info);
+            rustls_forget_connection(&info);
         }
     }
 
@@ -1266,6 +1279,12 @@ static __always_inline int return_recvmsg(void *ctx, struct sock *in_sock, u64 i
 
         cp_support_established(&info);
         setup_connection_to_pid_mapping(id, &info, orig_dport);
+
+        const rustls_config_t *rustls = args ? rustls_config(id) : NULL;
+        if (rustls) {
+            const iovec_iter_ctx *iov_ctx = (const iovec_iter_ctx *)&args->iovec_ctx;
+            rustls_save_read(id, rustls, iovec_user_buf(iov_ctx), received_len, &info, orig_dport);
+        }
 
         u64 *ssl = is_ssl_connection(&info);
 

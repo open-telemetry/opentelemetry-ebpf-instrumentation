@@ -11,32 +11,41 @@ import (
 	"io"
 )
 
-type rustProbeAlternative map[rustProbeKind][]uint64
+type rustProbeSet map[rustProbeKind][]uint64
+
+type rustProbeAlternative struct {
+	feature string
+	probes  rustProbeSet
+}
 
 type rustProbeGroup struct {
 	name         string
-	feature      string
 	alternatives []rustProbeAlternative
 }
 
-func planRustProbes(symbols rustProbeSymbols) []rustProbeGroup {
+func planRustProbes(symbols rustProbeSymbols, config BpfRustlsConfigT) []rustProbeGroup {
 	var groups []rustProbeGroup
 	add := func(name, feature string, addresses map[rustProbeKind][]uint64, alternatives ...[]rustProbeKind) {
-		group := rustProbeGroup{name: name, feature: feature}
+		group := rustProbeGroup{name: name}
 
 		for _, kinds := range alternatives {
-			alternative := rustProbeAlternative{}
+			probes := rustProbeSet{}
 
 			for _, kind := range kinds {
 				if len(addresses[kind]) == 0 {
-					alternative = nil
+					probes = nil
 					break
 				}
-				alternative[kind] = addresses[kind]
+				probes[kind] = addresses[kind]
 			}
 
-			if len(alternative) > 0 {
-				group.alternatives = append(group.alternatives, alternative)
+			if len(probes) > 0 {
+				alternativeFeature := feature
+				// Only the core hook receives a deframer that can establish a socket binding.
+				if config.TlsExternalDeframer != 0 && (len(probes[rustlsClientProcess]) > 0 || len(probes[rustlsServerProcess]) > 0) {
+					alternativeFeature = "tls-bind"
+				}
+				group.alternatives = append(group.alternatives, rustProbeAlternative{feature: alternativeFeature, probes: probes})
 			}
 		}
 
@@ -66,10 +75,24 @@ func planRustProbes(symbols rustProbeSymbols) []rustProbeGroup {
 			append([]rustProbeKind{rustTaskSpawn}, scheduling...),
 			append([]rustProbeKind{rustTaskSpawnPublic}, scheduling...))
 	}
+
+	if config.Enabled != 0 {
+		add("Rustls client processing", "tls-refresh", addresses, []rustProbeKind{rustlsClientProcess}, []rustProbeKind{rustlsClientLegacyProcess})
+		add("Rustls server processing", "tls-refresh", addresses, []rustProbeKind{rustlsServerProcess}, []rustProbeKind{rustlsServerLegacyProcess})
+		flush := [][]rustProbeKind{{rustlsFlushConnection}, {rustlsFlush}}
+		if config.TlsSendable != 0 {
+			flush = append(flush, []rustProbeKind{rustlsFlushBuffer})
+		}
+		add("Rustls encrypted I/O binding", "tls-bind", addresses, flush...)
+		add("Rustls peek/consume", "tls-read", addresses, []rustProbeKind{rustlsChunk, rustlsConsume}, []rustProbeKind{rustlsChunk, rustlsReaderConsume})
+		add("Rustls read", "tls-read", addresses, []rustProbeKind{rustlsRead}, []rustProbeKind{rustlsReaderRead})
+		add("Rustls scalar write", "tls-write", addresses, []rustProbeKind{rustlsWrite})
+		add("Rustls vectored write", "tls-write", addresses, []rustProbeKind{rustlsWriteVectored})
+	}
 	return groups
 }
 
-func attachRustGroups(groups []rustProbeGroup, attach func(rustProbeAlternative) ([]io.Closer, error)) ([]io.Closer, map[string]bool, error) {
+func attachRustGroups(groups []rustProbeGroup, attach func(rustProbeSet) ([]io.Closer, error)) ([]io.Closer, map[string]bool, error) {
 	var links []io.Closer
 	features := map[string]bool{}
 	var failures []error
@@ -78,7 +101,7 @@ func attachRustGroups(groups []rustProbeGroup, attach func(rustProbeAlternative)
 		var lastError error
 
 		for _, alternative := range group.alternatives {
-			attached, err := attach(alternative)
+			attached, err := attach(alternative.probes)
 			if err != nil {
 				for _, closer := range attached {
 					_ = closer.Close()
@@ -88,7 +111,7 @@ func attachRustGroups(groups []rustProbeGroup, attach func(rustProbeAlternative)
 			}
 
 			links = append(links, attached...)
-			features[group.feature] = true
+			features[alternative.feature] = true
 			lastError = nil
 			break
 		}
