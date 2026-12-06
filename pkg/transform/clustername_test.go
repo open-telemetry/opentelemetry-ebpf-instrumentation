@@ -15,6 +15,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.opentelemetry.io/otel/sdk/resource"
+	semconv "go.opentelemetry.io/otel/semconv/v1.41.0"
+
 	"go.opentelemetry.io/obi/pkg/export/imetrics"
 	"go.opentelemetry.io/obi/pkg/kube"
 	"go.opentelemetry.io/obi/pkg/metadata"
@@ -228,4 +231,42 @@ func TestKubeClusterNameReusesDetectedResource(t *testing.T) {
 	ctxInfo := &global.ContextInfo{NodeMeta: metadata.NodeMeta{KubernetesClusterName: "detected-cluster"}}
 	require.Equal(t, "detected-cluster", KubeClusterNameWithDetectors(t.Context(), &KubernetesDecorator{}, ctxInfo, metadata.ResourceDetectors{}))
 	require.Equal(t, "configured-cluster", KubeClusterNameWithDetectors(t.Context(), &KubernetesDecorator{ClusterName: "configured-cluster"}, ctxInfo, metadata.ResourceDetectors{}))
+}
+
+func TestFetchClusterNameEKSSelection(t *testing.T) {
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	kubeServer := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(kubeServer.Close)
+	var calls int
+	original := newEKSResourceDetector
+	newEKSResourceDetector = func() resource.Detector {
+		calls++
+		return resource.StringDetector(semconv.SchemaURL, semconv.K8SClusterNameKey, func() (string, error) {
+			return "eks-cluster", nil
+		})
+	}
+	t.Cleanup(func() { newEKSResourceDetector = original })
+	for _, tc := range []struct {
+		name      string
+		detectors metadata.ResourceDetectors
+		want      string
+	}{
+		{name: "omitted", want: "eks-cluster"},
+		{name: "EKS", detectors: metadata.ResourceDetectors{"aws.eks"}, want: "eks-cluster"},
+		{name: "EC2", detectors: metadata.ResourceDetectors{metadata.ResourceDetectorEC2}},
+		{name: "empty", detectors: metadata.ResourceDetectors{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls = 0
+			mp := kube.NewMetadataProvider(kube.MetadataConfig{
+				KubeConfigPath: newTestKubeConfig(t, kubeServer.URL),
+			}, imetrics.NoopReporter{})
+			require.Equal(t, tc.want, fetchClusterName(t.Context(), mp, tc.detectors))
+			if tc.want == "" {
+				require.Zero(t, calls)
+			} else {
+				require.Equal(t, 1, calls)
+			}
+		})
+	}
 }
