@@ -374,11 +374,13 @@ func (e *pythonExtractor) scanFile(ctx context.Context, path string) error {
 	djangoLists := map[string]*djangoList{}
 	djangoAliases := map[string]string{}
 	hasDjangoPath := false
+	var tornado tornadoFile
 	aiohttp := aiohttpFile{enabled: e.aiohttp}
 	scanStmt := func(text string) {
 		if !aiohttp.scan(text, e.routes) {
 			scanPythonStmt(text, e.routes)
 		}
+		tornado.scan(text, e.routes)
 		if match := djangoFromImportAliasPattern.FindStringSubmatch(text); match != nil {
 			djangoAliases[match[3]] = match[1] + "." + match[2]
 		} else if match := djangoImportAliasPattern.FindStringSubmatch(text); match != nil {
@@ -416,6 +418,7 @@ func (e *pythonExtractor) scanFile(ctx context.Context, path string) error {
 			aiohttp.startStatement(len(raw) - len(strings.TrimLeft(raw, " \t")))
 			depth = parenDelta(line)
 			startsStmt := startsFastAPI(line) || startsFlask(line) || aiohttp.starts(line) || startsPyramid(line) ||
+				depth > 0 && tornado.starts(line) ||
 				djangoImportStart.MatchString(line) ||
 				hasDjangoPath && (djangoPathStart.MatchString(line) || djangoI18nStart.MatchString(line) ||
 					djangoListAssignmentPattern.MatchString(line))
