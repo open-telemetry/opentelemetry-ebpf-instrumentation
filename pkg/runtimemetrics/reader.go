@@ -78,10 +78,13 @@ type GoRuntimeHistogramSnapshot struct {
 // CPythonGCGenerationCount matches the entries returned by gc.get_stats.
 const CPythonGCGenerationCount = 3
 
+// PythonRuntimeMetricSnapshot holds the GC counters of the main CPython
+// interpreter, indexed by generation 0, 1 and 2.
 type PythonRuntimeMetricSnapshot struct {
 	Generations [CPythonGCGenerationCount]PythonGCGenerationMetrics
 }
 
+// PythonGCGenerationMetrics holds the cumulative GC counters of one generation.
 type PythonGCGenerationMetrics struct {
 	Collections          uint64
 	CollectedObjects     uint64
