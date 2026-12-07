@@ -19,6 +19,8 @@ func TestExistingSocketsDetection(t *testing.T) {
 	compose, err := docker.ComposeSuite("docker-compose-keepalive.yml", path.Join(pathOutput, "test-suite-keepalive.log"))
 	require.NoError(t, err)
 	require.NoError(t, compose.Up())
+	requireOBIConfigV2(t, compose, "keepaliveclient")
+	requireOBIConfigV2(t, compose, "tpinjector-server")
 
 	waitForTestComponentsNoMetrics(t, "http://localhost:8080/smoke")
 
