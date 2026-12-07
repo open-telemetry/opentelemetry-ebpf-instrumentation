@@ -55,7 +55,7 @@ In addition, use the latest versions of the following components:
 Compiling OBI is a two-tier process: first, we need to build the eBPF code (written in C) and generate the Go bindings. There are two `Makefile` targets for that, `generate` and `docker-generate`. The difference between them is that `generate` will attempt to use the local clang/LLVM toolchain, whereas `docker-generate` pulls a Docker image containing all of the tooling required - this is also the target used by OBI's GitHub CI.
 Once the eBPF files have been generated, we can use the `compile` `Makefile` target to build the main binary.
 
-```
+```sh
 make docker-generate # or make generate
 make compile
 ```
@@ -64,7 +64,7 @@ Both generate targets build the eBPF code for amd64 and arm64. To iterate faster
 
 A convenience `Makefile` target called `dev` which invokes both the generation and compilation step is also provided:
 
-```
+```sh
 make dev
 ```
 
@@ -72,19 +72,19 @@ make dev
 
 OBI relies on `clang-format` for linting the C code, and as such, ships a convenience _pre-commit_ git hook that formats the code during the commit process. To enable/install this hook, simply do:
 
-```
+```sh
 make install-hooks
 ```
 
 #### Manually formatting the C code
 
-```
+```sh
 make docker-clang-format # or make clang-format
 ```
 
 #### Linting the C code
 
-```
+```sh
 make docker-clang-tidy # or make clang-tidy
 ```
 
@@ -92,19 +92,19 @@ CI formats and lints the C code with the `clang-format` and `clang-tidy` from th
 
 #### Formatting the Go code
 
-```
+```sh
 make fmt
 ```
 
 #### Linting the Go code
 
-```
+```sh
 make lint
 ```
 
 #### Running unit tests
 
-```
+```sh
 make test
 ```
 
@@ -124,7 +124,7 @@ skips tests that explicitly opt out of it.
 
 #### Running integration tests
 
-```
+```sh
 make integration-test
 ```
 
@@ -151,7 +151,7 @@ prefixes; use it only when no other integration run is using them.
 
 #### Running k8s integration tests
 
-```
+```sh
 make integration-test-k8s
 ```
 

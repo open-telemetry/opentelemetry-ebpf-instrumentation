@@ -6,9 +6,9 @@ This document describes the Kafka protocol parser that OBI provides.
 
 The [Kafka protocol definition](https://Kafka.apache.org/protocol#protocol_messages) defines the schema and types of Kafka messages.
 
-All requests and responses bring have as first the following field:
+All requests and responses begin with the following field:
 
-```
+```text
 RequestOrResponse:
   message_size => INT32
 ```
@@ -17,7 +17,7 @@ RequestOrResponse:
 
 Each message in Kafka request starts with a header in the following format:
 
-```
+```text
 Request Header:
   request_api_key => INT16
   request_api_version => INT16
@@ -25,9 +25,9 @@ Request Header:
   client_id => NULLABLE_STRING
 ```
 
-the `request_api_key` defines the type of request, for example, `produce` or `fetch`.
-the `request_api_version` defines the version of the request, each message type has its own set of versions, and they increment independently.
-the `correlation_id` is used to correlate requests and responses.
+The `request_api_key` defines the type of request, for example, `produce` or `fetch`.
+The `request_api_version` defines the version of the request, each message type has its own set of versions, and they increment independently.
+The `correlation_id` is used to correlate requests and responses.
 
 Current request types OBI is tracking are:
 

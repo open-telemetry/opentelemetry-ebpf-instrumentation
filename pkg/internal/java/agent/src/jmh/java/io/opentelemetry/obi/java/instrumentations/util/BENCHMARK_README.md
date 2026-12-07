@@ -102,7 +102,7 @@ the benchmark in the target environment before selecting a shorter interval.
 
 ## Example Output
 
-```
+```text
 Benchmark                                                      (bufferSize)  (bufferType)  Mode  Cnt    Score    Error  Units
 ByteBufferExtractorBenchmark.benchmarkFlattenDstByteBufferArray         64          heap  avgt    5  123.456 ± 12.345  ns/op
 ByteBufferExtractorBenchmark.benchmarkFlattenDstByteBufferArray         64        direct  avgt    5  234.567 ± 23.456  ns/op
@@ -112,31 +112,31 @@ ByteBufferExtractorBenchmark.benchmarkFlattenDstByteBufferArray         64      
 
 ### GC Profiler (shows garbage collection stats)
 
-```
+```bash
 gradle :agent:jmh -Pjmh.profilers=gc
 ```
 
 ### Memory Allocation Profiler
 
-```
+```bash
 gradle :agent:jmh -Pjmh.profilers=gc,stack
 ```
 
 ### Heap Allocation Profiler (detailed allocation tracking)
 
-```
+```bash
 gradle :agent:jmh -Pjmh.profilers=gc,hs_gc
 ```
 
 ### Multiple Profilers (comprehensive memory analysis)
 
-```
+```bash
 gradle :agent:jmh -Pjmh.profilers=gc,stack,hs_gc
 ```
 
 ### Specific benchmark with profiler
 
-```
+```bash
 gradle :agent:jmh -Pjmh.includes=benchmarkFlattenDstByteBufferArray -Pjmh.profilers=gc
 ```
 

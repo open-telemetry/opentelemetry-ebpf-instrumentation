@@ -35,3 +35,10 @@ To profile a OBI while it is instrumenting an application do the following:
    ```
 
 3. Use `go tool pprof` to dig into the profiles (`go tool trace` for `trace` profiles)
+
+   For example, open the CPU profile and the execution trace downloaded above:
+
+   ```sh
+   go tool pprof profile20s
+   go tool trace trace20s
+   ```

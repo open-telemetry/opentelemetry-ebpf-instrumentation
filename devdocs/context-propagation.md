@@ -160,7 +160,7 @@ The `written` flag implements mutual exclusion through the natural execution ord
 
 **For SSL/TLS:**
 
-```
+```text
 1. Uprobe sets valid=0, written=0 in outgoing_trace_map
 2. tpinjector (sk_msg) runs:
    - Schedules TCP options
@@ -183,7 +183,7 @@ Go supports two approaches for HTTP header injection:
 
 The uprobe attempts approach 1 first. If successful, it deletes the `outgoing_trace_map` entry to prevent approach 2 from running:
 
-```
+```text
 1. uprobe_persistConnRoundTrip sets valid=1, written=0 in outgoing_trace_map
 2. uprobe_writeSubset attempts bpf_probe_write_user:
    - If successful: deletes outgoing_trace_map entry
@@ -201,7 +201,7 @@ Result: HTTP headers (via uprobe OR sk_msg) + TCP options ✓
 
 **For plaintext HTTP with headers+tcp:**
 
-```
+```text
 1. tpinjector runs first:
    - Protocol detector identifies HTTP
    - Schedules TCP options
@@ -215,7 +215,7 @@ Result: HTTP headers + TCP options ✓
 
 **For plaintext HTTP with tcp only:**
 
-```
+```text
 1. tpinjector runs first:
    - Protocol detector identifies HTTP
    - Schedules TCP options, sets written=1
@@ -229,7 +229,7 @@ Result: TCP options only ✓
 
 #### Case 3: Traffic NOT in sockmap (tpinjector doesn't run)
 
-```
+```text
 1. Kprobe sets valid=1, written=0 in outgoing_trace_map
 2. tpinjector doesn't run (socket not in sockmap)
 3. protocol_http runs:
