@@ -64,10 +64,14 @@ func tcpListenAddr(address string, port int) string {
 	return net.JoinHostPort(address, strconv.Itoa(port))
 }
 
+// ListenAndServe calls ListenAndServeTCP on DefaultListenAddress.
 func ListenAndServe(ctx context.Context, port int) error {
 	return ListenAndServeTCP(ctx, DefaultListenAddress, port)
 }
 
+// ListenAndServeTCP serves /healthz on address and port, like Serve, blocking
+// until ctx is canceled. An empty address means DefaultListenAddress. If it
+// can't bind, it logs the error and returns nil.
 func ListenAndServeTCP(ctx context.Context, address string, port int) error {
 	listenAddr := tcpListenAddr(address, port)
 	lis, err := net.Listen("tcp", listenAddr)
