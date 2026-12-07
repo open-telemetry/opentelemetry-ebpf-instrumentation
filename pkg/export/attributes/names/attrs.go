@@ -20,10 +20,13 @@ import (
 // which can be converted to OTEL or Prometheus format right before exporting them.
 type Name attribute.Key
 
+// OTEL returns the name unchanged as an OpenTelemetry attribute key.
 func (an Name) OTEL() attribute.Key {
 	return attribute.Key(an)
 }
 
+// Prom returns the name with dots replaced by underscores, for example
+// service.name becomes service_name. It does no other Prometheus normalization.
 func (an Name) Prom() string {
 	return strings.ReplaceAll(string(an), ".", "_")
 }
