@@ -107,7 +107,7 @@ var DefaultSensitiveQueryParams = []string{
 }
 
 // SensitiveQueryParamsConfig controls which query-parameter keys are redacted.
-// The effective list is DefaultSensitiveQueryParams + Add - Remove.
+// The effective list is DefaultSensitiveQueryParams - Remove + Add.
 // When both Add and Remove are empty, DefaultSensitiveQueryParams is used unchanged.
 type SensitiveQueryParamsConfig struct {
 	Add    []string `yaml:"add" env:"OTEL_EBPF_SENSITIVE_QUERY_PARAMS_ADD" envSeparator:","`
