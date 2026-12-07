@@ -15,12 +15,14 @@ import (
 
 	"go.opentelemetry.io/otel/sdk/resource"
 	semconv "go.opentelemetry.io/otel/semconv/v1.41.0"
+
+	attr "go.opentelemetry.io/obi/pkg/export/attributes/names"
 )
 
 func TestGCEInstanceIDSurvivesHostOverride(t *testing.T) {
 	detector := resource.StringDetector(semconv.SchemaURL, semconv.HostIDKey,
 		func() (string, error) { return "123", nil })
-	detected, err := otelNodeFetcher(ClusterGCP, detector)(t.Context())
+	detected, err := otelNodeFetcher(ClusterGCP, detector, false)(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, "123", detected.GCEInstanceID)
 
@@ -29,6 +31,47 @@ func TestGCEInstanceIDSurvivesHostOverride(t *testing.T) {
 	node.merge(NodeMeta{HostID: "custom-exported-host"})
 	assert.Equal(t, "custom-exported-host", node.HostID)
 	assert.Equal(t, "123", node.GCEInstanceID)
+}
+
+func TestCloudResourceClusterNameRetention(t *testing.T) {
+	detector := resource.StringDetector(semconv.SchemaURL, semconv.K8SClusterNameKey,
+		func() (string, error) { return "gke-cluster", nil })
+	for _, retain := range []bool{false, true} {
+		t.Run(fmt.Sprintf("explicit=%t", retain), func(t *testing.T) {
+			node := fetchEntries(t.Context(), DefaultRetryConfig,
+				otelNodeFetcher(ClusterGCP, detector, retain))
+			if retain {
+				require.Equal(t, "gke-cluster", node.KubernetesClusterName)
+				require.Contains(t, node.Metadata, Entry{Key: attr.K8sClusterName, Value: "gke-cluster"})
+			} else {
+				require.Empty(t, node.KubernetesClusterName)
+				for _, entry := range node.Metadata {
+					require.NotEqual(t, attr.K8sClusterName, entry.Key)
+				}
+			}
+			require.Equal(t, ClusterGCP, node.Features)
+		})
+	}
+}
+
+func TestCloudResourceClusterNameOrder(t *testing.T) {
+	gcp := resource.StringDetector(semconv.SchemaURL, semconv.K8SClusterNameKey,
+		func() (string, error) { return "gke-cluster", nil })
+	other := resource.StringDetector(semconv.SchemaURL, semconv.K8SClusterNameKey,
+		func() (string, error) { return "other-cluster", nil })
+	for _, gcpLast := range []bool{false, true} {
+		t.Run(fmt.Sprintf("GCP last=%t", gcpLast), func(t *testing.T) {
+			first, last := otelNodeFetcher(ClusterGCP, gcp, true), otelNodeFetcher(0, other, true)
+			want := "other-cluster"
+			if gcpLast {
+				first, last = last, first
+				want = "gke-cluster"
+			}
+			node := fetchEntries(t.Context(), DefaultRetryConfig, first, last)
+			require.Equal(t, want, node.KubernetesClusterName)
+			require.Contains(t, node.Metadata, Entry{Key: attr.K8sClusterName, Value: want})
+		})
+	}
 }
 
 func TestOtelNodeFetcher(t *testing.T) {
@@ -70,7 +113,7 @@ func TestOtelNodeFetcher(t *testing.T) {
 				return tc.resource, nil
 			})
 
-			got, err := otelNodeFetcher(ClusterECS, detector)(t.Context())
+			got, err := otelNodeFetcher(ClusterECS, detector, false)(t.Context())
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got)
 			assert.Equal(t, tc.attempts, attempts)
@@ -87,7 +130,7 @@ func TestOtelNodeFetcher(t *testing.T) {
 			})
 
 			start := time.Now()
-			got, err := otelNodeFetcher(ClusterECS, detector)(t.Context())
+			got, err := otelNodeFetcher(ClusterECS, detector, false)(t.Context())
 			require.NoError(t, err)
 			assert.Equal(t, NodeMeta{}, got)
 			assert.Equal(t, connectionTimeout, time.Since(start))
@@ -116,7 +159,7 @@ func TestDetectedAzureInstanceIDSurvivesHostOverride(t *testing.T) {
 				), nil
 			})
 			node := fetchEntries(t.Context(), DefaultRetryConfig,
-				otelNodeFetcher(tc.features, detector),
+				otelNodeFetcher(tc.features, detector, false),
 				func(context.Context) (NodeMeta, error) {
 					return NodeMeta{HostID: "custom-host-id"}, nil
 				},

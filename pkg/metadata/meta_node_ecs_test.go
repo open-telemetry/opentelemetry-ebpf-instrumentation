@@ -98,9 +98,9 @@ func TestECSNodeFetcherCancellation(t *testing.T) {
 }
 
 func TestNodeMetaCloudDefaults(t *testing.T) {
-	first := otelNodeFetcher(ClusterEC2, resource.StringDetector(semconv.SchemaURL, semconv.CloudRegionKey, func() (string, error) { return "ec2-region", nil }))
-	second := otelNodeFetcher(ClusterECS, resource.StringDetector(semconv.SchemaURL, semconv.AWSECSClusterARNKey, func() (string, error) { return "ecs-cluster", nil }))
-	third := otelNodeFetcher(ClusterECS, resource.StringDetector(semconv.SchemaURL, semconv.CloudRegionKey, func() (string, error) { return "ecs-region", nil }))
+	first := otelNodeFetcher(ClusterEC2, resource.StringDetector(semconv.SchemaURL, semconv.CloudRegionKey, func() (string, error) { return "ec2-region", nil }), false)
+	second := otelNodeFetcher(ClusterECS, resource.StringDetector(semconv.SchemaURL, semconv.AWSECSClusterARNKey, func() (string, error) { return "ecs-cluster", nil }), false)
+	third := otelNodeFetcher(ClusterECS, resource.StringDetector(semconv.SchemaURL, semconv.CloudRegionKey, func() (string, error) { return "ecs-region", nil }), false)
 	got := fetchEntries(t.Context(), DefaultRetryConfig, first, second, third, func(context.Context) (NodeMeta, error) { return NodeMeta{HostID: "override"}, nil })
 	assert.Equal(t, "ecs-cluster", got.Cluster)
 	assert.Equal(t, "ecs-region", got.Region)
