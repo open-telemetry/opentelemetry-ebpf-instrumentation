@@ -206,46 +206,58 @@ func (f fixtureTransport) RoundTrip(r *http.Request) (*http.Response, error) { r
 // extraction, type loading, comparison, attribution and exit handling are real.
 func mockRelease(t *testing.T, version, module, source string) {
 	t.Helper()
+	mockReleases(t, module, map[string]string{version: source})
+}
+
+func mockReleases(t *testing.T, module string, sources map[string]string) {
+	t.Helper()
 	bin := t.TempDir()
 	writeFile(t, filepath.Join(bin, "cosign"), "#!/bin/sh\nexit 0\n")
 	if err := os.Chmod(filepath.Join(bin, "cosign"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
-	tw := tar.NewWriter(gz)
-	for name, body := range map[string]string{"go.mod": "module " + module + "\n\ngo 1.26.0\n", "pkg/public/api.go": source} {
-		if err := tw.WriteHeader(&tar.Header{Name: "obi-" + version + "-source-generated/" + name, Mode: 0o644, Size: int64(len(body))}); err != nil {
+	assets := map[string][]byte{}
+	var releases []release
+	for version, source := range sources {
+		var buf bytes.Buffer
+		gz := gzip.NewWriter(&buf)
+		tw := tar.NewWriter(gz)
+		for name, body := range map[string]string{"go.mod": "module " + module + "\n\ngo 1.26.0\n", "pkg/public/api.go": source} {
+			if err := tw.WriteHeader(&tar.Header{Name: "obi-" + version + "-source-generated/" + name, Mode: 0o644, Size: int64(len(body))}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := io.WriteString(tw, body); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := tw.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := io.WriteString(tw, body); err != nil {
+		if err := gz.Close(); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if err := tw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := gz.Close(); err != nil {
-		t.Fatal(err)
-	}
-	archive := "obi-" + version + "-source-generated.tar.gz"
-	digest := sha256.Sum256(buf.Bytes())
-	assets := map[string][]byte{archive: buf.Bytes(), archive + ".bundle.json": []byte("{}"), "SHA256SUMS": fmt.Appendf(nil, "%x  %s\n", digest, archive), "SHA256SUMS.bundle.json": []byte("{}")}
-	release := release{Tag: version, Immutable: true}
-	for name := range assets {
-		release.Assets = append(release.Assets, releaseAsset{Name: name})
+		archive := "obi-" + version + "-source-generated.tar.gz"
+		digest := sha256.Sum256(buf.Bytes())
+		releaseAssets := map[string][]byte{archive: buf.Bytes(), archive + ".bundle.json": []byte("{}"), "SHA256SUMS": fmt.Appendf(nil, "%x  %s\n", digest, archive), "SHA256SUMS.bundle.json": []byte("{}")}
+		release := release{Tag: version, Immutable: true}
+		for name, data := range releaseAssets {
+			assets["/"+version+"/"+name] = data
+			release.Assets = append(release.Assets, releaseAsset{Name: name})
+		}
+		releases = append(releases, release)
 	}
 	previous := http.DefaultTransport
 	http.DefaultTransport = fixtureTransport(func(req *http.Request) (*http.Response, error) {
 		var data []byte
 		switch {
 		case strings.HasSuffix(req.URL.Path, "/releases"):
-			data, _ = json.Marshal([]any{release})
+			data, _ = json.Marshal(releases)
 		case strings.Contains(req.URL.Path, "/git/ref/tags/"):
 			data = []byte(`{"object":{"type":"commit","sha":"` + strings.Repeat("a", 40) + `"}}`)
-		case strings.Contains(req.URL.Path, "/releases/download/"+version+"/"):
-			data = assets[filepath.Base(req.URL.Path)]
+		case strings.Contains(req.URL.Path, "/releases/download/"):
+			_, path, _ := strings.Cut(req.URL.Path, "/releases/download")
+			data = assets[path]
 		default:
 			return nil, fmt.Errorf("unexpected fixture request: %s", req.URL)
 		}

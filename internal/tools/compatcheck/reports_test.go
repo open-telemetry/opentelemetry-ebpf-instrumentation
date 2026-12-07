@@ -53,7 +53,7 @@ func TestAPIReportArchive(t *testing.T) {
 	current := filepath.Join(dir, "current_vs_latest/linux-amd64.txt")
 	// Unreleased content in the old working report must not enter the archive.
 	writeFile(t, current, "Baseline: v1.0.0\nUNRELEASED\n")
-	files, err := client.apiReportFiles(t.Context(), dir, "v1.1.0", "amd64", released, nil)
+	files, err := client.apiReportFiles(t.Context(), dir, "", "v1.1.0", "amd64", released, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,25 +67,41 @@ func TestAPIReportArchive(t *testing.T) {
 	for path, data := range files {
 		writeFile(t, path, string(data))
 	}
-	rerun, err := client.apiReportFiles(t.Context(), dir, "v1.1.0", "amd64", released, nil)
+	rerun, err := client.apiReportFiles(t.Context(), dir, "", "v1.1.0", "amd64", released, nil)
 	if err != nil || len(rerun) != 1 || !bytes.Equal(rerun[current], files[current]) {
 		t.Fatalf("regeneration is not idempotent: %v %q", err, rerun)
 	}
+	targetDir := t.TempDir()
+	writeFile(t, filepath.Join(targetDir, "current_vs_latest/linux-amd64.txt"), "Baseline: v1.0.0\n")
+	if err := os.Remove(archive); err != nil {
+		t.Fatal(err)
+	}
+	rerun, err = client.apiReportFiles(t.Context(), dir, targetDir, "v1.1.0", "amd64", released, nil)
+	if err != nil || !bytes.Equal(rerun[archive], files[archive]) {
+		t.Fatalf("target baseline must restore a missing rollover archive: %v %q", err, rerun)
+	}
+	if err := os.Remove(current); err != nil {
+		t.Fatal(err)
+	}
+	rerun, err = client.apiReportFiles(t.Context(), dir, targetDir, "v1.1.0", "amd64", released, nil)
+	if err != nil || !bytes.Equal(rerun[archive], files[archive]) {
+		t.Fatalf("removing the candidate report bypasses the target baseline: %v %q", err, rerun)
+	}
 	writeFile(t, current, "Baseline: v1.0.0\n")
 	writeFile(t, archive, "different archive")
-	if _, err := client.apiReportFiles(t.Context(), dir, "v1.1.0", "amd64", released, nil); err == nil || !strings.Contains(err.Error(), "different contents") {
+	if _, err := client.apiReportFiles(t.Context(), dir, "", "v1.1.0", "amd64", released, nil); err == nil || !strings.Contains(err.Error(), "different contents") {
 		t.Fatalf("archive overwrite accepted: %v", err)
 	}
 	writeFile(t, current, "Baseline: v1.2.0\n")
-	if _, err := client.apiReportFiles(t.Context(), dir, "v1.1.0", "amd64", released, nil); err == nil || !strings.Contains(err.Error(), "backwards") {
+	if _, err := client.apiReportFiles(t.Context(), dir, "", "v1.1.0", "amd64", released, nil); err == nil || !strings.Contains(err.Error(), "backwards") {
 		t.Fatalf("backwards rotation accepted: %v", err)
 	}
 	writeFile(t, current, "invalid baseline")
-	if _, err := client.apiReportFiles(t.Context(), dir, "v1.1.0", "amd64", released, nil); err == nil {
+	if _, err := client.apiReportFiles(t.Context(), dir, "", "v1.1.0", "amd64", released, nil); err == nil {
 		t.Fatal("malformed baseline accepted")
 	}
 	writeFile(t, current, "Baseline: v1.1.0+build.1\n")
-	if _, err := client.apiReportFiles(t.Context(), dir, "v1.1.0+build.1", "amd64", released, nil); err != nil {
+	if _, err := client.apiReportFiles(t.Context(), dir, "", "v1.1.0+build.1", "amd64", released, nil); err != nil {
 		t.Fatalf("valid release metadata rejected: %v", err)
 	}
 }
@@ -130,5 +146,36 @@ func TestAPIReportDoesNotWaiveCompatibility(t *testing.T) {
 	output.Reset()
 	if code := run(t.Context(), append(args, "--release-version", "v1.1.0"), &output, &output); code != exitBreak {
 		t.Fatalf("committing report waives release incompatibility: exit=%d\n%s", code, &output)
+	}
+}
+
+func TestAPIReportRolloverUsesTargetBaseline(t *testing.T) {
+	const original = "package public;func Original(){}"
+	const addition = original + ";func Released(){}"
+	mockReleases(t, coreModule, map[string]string{"v1.0.0": original, "v1.1.0": addition})
+	root := publicAPIFixture(t, addition, "")
+	writeFile(t, filepath.Join(root, "versions.yaml"), "module-sets:\n  obi:\n    version: v1.1.0\n")
+	writeFile(t, filepath.Join(root, "Makefile"), "docker-generate:\n\t@true\n")
+	dir := filepath.Join(root, "docs/apidiffs")
+	current := filepath.Join(dir, "current_vs_latest/linux-amd64.txt")
+	writeFile(t, current, "Baseline: v1.0.0\n")
+	for _, args := range [][]string{{"init", "--quiet"}, {"add", "."}, {"-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Establish target baseline"}} {
+		if _, err := git(t.Context(), root, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(t, current, string(renderAPIReport("v1.1.0", "current", "linux/amd64", nil)))
+	var output bytes.Buffer
+	if code := run(t.Context(), []string{"--repo", root, "--arch", "amd64", "--api-report-dir", dir}, &output, &output); code != 0 {
+		t.Fatalf("rollover generation: exit=%d\n%s", code, &output)
+	}
+	archive := filepath.Join(dir, "v1.1.0_vs_v1.0.0/linux-amd64.txt")
+	data, err := os.ReadFile(archive)
+	if err != nil || !bytes.Contains(data, []byte("Released: added")) {
+		t.Fatalf("missing signed-release archive: %v\n%s", err, data)
+	}
+	status, err := git(t.Context(), root, "status", "--porcelain", "--", "docs/apidiffs")
+	if err != nil || !strings.Contains(status, "?? docs/apidiffs/v1.1.0_vs_v1.0.0/") {
+		t.Fatalf("drift check must see the missing archive: %v\n%s", err, status)
 	}
 }

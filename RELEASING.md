@@ -153,8 +153,10 @@ Once the workflow completes successfully, a draft release is automatically creat
 5. After a stable core release, run `make docker-generate generate-api-report`
    on its development branch and commit `docs/apidiffs`. Generation advances
    `current_vs_latest` to the latest applicable signed release and archives the
-   signed release-to-release comparison under `<release>_vs_<previous>`. Repeat
-   on affected maintenance branches. These reports record API changes for
+   signed release-to-release comparison under `<release>_vs_<previous>`. CI
+   uses the target revision's tracked baseline to require that archive, even if
+   the candidate already updates `current_vs_latest`. Repeat on affected
+   maintenance branches. These reports record API changes for
    review; compatibility checks continue to protect all applicable releases.
 
 > [!IMPORTANT]

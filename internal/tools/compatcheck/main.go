@@ -235,6 +235,20 @@ func check(ctx context.Context, opts options, r *report, progress io.Writer) (er
 
 	var introducedChanges, existingChanges []apiChange
 	apiReports := map[string][]byte{}
+	var targetReportDir string
+	if opts.apiReportDir != "" {
+		dir, err := filepath.Abs(opts.apiReportDir)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, dir)
+		if err != nil {
+			return err
+		}
+		if filepath.IsLocal(rel) {
+			targetReportDir = filepath.Join(targetRoot, rel)
+		}
+	}
 	for _, arch := range archs {
 		platform := "linux/" + arch
 		r.Platforms = append(r.Platforms, platform)
@@ -266,7 +280,7 @@ func check(ctx context.Context, opts options, r *report, progress io.Writer) (er
 				return err
 			}
 			if opts.apiReportDir != "" && release.Tag == r.ReleaseBase {
-				files, err := client.apiReportFiles(ctx, opts.apiReportDir, release.Tag, arch, old, headChanges)
+				files, err := client.apiReportFiles(ctx, opts.apiReportDir, targetReportDir, release.Tag, arch, old, headChanges)
 				if err != nil {
 					return err
 				}

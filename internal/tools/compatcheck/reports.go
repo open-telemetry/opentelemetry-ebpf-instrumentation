@@ -16,11 +16,18 @@ import (
 	"golang.org/x/mod/semver"
 )
 
-func (c *releaseClient) apiReportFiles(ctx context.Context, dir, version, arch string, released *apiSnapshot, changes []apiChange) (map[string][]byte, error) {
+func (c *releaseClient) apiReportFiles(ctx context.Context, dir, targetDir, version, arch string, released *apiSnapshot, changes []apiChange) (map[string][]byte, error) {
 	name := "linux-" + arch + ".txt"
 	current := filepath.Join(dir, "current_vs_latest", name)
 	files := map[string][]byte{current: renderAPIReport(version, "current", "linux/"+arch, changes)}
-	data, err := os.ReadFile(current)
+	baseline := current
+	if targetDir != "" {
+		baseline = filepath.Join(targetDir, "current_vs_latest", name)
+	}
+	data, err := os.ReadFile(baseline)
+	if errors.Is(err, os.ErrNotExist) && baseline != current {
+		data, err = os.ReadFile(current)
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		return files, nil
 	}
@@ -30,7 +37,7 @@ func (c *releaseClient) apiReportFiles(ctx context.Context, dir, version, arch s
 	line, _, _ := strings.Cut(string(data), "\n")
 	previous, ok := strings.CutPrefix(line, "Baseline: ")
 	if !ok || !semver.IsValid(previous) || strings.Split(previous, "+")[0] != semver.Canonical(previous) {
-		return nil, fmt.Errorf("invalid API report baseline in %s", current)
+		return nil, fmt.Errorf("invalid API report baseline in %s", baseline)
 	}
 	if previous == version {
 		return files, nil
