@@ -163,6 +163,8 @@ func (modes *ExportModes) UnmarshalText(text []byte) error {
 	return nil
 }
 
+// MarshalYAML writes unset modes as null, modes that block every signal as [],
+// and otherwise the allowed signals in the order metrics, traces, logs.
 func (modes ExportModes) MarshalYAML() (any, error) {
 	if modes.blockSignal == unset {
 		return nil, nil
