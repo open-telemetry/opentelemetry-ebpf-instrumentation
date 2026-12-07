@@ -71,6 +71,8 @@ jobs:
         run: bash scripts/compatibility-target.sh
 
       - uses: $/.github/actions/generate-bpf
+        with:
+          artifact-name: bpf-generated-${{ github.run_id }}
 
       - name: Check out target
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
