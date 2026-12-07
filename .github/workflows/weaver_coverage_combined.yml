@@ -37,7 +37,7 @@ permissions:
 
 concurrency:
   # Serialize the firings for one commit so the gate and upload are not raced.
-  group: weaver-coverage-combined-${{ github.event.workflow_run.head_sha || github.sha }}
+  group: weaver-coverage-combined-${{ github.event.workflow_run.head_sha || github.sha }}-${{ github.event_name == 'pull_request' && github.run_id || 'standalone' }}
   cancel-in-progress: false
 
 jobs:

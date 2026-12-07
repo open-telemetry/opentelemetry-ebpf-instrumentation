@@ -94,3 +94,22 @@ test('the gate explicitly needs every validation job in the workflow', () => {
   assert.match(workflow, /run: node --test \.github\/scripts\/pr-ci\/\*\.test\.cjs/);
   assert.doesNotMatch(workflow, /workflow_run:|statuses: write/);
 });
+
+
+test('called workflows isolate PR concurrency by parent run ID', () => {
+  const directory = path.resolve(__dirname, '../..');
+  const workflow = fs.readFileSync(path.join(directory, 'workflows/pull_request_ci.yml'), 'utf8');
+  const called = [...workflow.matchAll(/^    uses: \$\/(\.github\/workflows\/[^\n]+)$/gm)]
+    .map(match => match[1]);
+  assert.ok(called.length > 0);
+  for (const file of called) {
+    const child = fs.readFileSync(path.resolve(directory, '..', file), 'utf8');
+    const group = child.match(/^  group: (.+)$/m)?.[1];
+    assert.ok(group?.endsWith("-${{ github.event_name == 'pull_request' && github.run_id || 'standalone' }}"),
+      `${file} must isolate its concurrency group to the parent PR run`);
+    if (file.endsWith('/check_gh_actions_security.yml')) {
+      assert.match(child, /uses: zizmorcore\/zizmor-action@[a-f0-9]{40}/);
+      assert.doesNotMatch(child, /uses: .*\.github\/workflows\//);
+    }
+  }
+});
