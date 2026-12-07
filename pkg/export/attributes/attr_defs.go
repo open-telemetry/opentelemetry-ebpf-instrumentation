@@ -42,10 +42,12 @@ const (
 	GroupStatsGeoIP
 )
 
+// Has reports whether any bit of groups is set, not whether all of them are.
 func (e *AttrGroups) Has(groups AttrGroups) bool {
 	return *e&groups != 0
 }
 
+// Add sets the bits of groups in e.
 func (e *AttrGroups) Add(groups AttrGroups) {
 	*e |= groups
 }
