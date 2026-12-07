@@ -243,7 +243,7 @@ jobs:
         with:
           name: obi-image-${{ matrix.platform.arch }}-${{ github.run_id }}
           path: /tmp/hatest-obi.tar
-          retention-days: 1
+          retention-days: 4
 
   # the Java agent suites only run in the amd64 shards
   build-javaagent-image:

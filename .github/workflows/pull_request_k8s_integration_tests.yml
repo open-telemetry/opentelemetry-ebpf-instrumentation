@@ -97,7 +97,7 @@ jobs:
         with:
           name: k8s-test-images-amd64-${{ github.run_id }}
           path: /tmp/k8s-test-images.tar
-          retention-days: 1
+          retention-days: 4
           overwrite: true
 
   test:
