@@ -96,6 +96,9 @@ func instrumentationToFlag(str Instrumentation) InstrumentationSelection {
 	return 0
 }
 
+// NewInstrumentationSelection combines the given names into one selection.
+// "*" enables all instrumentations, an empty list enables none, and unknown
+// names add nothing.
 func NewInstrumentationSelection(instrumentations []Instrumentation) InstrumentationSelection {
 	selection := InstrumentationSelection(0)
 	for _, i := range instrumentations {
