@@ -108,6 +108,9 @@ func (o *RoutePolicyOverride) Apply(base RoutePolicy) RoutePolicy {
 	return result
 }
 
+// Apply applies the Incoming and Outgoing overrides separately, each to its
+// own base direction. A missing override keeps a copy of that direction, and a
+// nil o returns a copy of base.
 func (o *DirectionalRoutePolicyOverrides) Apply(base DirectionalRoutePolicies) DirectionalRoutePolicies {
 	if o == nil {
 		return base.Clone()
