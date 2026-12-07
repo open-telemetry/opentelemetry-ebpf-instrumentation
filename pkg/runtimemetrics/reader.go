@@ -29,6 +29,10 @@ func IsGoRuntimeMetricRecord(record *ringbuf.Record) bool {
 	return ebpfcommon.IsGoRuntimeMetricRecord(record)
 }
 
+// RuntimeMetricSnapshot is one reading from the process identified by Service
+// and PID, taken at Time. The non-nil payload field tells which runtime it
+// belongs to. A tombstone sets Removed and keeps that payload non-nil, even if
+// empty, so exporters can route the removal.
 type RuntimeMetricSnapshot struct {
 	Service    svc.Attrs
 	PID        app.PID
