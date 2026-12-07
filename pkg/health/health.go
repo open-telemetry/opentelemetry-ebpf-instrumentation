@@ -102,6 +102,9 @@ func newServer() *http.Server {
 	}
 }
 
+// Serve serves /healthz on lis until ctx is canceled, then shuts the server
+// down with a five-second timeout. Server errors are logged, and it always
+// returns nil.
 func Serve(ctx context.Context, lis net.Listener) error {
 	server := newServer()
 	lis = netutil.LimitListener(lis, maxOpenConns)
