@@ -29,6 +29,9 @@ type SamplerConfig struct {
 	Arg  string      `yaml:"arg" env:"OTEL_TRACES_SAMPLER_ARG"`
 }
 
+// Implementation returns the SDK sampler for Name and Arg. An unset or
+// unsupported name, or a ratio Arg that does not parse, falls back to
+// parentbased_always_on.
 func (s *SamplerConfig) Implementation() trace.Sampler {
 	defaultSampler := func() trace.Sampler {
 		return trace.ParentBased(trace.AlwaysSample())
