@@ -293,6 +293,8 @@ type InternalAttributes struct {
 	Revision  Name
 }
 
+// NewInternalAttributes returns the attribute names, not values, built by
+// joining prefix with the vendor suffixes for build and runtime metadata.
 func NewInternalAttributes(prefix string) InternalAttributes {
 	return InternalAttributes{
 		Goarch:    Name(prefix + string(VendorGoarchSuffix)),
