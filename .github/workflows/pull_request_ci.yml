@@ -1,6 +1,6 @@
 name: PR CI
 
-on: # zizmor: ignore[dangerous-triggers] only reads workflow metadata and publishes checks; never checks out PR code
+on: # zizmor: ignore[dangerous-triggers] only reads workflow metadata and publishes a commit status; never checks out PR code
   workflow_run:
     workflows:
       - PR CI trigger
@@ -32,20 +32,37 @@ jobs:
     timeout-minutes: 5
     permissions:
       actions: read
-      checks: write
+      contents: read
+      pull-requests: read
+      statuses: write
     concurrency:
       group: pr-ci-${{ github.event.workflow_run.head_sha }}
       cancel-in-progress: false
     steps:
       - name: Mark required checks as pending
-        id: check
-        uses: LouisBrunner/checks-action@937cbbcde3259005b50746dc91cde29098aac2ff # v3.1.0
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         with:
-          token: ${{ github.token }}
-          sha: ${{ github.event.workflow_run.head_sha }}
-          name: Required checks
-          status: in_progress
-          details_url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          script: |
+            await github.rest.repos.createCommitStatus({
+              ...context.repo,
+              sha: context.payload.workflow_run.head_sha,
+              context: 'Required checks',
+              state: 'pending',
+              target_url: `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
+            });
+
+      - name: Check out trusted gate code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: .github
+
+      - name: Install gate dependencies
+        run: npm ci --ignore-scripts --prefix .github/scripts/pr-ci
+
+      - name: Test gate logic
+        run: npm test --prefix .github/scripts/pr-ci
 
       - name: Evaluate required workflows
         id: aggregate
@@ -71,53 +88,23 @@ jobs:
             Store Demo Architecture
         with:
           script: |
-            const source = context.payload.workflow_run;
-            const required = new Set(process.env.REQUIRED_WORKFLOWS.trim().split('\n'));
-            const runs = await github.paginate(github.rest.actions.listWorkflowRunsForRepo, {
-              ...context.repo,
-              event: 'pull_request',
-              head_sha: source.head_sha,
-              per_page: 100,
-            });
-            const sourceIndex = runs.findIndex(run => run.id === source.id && required.has(run.name));
-            const maxFilteredRuns = 1000;
-            if (sourceIndex < 0 || runs.length >= maxFilteredRuns) {
-              throw new Error('Cannot confirm a complete set of workflow runs');
-            }
-            const current = runs[sourceIndex];
-            if (source.run_attempt > current.run_attempt ||
-                (source.run_attempt === current.run_attempt && source.status === 'completed')) {
-              runs[sourceIndex] = source;
-            }
-
-            const latest = new Map();
-            for (const run of runs.filter(run => required.has(run.name))) {
-              const pr = run.pull_requests?.length === 1 ? run.pull_requests[0] : undefined;
-              // Fork runs can omit PR identity. Keep those runs separate rather than hiding failures.
-              const key = pr
-                ? `${run.workflow_id}:${pr.number}:${pr.base.ref}:${pr.base.sha}`
-                : `run:${run.id}`;
-              if (!latest.has(key) || run.id > latest.get(key).id) {
-                latest.set(key, run);
-              }
-            }
-
-            const selected = [...latest.values()];
-            const passing = new Set(['success', 'neutral', 'skipped']);
-            core.setOutput('completed', selected.every(run => run.status === 'completed'));
-            for (const run of selected) {
-              core.info(`${run.name}: ${run.status} ${run.conclusion || ''} ${run.html_url}`);
-              if (run.status === 'completed' && !passing.has(run.conclusion)) {
-                core.setFailed(`Required workflow did not pass: ${run.html_url}`);
-              }
-            }
+            const aggregate = require('./.github/scripts/pr-ci/index.cjs');
+            await aggregate({ github, context, core });
 
       - name: Publish required check result
-        if: >-
-          always() && steps.check.outputs.check_id != '' &&
-          (steps.aggregate.outputs.completed == 'true' || job.status != 'success')
-        uses: LouisBrunner/checks-action@937cbbcde3259005b50746dc91cde29098aac2ff # v3.1.0
+        if: always()
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        env:
+          COMPLETED: ${{ steps.aggregate.outputs.completed }}
+          RESULT: ${{ job.status }}
         with:
-          token: ${{ github.token }}
-          check_id: ${{ steps.check.outputs.check_id }}
-          conclusion: ${{ job.status }}
+          script: |
+            const state = process.env.RESULT !== 'success' ? 'error'
+              : process.env.COMPLETED === 'true' ? 'success' : 'pending';
+            await github.rest.repos.createCommitStatus({
+              ...context.repo,
+              sha: context.payload.workflow_run.head_sha,
+              context: 'Required checks',
+              state,
+              target_url: `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
+            });
