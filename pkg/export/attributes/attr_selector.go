@@ -53,6 +53,8 @@ func NewAttrReportGroup(
 // GroupAttributes defines additional attributes for each group
 type GroupAttributes map[AttrGroups][]attr.Name
 
+// NewGroupAttributes accepts the group names "app" and "k8s_app_meta". Other
+// names are logged as a warning and skipped.
 func NewGroupAttributes(groupAttrsCfg map[string][]attr.Name) GroupAttributes {
 	log := alog()
 
