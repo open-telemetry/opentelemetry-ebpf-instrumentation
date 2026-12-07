@@ -78,6 +78,9 @@ func (p DirectionalRoutePolicies) Clone() DirectionalRoutePolicies {
 	}
 }
 
+// Apply returns a copy of base where each non-nil field of o replaces the base
+// value and each nil field keeps it. A pointer to an empty slice clears the
+// base patterns. A nil o returns a copy of base. Slices are always copied.
 func (o *RoutePolicyOverride) Apply(base RoutePolicy) RoutePolicy {
 	if o == nil {
 		return base.Clone()
