@@ -143,8 +143,6 @@ func (s InstrumentationSelection) RedisEnabled() bool {
 	return s&flagRedis != 0
 }
 
-// DBEnabled reports whether at least one of SQL, Redis, Mongo, Couchbase,
-// Memcached or Aerospike is enabled.
 func (s InstrumentationSelection) DBEnabled() bool {
 	return s.SQLEnabled() || s.RedisEnabled() || s.MongoEnabled() || s.CouchbaseEnabled() || s.MemcachedEnabled() || s.AerospikeEnabled()
 }
@@ -165,8 +163,6 @@ func (s InstrumentationSelection) AMQPEnabled() bool {
 	return s&flagAMQP != 0
 }
 
-// MQEnabled reports whether at least one of Kafka, MQTT, NATS or AMQP is
-// enabled.
 func (s InstrumentationSelection) MQEnabled() bool {
 	return s.KafkaEnabled() || s.MQTTEnabled() || s.NATSEnabled() || s.AMQPEnabled()
 }

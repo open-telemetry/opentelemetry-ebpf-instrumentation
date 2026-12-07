@@ -220,7 +220,6 @@ type NodejsGCSnapshot struct {
 // NodejsHeapSpaceSnapshot holds the memory of one V8 heap space, in bytes.
 // It is not a process-wide heap total.
 type NodejsHeapSpaceSnapshot struct {
-	// SpaceName is the V8 space name, such as "new_space" or "old_space".
 	SpaceName string
 	appruntime.NodejsHeapSpaceValues
 }

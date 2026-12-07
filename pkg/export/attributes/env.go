@@ -5,7 +5,6 @@ package attributes // import "go.opentelemetry.io/obi/pkg/export/attributes"
 
 import "go.opentelemetry.io/obi/pkg/internal/otelenv"
 
-// VarHandler receives one key and its value.
 type VarHandler func(k string, v string)
 
 // ParseOTELResourceVariable reads a comma-separated key=value list, such as

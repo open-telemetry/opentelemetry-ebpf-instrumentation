@@ -19,9 +19,6 @@ import (
 // The value is the enumeration of included/excluded attribute globs
 type Selection map[Section]InclusionLists
 
-// InclusionLists filters the attributes of one Selection entry. Without
-// Include, the default attributes are reported; Exclude then removes from
-// either set.
 type InclusionLists struct {
 	// Include is a list of metric attributes that have to be reported. It can be an attribute
 	// name or a wildcard (e.g. k8s.dst.* to include all the attributes starting with k8s.dst).

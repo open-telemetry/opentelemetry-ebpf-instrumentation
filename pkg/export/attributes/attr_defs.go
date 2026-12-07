@@ -47,7 +47,6 @@ func (e *AttrGroups) Has(groups AttrGroups) bool {
 	return *e&groups != 0
 }
 
-// Add sets the bits of groups in e.
 func (e *AttrGroups) Add(groups AttrGroups) {
 	*e |= groups
 }

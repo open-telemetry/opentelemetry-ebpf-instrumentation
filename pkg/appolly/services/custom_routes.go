@@ -70,7 +70,6 @@ func (p RoutePolicy) Clone() RoutePolicy {
 	return p
 }
 
-// Clone copies both directions with RoutePolicy.Clone.
 func (p DirectionalRoutePolicies) Clone() DirectionalRoutePolicies {
 	return DirectionalRoutePolicies{
 		Incoming: p.Incoming.Clone(),

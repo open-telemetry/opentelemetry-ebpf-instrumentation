@@ -35,8 +35,6 @@ type InternalMetrics struct {
 	QueueCapacityRatio       Name
 }
 
-// NewInternalMetrics returns the internal metric definitions, not a running
-// exporter, with every name starting with prefix.
 func NewInternalMetrics(prefix string) InternalMetrics {
 	return InternalMetrics{
 		TracerFlushes: metric(Name{

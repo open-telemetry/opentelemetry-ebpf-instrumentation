@@ -64,7 +64,6 @@ func tcpListenAddr(address string, port int) string {
 	return net.JoinHostPort(address, strconv.Itoa(port))
 }
 
-// ListenAndServe calls ListenAndServeTCP on DefaultListenAddress.
 func ListenAndServe(ctx context.Context, port int) error {
 	return ListenAndServeTCP(ctx, DefaultListenAddress, port)
 }

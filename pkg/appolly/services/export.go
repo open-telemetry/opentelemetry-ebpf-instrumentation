@@ -105,17 +105,14 @@ func (modes ExportModes) CanExportLogs() bool {
 //  modes := NewExportModes()
 //  modes.AllowMetrics() // export metrics only
 
-// AllowTraces enables traces and leaves the other signals as they are.
 func (modes *ExportModes) AllowTraces() {
 	modes.blockSignal &^= blockTraces
 }
 
-// AllowMetrics enables metrics and leaves the other signals as they are.
 func (modes *ExportModes) AllowMetrics() {
 	modes.blockSignal &^= blockMetrics
 }
 
-// AllowLogs enables logs and leaves the other signals as they are.
 func (modes *ExportModes) AllowLogs() {
 	modes.blockSignal &^= blockLogs
 }
