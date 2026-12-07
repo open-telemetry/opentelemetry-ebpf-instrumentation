@@ -366,10 +366,13 @@ func (f *Features) UnmarshalText(text []byte) error {
 	return nil
 }
 
+// Undefined reports whether no feature list was given (the zero value).
 func (f Features) Undefined() bool {
 	return f == 0
 }
 
+// Empty reports whether the feature list was explicitly set to empty. See
+// FeatureEmpty.
 func (f Features) Empty() bool {
 	return f == FeatureEmpty
 }
