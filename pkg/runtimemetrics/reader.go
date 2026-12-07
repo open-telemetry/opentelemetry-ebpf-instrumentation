@@ -205,6 +205,8 @@ type NodejsRuntimeMetricSnapshot struct {
 	appruntime.NodejsEventLoopValues
 }
 
+// NodejsGCSnapshot is one Node.js GC event: its kind and its duration in
+// nanoseconds. See devdocs/runtimes/nodejs.md for the exported histogram.
 type NodejsGCSnapshot struct {
 	GCType     appruntime.NodejsGCType
 	DurationNs uint64
