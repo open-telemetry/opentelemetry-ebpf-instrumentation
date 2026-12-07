@@ -74,6 +74,10 @@ func (d sharedResourceDetector) Detect(ctx context.Context) (*resource.Resource,
 		return !strings.HasPrefix(name, "cloud.") && !strings.HasPrefix(name, "host.") &&
 			!strings.HasPrefix(name, "os.") && !strings.HasPrefix(name, "k8s.cluster.")
 	})
+	// Partial resources contain valid attributes even when optional fields are unavailable.
+	if len(attrs) > 0 && errors.Is(err, resource.ErrPartialResource) {
+		err = nil
+	}
 	return resource.NewWithAttributes(detected.SchemaURL(), attrs...), err
 }
 
