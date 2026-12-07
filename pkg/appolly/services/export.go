@@ -99,19 +99,23 @@ func (modes ExportModes) CanExportLogs() bool {
 	return !modes.blockSignal.Has(blockLogs)
 }
 
-// Allow ExportModes to be pragmatically constructed:
+// Allow ExportModes to be programmatically constructed, starting from
+// NewExportModes, which blocks every signal:
 //
 //  modes := NewExportModes()
 //  modes.AllowMetrics() // export metrics only
 
+// AllowTraces enables traces and leaves the other signals as they are.
 func (modes *ExportModes) AllowTraces() {
 	modes.blockSignal &^= blockTraces
 }
 
+// AllowMetrics enables metrics and leaves the other signals as they are.
 func (modes *ExportModes) AllowMetrics() {
 	modes.blockSignal &^= blockMetrics
 }
 
+// AllowLogs enables logs and leaves the other signals as they are.
 func (modes *ExportModes) AllowLogs() {
 	modes.blockSignal &^= blockLogs
 }
