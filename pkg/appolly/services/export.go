@@ -74,6 +74,9 @@ func (ExportModes) JSONSchema() *jsonschema.Schema {
 	}
 }
 
+// NewExportModes returns modes that block every signal; enable them with
+// AllowTraces, AllowMetrics and AllowLogs. The zero value is the opposite: it
+// is unset and allows every signal.
 func NewExportModes() ExportModes {
 	return ExportModes{blockSignal: blockAll}
 }
