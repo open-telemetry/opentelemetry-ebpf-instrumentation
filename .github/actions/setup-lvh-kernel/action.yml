@@ -39,7 +39,9 @@ runs:
       env:
         KERNEL_ID: ${{ inputs.kernel-id }}
       run: |
-        eval "$(bash internal/test/vm/prepare-kernel.sh "$KERNEL_ID" amd64)"
+        # A separate assignment keeps the script's exit status, which eval "$(...)" drops.
+        assignments="$(bash internal/test/vm/prepare-kernel.sh "$KERNEL_ID" amd64)"
+        eval "$assignments"
         echo "kernel=$KERNEL" >> "$GITHUB_OUTPUT"
         echo "modules-dir=$MODULES_DIR" >> "$GITHUB_OUTPUT"
         echo "Kernel:  $KERNEL"

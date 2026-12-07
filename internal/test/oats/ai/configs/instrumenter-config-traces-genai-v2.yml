@@ -65,3 +65,7 @@ extensions:
     daemon:
       logging:
         debug_trace_output: text
+      # Read by the obi-ready input, see ../../obi-ready/docker-compose-obi-ready.yml.
+      internal_metrics:
+        prometheus:
+          port: 8999

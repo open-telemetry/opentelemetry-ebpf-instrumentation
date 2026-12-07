@@ -66,12 +66,24 @@ fi
 
 mkdir -p "$OUT_DIR"
 WORKDIR="$(mktemp -d)"
-trap 'rm -rf "$WORKDIR"; docker rm -f "$CID" >/dev/null 2>&1 || true' EXIT
+CID=""
+trap 'rm -rf "$WORKDIR"; [ -z "$CID" ] || docker rm -f "$CID" >/dev/null 2>&1 || true' EXIT
 
 PULL_REF="${LVH_REGISTRY}@${LVH_DIGEST}"
 IMAGE="${LVH_REGISTRY}:${LVH_TAG}@${LVH_DIGEST}"
-echo "pull-kernel.sh: pulling ${PULL_REF} (${DOCKER_PLATFORM})" >&2
-docker pull --quiet --platform "$DOCKER_PLATFORM" "$PULL_REF" >&2
+PULL_ATTEMPTS=3
+for attempt in $(seq 1 "$PULL_ATTEMPTS"); do
+    echo "pull-kernel.sh: pulling ${PULL_REF} (${DOCKER_PLATFORM}), attempt ${attempt}/${PULL_ATTEMPTS}" >&2
+    if docker pull --quiet --platform "$DOCKER_PLATFORM" "$PULL_REF" >&2; then
+        break
+    fi
+    if [ "$attempt" -eq "$PULL_ATTEMPTS" ]; then
+        echo "pull-kernel.sh: could not pull ${PULL_REF}" >&2
+        exit 1
+    fi
+    # quay.io's CDN drops connections now and then; a later attempt usually succeeds
+    sleep $((attempt * 10))
+done
 
 CID="$(docker create --platform "$DOCKER_PLATFORM" "$PULL_REF")"
 docker cp "${CID}:/data" "${WORKDIR}/" >&2

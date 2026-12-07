@@ -65,16 +65,18 @@ func driveFailedConnectWorkload(t *testing.T) {
 	}
 }
 
-// Confirms the workload is instrumented, so a missing CONNECT span below means
-// the connect was not reported rather than that nothing was watched at all.
-func testFailedConnectInstrumented(t *testing.T) {
+// Sends requests until one is reported, so the whole workload runs instrumented
+// and a missing CONNECT span below means the connect was not reported rather
+// than that nothing was watched at all.
+func waitForFailedConnectInstrumentation(t *testing.T) {
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		ti.DoHTTPGet(ct, "http://localhost:8080/work", 200)
 		var served int
 		for _, trace := range failedConnectTraces(ct) {
 			served += len(trace.FindByOperationName("GET /work", "server"))
 		}
 		assert.Positive(ct, served)
-	}, testTimeout, 100*time.Millisecond)
+	}, 2*time.Minute, time.Second)
 }
 
 // A connect that is refused is a genuine failure and stays reported.
@@ -114,9 +116,9 @@ func TestSuite_FailedConnect(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, compose.Up())
 
+	waitForFailedConnectInstrumentation(t)
 	driveFailedConnectWorkload(t)
 
-	t.Run("the workload is instrumented", testFailedConnectInstrumented)
 	t.Run("a refused connect is reported", testRefusedConnectIsReported)
 	t.Run("an idle pooled connection is not a failed connect", testIdlePooledConnectionIsNotAFailedConnect)
 	t.Run("no span starts before its parent", testNoSpanStartsBeforeItsParent)
