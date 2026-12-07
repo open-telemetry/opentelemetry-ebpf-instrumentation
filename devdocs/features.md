@@ -152,6 +152,12 @@ printed, unless spans are read from an overridden export queue (vendored mode).
 For implementation details, supported runtime functions, and current
 limitations, see [Go channel span links](go-channel-span-links.md).
 
+## Rustls Plaintext Capture
+
+| Library | Languages | Versions | Limitations | Status |
+|:--------|:---------:|:---------|:------------|:-------|
+| Rustls plaintext | Rust | rustc `1.97+`, Rustls `0.20`–`0.23` | Off by default; enable with `capture.runtimes.rust.enabled` (Config v2). Requires retained Rustls symbols and unambiguous library layouts on Linux amd64 or arm64. See [Rustls capture](rust.md#rustls-plaintext-capture). | Experimental |
+
 ## Payload Capture
 
 OBI can capture full request and response payloads for some protocols and forward them to userspace for richer analysis
