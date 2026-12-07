@@ -121,6 +121,13 @@
       "schedule": ["before 6am on Monday"]
     },
     {
+      "description": "Keep Echo v4 offset and integration fixtures on v4; separate fixtures cover v5",
+      "matchManagers": ["gomod"],
+      "matchFileNames": ["go.mod"],
+      "matchPackageNames": ["github.com/labstack/echo/v4"],
+      "allowedVersions": "<5"
+    },
+    {
       "description": "Keep MongoDB v1 offset and integration fixtures on driver v1; separate fixtures cover v2",
       "matchManagers": ["gomod"],
       "matchFileNames": [
