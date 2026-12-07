@@ -70,4 +70,4 @@ runs:
         path: |
           **/*_bpfel.go
           **/*_bpfel.o
-        retention-days: 1
+        retention-days: 4

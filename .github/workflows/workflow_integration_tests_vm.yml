@@ -194,7 +194,7 @@ jobs:
           name: vm-obi-image-${{ github.run_id }}
           path: /tmp/obi-image.tar
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 4
           compression-level: 0
 
   prep:
@@ -383,7 +383,7 @@ jobs:
           name: vm-prep-${{ github.run_id }}
           path: compiled-tests
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 4
           compression-level: 0
 
   test:

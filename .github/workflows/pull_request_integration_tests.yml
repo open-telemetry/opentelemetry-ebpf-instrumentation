@@ -243,7 +243,7 @@ jobs:
         with:
           name: obi-image-${{ matrix.platform.arch }}-${{ github.run_id }}
           path: /tmp/hatest-obi.tar
-          retention-days: 1
+          retention-days: 4
 
   # the Java agent suites only run in the amd64 shards
   build-javaagent-image:
@@ -272,7 +272,7 @@ jobs:
         with:
           name: obi-javaagent-image-${{ github.run_id }}
           path: /tmp/hatest-obi-javaagent.tar
-          retention-days: 1
+          retention-days: 4
 
   # built once instead of in every amd64 shard that runs their suites
   build-fixture-images:
@@ -362,7 +362,7 @@ jobs:
           path: |
             /tmp/fixture-images.tar
             /tmp/fixture-images.txt
-          retention-days: 1
+          retention-days: 4
 
   test:
     name: ${{ matrix.description }} (${{ matrix.arch }})
