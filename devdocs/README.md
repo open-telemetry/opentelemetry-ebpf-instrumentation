@@ -44,3 +44,4 @@ follow the [Config v1 to v2 migration guide](config/version-2.0/migration.md).
 - [Telemetry Schema](telemetry-schema.md): how to record telemetry renames as schema transformations and publish a new schema version at release time.
 - [Trace-Log Correlation](trace-log-correlation.md): how OBI enriches application log lines with the trace and span that produced them.
 - [Excluding OpenTelemetry-Instrumented Services](exclude-otel-instrumented-services.md): how OBI detects services that already export OTLP and skips exporting their telemetry twice.
+- [Route53 Name Resolution](route53-name-resolution.md): how OBI resolves endpoint IPs to DNS names from AWS Route53 hosted zones.
