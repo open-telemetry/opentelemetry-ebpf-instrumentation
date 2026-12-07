@@ -176,3 +176,9 @@ func TestGPUMetricsDropReadingsThatDisappear(t *testing.T) {
 	snapshot.Store(gpuolly.SourceNVML, nil)
 	assert.Equal(t, 0, points())
 }
+
+func TestGPUResourceCarriesTheHostID(t *testing.T) {
+	value, found := createGPUResource("test-host-id").Set().Value("host.id")
+	require.True(t, found)
+	assert.Equal(t, "test-host-id", value.AsString())
+}

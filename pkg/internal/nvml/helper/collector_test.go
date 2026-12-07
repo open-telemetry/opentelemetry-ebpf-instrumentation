@@ -4,6 +4,7 @@
 package main
 
 import (
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -226,20 +227,34 @@ func TestSampleWithoutOptionalFunctions(t *testing.T) {
 	require.Len(t, s.Devices, 1)
 	assert.Empty(t, s.Devices[0].Processes)
 
-	// A GPU that reports nothing else is still listed, as healthy.
-	assert.Equal(t, map[string]float64{"hw.status/ok": 1, "hw.status/predicted_failure": 0, "hw.status/failed": 0},
-		valuesOf(s.Devices[0].Values))
+	// A GPU that reports nothing else is still listed, but not as healthy: nothing confirms it is.
+	assert.Empty(t, s.Devices[0].Values)
 }
 
 // A GPU that cannot answer is not reported as healthy: nothing confirms it is.
 func TestSampleOmitsTheHealthOfAGPUThatFailsToAnswer(t *testing.T) {
-	for code, health := range map[int32]int{
-		nvmlSuccess:      3,
-		nvmlNotSupported: 3,
-		nvmlNotFound:     0,
+	for _, tc := range []struct {
+		rows     int32
+		answered bool
+		limit    bool
+		health   int
+	}{
+		{rows: nvmlSuccess, health: 3},
+		{rows: nvmlNotSupported, answered: true, health: 3},
+		// NVML reports that a GPU does not remap rows without asking it.
+		{rows: nvmlNotSupported, health: 0},
+		// The driver can report a limit of a GPU that is gone.
+		{rows: nvmlNotSupported, limit: true, health: 0},
+		{rows: nvmlNotFound, answered: true, health: 0},
 	} {
 		lib := requiredOnly()
-		lib.RemappedRows = func(_ uintptr, _, _, _, _ *uint32) int32 { return code }
+		lib.RemappedRows = func(_ uintptr, _, _, _, _ *uint32) int32 { return tc.rows }
+		if tc.answered {
+			lib.PowerUsage = func(_ uintptr, mw *uint32) int32 { *mw = 68500; return nvmlSuccess }
+		}
+		if tc.limit {
+			lib.EnforcedPowerLimit = func(_ uintptr, mw *uint32) int32 { *mw = 70000; return nvmlSuccess }
+		}
 
 		c, err := newCollector(lib)
 		require.NoError(t, err)
@@ -250,8 +265,63 @@ func TestSampleOmitsTheHealthOfAGPUThatFailsToAnswer(t *testing.T) {
 				states++
 			}
 		}
-		assert.Equal(t, health, states, "NVML returned %d", code)
+		assert.Equal(t, tc.health, states, "NVML returned %d, the GPU answered: %t, limit: %t", tc.rows, tc.answered, tc.limit)
 	}
+}
+
+// One GPU that fell off the bus, or that NVML cannot identify, does not keep
+// the others from being read, and it is read again once it answers.
+func TestSampleSkipsTheGPUsThatCannotBeOpened(t *testing.T) {
+	const gpuIsLost = 15 // NVML_ERROR_GPU_IS_LOST
+
+	lost := true
+	lib := requiredOnly()
+	lib.DeviceCount = func(count *uint32) int32 { *count = 3; return nvmlSuccess }
+	lib.DeviceHandle = func(index uint32, device *uintptr) int32 {
+		if index == 1 && lost {
+			return gpuIsLost
+		}
+		*device = uintptr(index) + 1
+		return nvmlSuccess
+	}
+	lib.DeviceUUID = func(device uintptr, buf *byte, length uint32) int32 {
+		if device == 3 {
+			return nvmlNotSupported
+		}
+		write(buf, length, fmt.Sprintf("GPU-%d", device))
+		return nvmlSuccess
+	}
+	var registered []uintptr
+	lib.EventSetCreate = func(set *uintptr) int32 { *set = 1; return nvmlSuccess }
+	lib.RegisterEvents = func(device uintptr, _ uint64, _ uintptr) int32 {
+		registered = append(registered, device)
+		return nvmlSuccess
+	}
+
+	uuids := func(s sample.Sample) []string {
+		var out []string
+		for _, dev := range s.Devices {
+			out = append(out, dev.UUID)
+		}
+		return out
+	}
+
+	c, err := newCollector(lib)
+	require.NoError(t, err)
+
+	s := c.sample()
+	assert.Equal(t, []string{"GPU-1"}, uuids(s))
+	assert.Equal(t, []string{"GPU 1: opening the device: fake error", "GPU 2: reading its UUID failed"}, s.DeviceErrors)
+
+	// A GPU that answers again is opened after the next sample, and reported
+	// from the one after, which covers a whole interval.
+	lost = false
+	assert.Equal(t, []string{"GPU-1"}, uuids(c.sample()))
+	s = c.sample()
+	assert.Equal(t, []string{"GPU-1", "GPU-2"}, uuids(s))
+	assert.Equal(t, []string{"GPU 2: reading its UUID failed"}, s.DeviceErrors)
+	// Its Xid errors are counted from when it is opened.
+	assert.Equal(t, []uintptr{1, 2}, registered)
 }
 
 func TestBindLibrary(t *testing.T) {

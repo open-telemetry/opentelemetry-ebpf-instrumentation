@@ -49,21 +49,24 @@ func smlog() *slog.Logger {
 	return slog.With("component", "otel.StatMetricsExporter")
 }
 
-// getFilteredStatsResourceAttrs returns resource attributes that can be filtered based on the attribute selector
-// for statistical metrics.
-func getFilteredStatsResourceAttrs(hostID string, attrSelector attributes.Selection) []attribute.KeyValue {
-	baseAttrs := []attribute.KeyValue{
+// baseResourceAttrs identify the OBI build that reports the stats and GPU metrics.
+func baseResourceAttrs() []attribute.KeyValue {
+	return []attribute.KeyValue{
 		attribute.String(attr.VendorPrefix+string(attr.VendorVersionSuffix), buildinfo.Version),
 		attribute.String(attr.VendorPrefix+string(attr.VendorRevisionSuffix), buildinfo.Revision),
 		semconv.TelemetryDistroName(attr.TelemetryDistroName),
 		semconv.TelemetryDistroVersion(attr.TelemetryDistroVersion()),
 	}
+}
 
+// getFilteredStatsResourceAttrs returns resource attributes that can be filtered based on the attribute selector
+// for statistical metrics.
+func getFilteredStatsResourceAttrs(hostID string, attrSelector attributes.Selection) []attribute.KeyValue {
 	extraAttrs := []attribute.KeyValue{
 		semconv.HostID(hostID),
 	}
 
-	return otelcfg.GetFilteredAttributesByPrefix(baseAttrs, attrSelector, extraAttrs, []string{"stats.", attr.VendorPrefix + ".stats"})
+	return otelcfg.GetFilteredAttributesByPrefix(baseResourceAttrs(), attrSelector, extraAttrs, []string{"stats.", attr.VendorPrefix + ".stats"})
 }
 
 func createFilteredStatsResource(hostID string, attrSelector attributes.Selection) *resource.Resource {
