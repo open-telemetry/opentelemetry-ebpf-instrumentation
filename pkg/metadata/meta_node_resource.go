@@ -15,7 +15,7 @@ import (
 	attr "go.opentelemetry.io/obi/pkg/export/attributes/names"
 )
 
-func otelNodeFetcher(clusterKind NodeFeatures, detector resource.Detector) fetcher {
+func otelNodeFetcher(clusterKind NodeFeatures, detector resource.Detector, retainClusterName bool) fetcher {
 	log := slog.With("component", "meta.NodeMeta.otelNodeFetcher",
 		"detector", fmt.Sprintf("%T", detector)[1:])
 
@@ -75,7 +75,7 @@ func otelNodeFetcher(clusterKind NodeFeatures, detector resource.Detector) fetch
 				}
 				continue
 			case semconv.K8SClusterNameKey:
-				if clusterKind == 0 {
+				if retainClusterName {
 					store.KubernetesClusterName = at.Value.AsString()
 				}
 			case semconv.AWSECSClusterARNKey:

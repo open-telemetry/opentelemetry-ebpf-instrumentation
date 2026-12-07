@@ -146,6 +146,7 @@ func NewNodeMetaWithDetectors(
 		kubeNodeFetcher(kubeInformer),
 	}
 
+	retainClusterName := detectors != nil
 	if detectors == nil {
 		detectors = defaultResourceDetectors
 	}
@@ -154,15 +155,15 @@ func NewNodeMetaWithDetectors(
 		case ResourceDetectorAzureVM:
 			fetchers = append(fetchers, otelNodeFetcher(ClusterAzureVM, azurevm.NewResourceDetector(
 				azurevm.WithAttributeFilter(azureVMAttributeFilter),
-			)))
+			), retainClusterName))
 		case ResourceDetectorGCP:
-			fetchers = append(fetchers, otelNodeFetcher(ClusterGCP, gcp.NewDetector()))
+			fetchers = append(fetchers, otelNodeFetcher(ClusterGCP, gcp.NewDetector(), retainClusterName))
 		case ResourceDetectorEC2:
 			fetchers = append(fetchers, ec2NodeFetcher)
 		case ResourceDetectorECS:
 			fetchers = append(fetchers, ecsNodeFetcher)
 		case "host":
-			fetchers = append(fetchers, otelNodeFetcher(0, &hostResourceDetector{}))
+			fetchers = append(fetchers, otelNodeFetcher(0, &hostResourceDetector{}, true))
 		default:
 			if err := ValidateResourceDetector(string(detector)); err != nil {
 				nslog().Warn("ignoring invalid resource detector", "detector", detector, "error", err)
@@ -175,7 +176,7 @@ func NewNodeMetaWithDetectors(
 				nslog().Warn("can't create resource detector", "detector", detector, "error", err)
 				continue
 			}
-			fetchers = append(fetchers, otelNodeFetcher(0, &sharedResourceDetector{instance}))
+			fetchers = append(fetchers, otelNodeFetcher(0, &sharedResourceDetector{instance}, true))
 		}
 	}
 
