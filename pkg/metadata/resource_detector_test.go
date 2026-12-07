@@ -5,6 +5,7 @@ package metadata
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -84,4 +85,40 @@ func TestNodeMetaHostDetectorIncludesOS(t *testing.T) {
 	node := NewNodeMetaWithDetectors(t.Context(), "host-override", nil, ResourceDetectors{"host"}, DefaultRetryConfig)
 	require.Equal(t, "host-override", node.HostID)
 	require.Contains(t, node.Metadata, Entry{Key: "os.description", Value: description.AsString()})
+}
+
+func TestNodeMetaKeepsPartialSharedResource(t *testing.T) {
+	name := autodetect.ID(t.TempDir())
+	var calls atomic.Int32
+	autodetect.Register(name, func() resource.Detector {
+		return mockNodeDetector(func(context.Context) (*resource.Resource, error) {
+			calls.Add(1)
+			return resource.NewSchemaless(
+				attribute.String("host.id", "partial-host"),
+				attribute.String("cloud.region", "partial-region"),
+				attribute.String("k8s.cluster.name", "partial-cluster"),
+				attribute.String("container.id", "obi-container"),
+				attribute.String("service.name", "obi"),
+			), fmt.Errorf("optional field unavailable: %w", resource.ErrPartialResource)
+		})
+	})
+	node := NewNodeMetaWithDetectors(t.Context(), "", nil,
+		ResourceDetectors{ResourceDetector(name)}, DefaultRetryConfig)
+	require.EqualValues(t, 1, calls.Load())
+	require.Equal(t, "partial-host", node.HostID)
+	require.Equal(t, "partial-region", node.Region)
+	require.Equal(t, "partial-cluster", node.KubernetesClusterName)
+	require.Contains(t, node.Metadata, Entry{Key: "k8s.cluster.name", Value: "partial-cluster"})
+	for _, entry := range node.Metadata {
+		require.NotContains(t, []string{"container.id", "service.name"}, string(entry.Key))
+	}
+}
+
+func TestSharedResourceDetectorPartialWithoutSharedAttributes(t *testing.T) {
+	detector := sharedResourceDetector{mockNodeDetector(func(context.Context) (*resource.Resource, error) {
+		return resource.NewSchemaless(attribute.String("service.name", "obi")), resource.ErrPartialResource
+	})}
+	detected, err := detector.Detect(t.Context())
+	require.ErrorIs(t, err, resource.ErrPartialResource)
+	require.Zero(t, detected.Len())
 }
