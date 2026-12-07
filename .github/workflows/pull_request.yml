@@ -3,28 +3,6 @@ name: PR checks
 on:
   push:
     branches: [main, release-*]
-  pull_request:
-    branches: [main, release-*]
-    paths:
-      - ".github/workflows/pull_request.yml"
-      - ".github/actions/generate-bpf/**"
-      - ".github/actions/build-java-agent/**"
-      - ".dockerignore"
-      - "**.go"
-      - "go.mod"
-      - "go.sum"
-      - "bpf/**"
-      - "cmd/**"
-      - "collector/**"
-      - "configs/**"
-      - "devdocs/config/version-2.0/**"
-      - "internal/**"
-      - "pkg/**"
-      - "schemas/**"
-      - "scripts/**"
-      - "Makefile"
-      - "Dockerfile"
-      - "**/*Dockerfile*"
   workflow_call:
     inputs:
       ref:

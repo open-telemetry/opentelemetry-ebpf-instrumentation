@@ -3,24 +3,6 @@ name: Integration tests
 on:
   push:
     branches: [main, release-*]
-  pull_request:
-    branches: [main, release-*]
-    paths:
-      - ".github/workflows/pull_request_integration_tests.yml"
-      - ".github/actions/free-disk/**"
-      - ".github/actions/build-java-agent/**"
-      - "javaagent.Dockerfile*"
-      - ".dockerignore"
-      - "**.go"
-      - "go.mod"
-      - "go.sum"
-      - "Makefile"
-      - "bpf/**"
-      - "cmd/**"
-      - "configs/**"
-      - "internal/**"
-      - "pkg/**"
-      - "scripts/**"
   workflow_call:
     inputs:
       ref:

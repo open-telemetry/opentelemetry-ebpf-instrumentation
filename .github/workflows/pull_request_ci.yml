@@ -1,110 +1,224 @@
 name: PR CI
 
-on: # zizmor: ignore[dangerous-triggers] only reads workflow metadata and publishes a commit status; never checks out PR code
-  workflow_run:
-    workflows:
-      - PR CI trigger
-      - PR checks
-      - Lint
-      - Unit tests
-      - Unit tests (privileged)
-      - BPF unit tests
-      - Build test
-      - Integration tests
-      - Integration tests K8S
-      - OATS tests
-      - Integration tests VM
-      - Java Agent CI
-      - Node.js Span Bridge CI
-      - GitHub Actions Security Analysis with zizmor 🌈
-      - Markdown
-      - Go Trace API example
-      - Store Demo Architecture
-    types: [in_progress, completed]
+on:
+  pull_request:
+    branches: [main, release-*]
+    types: [opened, synchronize, reopened, edited]
 
-permissions: {}
+permissions:
+  contents: read
+
+concurrency:
+  # A late retry must not cancel a newer commit's initial run.
+  group: pr-ci-${{ github.event.pull_request.number }}-${{ github.run_attempt > 1 && format('retry-{0}', github.run_id) || 'initial' }}
+  cancel-in-progress: true
 
 jobs:
-  aggregate:
-    name: Aggregate workflows
-    if: github.event.workflow_run.event == 'pull_request'
+  select:
+    name: Select required workflows
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    permissions:
-      actions: read
-      contents: read
-      pull-requests: read
-      statuses: write
-    concurrency:
-      group: pr-ci-${{ github.event.workflow_run.head_sha }}
-      cancel-in-progress: false
+    outputs:
+      workflows: ${{ steps.filter.outputs.changes }}
     steps:
-      - name: Mark required checks as pending
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          script: |
-            await github.rest.repos.createCommitStatus({
-              ...context.repo,
-              sha: context.payload.workflow_run.head_sha,
-              context: 'Required checks',
-              state: 'pending',
-              target_url: `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
-            });
-
-      - name: Check out trusted gate code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.workflow_sha }}
+          # Both parents of the PR merge commit are needed for the tree comparison.
+          fetch-depth: 2
           persist-credentials: false
           sparse-checkout: .github
+      - name: Test the PR's gate logic
+        run: node --test .github/scripts/pr-ci/*.test.cjs
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
+        id: filter
+        with:
+          # Git compares the complete diff, without the API's file limits.
+          token: ''
+          filters: .github/pr-ci-paths.yml
+          predicate-quantifier: some-with-excludes
 
-      - name: Install gate dependencies
-        run: npm ci --ignore-scripts --prefix .github/scripts/pr-ci
+  checks:
+    name: PR checks
+    needs: select
+    if: contains(fromJSON(needs.select.outputs.workflows), 'all') || contains(fromJSON(needs.select.outputs.workflows), 'checks')
+    uses: $/.github/workflows/pull_request.yml
 
-      - name: Test gate logic
-        run: npm test --prefix .github/scripts/pr-ci
+  lint:
+    name: Lint
+    needs: select
+    if: contains(fromJSON(needs.select.outputs.workflows), 'all') || contains(fromJSON(needs.select.outputs.workflows), 'lint')
+    uses: $/.github/workflows/lint.yml
 
-      - name: Evaluate required workflows
-        id: aggregate
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+  unit:
+    name: Unit tests
+    needs: select
+    if: contains(fromJSON(needs.select.outputs.workflows), 'all') || contains(fromJSON(needs.select.outputs.workflows), 'unit')
+    permissions:
+      contents: read
+      checks: write
+      pull-requests: write
+    uses: $/.github/workflows/unit_tests.yml
+    secrets:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+  privileged:
+    name: Unit tests (privileged)
+    needs: select
+    if: contains(fromJSON(needs.select.outputs.workflows), 'all') || contains(fromJSON(needs.select.outputs.workflows), 'privileged')
+    uses: $/.github/workflows/pull_request_privileged.yml
+    secrets:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+  bpf:
+    name: BPF unit tests
+    needs: select
+    if: contains(fromJSON(needs.select.outputs.workflows), 'all') || contains(fromJSON(needs.select.outputs.workflows), 'bpf')
+    uses: $/.github/workflows/bpf_unit_tests.yml
+
+  build:
+    name: Build test
+    needs: select
+    if: contains(fromJSON(needs.select.outputs.workflows), 'all') || contains(fromJSON(needs.select.outputs.workflows), 'build')
+    uses: $/.github/workflows/pull_request_docker_build_test.yml
+
+  integration:
+    name: Integration tests
+    needs: select
+    if: contains(fromJSON(needs.select.outputs.workflows), 'all') || contains(fromJSON(needs.select.outputs.workflows), 'integration')
+    permissions:
+      contents: read
+      checks: write
+      pull-requests: write
+    uses: $/.github/workflows/pull_request_integration_tests.yml
+    secrets:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+      DOCKER_TOKEN_EBPF_INSTRUMENTATION: ${{ secrets.DOCKER_TOKEN_EBPF_INSTRUMENTATION }}
+
+  k8s:
+    name: Integration tests K8S
+    needs: select
+    if: contains(fromJSON(needs.select.outputs.workflows), 'all') || contains(fromJSON(needs.select.outputs.workflows), 'k8s')
+    permissions:
+      contents: read
+      checks: write
+      pull-requests: write
+    uses: $/.github/workflows/pull_request_k8s_integration_tests.yml
+    secrets:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+      DOCKER_TOKEN_EBPF_INSTRUMENTATION: ${{ secrets.DOCKER_TOKEN_EBPF_INSTRUMENTATION }}
+
+  oats:
+    name: OATS tests
+    needs: select
+    if: contains(fromJSON(needs.select.outputs.workflows), 'all') || contains(fromJSON(needs.select.outputs.workflows), 'oats')
+    permissions:
+      contents: read
+      checks: write
+      pull-requests: write
+    uses: $/.github/workflows/pull_request_oats_test.yml
+    secrets:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+      DOCKER_TOKEN_EBPF_INSTRUMENTATION: ${{ secrets.DOCKER_TOKEN_EBPF_INSTRUMENTATION }}
+
+  vm:
+    name: Integration tests VM
+    needs: select
+    if: contains(fromJSON(needs.select.outputs.workflows), 'all') || contains(fromJSON(needs.select.outputs.workflows), 'vm')
+    permissions:
+      contents: read
+      checks: write
+      pull-requests: write
+    uses: $/.github/workflows/workflow_integration_tests_vm.yml
+    secrets:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+      DOCKER_TOKEN_EBPF_INSTRUMENTATION: ${{ secrets.DOCKER_TOKEN_EBPF_INSTRUMENTATION }}
+
+  java:
+    name: Java Agent CI
+    needs: select
+    if: contains(fromJSON(needs.select.outputs.workflows), 'all') || contains(fromJSON(needs.select.outputs.workflows), 'java')
+    uses: $/.github/workflows/java-agent.yml
+
+  node:
+    name: Node.js Span Bridge CI
+    needs: select
+    if: contains(fromJSON(needs.select.outputs.workflows), 'all') || contains(fromJSON(needs.select.outputs.workflows), 'node')
+    uses: $/.github/workflows/nodejs.yml
+
+  security:
+    name: GitHub Actions Security Analysis with zizmor 🌈
+    permissions:
+      contents: read
+      security-events: write
+    uses: $/.github/workflows/check_gh_actions_security.yml
+
+  markdown:
+    name: Markdown
+    needs: select
+    if: contains(fromJSON(needs.select.outputs.workflows), 'all') || contains(fromJSON(needs.select.outputs.workflows), 'markdown')
+    uses: $/.github/workflows/markdown-fail-fast.yml
+
+  trace-example:
+    name: Go Trace API example
+    needs: select
+    if: contains(fromJSON(needs.select.outputs.workflows), 'all') || contains(fromJSON(needs.select.outputs.workflows), 'trace-example')
+    uses: $/.github/workflows/go-trace-api-example.yml
+
+  store-demo:
+    name: Store Demo Architecture
+    needs: select
+    if: contains(fromJSON(needs.select.outputs.workflows), 'all') || contains(fromJSON(needs.select.outputs.workflows), 'store-demo')
+    uses: $/.github/workflows/store-demo-architecture.yml
+
+  weaver-coverage:
+    name: Weaver coverage
+    needs: [integration, k8s, oats]
+    if: >-
+      !cancelled() &&
+      (needs.integration.result == 'success' || needs.k8s.result == 'success' || needs.oats.result == 'success')
+    permissions:
+      contents: read
+      actions: read
+    uses: $/.github/workflows/weaver_coverage_combined.yml
+    with:
+      run_id: ${{ github.run_id }}
+      complete: ${{ needs.integration.result == 'success' && needs.k8s.result == 'success' && needs.oats.result == 'success' }}
+
+  required-checks:
+    name: Required checks
+    if: always()
+    # Coverage reporting is deliberately excluded from the merge gate.
+    needs:
+      - select
+      - checks
+      - lint
+      - unit
+      - privileged
+      - bpf
+      - build
+      - integration
+      - k8s
+      - oats
+      - vm
+      - java
+      - node
+      - security
+      - markdown
+      - trace-example
+      - store-demo
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/pr-ci
+      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         env:
-          REQUIRED_WORKFLOWS: |
-            PR CI trigger
-            PR checks
-            Lint
-            Unit tests
-            Unit tests (privileged)
-            BPF unit tests
-            Build test
-            Integration tests
-            Integration tests K8S
-            OATS tests
-            Integration tests VM
-            Java Agent CI
-            Node.js Span Bridge CI
-            GitHub Actions Security Analysis with zizmor 🌈
-            Markdown
-            Go Trace API example
-            Store Demo Architecture
+          NEEDS: ${{ toJSON(needs) }}
         with:
           script: |
-            const aggregate = require('./.github/scripts/pr-ci/index.cjs');
-            await aggregate({ github, context, core });
-
-      - name: Publish required check result
-        if: always()
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
-        env:
-          COMPLETED: ${{ steps.aggregate.outputs.completed }}
-          RESULT: ${{ job.status }}
-        with:
-          script: |
-            const state = process.env.RESULT !== 'success' ? 'error'
-              : process.env.COMPLETED === 'true' ? 'success' : 'pending';
-            await github.rest.repos.createCommitStatus({
-              ...context.repo,
-              sha: context.payload.workflow_run.head_sha,
-              context: 'Required checks',
-              state,
-              target_url: `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
-            });
+            const requiredChecks = require('./.github/scripts/pr-ci/index.cjs');
+            for (const failure of requiredChecks(JSON.parse(process.env.NEEDS))) {
+              core.setFailed(failure);
+            }

@@ -3,26 +3,6 @@ name: Lint
 on:
   push:
     branches: [main, release-*]
-  pull_request:
-    branches: [main, release-*]
-    paths:
-      - ".github/workflows/lint.yml"
-      - "Dockerfile"
-      - "**/*Dockerfile*"
-      - "Makefile"
-      - "**.go"
-      - "go.mod"
-      - "go.sum"
-      - "bpf/**"
-      - "cmd/**"
-      - "devdocs/dependency-integrity-policy.md"
-      - "devdocs/README.md"
-      - "scripts/lint-dependency-policy.sh"
-      - "configs/**"
-      - "internal/**"
-      - "pkg/**"
-      - "schemas/**"
-      - "scripts/**"
   workflow_call:
     inputs:
       ref:

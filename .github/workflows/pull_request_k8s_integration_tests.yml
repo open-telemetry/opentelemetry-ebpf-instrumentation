@@ -3,24 +3,6 @@ name: Integration tests K8S
 on:
   push:
     branches: [main, release-*]
-  pull_request:
-    branches: [main, release-*]
-    paths:
-      - ".github/workflows/pull_request_k8s_integration_tests.yml"
-      - ".github/actions/free-disk/**"
-      - ".github/actions/build-java-agent/**"
-      - "javaagent.Dockerfile*"
-      - ".dockerignore"
-      - "**.go"
-      - "go.mod"
-      - "go.sum"
-      - "Makefile"
-      - "bpf/**"
-      - "cmd/**"
-      - "configs/**"
-      - "internal/**"
-      - "pkg/**"
-      - "scripts/**"
   workflow_call:
     inputs:
       ref:
@@ -28,6 +10,8 @@ on:
         required: false
         type: string
     secrets:
+      CODECOV_TOKEN:
+        required: false
       DOCKER_TOKEN_EBPF_INSTRUMENTATION:
         description: "Docker Hub token for pulling images (optional)"
         required: false

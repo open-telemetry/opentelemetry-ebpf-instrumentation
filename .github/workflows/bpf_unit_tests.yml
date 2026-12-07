@@ -3,11 +3,6 @@ name: BPF unit tests
 on:
   push:
     branches: [main, release-*]
-  pull_request:
-    branches: [main, release-*]
-    paths:
-      - ".github/workflows/bpf_unit_tests.yml"
-      - "bpf/**"
   workflow_call:
     inputs:
       ref:
