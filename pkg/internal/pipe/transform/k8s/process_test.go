@@ -291,6 +291,37 @@ func TestProcessPodsSkipsAHostProcessThatReusedThePid(t *testing.T) {
 	assert.Equal(t, 2, procs.calls, "the answer of a later process is not cached")
 }
 
+func TestProcessPodsRereadsAPidThatAnotherProcessTook(t *testing.T) {
+	store := newTestStore()
+	addHostNetworkPod(store)
+	procs := inTestContainer(testPID)
+	pods := newTestProcessPods(store, false, procs)
+
+	require.NotNil(t, pods.pod(testRootCgroupID, testPID, testSocketStartNs))
+
+	// the process exits and a host process takes its pid, then opens a socket
+	delete(procs.byPID, testPID)
+	procs.errs[testPID] = container.ErrContainerNotFound
+	procs.startTicks[testPID] = testLaterStartTicks
+	laterSocketStartNs := uint64(30 * time.Second)
+
+	assert.Nil(t, pods.pod(testRootCgroupID, testPID, laterSocketStartNs))
+	assert.Equal(t, 2, procs.calls)
+}
+
+func TestProcessPodsSkipsASocketOfTheProcessBeforeThePidsOwner(t *testing.T) {
+	store := newTestStore()
+	addHostNetworkPod(store)
+	procs := inTestContainer(testPID)
+	procs.startTicks[testPID] = testLaterStartTicks
+	pods := newTestProcessPods(store, false, procs)
+
+	require.NotNil(t, pods.pod(testRootCgroupID, testPID, uint64(30*time.Second)))
+	// recorded by the process that had the pid before
+	assert.Nil(t, pods.pod(testRootCgroupID, testPID, testSocketStartNs))
+	assert.Equal(t, 1, procs.calls)
+}
+
 func TestProcessPodsWithoutPIDNamespaceReadsNothing(t *testing.T) {
 	store := newTestStore()
 	addHostNetworkPod(store)

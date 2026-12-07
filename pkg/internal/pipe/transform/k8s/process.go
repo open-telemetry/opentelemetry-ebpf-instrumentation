@@ -41,9 +41,16 @@ type processPods struct {
 	byCgroup bool
 	// false when the recorded pids may be host pids that /proc numbers as other processes
 	pidNamespaceKnown bool
-	// keyed by the cgroup id where it names a container (pure cgroup v2), else by the pid;
+	// keyed by the cgroup id where it names a container (pure cgroup v2), else by the pid
+	containerIDs *expirable.LRU[uint64, processContainer]
+}
+
+type processContainer struct {
 	// "" when the process is not in a container
-	containerIDs *expirable.LRU[uint64, string]
+	id string
+	// start time of the process the entry was read from, which a pid key needs to tell it from
+	// a process that reused the pid
+	startTicks uint64
 }
 
 func newProcessPods(store *kube.Store) *processPods {
@@ -63,8 +70,8 @@ func newProcessPods(store *kube.Store) *processPods {
 	}
 }
 
-func newContainerIDCache(byCgroup bool) *expirable.LRU[uint64, string] {
-	return expirable.NewLRU[uint64, string](processCacheLen, nil, containerIDCacheTTL(byCgroup))
+func newContainerIDCache(byCgroup bool) *expirable.LRU[uint64, processContainer] {
+	return expirable.NewLRU[uint64, processContainer](processCacheLen, nil, containerIDCacheTTL(byCgroup))
 }
 
 // A cgroup id is never reused while the host runs, so the container it names never changes.
@@ -86,54 +93,63 @@ func (p *processPods) pod(cgroupID uint64, pid uint32, socketStartNs uint64) *ik
 		key = cgroupID
 	}
 
-	containerID, ok := p.containerIDs.Get(key)
+	cached, ok := p.containerIDs.Get(key)
+	if ok && !p.byCgroup && !p.stillOwnsPID(pid, cached.startTicks) {
+		p.containerIDs.Remove(key)
+		ok = false
+	}
 	if !ok {
-		containerID, ok = p.lookupContainerID(pid, socketStartNs)
+		cached, ok = p.lookupContainer(pid, socketStartNs)
 		if !ok {
 			return nil
 		}
-		p.containerIDs.Add(key, containerID)
+		p.containerIDs.Add(key, cached)
 	}
-	if containerID == "" {
+	// a pid key's entry can come from a process that took the pid after this socket's process
+	if !p.byCgroup && !startedBefore(cached.startTicks, socketStartNs) {
+		return nil
+	}
+	if cached.id == "" {
 		return nil
 	}
 
 	// not cached: the pod can reach the store after its first socket
-	return p.store.PodByContainerID(containerID)
+	return p.store.PodByContainerID(cached.id)
 }
 
-// lookupContainerID returns false when the answer can't be cached: the process is gone or
+// lookupContainer returns false when the answer can't be cached: the process is gone or
 // reused its pid, but another process in its cgroup may still answer.
-func (p *processPods) lookupContainerID(pid uint32, socketStartNs uint64) (string, bool) {
+func (p *processPods) lookupContainer(pid uint32, socketStartNs uint64) (processContainer, bool) {
 	if pid == 0 {
-		return "", false
+		return processContainer{}, false
 	}
 
 	info, err := p.infoForPID(app.PID(pid))
 	notInContainer := errors.Is(err, container.ErrContainerNotFound)
 	if err != nil && !notInContainer {
 		p.log.Debug("can't find the container of the socket's process", "pid", pid, "error", err)
-		return "", false
+		return processContainer{}, false
 	}
 	// after the cgroup read: a process that took the pid in between shows up as too late
-	if !p.startedBefore(pid, socketStartNs) {
-		return "", false
+	ticks, err := p.startTime(app.PID(pid))
+	if err != nil || !startedBefore(ticks, socketStartNs) {
+		return processContainer{}, false
 	}
 
 	if notInContainer {
-		return "", true
+		return processContainer{startTicks: ticks}, true
 	}
-	return info.ContainerID, true
+	return processContainer{id: info.ContainerID, startTicks: ticks}, true
+}
+
+func (p *processPods) stillOwnsPID(pid uint32, startTicks uint64) bool {
+	ticks, err := p.startTime(app.PID(pid))
+	return err == nil && ticks == startTicks
 }
 
 // The start time counts time the host spent suspended and socketStartNs doesn't, so the offset
 // between the two clocks is added. A suspend after the socket's first send or receive makes
 // the socket look later than it is.
-func (p *processPods) startedBefore(pid uint32, socketStartNs uint64) bool {
-	ticks, err := p.startTime(app.PID(pid))
-	if err != nil {
-		return false
-	}
-
-	return ticks*uint64(time.Second/clockTicksPerSecond) <= socketStartNs+uint64(bootOffset())
+func startedBefore(startTicks, socketStartNs uint64) bool {
+	return startTicks*uint64(time.Second/clockTicksPerSecond) <= socketStartNs+uint64(bootOffset())
 }
