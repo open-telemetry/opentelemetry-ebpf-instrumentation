@@ -56,8 +56,9 @@ fi
 
 # A job stopped by its timeout-minutes concludes as cancelled, like one cancelled by a user or a newer run
 job_timed_out() {
-  gh api "repos/${REPO}/check-runs/$1/annotations" --jq '.[].message' \
-    | grep -q "exceeded the maximum execution time"
+  local annotations
+  annotations=$(gh api "repos/${REPO}/check-runs/$1/annotations" --jq '.[].message') || return
+  grep -q "exceeded the maximum execution time" <<<"$annotations"
 }
 
 RUN_DETAILS=()
@@ -88,9 +89,13 @@ for ((index = 1; index < ${#RUN_DETAILS[@]}; index++)); do
   # and won't be fixed by re-running. The Lint workflow is dedicated to
   # these so any failure under it is unrecoverable. PR checks hosts the
   # clang-format/clang-tidy jobs so match those by job name there.
-  if [ "$WORKFLOW_NAME" = "Lint" ] \
-     || { [ "$WORKFLOW_NAME" = "PR checks" ] \
-          && echo "$job_name" | grep -qiE "lint|clang"; }; then
+  job_workflow="$WORKFLOW_NAME"
+  if [ "$WORKFLOW_NAME" = "PR CI" ]; then
+    job_workflow="${job_name%% / *}"
+  fi
+  if [ "$job_workflow" = "Lint" ] \
+     || { [ "$job_workflow" = "PR checks" ] \
+          && grep -qiE "lint|clang" <<<"$job_name"; }; then
     if [ "$VERDICT" != "skip" ]; then
       VERDICT="skip"
       REASON="Lint/format job failed in '${WORKFLOW_NAME}' -- static analysis/style failure, re-run will not help"

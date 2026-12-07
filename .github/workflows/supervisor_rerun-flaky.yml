@@ -3,6 +3,7 @@ name: "CI Supervisor: Rerun flaky failures"
 on: # zizmor: ignore[dangerous-triggers] checks out only scripts/rerun-flaky.sh from default branch (explicit ref); GITHUB_TOKEN scoped to actions:write
   workflow_run:
     workflows:
+      - "PR CI"
       - "PR checks"
       - "Lint"
       - "Unit tests"
