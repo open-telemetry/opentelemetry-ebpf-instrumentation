@@ -96,6 +96,9 @@ const DotnetGCGenerationCount = 3
 // DotnetHeapGenerationCount includes the large and pinned object heaps.
 const DotnetHeapGenerationCount = 5
 
+// DotnetHeapGenerations returns the heap names in the order used by the
+// snapshot arrays: gen0, gen1, gen2, loh (large object heap) and poh (pinned
+// object heap).
 func DotnetHeapGenerations() [DotnetHeapGenerationCount]string {
 	return [DotnetHeapGenerationCount]string{"gen0", "gen1", "gen2", "loh", "poh"}
 }
