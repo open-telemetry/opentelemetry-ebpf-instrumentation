@@ -69,9 +69,8 @@ func ListenAndServe(ctx context.Context, port int) error {
 	return ListenAndServeTCP(ctx, DefaultListenAddress, port)
 }
 
-// ListenAndServeTCP serves /healthz on address and port, like Serve, blocking
-// until ctx is canceled. An empty address means DefaultListenAddress. If it
-// can't bind, it logs the error and returns nil.
+// ListenAndServeTCP calls Serve on address and port. An empty address means
+// DefaultListenAddress. If it can't bind, it logs the error and returns nil.
 func ListenAndServeTCP(ctx context.Context, address string, port int) error {
 	listenAddr := tcpListenAddr(address, port)
 	lis, err := net.Listen("tcp", listenAddr)
@@ -108,9 +107,9 @@ func newServer() *http.Server {
 	}
 }
 
-// Serve serves /healthz on lis until ctx is canceled, then shuts the server
-// down with a five-second timeout. Server errors are logged, and it always
-// returns nil.
+// Serve serves /healthz on lis until ctx is canceled or the server stops, for
+// example because lis was closed. On cancel, it shuts the server down with a
+// five-second timeout. Server errors are logged, and it always returns nil.
 func Serve(ctx context.Context, lis net.Listener) error {
 	server := newServer()
 	lis = netutil.LimitListener(lis, maxOpenConns)
