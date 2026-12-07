@@ -13,6 +13,7 @@
 
 #include <generictracer/k_send_receive.h>
 #include <generictracer/k_tracer_defs.h>
+#include <generictracer/msghdr_buf.h>
 #include <generictracer/protocol_http.h>
 
 #include <generictracer/maps/active_recv_args.h>
