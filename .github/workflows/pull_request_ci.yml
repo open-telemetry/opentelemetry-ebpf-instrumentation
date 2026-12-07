@@ -9,6 +9,7 @@ permissions:
   contents: read
 
 concurrency:
+  # Called workflows scope PR groups to run_id; this group manages PR cancellation.
   # A late retry must not cancel a newer commit's initial run.
   group: pr-ci-${{ github.event.pull_request.number }}-${{ github.run_attempt > 1 && format('retry-{0}', github.run_id) || 'initial' }}
   cancel-in-progress: true
