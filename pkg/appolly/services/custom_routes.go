@@ -70,6 +70,7 @@ func (p RoutePolicy) Clone() RoutePolicy {
 	return p
 }
 
+// Clone returns a copy that shares no pattern slices with p.
 func (p DirectionalRoutePolicies) Clone() DirectionalRoutePolicies {
 	return DirectionalRoutePolicies{
 		Incoming: p.Incoming.Clone(),
