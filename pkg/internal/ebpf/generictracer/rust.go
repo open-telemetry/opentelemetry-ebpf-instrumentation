@@ -283,9 +283,8 @@ func (c *rustController) attach(pid app.PID, fi *exec.FileInfo) (rustAttachment,
 		}
 	}
 
-	// Binding suppresses ciphertext capture, so plaintext needs both directions.
-	// Refresh-only process hooks cannot establish the initial socket binding.
-	if !features["tls-bind"] || !features["tls-read"] || !features["tls-write"] {
+	if missing := missingRustlsFeatures(features); tls.Enabled != 0 && len(missing) > 0 {
+		c.tracer.log.Debug("Rustls plaintext capture disabled: required probes unavailable", "pid", pid, "missing", missing)
 		tls.Enabled = 0
 	}
 

@@ -14,9 +14,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type rustTestLink struct{ closed bool }
+type rustTestLink struct {
+	closed bool
+	closes int
+}
 
-func (l *rustTestLink) Close() error { l.closed = true; return nil }
+func (l *rustTestLink) Close() error {
+	l.closed = true
+	l.closes++
+	return nil
+}
 
 func TestRustPublicSpawnFallback(t *testing.T) {
 	for name, runtimeSpawn := range map[string]bool{"missing runtime spawn": false, "runtime attachment fails": true} {
@@ -71,7 +78,7 @@ func TestRustlsProbeFallbacks(t *testing.T) {
 	require.Equal(t, map[string]bool{"tls-bind": true, "tls-read": true, "tls-write": true}, features)
 	require.Len(t, failedLinks, 2)
 	for _, l := range failedLinks {
-		require.True(t, l.closed, "close incomplete probe pairs before attaching the fallback")
+		require.Equal(t, 1, l.closes, "close incomplete probe pairs before attaching the fallback")
 	}
 }
 
@@ -213,6 +220,80 @@ func TestRustlsInitialBinding(t *testing.T) {
 					require.Equal(t, test.legacy && !coreAttached, attempts[process[1]], "attach the wrapper only as a fallback")
 					require.Equal(t, !coreAttached || test.externalDeframer == 0, features["tls-refresh"])
 				})
+			}
+		})
+	}
+}
+
+func TestRustlsIncompleteCaptureClosesLinks(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		missing []rustProbeKind
+		failed  []rustProbeKind
+		keepTLS bool
+	}{
+		{name: "complete capture", keepTLS: true},
+		{name: "binding symbols missing", missing: []rustProbeKind{rustlsFlush}},
+		{name: "read symbols missing", missing: []rustProbeKind{rustlsRead}},
+		{name: "both write hooks inlined", missing: []rustProbeKind{rustlsWrite, rustlsWriteVectored}},
+		{name: "binding attachment fails", failed: []rustProbeKind{rustlsFlush}},
+		{name: "read attachment fails", failed: []rustProbeKind{rustlsRead}},
+		{name: "both write attachments fail", failed: []rustProbeKind{rustlsWrite, rustlsWriteVectored}},
+		{name: "vectored write survives scalar inlining", missing: []rustProbeKind{rustlsWrite}, keepTLS: true},
+		{name: "vectored write survives scalar attachment failure", failed: []rustProbeKind{rustlsWrite}, keepTLS: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			tokio := []rustProbeKind{rustTaskPoll, rustTaskDealloc}
+			var symbols rustProbeSymbols
+			for _, kind := range append(slices.Clone(tokio), rustlsClientLegacyProcess, rustlsServerLegacyProcess,
+				rustlsFlush, rustlsRead, rustlsWrite, rustlsWriteVectored) {
+				if !slices.Contains(test.missing, kind) {
+					symbols.addresses[kind] = []uint64{uint64(kind) + 1}
+				}
+			}
+			groups := planRustProbes(symbols, BpfRustlsConfigT{Enabled: 1})
+			created := map[rustProbeKind][]*rustTestLink{}
+			links, features, err := attachRustGroups(groups, func(probes rustProbeSet) ([]io.Closer, error) {
+				var attached []io.Closer
+				for kind := range probes {
+					// A failed entry probe can leave an already attached return probe.
+					first := &rustTestLink{}
+					created[kind] = append(created[kind], first)
+					attached = append(attached, first)
+					if slices.Contains(test.failed, kind) {
+						return attached, errors.New("entry probe unavailable")
+					}
+					second := &rustTestLink{}
+					created[kind] = append(created[kind], second)
+					attached = append(attached, second)
+				}
+				return attached, nil
+			})
+			if len(test.failed) > 0 {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			require.True(t, features["task-poll"])
+			require.True(t, features["task-dealloc"])
+			var retained []io.Closer
+			for kind, probes := range created {
+				keep := slices.Contains(tokio, kind) || (test.keepTLS && !slices.Contains(test.failed, kind))
+				for _, probe := range probes {
+					if keep {
+						require.Zero(t, probe.closes, "keep usable probes attached: %v", kind)
+						retained = append(retained, probe)
+					} else {
+						require.Equal(t, 1, probe.closes, "close unusable Rustls probes: %v", kind)
+					}
+				}
+			}
+			require.ElementsMatch(t, retained, links, "only retain links for usable capture")
+			closeRustLinks(links)
+			for _, probes := range created {
+				for _, probe := range probes {
+					require.Equal(t, 1, probe.closes, "process cleanup must not close discarded links again")
+				}
 			}
 		})
 	}

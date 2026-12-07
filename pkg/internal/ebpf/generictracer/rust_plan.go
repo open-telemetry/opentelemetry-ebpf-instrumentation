@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 )
 
 type rustProbeSet map[rustProbeKind][]uint64
@@ -93,7 +94,7 @@ func planRustProbes(symbols rustProbeSymbols, config BpfRustlsConfigT) []rustPro
 }
 
 func attachRustGroups(groups []rustProbeGroup, attach func(rustProbeSet) ([]io.Closer, error)) ([]io.Closer, map[string]bool, error) {
-	var links []io.Closer
+	var links, tlsLinks []io.Closer
 	features := map[string]bool{}
 	var failures []error
 
@@ -110,7 +111,11 @@ func attachRustGroups(groups []rustProbeGroup, attach func(rustProbeSet) ([]io.C
 				continue
 			}
 
-			links = append(links, attached...)
+			if strings.HasPrefix(alternative.feature, "tls-") {
+				tlsLinks = append(tlsLinks, attached...)
+			} else {
+				links = append(links, attached...)
+			}
 			features[alternative.feature] = true
 			lastError = nil
 			break
@@ -121,5 +126,23 @@ func attachRustGroups(groups []rustProbeGroup, attach func(rustProbeSet) ([]io.C
 		}
 	}
 
+	if len(missingRustlsFeatures(features)) == 0 {
+		links = append(links, tlsLinks...)
+	} else {
+		closeRustLinks(tlsLinks)
+	}
+
 	return links, features, errors.Join(failures...)
+}
+
+func missingRustlsFeatures(features map[string]bool) []string {
+	// Binding suppresses ciphertext capture, so plaintext needs both directions.
+	// Refresh-only process hooks cannot establish the initial socket binding.
+	var missing []string
+	for _, feature := range []string{"tls-bind", "tls-read", "tls-write"} {
+		if !features[feature] {
+			missing = append(missing, feature)
+		}
+	}
+	return missing
 }
