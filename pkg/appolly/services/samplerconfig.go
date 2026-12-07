@@ -66,6 +66,11 @@ func (s *SamplerConfig) Implementation() trace.Sampler {
 	}
 }
 
+// TraceIDRatio returns the sampling ratio and whether the sampler follows the
+// parent's decision. always_on and always_off return (1, false) and (0, false),
+// and parentbased_always_off returns (0, true). parentbased_always_on, an unset
+// or unknown name, and a ratio Arg that does not parse return (1, true).
+// Parsed ratios are not clamped.
 func (s *SamplerConfig) TraceIDRatio() (ratio float64, parentBased bool) {
 	parsedRatio := func() (float64, bool) {
 		r, err := strconv.ParseFloat(s.Arg, 64)
