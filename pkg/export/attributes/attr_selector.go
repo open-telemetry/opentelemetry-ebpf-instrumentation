@@ -33,6 +33,8 @@ type AttrReportGroup struct {
 	Attributes map[attr.Name]Default
 }
 
+// NewAttrReportGroup adds extraAttributes to attributes as enabled by default.
+// It keeps the given attributes map and subGroups slice without copying them.
 func NewAttrReportGroup(
 	disabled bool,
 	subGroups []*AttrReportGroup,
