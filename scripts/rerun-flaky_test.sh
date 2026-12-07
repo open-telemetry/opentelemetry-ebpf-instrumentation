@@ -221,6 +221,15 @@ run_case "PR lint failure" "PR checks" \
 run_case "PR ordinary failure" "PR checks" \
   '{"attempt":1,"name":"PR checks","jobs":[{"name":"build","conclusion":"failure"}]}' \
   0 "$rerun_call" "Re-running failed jobs"
+run_case "unified integration failure" "PR CI" \
+  '{"attempt":1,"name":"PR CI","jobs":[{"name":"Integration tests / test","conclusion":"failure"},{"name":"Required checks","conclusion":"failure"}]}' \
+  0 "$rerun_call" "Re-running failed jobs"
+run_case "unified lint failure" "PR CI" \
+  '{"attempt":1,"name":"PR CI","jobs":[{"name":"Lint / licenses","conclusion":"failure"},{"name":"Required checks","conclusion":"failure"}]}' \
+  0 "$view_call" "Skipping re-run"
+run_case "unified clang failure" "PR CI" \
+  '{"attempt":1,"name":"PR CI","jobs":[{"name":"PR checks / clang-tidy","conclusion":"failure"},{"name":"Required checks","conclusion":"failure"}]}' \
+  0 "$view_call" "Skipping re-run"
 run_case "retry cap" "Unit tests" \
   '{"attempt":2,"name":"Unit tests","jobs":[{"name":"unit","conclusion":"failure"}]}' \
   0 "$view_call" "Maximum re-run attempts reached"
