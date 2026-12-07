@@ -112,6 +112,9 @@ type SensitiveQueryParamsConfig struct {
 	Replacement *string `yaml:"-" env:"-" json:"-"`
 }
 
+// Effective removes the Remove keys from DefaultSensitiveQueryParams, then
+// appends Add, so Add can bring back a removed key. Keys match exactly.
+// Without Add and Remove it returns DefaultSensitiveQueryParams, not a copy.
 func (c SensitiveQueryParamsConfig) Effective() []string {
 	if len(c.Add) == 0 && len(c.Remove) == 0 {
 		return DefaultSensitiveQueryParams
