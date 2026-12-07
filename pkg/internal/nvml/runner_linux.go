@@ -38,8 +38,8 @@ var embeddedHelper, _ = embeddedFiles.ReadFile(path.Join("embedded", runtime.GOA
 
 // Run executes the embedded NVML helper and passes each sample it reports to
 // handle, until ctx is done. The helper is started again when it exits, after
-// handle receives an empty sample.
-func Run(ctx context.Context, cfg RunnerConfig, handle func(sample.Sample)) {
+// stopped is called.
+func Run(ctx context.Context, cfg RunnerConfig, handle func(sample.Sample), stopped func()) {
 	log := slog.With("component", "nvml.Runner")
 
 	if len(embeddedHelper) == 0 {
@@ -47,15 +47,28 @@ func Run(ctx context.Context, cfg RunnerConfig, handle func(sample.Sample)) {
 		return
 	}
 
+	// Each error is logged when it appears, and again if it comes back after it cleared.
+	reportedDeviceErrors := map[string]bool{}
+	handleAndReport := func(s sample.Sample) {
+		current := make(map[string]bool, len(s.DeviceErrors))
+		for _, deviceErr := range s.DeviceErrors {
+			current[deviceErr] = true
+			if !reportedDeviceErrors[deviceErr] {
+				log.Warn("an NVIDIA GPU cannot be read, it is tried again at every sample", "error", deviceErr)
+			}
+		}
+		reportedDeviceErrors = current
+		handle(s)
+	}
+
 	reportedNoLibrary := false
 	for {
-		err := runOnce(ctx, cfg, handle)
+		err := runOnce(ctx, cfg, handleAndReport)
 		if ctx.Err() != nil {
 			return
 		}
 
-		// The previous sample is no longer current.
-		handle(sample.Sample{})
+		stopped()
 
 		switch {
 		case !noLibrary(err):
@@ -80,6 +93,12 @@ func Run(ctx context.Context, cfg RunnerConfig, handle func(sample.Sample)) {
 }
 
 func runOnce(ctx context.Context, cfg RunnerConfig, handle func(sample.Sample)) error {
+	// The kernel sends Pdeathsig when the thread that started the helper exits,
+	// not the process, and OBI ends the threads it switches to other
+	// namespaces. Holding the thread until the helper is reaped keeps it alive.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
 	helper, err := helperFile()
 	if err != nil {
 		return err

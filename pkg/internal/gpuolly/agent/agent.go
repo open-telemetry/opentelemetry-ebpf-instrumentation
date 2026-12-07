@@ -68,10 +68,15 @@ func Run(ctx context.Context, ctxInfo *global.ContextInfo, cfg *obi.Config) erro
 
 	g.Go(func() error {
 		runner := nvml.RunnerConfig{Interval: cfg.GPUDevices.Interval, HostRoot: hostRoot, DriverRoot: cfg.GPUDevices.DriverRoot}
-		// The helper counts the Xid errors since it started, so a restart starts them over.
 		monotonic := gpuolly.NewMonotonic()
-		nvml.Run(ctx, runner, func(s sample.Sample) {
+		handle := func(s sample.Sample) {
 			snapshot.Store(gpuolly.SourceNVML, monotonic.Apply(gpuolly.Convert(&s, ctxInfo.GPUProcesses.Get)))
+		}
+		nvml.Run(ctx, runner, handle, func() {
+			// The helper counts the Xid errors since it started, so a restart starts them over.
+			monotonic.StartOver(attributes.HWGPUXidErrors.Section)
+			// The previous sample is no longer current.
+			handle(sample.Sample{})
 		})
 		return nil
 	})

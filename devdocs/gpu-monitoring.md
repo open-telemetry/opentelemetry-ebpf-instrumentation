@@ -414,7 +414,8 @@ Notes on what the values mean:
   GPU is `predicted_failure` while a memory row remapping is pending, and
   `failed` when it ran out of spare rows. A GPU that the driver stopped
   answering for reports no state at all, rather than a healthy one that
-  nothing confirms.
+  nothing confirms. This includes a GPU older than Ampere, which does not
+  remap rows, when it answers nothing else.
 - `hw.gpu.clock.throttled` reports `1` for each reason that currently limits
   the clocks of the GPU and `0` for the others.
 - `process.gpu.utilization` is the average utilization of the process since
@@ -455,7 +456,9 @@ up-down counters, and keeps the highest value of gauges.
 - NVML does not report utilization per process on every GPU. Where it does
   not, `process.gpu.utilization` is omitted.
 - The NVIDIA GPUs are listed when the helper starts. A GPU added later is
-  reported after the helper restarts. An AMD or Intel GPU added after OBI
+  reported after the helper restarts. A listed GPU that cannot be opened,
+  such as one that fell off the bus, is logged and tried again at every
+  reading, while the other GPUs are reported. An AMD or Intel GPU added after OBI
   found another one is not reported until OBI restarts.
 - An OpenTelemetry Collector receiver built from OBI sources that do not hold
   the helper reports no NVIDIA metrics.

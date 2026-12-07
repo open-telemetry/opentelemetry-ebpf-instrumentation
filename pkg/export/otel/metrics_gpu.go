@@ -9,8 +9,11 @@ import (
 	"log/slog"
 
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/sdk/resource"
+	semconv "go.opentelemetry.io/otel/semconv/v1.41.0"
 
 	"go.opentelemetry.io/obi/pkg/export/attributes"
+	attr "go.opentelemetry.io/obi/pkg/export/attributes/names"
 	"go.opentelemetry.io/obi/pkg/export/otel/metric"
 	metric2 "go.opentelemetry.io/obi/pkg/export/otel/metric/api/metric"
 	"go.opentelemetry.io/obi/pkg/export/otel/otelcfg"
@@ -41,7 +44,7 @@ func ReportGPUMetrics(
 	defer releaseExporterOnError(ctx, exporter, &retErr)
 
 	provider := metric.NewMeterProvider(
-		metric.WithResource(createFilteredStatsResource(ctxInfo.NodeMeta.HostID, selectorCfg.SelectionCfg)),
+		metric.WithResource(createGPUResource(ctxInfo.NodeMeta.HostID)),
 		metric.WithReader(metric.NewPeriodicReader(instrumentMetricsExporter(ctxInfo.Metrics, exporter), metric.WithInterval(cfg.Interval))),
 	)
 
@@ -110,6 +113,11 @@ func observeGPUMetrics(meter metric2.Meter, attrProv *attributes.AttrSelector, s
 	}
 
 	return nil
+}
+
+// The GPU metrics describe the devices of the host, so no attribute selection removes host.id from them.
+func createGPUResource(hostID string) *resource.Resource {
+	return resource.NewWithAttributes(attr.OBISchemaURL, append(baseResourceAttrs(), semconv.HostID(hostID))...)
 }
 
 func newGPUObservable(meter metric2.Meter, m gpuolly.Metric) (metric2.Float64Observable, error) {

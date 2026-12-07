@@ -38,6 +38,20 @@ func NewMonotonic() *Monotonic {
 	return &Monotonic{totals: map[monotonicKey]monotonicTotal{}}
 }
 
+// StartOver tells that the source of metric counts it from zero again, as the
+// NVML helper does with the Xid errors when it restarts. Apply only sees a
+// counter start over when its first value after that is lower than the last
+// one before.
+func (m *Monotonic) StartOver(metric attributes.Section) {
+	for key, total := range m.totals {
+		if key.metric == metric {
+			total.before += total.reported
+			total.reported = 0
+			m.totals[key] = total
+		}
+	}
+}
+
 // Apply adds up the values that a counter reported before it started over, and
 // repeats the counters that this sample leaves out, so that a GPU that stops
 // answering, or a source that reports nothing while it restarts, neither

@@ -13,6 +13,6 @@ import (
 )
 
 // Run reports that GPU device metrics are only available on Linux.
-func Run(_ context.Context, _ RunnerConfig, _ func(sample.Sample)) {
+func Run(_ context.Context, _ RunnerConfig, _ func(sample.Sample), _ func()) {
 	slog.Error("GPU device metrics are only supported on Linux", "component", "nvml.Runner")
 }
