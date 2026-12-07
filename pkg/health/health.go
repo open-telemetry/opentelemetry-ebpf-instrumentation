@@ -79,6 +79,8 @@ func ListenAndServeTCP(ctx context.Context, address string, port int) error {
 	return Serve(ctx, lis)
 }
 
+// ListenAndServeUDS serves /healthz on a Unix socket at addr, like Serve. If
+// it can't bind, it logs the error and returns nil.
 func ListenAndServeUDS(ctx context.Context, addr string) error {
 	lis, err := net.Listen("unix", addr)
 	if err != nil {
