@@ -80,6 +80,7 @@ type baseline struct {
 
 type report struct {
 	FormatVersion        int          `json:"format_version"`
+	APIReportsGenerated  bool         `json:"api_reports_generated"`
 	Surface              string       `json:"surface"`
 	Policy               string       `json:"policy"`
 	BaseCommit           string       `json:"base_commit"`
@@ -303,6 +304,7 @@ func check(ctx context.Context, opts options, r *report, progress io.Writer) (er
 			return err
 		}
 	}
+	r.APIReportsGenerated = len(apiReports) > 0
 	r.RequiredRelease = minimumRelease(introducedChanges, r.ReleaseBase)
 	all := append(slices.Clone(introducedChanges), existingChanges...)
 	r.Findings, r.Unclassified = actionableChanges(introducedChanges)

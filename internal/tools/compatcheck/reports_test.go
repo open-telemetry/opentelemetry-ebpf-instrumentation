@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -121,13 +122,22 @@ func TestAPIReportDoesNotWaiveCompatibility(t *testing.T) {
 	dir := filepath.Join(root, "docs/apidiffs")
 	path := filepath.Join(dir, "current_vs_latest/linux-amd64.txt")
 	var output bytes.Buffer
-	args := []string{"--repo", root, "--arch", "amd64", "--api-report-dir", dir}
+	reportPath := filepath.Join(root, "result.json")
+	args := []string{"--repo", root, "--arch", "amd64", "--api-report-dir", dir, "--report", reportPath}
 	if code := run(t.Context(), args, &output, &output); code != exitBreak {
 		t.Fatalf("report generation hides incompatibility: exit=%d\n%s", code, &output)
 	}
 	first, err := os.ReadFile(path)
 	if err != nil || !bytes.Contains(first, []byte("Added: added")) || !bytes.Contains(first, []byte("Original: changed")) {
 		t.Fatalf("missing additions/incompatibilities: %v\n%s", err, first)
+	}
+	data, err := os.ReadFile(reportPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result report
+	if err := json.Unmarshal(data, &result); err != nil || !result.APIReportsGenerated {
+		t.Fatalf("incompatibility hid successful report generation: %v %+v", err, result)
 	}
 	if _, err := git(t.Context(), root, "add", "."); err != nil {
 		t.Fatal(err)
@@ -177,5 +187,56 @@ func TestAPIReportRolloverUsesTargetBaseline(t *testing.T) {
 	status, err := git(t.Context(), root, "status", "--porcelain", "--", "docs/apidiffs")
 	if err != nil || !strings.Contains(status, "?? docs/apidiffs/v1.1.0_vs_v1.0.0/") {
 		t.Fatalf("drift check must see the missing archive: %v\n%s", err, status)
+	}
+}
+
+func TestAPIReportGenerationStatus(t *testing.T) {
+	const original = "package public;const Count = 1"
+	for _, tc := range []struct {
+		name, candidate string
+		code            int
+		generated       bool
+	}{
+		{name: "success", candidate: original, generated: true},
+		{name: "unresolved comparison", candidate: "package public;const Count = 2", code: exitError, generated: true},
+		{name: "load failure", candidate: "invalid Go source", code: exitError},
+		{name: "write failure", candidate: original, code: exitError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mockRelease(t, "v1.0.0", coreModule, original)
+			root := publicAPIFixture(t, original, "")
+			writeFile(t, filepath.Join(root, "versions.yaml"), "module-sets:\n  obi:\n    version: v1.0.0\n")
+			writeFile(t, filepath.Join(root, "Makefile"), "docker-generate:\n\t@true\n")
+			for _, args := range [][]string{{"init", "--quiet"}, {"add", "."}, {"-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Establish target"}} {
+				if _, err := git(t.Context(), root, args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writeFile(t, filepath.Join(root, "pkg/public/api.go"), tc.candidate)
+			dir := filepath.Join(root, "docs/apidiffs")
+			if tc.name == "write failure" {
+				current := filepath.Join(dir, "current_vs_latest")
+				if err := os.MkdirAll(current, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(current, 0o555); err != nil {
+					t.Fatal(err)
+				}
+			}
+			path := filepath.Join(root, "result.json")
+			var output bytes.Buffer
+			code := run(t.Context(), []string{"--repo", root, "--arch", "amd64", "--api-report-dir", dir, "--report", path}, &output, &output)
+			if code != tc.code {
+				t.Fatalf("exit=%d, want %d\n%s", code, tc.code, &output)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var result report
+			if err := json.Unmarshal(data, &result); err != nil || result.APIReportsGenerated != tc.generated {
+				t.Fatalf("generation status: %v\n%s", err, data)
+			}
+		})
 	}
 }

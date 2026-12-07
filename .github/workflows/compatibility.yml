@@ -140,10 +140,16 @@ jobs:
           COMPAT_TARGET_BPF: ${{ runner.temp }}/compatibility-target-bpf
           COMPAT_ARCH: ${{ matrix.arch }}
           COMPAT_API_REPORT_DIR: ${{ github.workspace }}/docs/apidiffs
-        run: make check-compat
+        run: |
+          rm -f testoutput/compatibility.json
+          make check-compat
 
       - name: Check API reports are up to date
         run: |
+          if ! jq -e '.api_reports_generated == true' testoutput/compatibility.json >/dev/null; then
+            echo "::error::API report generation did not complete. See the comparison logs."
+            exit 1
+          fi
           changes=$(git status --porcelain -- docs/apidiffs)
           if [[ -n "$changes" ]]; then
             git --no-pager diff -- docs/apidiffs
