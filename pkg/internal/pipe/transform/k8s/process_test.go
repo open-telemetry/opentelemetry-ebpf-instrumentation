@@ -21,17 +21,18 @@ import (
 )
 
 const (
-	testContainerID   = "a3a2c831c9ef9fe82d17ef9d9b10a44586bcea8b3223d5b35cccc7f0d1fe9218"
-	testCgroupID      = 7
-	testRootCgroupID  = 1 // what every process reports on a cgroup v1 host
-	testPID           = 100
-	testOtherPID      = 200
-	testHostPID       = 300
-	testHostNodeIP    = "10.0.1.1"
-	testHostNetPod    = "agent-x7k2p"
-	testHostNetPodNs  = "obs"
-	testHostNetPodApp = "agent"
-	testSocketStartNs = uint64(10 * time.Second)
+	testContainerID      = "a3a2c831c9ef9fe82d17ef9d9b10a44586bcea8b3223d5b35cccc7f0d1fe9218"
+	testOtherContainerID = "5e1d6ab1c0f4e2a8b7d9c3f6e8a1b4c7d0e3f6a9b2c5d8e1f4a7b0c3d6e9f2a5"
+	testCgroupID         = 7
+	testRootCgroupID     = 1 // what every process reports on a cgroup v1 host
+	testPID              = 100
+	testOtherPID         = 200
+	testHostPID          = 300
+	testHostNodeIP       = "10.0.1.1"
+	testHostNetPod       = "agent-x7k2p"
+	testHostNetPodNs     = "obs"
+	testHostNetPodApp    = "agent"
+	testSocketStartNs    = uint64(10 * time.Second)
 	// in clock ticks: started after the socket, so it only reused the socket's pid
 	testLaterStartTicks = 20 * clockTicksPerSecond
 )
@@ -105,7 +106,7 @@ func newTestStore() *kube.Store {
 }
 
 // addHostNetworkPod adds a Node and a hostNetwork pod on it. The informer drops a pod IP equal
-// to its host IP, so the pod has no IP of its own.
+// to its host IP, so on a single-stack node the pod has no IP of its own.
 func addHostNetworkPod(store *kube.Store) {
 	_ = store.On(&informer.Event{Type: informer.EventType_CREATED, Resource: &informer.ObjectMeta{
 		Name: "worker-node",
@@ -117,9 +118,10 @@ func addHostNetworkPod(store *kube.Store) {
 		Namespace: testHostNetPodNs,
 		Kind:      "Pod",
 		Pod: &informer.PodInfo{
-			HostIp:     testHostNodeIP,
-			Owners:     []*informer.Owner{{Kind: "DaemonSet", Name: testHostNetPodApp}},
-			Containers: []*informer.ContainerInfo{{Id: testContainerID, Name: "main"}},
+			HostIp:      testHostNodeIP,
+			HostNetwork: true,
+			Owners:      []*informer.Owner{{Kind: "DaemonSet", Name: testHostNetPodApp}},
+			Containers:  []*informer.ContainerInfo{{Id: testContainerID, Name: "main"}},
 		},
 	}})
 }

@@ -308,6 +308,57 @@ func TestTransform_LoopbackOfAPodWithItsOwnIPStaysUnlabeled(t *testing.T) {
 	assert.Empty(t, a.Metadata["k8s.src.name"])
 }
 
+func TestTransform_DualStackHostNetworkSrcWithAGatewayAddressIsItsPod(t *testing.T) {
+	store := newTestStore()
+	addHostNetworkPod(store)
+	addPod(store, "backend", "10.0.0.20")
+	_ = store.On(&informer.Event{Type: informer.EventType_UPDATED, Resource: &informer.ObjectMeta{
+		Name:      testHostNetPod,
+		Namespace: testHostNetPodNs,
+		Ips:       []string{"fd00::1"}, // the informer only drops the IPv4 host IP
+		Kind:      "Pod",
+		Pod: &informer.PodInfo{
+			HostIp:      testHostNodeIP,
+			HostNetwork: true,
+			Owners:      []*informer.Owner{{Kind: "DaemonSet", Name: testHostNetPodApp}},
+			Containers:  []*informer.ContainerInfo{{Id: testContainerID, Name: "main"}},
+		},
+	}})
+	dec := newTestDecorator(t, store)
+	dec.processes = newTestProcessPods(store, true, inTestContainer(testPID))
+	a := hostNetworkSocket()
+	a.SrcAddr = ipAddr("10.244.0.1")
+
+	require.True(t, dec.transform(a))
+	assert.Equal(t, testHostNetPod, a.Metadata["k8s.src.name"])
+}
+
+func TestTransform_OtherPodsProcessOnTheNodeAddressKeepsTheNode(t *testing.T) {
+	store := newTestStore()
+	addHostNetworkPod(store)
+	addPod(store, "backend", "10.0.0.20")
+	_ = store.On(&informer.Event{Type: informer.EventType_CREATED, Resource: &informer.ObjectMeta{
+		Name:      "worker",
+		Namespace: "jobs",
+		Ips:       []string{"10.0.0.40"},
+		Kind:      "Pod",
+		Pod: &informer.PodInfo{
+			HostIp:     testHostNodeIP,
+			Containers: []*informer.ContainerInfo{{Id: testOtherContainerID, Name: "main"}},
+		},
+	}})
+	dec := newTestDecorator(t, store)
+	procs := inTestContainer()
+	// e.g. the task a softirq interrupted while it read a host socket
+	procs.byPID[testPID] = container.Info{ContainerID: testOtherContainerID}
+	dec.processes = newTestProcessPods(store, true, procs)
+	a := hostNetworkSocket()
+
+	require.True(t, dec.transform(a))
+	assert.Equal(t, "worker-node", a.Metadata["k8s.src.name"])
+	assert.Equal(t, "Node", a.Metadata["k8s.src.type"])
+}
+
 func TestTransform_PodFoundByIPIsKept(t *testing.T) {
 	store := newTestStore()
 	addHostNetworkPod(store)

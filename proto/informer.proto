@@ -40,6 +40,8 @@ message PodInfo {
   repeated Owner owners = 6;
   // The Pod phase is Succeeded or Failed. Its IP may already belong to another Pod.
   bool finished = 7;
+  // The Pod shares its Node's network namespace and IP.
+  bool host_network = 8;
 }
 
 message ContainerInfo {

@@ -132,11 +132,10 @@ func (n *decorator) decorateSrc(a *pipe.CommonAttrs) bool {
 	return n.decorateObject(a, attrPrefixSrc, ip, byIP)
 }
 
-// hostNetworkPod returns the pod of the socket's process when the socket has a host address:
-// its Node's, or one the informer doesn't know, such as the CNI gateway address the kernel
-// picks to reach a pod on the same node. An unknown address counts only for a pod without an
-// IP of its own (the informer drops a pod IP equal to its host IP), so the loopback socket of
-// an ordinary pod stays unlabeled.
+// hostNetworkPod returns the pod of the socket's process when it is a hostNetwork pod and the
+// socket has a host address: its Node's, or one the informer doesn't know, such as the CNI
+// gateway address the kernel picks to reach a pod on the same node. Another pod's process can
+// be recorded on a host socket, as in softirq, so that socket keeps what its IP gives.
 func (n *decorator) hostNetworkPod(a *pipe.CommonAttrs, byIP *ikube.CachedObjMeta) *ikube.CachedObjMeta {
 	if a.SrcCgroupID == 0 && a.SrcPID == 0 {
 		return nil
@@ -146,7 +145,7 @@ func (n *decorator) hostNetworkPod(a *pipe.CommonAttrs, byIP *ikube.CachedObjMet
 	}
 
 	pod := n.processLookup().pod(a.SrcCgroupID, a.SrcPID, a.SrcStartNs)
-	if pod == nil || (byIP == nil && len(pod.Meta.Ips) > 0) {
+	if pod == nil || !pod.Meta.GetPod().GetHostNetwork() {
 		return nil
 	}
 	return pod

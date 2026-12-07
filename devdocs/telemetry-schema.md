@@ -267,7 +267,8 @@ section empty once drained.
   etcd) or a link-local one (node-local DNS). Those series move to the pod, and with
   `drop_external` the ones that had no labels are now exported; attribute keys are
   unchanged, and the other stat metrics and network flows still report the node. See "Kubernetes
-  source of hostNetwork pods" in [metrics.md](metrics.md).
+  source of hostNetwork pods" in [metrics.md](metrics.md). With an external `k8s-cache`, it
+  needs a `k8s-cache` of the same release.
 
 ## Hosting notes
 
