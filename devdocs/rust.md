@@ -266,6 +266,14 @@ On such a kernel the first request of a connection to a service that uses
 `axum::serve` starts a new trace instead of joining the caller's, when its
 context comes only in the `traceparent` header.
 
+The suites build their servers with one pinned rustc. The probes read Tokio's
+arguments from fixed registers, so `TestRustTokioTaskInheritance` in
+`pkg/internal/ebpf/generictracer` runs on every compiler of the `rust-context`
+CI job, including the latest stable (command in that job). With one request, it
+checks that the poll probe finds the spawned task under the address its creation
+probes stored. It does not check concurrent load or how a new compiler inlines
+the servers' code.
+
 Run the suites with:
 
 ```sh
