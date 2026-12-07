@@ -62,6 +62,8 @@ type CustomRoutesConfig struct {
 	PolicyOverrides *DirectionalRoutePolicyOverrides `yaml:"-" json:"-"`
 }
 
+// Clone returns a copy with its own Patterns and IgnorePatterns slices, so
+// changing them in the copy leaves p unchanged.
 func (p RoutePolicy) Clone() RoutePolicy {
 	p.Patterns = cloneRouteStrings(p.Patterns)
 	p.IgnorePatterns = cloneRouteStrings(p.IgnorePatterns)
