@@ -3,21 +3,10 @@ name: Unit tests (privileged)
 on:
   push:
     branches: [main, release-*]
-  pull_request:
-    branches: [main, release-*]
-    paths:
-      - ".github/workflows/pull_request_privileged.yml"
-      - "**.go"
-      - "go.mod"
-      - "go.sum"
-      - "bpf/**"
-      - "cmd/**"
-      - "configs/**"
-      - "internal/**"
-      - "pkg/**"
-      - "scripts/**"
-      - "Makefile"
   workflow_call:
+    secrets:
+      CODECOV_TOKEN:
+        required: false
     inputs:
       ref:
         description: "Git ref (commit, branch, or tag) to check out"

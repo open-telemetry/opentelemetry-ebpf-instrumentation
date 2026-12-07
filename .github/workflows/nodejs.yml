@@ -3,11 +3,6 @@ name: Node.js Span Bridge CI
 on:
   push:
     branches: ["main", "release-*"]
-  pull_request:
-    branches: ["main", "release-*"]
-    paths:
-      - "pkg/internal/nodejs/**"
-      - ".github/workflows/nodejs.yml"
   workflow_dispatch:
   workflow_call:
     inputs:
