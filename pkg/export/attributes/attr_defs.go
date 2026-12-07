@@ -1164,6 +1164,8 @@ func DBResponseErrorAttr(optionalAttrs map[attr.Name]struct{}, description strin
 	return []attribute.KeyValue{attribute.Key(attr.DBResponseError).String(description)}
 }
 
+// AppendUniqueNames returns base followed by extra, keeping only the first
+// occurrence of each name, in order.
 func AppendUniqueNames(base []attr.Name, extra []attr.Name) []attr.Name {
 	seen := make(map[attr.Name]struct{}, len(base)+len(extra))
 	out := make([]attr.Name, 0, len(base)+len(extra))
