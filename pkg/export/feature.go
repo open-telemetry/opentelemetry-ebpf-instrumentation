@@ -278,6 +278,9 @@ func (f Features) MarshalYAML() (any, error) {
 	return node, nil
 }
 
+// LoadFeatures parses metric feature names. An empty list returns FeatureEmpty.
+// Names are trimmed and blank ones skipped; an unknown name returns an error.
+// Unlike LoadV2Features, v2-only features count as unknown.
 func LoadFeatures(features []string) (Features, error) {
 	return loadFeatures(features, false)
 }
