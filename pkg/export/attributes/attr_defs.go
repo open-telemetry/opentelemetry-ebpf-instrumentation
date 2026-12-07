@@ -396,6 +396,16 @@ func getDefinitions(
 		extraGroupAttributes[GroupServerInfo],
 	)
 
+	httpServerInfo := NewAttrReportGroup(
+		false,
+		nil,
+		map[attr.Name]Default{
+			attr.ServerAddr: false,
+			attr.ServerPort: false,
+		},
+		extraGroupAttributes[GroupServerInfo],
+	)
+
 	httpClientInfo := NewAttrReportGroup(
 		false,
 		nil,
@@ -455,20 +465,20 @@ func getDefinitions(
 			SubGroups: []*AttrReportGroup{&networkInterZone, &networkInterZoneCIDR, &networkGeoIP, &networkInterZoneKube},
 		},
 		HTTPServerDuration.Section: {
-			SubGroups: []*AttrReportGroup{&appAttributes, &httpCommon, &httpRoutes, &serverInfo},
+			SubGroups: []*AttrReportGroup{&appAttributes, &httpCommon, &httpRoutes, &httpServerInfo},
 			Attributes: map[attr.Name]Default{
 				attr.HTTPUrlPath: false,
 				attr.ClientAddr:  false,
 			},
 		},
 		HTTPServerRequestSize.Section: {
-			SubGroups: []*AttrReportGroup{&appAttributes, &httpCommon, &httpRoutes, &serverInfo},
+			SubGroups: []*AttrReportGroup{&appAttributes, &httpCommon, &httpRoutes, &httpServerInfo},
 			Attributes: map[attr.Name]Default{
 				attr.NetworkProtocolVersion: true,
 			},
 		},
 		HTTPServerResponseSize.Section: {
-			SubGroups: []*AttrReportGroup{&appAttributes, &httpCommon, &httpRoutes, &serverInfo},
+			SubGroups: []*AttrReportGroup{&appAttributes, &httpCommon, &httpRoutes, &httpServerInfo},
 			Attributes: map[attr.Name]Default{
 				attr.NetworkProtocolVersion: true,
 			},

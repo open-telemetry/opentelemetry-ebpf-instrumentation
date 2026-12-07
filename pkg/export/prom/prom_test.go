@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"regexp"
+	"slices"
 	"sync"
 	"syscall"
 	"testing"
@@ -398,43 +399,80 @@ func TestAppMetrics_HTTPErrorType(t *testing.T) {
 	}, timeout, 100*time.Millisecond)
 }
 
-func TestAppMetrics_HTTP2ServerAddress(t *testing.T) {
-	ctx := t.Context()
-	registry, promURL := newPrometheusTestServer(t)
-	promInput := msg.NewQueue[[]request.Span](msg.ChannelBufferLen(10))
-	processEvents := msg.NewQueue[exec.ProcessEvent](msg.ChannelBufferLen(20))
-	exporter, err := PrometheusEndpoint(
-		&global.ContextInfo{Prometheus: registry.Manager},
-		&PrometheusConfig{
-			Port:                        registry.Port,
-			Path:                        "/metrics",
-			TTL:                         3 * time.Minute,
-			SpanMetricsServiceCacheSize: 10,
-			Instrumentations:            []instrumentations.Instrumentation{instrumentations.InstrumentationHTTP},
-		},
-		&perapp.GlobalMetricsConfig{Features: export.FeatureApplicationRED},
-		&attributes.SelectorConfig{SelectionCfg: attributes.Selection{
-			attributes.HTTPServerDuration.Section: attributes.InclusionLists{Include: []string{string(attr.ServerAddr)}},
-		}},
-		request.UnresolvedNames{}, promInput, processEvents, nil,
-	)(ctx)
-	require.NoError(t, err)
-	go exporter(ctx)
+func TestAppMetrics_HTTPServerEndpoints(t *testing.T) {
+	const features = export.FeatureApplicationRED | export.FeatureApplicationSizes
+	const hostCount = 8
+	for _, tc := range []struct {
+		name    string
+		include []string
+	}{
+		{name: "default"},
+		{name: "address", include: []string{"server.address"}},
+		{name: "port", include: []string{"server.port"}},
+		{name: "both", include: []string{"server.address", "server.port"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			selector := &attributes.SelectorConfig{UseV2Selection: true}
+			if tc.include != nil {
+				selector.SelectionCfg = attributes.Selection{"http.server.*": {Include: tc.include}}
+				selector.SelectionCfg.Normalize()
+			}
+			registry := testutil.NewPrometheusServer(t)
+			reporter, err := newReporter(t.Context(), &global.ContextInfo{Prometheus: registry.Manager},
+				&PrometheusConfig{
+					Port: registry.Port, Path: "/metrics", TTL: time.Minute,
+					SpanMetricsServiceCacheSize: 1,
+					Instrumentations:            []instrumentations.Instrumentation{instrumentations.InstrumentationHTTP},
+				},
+				&perapp.GlobalMetricsConfig{Features: features}, selector, request.UnresolvedNames{},
+				nil, msg.NewQueue[exec.ProcessEvent](), nil)
+			require.NoError(t, err)
 
-	span := request.Span{
-		Type:             request.EventTypeHTTP,
-		Method:           "GET",
-		Path:             "/users",
-		Status:           200,
-		Host:             "10.0.0.1",
-		RequestAuthority: "api.example.com:8443",
+			withAddress := slices.Contains(tc.include, "server.address")
+			withPort := slices.Contains(tc.include, "server.port")
+			wantCounts := map[string]int{}
+			for i := range hostCount {
+				host := fmt.Sprintf("api-%d.example.com", i)
+				reporter.observe(&request.Span{
+					Service: svc.Attrs{Features: features, UID: svc.UID{Instance: "foo"}},
+					Type:    request.EventTypeHTTP, Method: "GET", Path: "/users", Status: 200,
+					ProtoVersion: request.ProtoVersionHTTP2, RequestStart: 100, End: 200,
+					Host: "10.0.0.1", HostName: "service-name", HostPort: 8080, RequestAuthority: host + ":8443",
+				})
+				if withAddress {
+					wantCounts[host] = 1
+				} else {
+					wantCounts[""]++
+				}
+			}
+
+			families, err := registry.Gather()
+			require.NoError(t, err)
+			points := map[string][]*dto.Metric{}
+			for _, family := range families {
+				points[family.GetName()] = family.GetMetric()
+			}
+			for _, metric := range []attributes.Name{attributes.HTTPServerDuration, attributes.HTTPServerRequestSize, attributes.HTTPServerResponseSize} {
+				counts := map[string]int{}
+				for _, point := range points[metric.Prom] {
+					labels := map[string]string{}
+					for _, label := range point.GetLabel() {
+						labels[label.GetName()] = label.GetValue()
+					}
+					host, ok := labels["server_address"]
+					assert.Equal(t, withAddress, ok, metric.Prom)
+					port, ok := labels["server_port"]
+					assert.Equal(t, withPort, ok, metric.Prom)
+					if withPort {
+						assert.Equal(t, "8080", port, metric.Prom)
+					}
+					require.NotContains(t, counts, host, metric.Prom)
+					counts[host] = int(point.GetHistogram().GetSampleCount())
+				}
+				assert.Equal(t, wantCounts, counts, metric.Prom)
+			}
+		})
 	}
-	span.HostName = "service-name"
-	span.Service = svc.Attrs{Features: export.FeatureApplicationRED, UID: svc.UID{Instance: "foo"}}
-	promInput.Send([]request.Span{span})
-	require.EventuallyWithT(t, func(ct *assert.CollectT) {
-		assert.Regexp(ct, `http_server_request_duration_seconds_count\{[^}]*server_address="api.example.com"[^}]*\} 1`, getMetrics(ct, promURL))
-	}, timeout, 100*time.Millisecond)
 }
 
 func TestAppMetrics_HTTPRouteLabels(t *testing.T) {

@@ -2733,6 +2733,7 @@ func TestHTTPServerAddressFromRequestHost(t *testing.T) {
 				Statement:        tt.statement,
 				RequestAuthority: tt.authority,
 				HostName:         "service-name",
+				HostPort:         8080,
 				Host:             "10.0.0.1",
 			}
 			selected := AttrsToMap(TraceAttributesSelector(span, defaultAttrs))
@@ -2740,6 +2741,9 @@ func TestHTTPServerAddressFromRequestHost(t *testing.T) {
 			assert.Equal(t, tt.want != "", ok)
 			if ok {
 				assert.Equal(t, tt.want, got.Str())
+				port, ok := selected.Get("server.port")
+				require.True(t, ok)
+				assert.Equal(t, int64(8080), port.Int())
 			}
 		})
 	}
