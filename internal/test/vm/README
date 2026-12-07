@@ -30,7 +30,7 @@ PR scale.
 Steady state:
   - 5.10-lts, 5.15-lts, 6.1-lts, 6.6-lts, 6.12-lts, 6.18-lts   LTS
   - bpf, bpf-next                                               Dev trees
-  - rhel8.9, rhel8.10, rhel9.6                                  RHEL
+  - rhel8.9, rhel8.10, rhel9.7                                  RHEL
 
 PR runs cover only the fast-lane integration kernels (5.15-lts + 6.18-lts).
 To include a kernel in PR runs, set 'pr_integration: true' (or

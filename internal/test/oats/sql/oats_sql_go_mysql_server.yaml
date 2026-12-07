@@ -5,6 +5,7 @@ fixture:
     files:
       - "docker-compose-obi-mysqlserver.yml"
       - ../weaver/docker-compose-weaver.yml
+      - ../obi-ready/docker-compose-obi-ready.yml
     env:
       - OTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4318
     app_service: testserver
@@ -13,6 +14,9 @@ fixture:
     command: ../finalize-weaver.sh
     timeout: 3m
 input:
+- compose:
+    service: obi-ready
+    command: ["http://mysqlserver:8999/internal/metrics"]
 - path: /mysqltest
   retry:
     timeout: 10s

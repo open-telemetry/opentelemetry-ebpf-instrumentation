@@ -4,12 +4,16 @@ fixture:
     files:
       - docker-compose.yml
       - ../weaver/docker-compose-weaver.yml
+      - ../obi-ready/docker-compose-obi-ready.yml
     app_service: testserver
     app_port: 8080
   finalize:
     command: ../finalize-weaver.sh
     timeout: 3m
 input:
+  - compose:
+      service: obi-ready
+      command: ["http://testserver:8999/internal/metrics"]
   - path: /ready
     retry:
       timeout: 2m

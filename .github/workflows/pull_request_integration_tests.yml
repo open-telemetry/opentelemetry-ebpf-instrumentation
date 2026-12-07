@@ -40,6 +40,10 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # On any proxy error, not only 404/410, fetch the module from its origin; go.sum still verifies it.
+  GOPROXY: https://proxy.golang.org|direct
+
 jobs:
   java-httpclient:
     name: "Java HttpClient (JDK ${{ matrix.runtime.version }}, ${{ matrix.platform.arch }})"

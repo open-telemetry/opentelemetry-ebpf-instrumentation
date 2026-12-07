@@ -1,0 +1,22 @@
+# Shared fragment that lets an OATS case wait for OBI before sending traffic.
+# OATS sends a case's inputs once and then only polls the backend, so a request
+# sent before OBI has attached is never observed. Each case appends this file
+# to its compose file list and runs `obi-ready` as its first input, passing the
+# internal metrics URL of the service whose network namespace OBI shares.
+services:
+  # Every OATS group names its OBI service autoinstrumenter. OBI counts a
+  # process in obi_instrumented_processes once its tracer is attached; each
+  # fixture's OBI selects only the application under test. A zero scrape
+  # interval keeps the internal endpoint from turning on host-wide BPF
+  # statistics. Config v2 files ignore these variables and set the port
+  # themselves.
+  autoinstrumenter:
+    environment:
+      OTEL_EBPF_INTERNAL_METRICS_PROMETHEUS_PORT: 8999
+      OTEL_EBPF_BPF_METRIC_SCRAPE_INTERVAL: "0"
+
+  obi-ready:
+    image: hatest-obi
+    pull_policy: never
+    entrypoint: ["/obitesttool", "wait-instrumented"]
+    profiles: ["input"]

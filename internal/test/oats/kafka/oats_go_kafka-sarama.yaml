@@ -6,6 +6,7 @@ fixture:
     files:
       - docker-compose-obi-go-kafka-sarama.yml
       - ../weaver/docker-compose-weaver.yml
+      - ../obi-ready/docker-compose-obi-ready.yml
     app_service: testserver
     app_port: 8080
   finalize:
@@ -14,6 +15,9 @@ fixture:
 seed:
   type: app
 input:
+  - compose:
+      service: obi-ready
+      command: ["http://testserver:8999/internal/metrics"]
   - path: /?data
     retry:
       timeout: 30s

@@ -32,6 +32,10 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # On any proxy error, not only 404/410, fetch the module from its origin; go.sum still verifies it.
+  GOPROXY: https://proxy.golang.org|direct
+
 jobs:
   unit-test-privileged:
     name: "Unit tests (privileged ${{ matrix.platform.arch }})"

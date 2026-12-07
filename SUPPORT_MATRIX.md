@@ -63,7 +63,7 @@ repository automation today:
 |:-----|:------------------------------------|
 | Release artifacts | Linux `amd64` and Linux `arm64` archives and container images |
 | Cross-compilation | Full OBI support path compiled for Linux `amd64` and Linux `arm64` |
-| BPF verifier coverage (`x86_64`) | Kernels `5.10`, `5.15`, `6.1`, `6.6`, `6.12`, `6.18`, `7.2`, rolling `bpf` / `bpf-next`, RHEL `8.9` / `8.10` / `9.6`, and Amazon Linux 2023 `6.1` / `6.12` |
+| BPF verifier coverage (`x86_64`) | Kernels `5.10`, `5.15`, `6.1`, `6.6`, `6.12`, `6.18`, `7.2`, rolling `bpf` / `bpf-next`, RHEL `8.9` / `8.10` / `9.7`, and Amazon Linux 2023 `6.1` / `6.12` |
 | BPF verifier coverage (`arm64`) | `arm64` runner coverage |
 | VM integration tests | Kernels `5.15`, `6.18`, and `7.2` (`x86_64`) |
 

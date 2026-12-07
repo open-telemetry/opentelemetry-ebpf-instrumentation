@@ -80,7 +80,8 @@ launchvm: check_qemu $(ROOT_IMG) $(TEST_OUTPUT) write-test-env
 	RESOLVED_MODULES="$(MODULES_DIR)"; \
 	if [ -z "$$RESOLVED_KERNEL" ] && [ -n "$(KERNEL_ID)" ]; then \
 		echo "Resolving KERNEL_ID=$(KERNEL_ID) ARCH=$(ARCH) via prepare-kernel.sh"; \
-		eval "$$(bash prepare-kernel.sh "$(KERNEL_ID)" "$(ARCH)")"; \
+		assignments="$$(bash prepare-kernel.sh "$(KERNEL_ID)" "$(ARCH)")" || exit 1; \
+		eval "$$assignments"; \
 		RESOLVED_KERNEL="$$KERNEL"; \
 		RESOLVED_MODULES="$$MODULES_DIR"; \
 	fi; \
