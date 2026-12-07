@@ -104,3 +104,7 @@ services:
       timeout: 2s
       retries: 60
       start_period: 90s
+
+  # OBI runs in the host network with testserver, so the readiness gate polls it there.
+  obi-ready:
+    network_mode: host

@@ -93,8 +93,8 @@ kernels:
     pr_integration: false
     pr_verifier: true
 
-  - id: "rhel9.6"
-    lvh_tag: "rhel9.6-20261013.143814"
-    digest: "sha256:84291eb5dc2765e86630ed8864e82851ab4575d2cb4e1d96fbfef3830dcbf8f3"
+  - id: "rhel9.7"
+    lvh_tag: "rhel9.7-20261021.083220"
+    digest: "sha256:fc4795839d3ca7a153c00facc288b1c3642ada765fff4fb76d1b549f67b66ae9"
     pr_integration: false
     pr_verifier: true
