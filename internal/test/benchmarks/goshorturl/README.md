@@ -56,7 +56,7 @@ The result of the load generator will produce typical web service metrics, like 
 response times. For example, below is an output of a baseline run on 12th Gen Intel(R) Core(TM) i7-1280P
 running at 4GHz.
 
-```
+```text
     HTTP
     http_req_duration.......................................................: avg=49.53µs min=32.49µs med=39.64µs max=4.26ms p(90)=64.99µs p(95)=83.76µs 
       { expected_response:true }............................................: avg=49.53µs min=32.49µs med=39.64µs max=4.26ms p(90)=64.99µs p(95)=83.76µs 
@@ -80,7 +80,7 @@ taskset -c 1 k6 run traffic.js
 
 When you terminate OBI, you should see it print something like:
 
-```
+```text
 Processed 30002 requests
 ```
 
