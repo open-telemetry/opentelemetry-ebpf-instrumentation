@@ -61,7 +61,7 @@ is missing or still a placeholder. To use local Gradle instead, run
 `make java-build` first. After changing Java or JNI sources, rerun
 `make java-build` or `make java-docker-build` before compiling OBI.
 
-```
+```sh
 make docker-generate # or make generate
 make compile
 ```
@@ -70,7 +70,7 @@ Both generate targets build the eBPF code for amd64 and arm64. To iterate faster
 
 A convenience `Makefile` target called `dev` which invokes both the generation and compilation step is also provided:
 
-```
+```sh
 make dev
 ```
 
@@ -103,19 +103,19 @@ replacements for both OBI modules and follows the same preparation steps.
 
 OBI relies on `clang-format` for linting the C code, and as such, ships a convenience _pre-commit_ git hook that formats the code during the commit process. To enable/install this hook, simply do:
 
-```
+```sh
 make install-hooks
 ```
 
 #### Manually formatting the C code
 
-```
+```sh
 make docker-clang-format # or make clang-format
 ```
 
 #### Linting the C code
 
-```
+```sh
 make docker-clang-tidy # or make clang-tidy
 ```
 
@@ -123,19 +123,19 @@ CI formats and lints the C code with the `clang-format` and `clang-tidy` from th
 
 #### Formatting the Go code
 
-```
+```sh
 make fmt
 ```
 
 #### Linting the Go code
 
-```
+```sh
 make lint
 ```
 
 #### Running unit tests
 
-```
+```sh
 make test
 ```
 
@@ -155,7 +155,7 @@ skips tests that explicitly opt out of it.
 
 #### Running integration tests
 
-```
+```sh
 make integration-test
 ```
 
@@ -186,7 +186,7 @@ prefixes; use it only when no other integration run is using them.
 
 #### Running k8s integration tests
 
-```
+```sh
 make integration-test-k8s
 ```
 

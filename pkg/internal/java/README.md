@@ -84,7 +84,7 @@ A lightweight loader that:
   target application
 - Handles agent attachment (both premain and agentmain)
 
-```
+```text
 ┌───────────────────┐
 │  Java App         │
 │                   │
@@ -114,7 +114,7 @@ this magic number on the eBPF side to ensure the `ioctl` call is for our purpose
 
 The payload we send to the eBPF side has this format:
 
-```
+```text
 Memory Layout of Pointer p (after pos.write(new byte[] {42}))
 ═══════════════════════════════════════════════════════════════
 
@@ -277,7 +277,7 @@ make java-docker-build
 
 The final agent JAR will be located at:
 
-```
+```text
 build/obi-java-agent.jar
 ```
 
@@ -414,7 +414,7 @@ See `agent/src/jmh/java/io/opentelemetry/obi/java/instrumentations/util/BENCHMAR
 
 Example results (ns/op, lower is better):
 
-```
+```text
 Benchmark                              (bufferType)  (bufferSize)   Score
 flattenDstByteBufferArray                    heap           64    245.3
 flattenDstByteBufferArray                  direct           64    523.1

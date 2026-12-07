@@ -23,6 +23,6 @@ func TestGenerateRustOffsets(t *testing.T) {
 	require.NoError(t, err)
 	database, err := rustabi.Load(output)
 	require.NoError(t, err)
-	database.Add(profile)
+	require.NoError(t, database.Add(profile))
 	require.NoError(t, database.Write(output))
 }

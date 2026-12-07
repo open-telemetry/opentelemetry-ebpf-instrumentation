@@ -6,9 +6,9 @@ This document describes the Kafka protocol parser that OBI provides.
 
 The [Kafka protocol definition](https://Kafka.apache.org/protocol#protocol_messages) defines the schema and types of Kafka messages.
 
-All requests and responses bring have as first the following field:
+All requests and responses begin with the following field:
 
-```
+```text
 RequestOrResponse:
   message_size => INT32
 ```
@@ -17,7 +17,7 @@ RequestOrResponse:
 
 Each message in Kafka request starts with a header in the following format:
 
-```
+```text
 Request Header:
   request_api_key => INT16
   request_api_version => INT16
@@ -25,9 +25,9 @@ Request Header:
   client_id => NULLABLE_STRING
 ```
 
-the `request_api_key` defines the type of request, for example, `produce` or `fetch`.
-the `request_api_version` defines the version of the request, each message type has its own set of versions, and they increment independently.
-the `correlation_id` is used to correlate requests and responses.
+The `request_api_key` defines the type of request, for example, `produce` or `fetch`.
+The `request_api_version` defines the version of the request, each message type has its own set of versions, and they increment independently.
+The `correlation_id` is used to correlate requests and responses.
 
 Current request types OBI is tracking are:
 
@@ -46,8 +46,8 @@ each message type has its own version from which it becomes flexible, you can fi
 ## Protocol Parsing
 
 Currently the Kafka packet is sent to userspace, and goes through the function `ReadTCPRequestIntoSpan` in [tcp_detect_transform.go](../../../pkg/ebpf/common/tcp_detect_transform.go)
-and gets parsed into a potential Kafka info structure by the function `ProcessKafkaEvent` in [Kafka_detect_transform.go](../../../pkg/ebpf/common/Kafka_detect_transform.go)
-most of the Kafka parsing logic is in the file [Kafka_parser package](../../../pkg/internal/ebpf/Kafkaparser), where each message type has its own parser.
+and gets parsed into a potential Kafka info structure by the function `ProcessKafkaEvent` in [kafka_detect_transform.go](../../../pkg/ebpf/common/kafka_detect_transform.go)
+most of the Kafka parsing logic is in the file [kafkaparser package](../../../pkg/internal/ebpf/kafkaparser), where each message type has its own parser.
 
 It's important to state that these parser ignore any fields that are not relevant for tracing, as well as being able to work on truncated packets.  Each parser also tries to handle all different versions of each message type, as well as any nested structures.
 
