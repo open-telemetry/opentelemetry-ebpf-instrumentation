@@ -8,7 +8,7 @@ The [Kafka protocol definition](https://Kafka.apache.org/protocol#protocol_messa
 
 All requests and responses bring have as first the following field:
 
-```
+```text
 RequestOrResponse:
   message_size => INT32
 ```
@@ -17,7 +17,7 @@ RequestOrResponse:
 
 Each message in Kafka request starts with a header in the following format:
 
-```
+```text
 Request Header:
   request_api_key => INT16
   request_api_version => INT16
