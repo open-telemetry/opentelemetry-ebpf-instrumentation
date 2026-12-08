@@ -5,6 +5,7 @@
 
 #include <common/exception_emit.h>
 
+#include "dotnet.c"
 #include "iter_tcp.c"
 #include "java_tls.c"
 #include "jvm.c"
