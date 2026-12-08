@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -17,6 +18,13 @@ import (
 func HTTPHandler(log *slog.Logger, echoPort int) http.HandlerFunc {
 	return func(rw http.ResponseWriter, req *http.Request) {
 		log.Debug("received request", "url", req.RequestURI)
+
+		if req.URL.Path == "/pubsub" {
+			if err := pubSub(req); err != nil {
+				http.Error(rw, err.Error(), http.StatusInternalServerError)
+			}
+			return
+		}
 
 		ctx := context.Background()
 		host := "redis:6379"
@@ -66,6 +74,50 @@ func HTTPHandler(log *slog.Logger, echoPort int) http.HandlerFunc {
 		rw.WriteHeader(status)
 		rw.Write([]byte(val))
 	}
+}
+
+func pubSub(req *http.Request) error {
+	ctx, cancel := context.WithTimeout(req.Context(), 10*time.Second)
+	defer cancel()
+
+	protocol, err := strconv.Atoi(req.URL.Query().Get("protocol"))
+	if err != nil || (protocol != 2 && protocol != 3) {
+		return errors.New("protocol must be 2 or 3")
+	}
+
+	client := redis.NewClient(&redis.Options{Addr: "redis:6379", Protocol: protocol, DisableIdentity: true})
+	defer client.Close()
+
+	channel := fmt.Sprintf("obi-pubsub-%d-%s", protocol, req.URL.Query().Get("pattern"))
+	var subscription *redis.PubSub
+	if req.URL.Query().Get("pattern") == "true" {
+		subscription = client.PSubscribe(ctx, channel+"*")
+	} else {
+		subscription = client.Subscribe(ctx, channel)
+	}
+	defer subscription.Close()
+	if _, err := subscription.Receive(ctx); err != nil {
+		return err
+	}
+
+	for i := range 3 {
+		payload := fmt.Sprintf("message-%d", i)
+		count, err := client.Publish(ctx, channel, payload).Result()
+		if err != nil {
+			return err
+		}
+		if count != 1 {
+			return fmt.Errorf("expected one subscriber, got %d", count)
+		}
+		message, err := subscription.ReceiveMessage(ctx)
+		if err != nil {
+			return err
+		}
+		if message.Channel != channel || message.Payload != payload {
+			return fmt.Errorf("unexpected message: %v", message)
+		}
+	}
+	return nil
 }
 
 func main() {
