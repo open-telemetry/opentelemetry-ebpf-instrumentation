@@ -99,6 +99,8 @@ func TestPRAndReleaseResults(t *testing.T) {
 		{name: "unchanged", releaseAPI: original, targetAPI: original, candidateAPI: original, prClass: releasePatch, releaseClass: releasePatch},
 		{name: "inherited break", releaseAPI: original, targetAPI: broken, candidateAPI: broken, prClass: releasePatch, releaseClass: releaseMajor, existing: 1},
 		{name: "new break", releaseAPI: original, targetAPI: original, candidateAPI: broken, code: exitBreak, prClass: releaseMajor, releaseClass: releaseMajor, introduced: 1},
+		{name: "changed inherited interface method", releaseAPI: "package public;type I interface{A()}", targetAPI: "package public;type I interface{A();B(int)}", candidateAPI: "package public;type I interface{A();B(string)}", code: exitBreak, prClass: releaseMajor, releaseClass: releaseMajor, introduced: 1},
+		{name: "second package rename", releaseAPI: "package public;func F(){}", targetAPI: "package target;func F(){}", candidateAPI: "package candidate;func F(){}", code: exitBreak, prClass: releaseMajor, releaseClass: releaseMajor, introduced: 1},
 		{name: "worsened generic constraint", releaseAPI: "package public; func F[T any](v T) {}", targetAPI: "package public; func F[T ~int | ~string](v T) {}", candidateAPI: "package public; func F[T ~int](v T) {}", code: exitBreak, prClass: releaseMajor, releaseClass: releaseMajor, introduced: 1},
 		{name: "rename inherited recursive constraint", releaseAPI: recursiveRelease, targetAPI: recursiveTarget, candidateAPI: recursiveRename, prClass: releasePatch, releaseClass: releaseMajor, existing: 1},
 		{name: "new API", releaseAPI: original, targetAPI: original, candidateAPI: addition, prClass: releaseMinor, releaseClass: releaseMinor},

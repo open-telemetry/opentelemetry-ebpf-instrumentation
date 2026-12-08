@@ -203,7 +203,7 @@ func compareAPIProjection(oldAPI, candidateAPI *apiSnapshot, version, platform s
 		if before.Name() != after.Name() {
 			changes = append(changes, apiChange{
 				Baseline: version, Platform: platform, Package: path, Identifier: path,
-				Before: before.Name(), After: after.Name(), Message: "package name changed",
+				Before: before.Name(), After: after.Name(), Message: fmt.Sprintf("package name changed from %s to %s", before.Name(), after.Name()),
 			})
 		}
 	}
@@ -269,12 +269,10 @@ func compareAPIProjection(oldAPI, candidateAPI *apiSnapshot, version, platform s
 			module = candidateAPI.Modules[afterMember.Pkg().Path()]
 		}
 		reason := ""
-		var typeContext *apiSnapshot
+		var contextType types.Type
 		if uncertainTypeIdentity(beforeObj, afterObj, readable) {
 			reason = "Naming an anonymous struct with private fields requires source compatibility review."
-			pkg := types.NewPackage(coreModule+"/compatcontext", "compatcontext")
-			pkg.Scope().Insert(types.NewVar(token.NoPos, pkg, "Value", afterMember.Type()))
-			typeContext = &apiSnapshot{Packages: map[string]*types.Package{pkg.Path(): pkg}, BPFGenerated: candidateAPI.BPFGenerated}
+			contextType = afterMember.Type()
 		}
 		// "<constant>: value changed from <old> to <new>" identifies a value
 		// change, but cannot tell us whether its documented meaning is preserved.
@@ -286,7 +284,15 @@ func compareAPIProjection(oldAPI, candidateAPI *apiSnapshot, version, platform s
 		if !change.Compatible && strings.HasSuffix(change.Message, ": added") && beforeObj != nil {
 			if _, ok := beforeObj.Type().Underlying().(*types.Interface); ok {
 				detail = " added method to an existing interface"
+				// The diagnostic omits the signature; compare its type during attribution.
+				contextType = afterMember.Type()
 			}
+		}
+		var typeContext *apiSnapshot
+		if contextType != nil {
+			pkg := types.NewPackage(coreModule+"/compatcontext", "compatcontext")
+			pkg.Scope().Insert(types.NewVar(token.NoPos, pkg, "Value", contextType))
+			typeContext = &apiSnapshot{Packages: map[string]*types.Package{pkg.Path(): pkg}, BPFGenerated: candidateAPI.BPFGenerated}
 		}
 		changes = append(changes, apiChange{
 			Module: module, Baseline: version, Platform: platform, Package: path, Identifier: readable,
@@ -538,8 +544,8 @@ func (s *apiSurface) constraint(t types.Type) (*types.Interface, error) {
 	return types.NewInterfaceType(methods, embedded).Complete(), nil
 }
 
-// A nominal-type diagnostic omits changes inside the named type. Compare its
-// exposed API before attributing an unclassified change to the target.
+// Diagnostics can omit method signatures or changes inside named types.
+// Compare these types before attributing a change to the target.
 func changedTypeContext(before, after *apiSnapshot) string {
 	if before == nil {
 		return "the prior type context is unavailable"

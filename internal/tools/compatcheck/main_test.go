@@ -220,3 +220,98 @@ func TestCoreModulePaths(t *testing.T) {
 		})
 	}
 }
+
+func TestAttributionOfMethodsAndPackageNames(t *testing.T) {
+	for _, tc := range []struct {
+		name, released, target, candidate, consumer string
+		introduced, existing                        int
+	}{
+		{
+			name:      "changed added method signature",
+			released:  "package public;type I interface{A()}",
+			target:    "package public;type I interface{A();B(int)}",
+			candidate: "package public;type I interface{A();B(string)}",
+			consumer:  "var v interface{A();B(int)};var _ public.I = v", introduced: 1,
+		},
+		{
+			name:      "renamed method parameters",
+			released:  "package public;type I interface{A()}",
+			target:    "package public;type I interface{A();B(x int) (n int)}",
+			candidate: "package public;type I interface{A();B(y int) (m int)}",
+			consumer:  "var v interface{A();B(int) int};var _ public.I = v", existing: 1,
+		},
+		{
+			name:      "renamed nested function parameters",
+			released:  "package public;type I interface{A()}",
+			target:    "package public;type I interface{A();B(func(x int))}",
+			candidate: "package public;type I interface{A();B(func(y int))}",
+			consumer:  "var v interface{A();B(func(int))};var _ public.I = v", existing: 1,
+		},
+		{
+			name:      "another added method",
+			released:  "package public;type I interface{A()}",
+			target:    "package public;type I interface{A();B(int)}",
+			candidate: "package public;type I interface{A();B(int);C()}",
+			consumer:  "var v interface{A();B(int)};var _ public.I = v", introduced: 1, existing: 1,
+		},
+		{
+			name:      "renamed interface type parameters",
+			released:  "package public;type I[T,U any] interface{A(T,U)}",
+			target:    "package public;type I[T,U any] interface{A(T,U);B(T,U)}",
+			candidate: "package public;type I[V,W any] interface{A(V,W);B(V,W)}",
+			consumer:  "var v interface{A(int,string);B(int,string)};var _ public.I[int,string] = v", existing: 1,
+		},
+		{
+			name:      "reordered interface type arguments",
+			released:  "package public;type I[T,U any] interface{A(T,U)}",
+			target:    "package public;type I[T,U any] interface{A(T,U);B(T,U)}",
+			candidate: "package public;type I[T,U any] interface{A(T,U);B(U,T)}",
+			consumer:  "var v interface{A(int,string);B(int,string)};var _ public.I[int,string] = v", introduced: 1,
+		},
+		{
+			name: "second package rename", released: "package public;func F(){}",
+			target: "package target;func F(){}", candidate: "package candidate;func F(){}",
+			consumer: "target.F()", introduced: 1,
+		},
+		{
+			name: "inherited package rename", released: "package public;func F(){}",
+			target: "package target;func F(){}", candidate: "package target;func F(){}",
+			consumer: "target.F()", existing: 1,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var snapshots []*apiSnapshot
+			var roots []string
+			for _, source := range []string{tc.released, tc.target, tc.candidate} {
+				root := publicAPIFixture(t, source, "")
+				api, err := loadAPI(t.Context(), root, "amd64")
+				if err != nil {
+					t.Fatal(err)
+				}
+				roots = append(roots, root)
+				snapshots = append(snapshots, api)
+			}
+			base, err := compareAPI(snapshots[0], snapshots[1], "v1.0.0", "linux/amd64")
+			if err != nil {
+				t.Fatal(err)
+			}
+			head, err := compareAPI(snapshots[0], snapshots[2], "v1.0.0", "linux/amd64")
+			if err != nil {
+				t.Fatal(err)
+			}
+			introduced, existing := attributeChanges(head, base)
+			if len(introduced) != tc.introduced || len(existing) != tc.existing {
+				t.Fatalf("introduced=%+v, existing=%+v; want %d introduced, %d existing", introduced, existing, tc.introduced, tc.existing)
+			}
+			want := releasePatch
+			if tc.introduced > 0 {
+				want = releaseMajor
+			}
+			if got := minimumRelease(introduced, "v1.0.0"); got != want {
+				t.Fatalf("release=%s, want %s", got, want)
+			}
+			compileConsumer(t, roots[1], tc.consumer, true)
+			compileConsumer(t, roots[2], tc.consumer, tc.introduced == 0)
+		})
+	}
+}

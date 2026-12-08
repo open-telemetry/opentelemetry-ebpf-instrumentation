@@ -507,7 +507,7 @@ func diagnosticHelp(c apiChange) string {
 		return "Keep the released type until source compatibility can be established for this replacement."
 	case strings.Contains(c.Message, "added method to an existing interface"):
 		return "Keep this interface unchanged so existing implementations still satisfy it; add a new interface."
-	case strings.Contains(c.Message, ": removed"), c.Message == "package removed", c.Message == "package name changed":
+	case strings.Contains(c.Message, ": removed"), c.Message == "package removed", strings.HasPrefix(c.Message, "package name changed from "):
 		return "Restore this API under its released name so existing consumers continue to compile."
 	case strings.Contains(c.Message, "old is comparable, new is not"):
 		return "Existing equality checks and map keys no longer compile. Keep this type comparable."
@@ -531,8 +531,8 @@ func actionableChanges(changes []apiChange) ([]apiChange, []apiChange) {
 }
 
 // attributeChanges compares candidate and target deltas from the same releases.
-// An inherited unclassified type must also preserve its exposed contents: an
-// unchanged outer diagnostic can otherwise hide a new API change.
+// An unchanged diagnostic can omit a new signature or exposed-type change;
+// compare those type contexts before treating a change as inherited.
 func attributeChanges(head, base []apiChange) ([]apiChange, []apiChange) {
 	keys := map[string]apiChange{}
 	for _, f := range base {
@@ -544,7 +544,7 @@ func attributeChanges(head, base []apiChange) ([]apiChange, []apiChange) {
 		if inherited && f.TypeContext != nil {
 			if detail := changedTypeContext(previous.TypeContext, f.TypeContext); detail != "" {
 				inherited = false
-				f.Reason += " Type context relative to the target: " + detail
+				f.Reason = strings.TrimSpace(f.Reason + " Type context relative to the target: " + detail)
 			}
 		}
 		f.TypeContext = nil
