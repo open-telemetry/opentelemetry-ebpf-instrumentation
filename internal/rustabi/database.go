@@ -112,7 +112,7 @@ func Load(path string) (Database, error) {
 	return database, database.validateReferences()
 }
 
-// HasRustlsOffsets checks for a recorded measurement
+// HasLibraryOffsets checks for a recorded measurement
 func (d Database) HasLibraryOffsets(arch, library, version, variant string) bool {
 	for _, entry := range d.Libraries {
 		if entry.Library != library || entry.Variant != variant || !slices.Contains(entry.Versions, version) {

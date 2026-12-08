@@ -59,9 +59,6 @@ type runtimeMetricTargetKey struct {
 
 type executableIdentity = BpfExecutableKeyT
 
-// Linux's internal dev_t reserves its lower 20 bits for the minor number.
-const linuxMinorDeviceBits = 20
-
 var goH2WriteFailStepForTest uint8
 
 func goOffsetsMapKey(fileInfo *exec.FileInfo) executableIdentity {
