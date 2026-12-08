@@ -1,0 +1,79 @@
+name: go redis subscription capture
+fixture:
+  compose:
+    files:
+    - docker-compose-obi-go-redis.yml
+    - ../weaver/docker-compose-weaver.yml
+    env:
+    - OTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4318
+    app_service: testserver
+    app_port: 8080
+  finalize:
+    command: ../finalize-weaver.sh
+    timeout: 3m
+input:
+  - path: /pubsub?protocol=2&pattern=false
+    retry:
+      timeout: 10s
+      interval: 500ms
+      continue_after_success: true
+  - path: /pubsub?protocol=2&pattern=true
+    retry:
+      timeout: 10s
+      interval: 500ms
+      continue_after_success: true
+  - path: /pubsub?protocol=3&pattern=false
+    retry:
+      timeout: 10s
+      interval: 500ms
+      continue_after_success: true
+  - path: /pubsub?protocol=3&pattern=true
+    retry:
+      timeout: 10s
+      interval: 500ms
+      continue_after_success: true
+expected:
+  traces:
+    - traceql: '{ .db.query.text = "subscribe obi-pubsub-2-false" && .db.system.name = "redis" }'
+      match_spans:
+        - name: subscribe
+          attributes:
+            - key: db.operation.name
+              value: subscribe
+            - key: db.system.name
+              value: redis
+            - key: server.port
+              value: "6379"
+    - traceql: '{ .db.query.text = "psubscribe obi-pubsub-2-true*" && .db.system.name = "redis" }'
+      match_spans:
+        - name: psubscribe
+          attributes:
+            - key: db.operation.name
+              value: psubscribe
+            - key: db.system.name
+              value: redis
+            - key: server.port
+              value: "6379"
+    - traceql: '{ .db.query.text = "subscribe obi-pubsub-3-false" && .db.system.name = "redis" }'
+      match_spans:
+        - name: subscribe
+          attributes:
+            - key: db.operation.name
+              value: subscribe
+            - key: db.system.name
+              value: redis
+            - key: server.port
+              value: "6379"
+    - traceql: '{ .db.query.text = "psubscribe obi-pubsub-3-true*" && .db.system.name = "redis" }'
+      match_spans:
+        - name: psubscribe
+          attributes:
+            - key: db.operation.name
+              value: psubscribe
+            - key: db.system.name
+              value: redis
+            - key: server.port
+              value: "6379"
+    - traceql: '{ .db.operation.name = "publish" && .db.system.name = "redis" }'
+      match_spans:
+        - name: publish
