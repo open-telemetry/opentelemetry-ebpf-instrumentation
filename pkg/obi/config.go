@@ -774,10 +774,10 @@ type NodeJSConfig struct {
 	ManualSpans bool `yaml:"manual_spans" env:"OTEL_EBPF_NODEJS_MANUAL_SPANS"`
 }
 
-// RustConfig controls the Rust runtime probes. Config v2 only
-// (capture.runtimes.rust.enabled): Config v1 is frozen.
+// RustConfig controls experimental Tokio task tracking and Rustls plaintext capture.
+// Config v2 only (capture.runtimes.rust.enabled):
 type RustConfig struct {
-	// Enabled attaches the Tokio task-tracking probes. Off (the default), no Rust
+	// Enabled attaches the supported Tokio and Rustls probes. Off (the default), no Rust
 	// probe is attached, the Rust maps are shrunk at load, and parents are resolved
 	// by thread identity, as for any native binary.
 	Enabled bool

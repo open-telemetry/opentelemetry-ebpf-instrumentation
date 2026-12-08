@@ -49,7 +49,7 @@ func SelectLayouts(build Build, database Database) (*Layouts, error) {
 	config := Layouts{
 		ReaderBuffer: reader.Fields["buffer"], TLSCommon: client.Fields["common"],
 		TLSPlaintext: common.Fields["plaintext"], TLSSendable: common.Fields["sendable"],
-		TLSDecrypter: common.Fields["decrypter"], TLSEncrypter: common.Fields["encrypter"], Rustls: 1,
+		TLSDecrypter: common.Fields["decrypter"], TLSEncrypter: common.Fields["encrypter"], RustlsEnabled: 1,
 	}
 
 	for _, version := range build.Crates["rustls"] {

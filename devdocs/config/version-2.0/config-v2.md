@@ -653,7 +653,7 @@ retains the `REDACTED` replacement by omitting `replacement`.
 ### `capture.runtimes` Section
 
 The `capture.runtimes` section defines how language-specific runtime instrumentation injection mechanisms are controlled.
-These include Go probes, Node.js SIGUSR1 signal injection, Java agent attachment, and the Rust Tokio probes.
+These include Go probes, Node.js SIGUSR1 signal injection, Java agent attachment, and the Rust Tokio and Rustls probes.
 
 Unlike protocol instrumentation, runtimes are not about capturing specific telemetry signals — they are about *how* to instrument a service once it's selected.
 Each runtime has a simple structure: `enabled` (boolean) controls whether to attempt injection.
@@ -673,9 +673,11 @@ For SourceHut, `git.sr.ht/~owner/repo` yields `owner`. For custom domains it use
 (for example, `go.opentelemetry.io/obi` yields `opentelemetry`). Docker preserves this value. Explicit and Kubernetes namespaces take precedence.
 The Collector receiver exposes the same option under `runtimes.go`.
 
-`capture.runtimes.rust.enabled` controls Rust Tokio task tracking: the probes that carry a request's trace context from task to task in Tokio binaries.
-The default is `false`. Off, no Tokio probe is attached, the Rust maps are shrunk at load, and a Rust service is traced like any other native binary: its client spans resolve their parent by thread identity, which a work-stealing runtime can misattribute.
-This field is available through Config v2 only.
+`capture.runtimes.rust.enabled` controls experimental Tokio task tracking and Rustls plaintext capture.
+Tokio probes carry a request's trace context from task to task; Rustls probes expose HTTP/1 and HTTP/2 plaintext to the generic protocol decoders.
+Both features require retained probe symbols on Linux amd64 or arm64. Rustls capture also requires an identifiable library version and matching recorded layouts; it does not insert HTTPS headers.
+The default is `false`. Off, no Rust probe is attached, the Rust maps are shrunk at load, and a Rust service is traced like any other native binary: its client spans resolve their parent by thread identity, which a work-stealing runtime can misattribute.
+This field is available through Config v2 only. See [Rust runtime](../../rust.md) for requirements and limitations.
 
 Runtime `filter` fields are reserved by the schema but non-empty values are not
 supported by the current adapter; use capture rules for workload selection.
@@ -1184,7 +1186,7 @@ Important mapping notes:
 | `network.sampling` | `extensions.obi.capture.network.capture.flow_lifecycle.sampling` | Move |
 | `network.source` | `extensions.obi.capture.network.capture.source` | Move |
 | `nodejs.enabled` | `extensions.obi.capture.runtimes.nodejs.enabled` | Move |
-| N/A | `extensions.obi.capture.runtimes.rust.enabled` | Config v2-only switch for Rust Tokio task tracking, defaults to false |
+| N/A | `extensions.obi.capture.runtimes.rust.enabled` | Config v2-only switch for experimental Tokio task tracking and Rustls plaintext capture, defaults to false |
 | `otel_metrics_export.endpoint` | `meter_provider.readers[0].periodic.exporter.otlp_grpc.endpoint` or, with gated HTTP support, `.otlp_http.endpoint` | OTel ownership move; automatic migration emits gRPC, while HTTP requires the documented manual mapping |
 | `otel_metrics_export.extra_span_resource_attributes` | `extensions.obi.capture.attributes.select.<span metric>.include` | One selection for both exporters; migration rejects differing active OTLP and Prometheus lists |
 | `otel_metrics_export.features` | Use the effective `metrics.features` mapping | Deprecated; an enabled OTLP exporter whose deprecated `features` field is present (including `[]`) takes precedence, otherwise enabled Prometheus features may supply it |

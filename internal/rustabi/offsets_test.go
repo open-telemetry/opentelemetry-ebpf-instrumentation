@@ -434,9 +434,9 @@ func TestMixedRustlsSourcesCannotSelectRegistryOffsets(t *testing.T) {
 				require.NoError(t, err)
 				require.NotNil(t, config, "unsupported Rustls sources must preserve Tokio tracking")
 				if tc.reject {
-					require.Zero(t, config.Rustls)
+					require.Zero(t, config.RustlsEnabled)
 				} else {
-					require.EqualValues(t, 1, config.Rustls)
+					require.EqualValues(t, 1, config.RustlsEnabled)
 				}
 			}
 		})

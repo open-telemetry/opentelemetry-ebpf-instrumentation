@@ -403,6 +403,13 @@
       "schedule": ["before 6am on Thursday"]
     },
     {
+      "description": "Keep the Rustls compatibility fixture on its paired Rustls and tokio-rustls versions",
+      "matchManagers": ["cargo"],
+      "matchFileNames": ["internal/test/integration/components/rustls/Cargo.toml"],
+      "matchPackageNames": ["rustls", "tokio-rustls"],
+      "enabled": false
+    },
+    {
       "groupName": "Python",
       "matchManagers": ["pip-compile"],
       "matchUpdateTypes": ["minor", "major"],

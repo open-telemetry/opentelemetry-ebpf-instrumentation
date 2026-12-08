@@ -778,3 +778,11 @@ jobs:
           cargo +"$OBI_RUST_TOOLCHAIN" build --release --manifest-path internal/test/integration/components/rusttokio/Cargo.toml --target-dir "$RUNNER_TEMP/rust-tokio"
           CGO_ENABLED=0 go test -c -tags=privileged_tests -o "$RUNNER_TEMP/tokio.test" ./pkg/internal/ebpf/generictracer
           sudo env OBI_RUST_TOKIO_BINARY="$RUNNER_TEMP/rust-tokio/release/rusttokio" "$RUNNER_TEMP/tokio.test" -test.v -test.run='^TestRustTokioTaskInheritance$' -test.timeout=3m
+      - name: Check Rustls plaintext capture
+        run: |
+          for rustls in rustls_020 rustls_021 rustls_022 rustls_023; do
+            cargo +"$OBI_RUST_TOOLCHAIN" build --locked --no-default-features --features "$rustls" --manifest-path internal/test/integration/components/rustls/Cargo.toml --target-dir "$RUNNER_TEMP/rustls"
+            sudo env OBI_RUSTLS_TEST_BINARY="$RUNNER_TEMP/rustls/debug/obi-rustls-test" "$RUNNER_TEMP/tokio.test" -test.v -test.run='^TestRustlsPlaintextCapture$' -test.timeout=5m
+            cargo +"$OBI_RUST_TOOLCHAIN" build --locked --release --no-default-features --features "$rustls" --manifest-path internal/test/integration/components/rustls/Cargo.toml --target-dir "$RUNNER_TEMP/rustls"
+            sudo env OBI_RUSTLS_TEST_BINARY="$RUNNER_TEMP/rustls/release/obi-rustls-test" "$RUNNER_TEMP/tokio.test" -test.v -test.run='^TestRustlsPlaintextCapture$' -test.timeout=5m
+          done
