@@ -154,6 +154,8 @@ var OBIIP = Name("obi.ip")
 // otherwise.
 var OBIHTTPResponseObserved = Name("obi.http.response.observed")
 
+var OBIRequestPhase = Name("obi.request.phase")
+
 const (
 	Transport       = Name("transport")
 	NetworkType     = Name(semconv.NetworkTypeKey)
@@ -249,6 +251,15 @@ const (
 	VendorGoversionSuffix = Name(".goversion")
 )
 
+const (
+	ISO8583MTI            = Name("mti")
+	ISO8583STAN           = Name("stan")
+	ISO8583RRN            = Name("rrn")
+	ISO8583DurationSource = Name("duration.source")
+	ISO8583Kind           = Name("request.type")
+	ISO8583AuthOutcome    = Name("auth.outcome")
+)
+
 // Attributes carried by OBI's own self-observability metrics: the obi.* internal metrics and
 // the bpf_* Prometheus collector metrics. Declared here so that the Prometheus label name is
 // derived from the OTLP attribute key via Name.Prom(), instead of being written a second time
@@ -330,6 +341,7 @@ const (
 	GenAIToolCallResult    = Name(semconv.GenAIToolCallResultKey)
 	GenAIPromptName        = Name(semconv.GenAIPromptNameKey)
 	GenAIResponseError     = Name("gen_ai.response.error")
+	OpenAIRequestQuestions = Name("openai.request.questions")
 )
 
 // OBI specific GPU events
@@ -339,6 +351,26 @@ const (
 	CudaDeviceIndex = Name("cuda.device.index")
 	CudaDeviceUUID  = Name("cuda.device.uuid")
 	CudaDeviceModel = Name("cuda.device.model")
+)
+
+// Attributes of the GPU device metrics.
+const (
+	HWID             = Name("hw.id")
+	HWType           = Name("hw.type")
+	HWName           = Name("hw.name")
+	HWModel          = Name("hw.model")
+	HWVendor         = Name("hw.vendor")
+	HWDriverVersion  = Name("hw.driver_version")
+	HWState          = Name("hw.state")
+	HWLimitType      = Name("hw.limit_type")
+	HWGPUTask        = Name("hw.gpu.task")
+	HWGPUClockDomain = Name("hw.gpu.clock_domain")
+	HWSensorLocation = Name("hw.sensor_location")
+
+	HWGPUClockThrottleReason = Name("hw.gpu.clock.throttle.reason")
+	HWGPUXidCode             = Name("hw.gpu.xid.code")
+
+	ProcessPID = Name("process.pid")
 )
 
 // JSON-RPC attributes (current semconv, replacing deprecated rpc.jsonrpc.* attributes)
@@ -393,4 +425,5 @@ const (
 	TCPFailedConnectionReason = Name("reason")
 	NetworkTCPHandshakeRole   = Name("network.tcp.handshake.role")
 	NetworkIoDirection        = Name(semconv.NetworkIODirectionKey)
+	NetworkTCPResetCause      = Name("network.tcp.reset.cause")
 )

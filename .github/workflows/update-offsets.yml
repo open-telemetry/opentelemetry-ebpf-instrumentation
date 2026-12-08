@@ -7,57 +7,169 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: update-offsets-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  OFFSET_FILES: |-
+    configs/offsets/rust_versions.json
+    configs/offsets/rust_dependencies.json
+    pkg/internal/ebpf/generictracer/rust_offsets.json
+    pkg/internal/goexec/offsets.json
+    configs/offsets/python_versions.json
+    pkg/internal/cpython/runtime/offsets.json
+
 jobs:
-  UpdateOffsets:
-    permissions:
-      contents: write  # Required for creating PRs
+  measure:
+    timeout-minutes: 360
     runs-on: ubuntu-26.04
     if: github.repository == 'open-telemetry/opentelemetry-ebpf-instrumentation'
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
     steps:
     - name: "Checkout repo"
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
-        persist-credentials: true
+        persist-credentials: false
     - name: "Update Go"
       uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
       with:
         cache: 'false'
         go-version: '>=1.25'
         check-latest: true
-    - name: "Update offsets"
-      run: make update-offsets update-python-offsets
+    - name: "Install Rust offset build tools"
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+    - name: "Restore Rust offset checkpoint"
+      id: rust-state
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          configs/offsets/rust_versions.json
+          configs/offsets/rust_dependencies.json
+          pkg/internal/ebpf/generictracer/rust_offsets.json
+        key: rust-offsets-v1-${{ hashFiles('configs/offsets/rust_*.json', 'pkg/internal/ebpf/generictracer/rust_offsets.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: |
+          rust-offsets-v1-${{ hashFiles('configs/offsets/rust_*.json', 'pkg/internal/ebpf/generictracer/rust_offsets.json') }}-
+    - name: "Restore Cargo dependencies"
+      id: cargo-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+        key: rust-offsets-cargo-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: |
+          rust-offsets-cargo-${{ runner.os }}-
+    - name: "Update Rust offsets"
+      id: rust-offsets
+      timeout-minutes: 245
+      shell: bash
+      run: |
+        /usr/bin/time --verbose make update-rust-offsets \
+          RUST_OFFSETS_FLAGS="-work-dir $RUNNER_TEMP/rust-offsets -max-duration 4h -clean-builds" \
+          2>&1 | tee "$RUNNER_TEMP/rust-offsets.log"
+    # Save before other generators run, including after a bounded or failed update.
+    - name: "Save Rust offset checkpoint"
+      if: always() && steps.rust-state.outcome == 'success' && steps.rust-offsets.outcome != 'skipped'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        key: ${{ steps.rust-state.outputs.cache-primary-key }}
+        path: |
+          configs/offsets/rust_versions.json
+          configs/offsets/rust_dependencies.json
+          pkg/internal/ebpf/generictracer/rust_offsets.json
+    - name: "Save Cargo dependencies"
+      if: always() && steps.cargo-cache.outcome == 'success'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+    - name: "Upload Rust offset progress and timing"
+      if: always() && steps.rust-state.outcome == 'success' && steps.rust-offsets.outcome != 'skipped'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: rust-offset-progress
+        overwrite: true
+        retention-days: 7
+        path: |
+          ${{ runner.temp }}/rust-offsets.log
+          configs/offsets/rust_versions.json
+          configs/offsets/rust_dependencies.json
+          pkg/internal/ebpf/generictracer/rust_offsets.json
+    - name: "Update Go and Python offsets"
+      run: make update-go-offsets update-python-offsets
     - name: "Check for offset changes"
       id: diff
       run: |
-        if git diff --quiet; then
-          echo "changed=false" >> "$GITHUB_OUTPUT"
-        else
+        mapfile -t files <<< "$OFFSET_FILES"
+        if ! git -c core.filemode=false diff --quiet HEAD -- "${files[@]}"; then
           echo "changed=true" >> "$GITHUB_OUTPUT"
         fi
-    - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+    - name: Upload generated offsets
       if: steps.diff.outputs.changed == 'true'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: generated-offsets
+        path: ${{ env.OFFSET_FILES }}
+        if-no-files-found: error
+        overwrite: true
+        retention-days: 7
+
+  pr:
+    needs: measure
+    if: needs.measure.outputs.changed == 'true'
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    env:
+      OFFSET_BRANCH: otelbot/offset-content-auto-update
+      OFFSET_TITLE: Update generated runtime offsets
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: generated-offsets
+        path: ${{ runner.temp }}/generated-offsets
+    - name: Validate and commit generated offsets
+      run: |
+        mapfile -t files <<< "$OFFSET_FILES"
+        for file in "${files[@]}"; do
+          src="$RUNNER_TEMP/generated-offsets/$file"
+          if [[ ! -f "$src" || "$(realpath -- "$src")" != "$src" ]]; then
+            echo "Expected a regular artifact file at $file" >&2
+            exit 1
+          fi
+          jq -es 'length == 1 and (.[0] | type == "object")' "$src" > /dev/null
+          cat "$src" > "$file"
+        done
+        git add -- "${files[@]}"
+        git config user.name otelbot
+        git config user.email 197425009+otelbot@users.noreply.github.com
+        git commit -m "$OFFSET_TITLE"
+    - name: Push offset update
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: git -c 'credential.helper=!gh auth git-credential' push --force origin "HEAD:refs/heads/$OFFSET_BRANCH"
+    - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
       id: generate-token
       with:
         client-id: ${{ vars.OTELBOT_CLIENT_ID }}
         private-key: ${{ secrets.OTELBOT_PRIVATE_KEY }}
         permission-pull-requests: write
     - name: "Create/update PR"
-      if: steps.diff.outputs.changed == 'true'
       env:
         # not using secrets.GITHUB_TOKEN since pull requests from that token do not run workflows
         GH_TOKEN: ${{ steps.generate-token.outputs.token }}
       run: |
-        message="Update generated Go offsets"
-        body="The generated Go field offsets and runtime ABI facts have been updated."
-        branch="otelbot/offset-content-auto-update"
+        body="Update Go field offsets and ABI facts, CPython layouts, and Rustls offsets."
 
-        git config user.name otelbot
-        git config user.email 197425009+otelbot@users.noreply.github.com
-
-        git checkout -B "$branch"
-        git commit -a -m "$message"
-        git push --force origin "$branch"
-
-        if [ -z "$(gh pr list --head "$branch" --state open --json number --jq '.[].number')" ]; then
-          gh pr create --title "$message" --body "$body" --base main --head "$branch"
+        if [ -z "$(gh pr list --head "$OFFSET_BRANCH" --state open --json number --jq '.[].number')" ]; then
+          gh pr create --title "$OFFSET_TITLE" --body "$body" --base main --head "$OFFSET_BRANCH"
         fi

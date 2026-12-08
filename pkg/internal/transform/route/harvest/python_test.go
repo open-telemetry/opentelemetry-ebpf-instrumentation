@@ -4,14 +4,25 @@
 package harvest
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.opentelemetry.io/obi/pkg/internal/pythontools"
 )
+
+// extractPythonRoutes harvests a process whose import path adds no directory to
+// its application directory, dir.
+func extractPythonRoutes(ctx context.Context, root, dir string) (*RouteHarvesterResult, error) {
+	return extractPythonProcessRoutes(ctx, root, pythontools.AppDirs{App: dir}, maxPythonFiles)
+}
 
 func TestParenDelta(t *testing.T) {
 	for _, tc := range []struct {
@@ -65,7 +76,7 @@ func TestExtractPythonRoutes(t *testing.T) {
 @app.get("/notes")
 `), 0o644))
 
-	result, err := extractPythonRoutes(dir)
+	result, err := extractPythonRoutes(t.Context(), dir, dir)
 
 	require.NoError(t, err)
 	assert.Equal(t, PartialRoutes, result.Kind)
@@ -99,7 +110,7 @@ urlpatterns = [
 ]
 `), 0o644))
 
-	result, err := extractPythonRoutes(dir)
+	result, err := extractPythonRoutes(t.Context(), dir, dir)
 
 	require.NoError(t, err)
 	assert.Equal(t, []string{
@@ -126,7 +137,7 @@ from django.urls import path
 urlpatterns = [path("orders/", orders)]
 `), 0o644))
 
-	result, err := extractPythonRoutes(dir)
+	result, err := extractPythonRoutes(t.Context(), dir, dir)
 
 	require.NoError(t, err)
 	assert.Equal(t, []string{"/.", "/orders/", "/v1.orders/"}, result.Routes)
@@ -143,7 +154,7 @@ urlpatterns = [
 ]
 `), 0o644))
 
-	result, err := extractPythonRoutes(dir)
+	result, err := extractPythonRoutes(t.Context(), dir, dir)
 
 	require.NoError(t, err)
 	assert.Contains(t, result.Routes, "/backoffice/login/")
@@ -164,19 +175,75 @@ urlpatterns = [
 	}
 }
 
+func TestExtractPythonPyramidRoutes(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "app.py"), []byte(`
+from pyramid.config import Configurator
+
+with Configurator() as config:
+    config.add_route("user", "/users/{user_id}")
+    config.add_route(
+        "order",
+        pattern=r"/orders/{order_id:\d+}",
+    )
+    config.include(".routes")
+    app = config.make_wsgi_app()
+`), 0o644))
+	// Routes declared in a module loaded with config.include().
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "routes.py"), []byte(`
+def includeme(config):
+    config.add_route("static", "/static/*subpath")
+    config.add_route("item", "items/{item_id}")
+`), 0o644))
+
+	result, err := extractPythonRoutes(t.Context(), dir, dir)
+
+	require.NoError(t, err)
+	assert.Equal(t, PartialRoutes, result.Kind)
+	assert.Equal(t, []string{"/items/{item_id}", "/orders/{order_id}", "/static/*", "/users/{user_id}"}, result.Routes)
+
+	matcher := RouteMatcherFromResult(*result)
+	for _, tc := range []struct {
+		path  string
+		route string
+	}{
+		{path: "/users/7", route: "/users/{user_id}"},
+		{path: "/orders/42", route: "/orders/{order_id}"},
+		{path: "/items/5", route: "/items/{item_id}"},
+		{path: "/static/css/app.css", route: "/static/*"},
+	} {
+		assert.Equal(t, tc.route, matcher.Find(tc.path), tc.path)
+	}
+}
+
+func TestExtractPythonPyramidCatchAllDoesNotShadowRoutes(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "app.py"), []byte(`
+config.add_route("user", "/users/{id}")
+config.add_route("home", "/*traverse")
+`), 0o644))
+
+	result, err := extractPythonRoutes(t.Context(), dir, dir)
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/users/{id}"}, result.Routes)
+	assert.Equal(t, "/users/{id}", RouteMatcherFromResult(*result).Find("/users/7"))
+}
+
 func TestExtractPythonRoutesSkipsLargeFiles(t *testing.T) {
 	dir := t.TempDir()
 	data := strings.Repeat("# filler\n", int(maxPythonFileBytes/9)+1) + `@app.get("/large")`
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "large.py"), []byte(data), 0o644))
 
-	result, err := extractPythonRoutes(dir)
+	result, err := extractPythonRoutes(t.Context(), dir, dir)
 
 	require.NoError(t, err)
 	assert.Empty(t, result.Routes)
 }
 
 func TestExtractPythonRoutesMissingDir(t *testing.T) {
-	result, err := extractPythonRoutes(filepath.Join(t.TempDir(), "missing"))
+	dir := filepath.Join(t.TempDir(), "missing")
+	result, err := extractPythonRoutes(t.Context(), dir, dir)
 
 	require.Error(t, err)
 	assert.Nil(t, result)
@@ -190,7 +257,7 @@ func TestExtractPythonRoutesFromSymlinkRoot(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "root")
 	require.NoError(t, os.Symlink(dir, root))
 
-	result, err := extractPythonRoutes(root)
+	result, err := extractPythonRoutes(t.Context(), root, root)
 
 	require.NoError(t, err)
 	assert.Equal(t, []string{"/items/{item_id}"}, result.Routes)
@@ -203,12 +270,65 @@ func TestWalkPythonFilesStopsAtLimit(t *testing.T) {
 	}
 
 	count := 0
-	err := walkPythonFilesN(dir, 2, func(string) {
+	scanned, err := walkPythonFiles(t.Context(), dir, 2, nil, func(string) error {
 		count++
+		return nil
 	})
 
 	require.NoError(t, err)
 	assert.Equal(t, 2, count)
+	assert.Equal(t, 2, scanned)
+}
+
+func TestWalkPythonFilesCancellation(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"a.py", "b.py", "nested/c.py"} {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, nil, 0o644))
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	visited := 0
+	_, err := walkPythonFiles(ctx, dir, maxPythonFiles, nil, func(string) error {
+		visited++
+		cancel()
+		return nil
+	})
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, 1, visited)
+}
+
+func TestExtractPythonRoutesCanceled(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server.py")
+	require.NoError(t, os.WriteFile(path, []byte("@app.get('/users')\n"), 0o644))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	extractor := pythonExtractor{routes: map[string]struct{}{}, djangoRoutes: map[string][]djangoRoute{}}
+	require.ErrorIs(t, extractor.scanFile(ctx, path), context.Canceled)
+	assert.Empty(t, extractor.routes)
+	result, err := extractPythonRoutes(ctx, dir, dir)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Nil(t, result)
+	result, err = ExtractPythonRoutes(ctx, nil)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Nil(t, result)
+}
+
+func TestPythonFileScanStopsAtDeadline(t *testing.T) {
+	const lines = 100000
+	var content strings.Builder
+	for i := range lines {
+		fmt.Fprintf(&content, "@app.get('/users/%d')\n", i)
+	}
+	path := filepath.Join(t.TempDir(), "server.py")
+	require.NoError(t, os.WriteFile(path, []byte(content.String()), 0o644))
+	extractor := pythonExtractor{routes: map[string]struct{}{}, djangoRoutes: map[string][]djangoRoute{}}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
+	defer cancel()
+	require.ErrorIs(t, extractor.scanFile(ctx, path), context.DeadlineExceeded)
+	assert.Less(t, len(extractor.routes), lines)
 }
 
 func routeKeys(routes map[string]struct{}) []string {
@@ -217,4 +337,28 @@ func routeKeys(routes map[string]struct{}) []string {
 		keys = append(keys, route)
 	}
 	return keys
+}
+
+func TestExtractPythonRoutesComments(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "app.py"), []byte(`
+from fastapi import FastAPI
+
+app = FastAPI()
+
+
+@app.get(  # users
+    "/users/{user_id}"
+)
+def user(user_id: int):
+    return {}
+
+
+app.add_api_route("/real", real)  # app.add_api_route("/disabled", old)
+`), 0o644))
+
+	result, err := extractPythonRoutes(t.Context(), dir, dir)
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/real", "/users/{user_id}"}, result.Routes)
 }

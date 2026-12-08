@@ -55,36 +55,67 @@ In addition, use the latest versions of the following components:
 Compiling OBI is a two-tier process: first, we need to build the eBPF code (written in C) and generate the Go bindings. There are two `Makefile` targets for that, `generate` and `docker-generate`. The difference between them is that `generate` will attempt to use the local clang/LLVM toolchain, whereas `docker-generate` pulls a Docker image containing all of the tooling required - this is also the target used by OBI's GitHub CI.
 Once the eBPF files have been generated, we can use the `compile` `Makefile` target to build the main binary.
 
-```
+The embedded Java agent is committed as a text placeholder. `make compile` (also
+used by `make build`), `make dev`, and `make debug` build it from source with Docker when it
+is missing or still a placeholder. To use local Gradle instead, run
+`make java-build` first. After changing Java or JNI sources, rerun
+`make java-build` or `make java-docker-build` before compiling OBI.
+
+```sh
 make docker-generate # or make generate
 make compile
 ```
 
-Both generate targets build the eBPF code for amd64 and arm64. To iterate faster locally, `BPF_TARGETS` selects a single architecture, for example `make generate BPF_TARGETS=arm64`.
+Both generate targets build the eBPF code for amd64 and arm64. To iterate faster locally, `BPF_TARGETS` selects a single architecture, for example `make generate BPF_TARGETS=arm64`. A full generation compiles the packages in parallel, one process per CPU; `BPF_GENERATE_JOBS` sets a different number.
 
 A convenience `Makefile` target called `dev` which invokes both the generation and compilation step is also provided:
 
-```
+```sh
 make dev
 ```
+
+#### Consuming OBI as a Go module
+
+OBI needs generated eBPF bindings and an embedded Java agent in addition to its
+Go sources. Go module downloads do not run the generation steps. The eBPF
+bindings are not committed to Git, so a module download alone is insufficient
+for a Linux build of OBI's instrumentation.
+
+Use the `obi-v<version>-source-generated.tar.gz` archive from the matching
+release, which includes both the eBPF artifacts and the source-built Java agent.
+Extract it and point the consuming module at that directory:
+
+```sh
+go mod edit -replace=go.opentelemetry.io/obi=/absolute/path/to/obi-source
+```
+
+When consuming a Git checkout instead, check out the desired revision and run
+`make docker-generate java-docker-build` in it before adding the replacement.
+With local eBPF and Java build tools installed, use `make generate java-build`.
+Rebuild the artifacts after their sources change. Do not build a distribution
+with the Java placeholder: Go compilation succeeds once BPF is generated, but
+agent-backed Java instrumentation will be unavailable.
+
+The [Collector Builder example](examples/otel-collector/README.md) uses local
+replacements for both OBI modules and follows the same preparation steps.
 
 #### Installing `clang-format` hooks
 
 OBI relies on `clang-format` for linting the C code, and as such, ships a convenience _pre-commit_ git hook that formats the code during the commit process. To enable/install this hook, simply do:
 
-```
+```sh
 make install-hooks
 ```
 
 #### Manually formatting the C code
 
-```
+```sh
 make docker-clang-format # or make clang-format
 ```
 
 #### Linting the C code
 
-```
+```sh
 make docker-clang-tidy # or make clang-tidy
 ```
 
@@ -92,19 +123,19 @@ CI formats and lints the C code with the `clang-format` and `clang-tidy` from th
 
 #### Formatting the Go code
 
-```
+```sh
 make fmt
 ```
 
 #### Linting the Go code
 
-```
+```sh
 make lint
 ```
 
 #### Running unit tests
 
-```
+```sh
 make test
 ```
 
@@ -124,7 +155,7 @@ skips tests that explicitly opt out of it.
 
 #### Running integration tests
 
-```
+```sh
 make integration-test
 ```
 
@@ -136,9 +167,13 @@ its test resources before and after the run. Its preparation step also deletes
 existing files under `testoutput/`, so save logs there elsewhere before running
 it. On a fresh checkout, run `make prereqs` first; it creates the test output
 directory and fetches the local Weaver schema registry required by these tests.
-Then run one test directly while iterating, for example:
+Build the embedded Java agent before running tests directly; the shared test
+image consumes the JAR exported by the canonical `javaagent.Dockerfile`.
+The `make integration-test` and `make integration-test-k8s` targets do this
+automatically. Then run one test directly while iterating, for example:
 
 ```sh
+make java-ensure-built
 go test -v -count=1 -run '^TestMultiProcess$' -timeout 60m ./internal/test/integration
 go test -v -count=1 -run '^TestSuite_ConfigV2Standalone$' -timeout 60m ./internal/test/integration
 ```
@@ -151,19 +186,32 @@ prefixes; use it only when no other integration run is using them.
 
 #### Running k8s integration tests
 
-```
+```sh
 make integration-test-k8s
 ```
 
 This separate suite creates a local Kind cluster and also requires Docker.
-Protocol-specific OATS suites are available through `make oats-test-*` targets;
-see the [OATS test directories](internal/test/oats/) for the available suites.
+Protocol-specific OATS suites use the pinned OATS v0.11.0 CLI and are available
+through `make oats-test-<suite>` targets; see the
+[OATS test directories](internal/test/oats/) for the available suites. On a
+local Linux host, the target generates BPF bindings and builds the `hatest-obi`
+image from the current checkout. It installs OATS and gcx into the
+ignored `.tools/oats/` directory and stores OATS output, Compose logs, and
+Weaver reports under the suite's `build/` directory. CI supplies the
+prebuilt `hatest-obi` image to each shard to avoid rebuilding it; the Java TLS
+fixtures retain their dedicated Java-agent image builds.
 Kernel/VM integration runs use dedicated CI VM setup and are not part of the
 usual local test loop; see the [VM integration workflow](.github/workflows/workflow_integration_tests_vm.yml).
 
 ### Issues
 
 Questions, bug reports, and feature requests can all be submitted as [issues](https://github.com/open-telemetry/opentelemetry-ebpf-instrumentation/issues/new) to this repository.
+
+For nontrivial changes, especially architectural or core instrumentation
+changes, we recommend discussing the approach with maintainers in an issue or
+on [Slack](https://cloud-native.slack.com/archives/C08P9L4FPKJ) before
+implementing it. This is a recommendation, not an approval process. Trivial
+fixes do not need an issue.
 
 ## Finding Your First Contribution
 
@@ -189,7 +237,7 @@ Refactors are allowed but must be directly relevant to the change. Do not includ
 
 All relevant build, lint, and test steps must pass locally before opening a PR.
 
-PRs must be ready for review when submitted, not ready for validation. The contributor is responsible for verifying correctness before asking for a reviewer's time.
+PRs must be ready for review when submitted, not ready for validation. The contributor is responsible for verifying correctness before asking for a reviewer's time. If the implementation approach is still being discussed, open the PR as a [draft](https://github.blog/2019-02-14-introducing-draft-pull-requests/) instead.
 
 GitHub communication must be written for human readers. Keep issue and PR
 descriptions, reviews, and comments concise, specific, and easy to scan. Lead
@@ -248,8 +296,11 @@ Open a pull request against the main `opentelemetry-ebpf-instrumentation` repo.
 
 ### How to Receive Comments
 
-* If the PR is not ready for review, please put `[WIP]` in the title or mark it as
-  [`draft`](https://github.blog/2019-02-14-introducing-draft-pull-requests/).
+* If the PR is not ready for review, or its approach is still being discussed,
+  please mark it as a
+  [`draft`](https://github.blog/2019-02-14-introducing-draft-pull-requests/)
+  (or put `[WIP]` in the title). Maintainers may also convert an existing PR to
+  a draft.
 * Make sure CLA is signed and CI is clear.
 
 ### How to Get PRs Merged
@@ -307,7 +358,7 @@ Any [Maintainer] can merge the PR once the above criteria have been met.
 * [Mike Dame](https://github.com/damemi), Odigos
 * [Nikola Grcevski](https://github.com/grcevski), Grafana
 * [Nimrod Avni](https://github.com/NimrodAvni78), Coralogix
-* [Rafael Roquetto](https://github.com/rafaelroquetto), Isovalent
+* [Rafael Roquetto](https://github.com/rafaelroquetto), Grafana
 * [Tyler Yahn](https://github.com/MrAlias), Splunk
 
 For more information about the maintainer role, see the [community repository](https://github.com/open-telemetry/community/blob/main/guides/contributor/membership.md#maintainer).

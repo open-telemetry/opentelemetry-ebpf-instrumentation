@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"math"
 	"net"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,6 +35,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/export/instrumentations"
 	"go.opentelemetry.io/obi/pkg/export/otel/idgen"
 	"go.opentelemetry.io/obi/pkg/export/otel/otelcfg"
+	"go.opentelemetry.io/obi/pkg/internal/sqlprune"
 	"go.opentelemetry.io/obi/pkg/metadata"
 )
 
@@ -104,13 +106,17 @@ var (
 	genAIUsageCacheReadInputTokens     = attribute.Key("gen_ai.usage.cache_read.input_tokens")
 	genAIUsageReasoningOutputTokens    = attribute.Key("gen_ai.usage.reasoning.output_tokens")
 	openAIAPITypeKey                   = attribute.Key("openai.api.type")
+	openAIRequestQuestionsKey          = attribute.Key("openai.request.questions")
 	awsBedrockGuardrailIDKey           = attribute.Key("aws.bedrock.guardrail.id")
 	genAIResponseErrorControlKey       = attribute.Key("obi.internal.gen_ai.response.error")
 )
 
 type TraceSpanAndAttributes struct {
-	Span       *request.Span
-	Attributes []attribute.KeyValue
+	Span                     *request.Span
+	Attributes               []attribute.KeyValue
+	DisableRequestPhaseSpans bool
+	// RecordOnly spans are exported without the sampled flag, as the sampler decided
+	RecordOnly bool
 }
 
 type SpanAttr struct {
@@ -139,8 +145,23 @@ func UserSelectedAttributes(selectorCfg *attributes.SelectorConfig) (map[attr.Na
 
 // GroupSpans must remain public for collectors embedding OBI.
 func GroupSpans(ctx context.Context, spans []request.Span, traceAttrs map[attr.Name]struct{}, sampler trace.Sampler, is instrumentations.InstrumentationSelection, redactKeys ...string) map[svc.UID][]TraceSpanAndAttributes {
+	return GroupSpansWithOptions(ctx, spans, traceAttrs, sampler, is, GroupSpansOptions{RedactKeys: redactKeys})
+}
+
+type GroupSpansOptions struct {
+	RedactKeys                   []string
+	RedactionReplacement         *string
+	SanitizeDBQueryText          bool
+	DisableHTTPRequestPhaseSpans bool
+}
+
+func GroupSpansWithOptions(ctx context.Context, spans []request.Span, traceAttrs map[attr.Name]struct{}, sampler trace.Sampler, is instrumentations.InstrumentationSelection, opts GroupSpansOptions) map[svc.UID][]TraceSpanAndAttributes {
 	spanGroups := map[svc.UID][]TraceSpanAndAttributes{}
-	redactSet := buildRedactSet(redactKeys)
+	redactSet := buildRedactSet(opts.RedactKeys)
+	replacement := defaultQueryParamReplacement
+	if opts.RedactionReplacement != nil {
+		replacement = url.QueryEscape(*opts.RedactionReplacement)
+	}
 
 	for i := range spans {
 		span := &spans[i]
@@ -151,7 +172,7 @@ func GroupSpans(ctx context.Context, spans []request.Span, traceAttrs map[attr.N
 			continue
 		}
 
-		selectedAttrs := traceAttributesSelectorInternal(span, traceAttrs, redactSet)
+		selectedAttrs := traceAttributesSelectorInternal(span, traceAttrs, redactSet, opts.SanitizeDBQueryText, replacement)
 		samplerAttrs, responseErrorSelected := removeGenAIResponseErrorControl(selectedAttrs)
 
 		spanSampler := func() trace.Sampler {
@@ -163,7 +184,7 @@ func GroupSpans(ctx context.Context, spans []request.Span, traceAttrs map[attr.N
 		}
 
 		sr := spanSampler().ShouldSample(trace.SamplingParameters{
-			ParentContext: ctx,
+			ParentContext: samplingParentContext(ctx, span),
 			Name:          span.TraceName(),
 			TraceID:       span.TraceID,
 			Kind:          spanKind(span),
@@ -182,14 +203,40 @@ func GroupSpans(ctx context.Context, spans []request.Span, traceAttrs map[attr.N
 		if responseErrorSelected {
 			exportAttrs = append(slices.Clone(samplerAttrs), genAIResponseErrorControlKey.Bool(true))
 		}
+
+		disableRequestPhaseSpans := span.Type == request.EventTypeHTTP && opts.DisableHTTPRequestPhaseSpans
+
 		group = append(group, TraceSpanAndAttributes{
-			Span:       span,
-			Attributes: exportAttrs,
+			Span:                     span,
+			Attributes:               exportAttrs,
+			DisableRequestPhaseSpans: disableRequestPhaseSpans,
+			RecordOnly:               sr.Decision == trace.RecordOnly,
 		})
 		spanGroups[span.Service.UID] = group
 	}
 
 	return spanGroups
+}
+
+// samplingParentContext gives parent-based samplers the parent's decision. eBPF
+// samples each span with its process's sampler, and under a parent-based one a
+// span keeps its parent's flags, so the span's own flags stand for the parent's.
+func samplingParentContext(ctx context.Context, span *request.Span) context.Context {
+	parentSpanID := span.ParentSpanID
+	if !parentSpanID.IsValid() && span.ParentConditional {
+		parentSpanID = span.SpanID
+	}
+
+	if !parentSpanID.IsValid() {
+		return ctx
+	}
+
+	return trace2.ContextWithSpanContext(ctx, trace2.NewSpanContext(trace2.SpanContextConfig{
+		TraceID:    span.TraceID,
+		SpanID:     parentSpanID,
+		TraceFlags: trace2.TraceFlags(span.TraceFlags),
+		Remote:     true,
+	}))
 }
 
 // GenerateTracesWithAttributes must remain public for collectors embedding OBI
@@ -239,6 +286,9 @@ func generateTracesWithAttributes(
 	addAttrsToMap(extraResAttrs, resourceAttrsMap)
 	resourceAttrsMap.MoveTo(rs.Resource().Attributes())
 
+	var ss ptrace.ScopeSpans
+	hasScope := false
+
 	for _, spanWithAttributes := range spans {
 		span := spanWithAttributes.Span
 		attrs := spanWithAttributes.Attributes
@@ -250,14 +300,17 @@ func generateTracesWithAttributes(
 			continue
 		}
 
-		ss := rs.ScopeSpans().AppendEmpty()
-		ss.SetSchemaUrl(attr.OBISchemaURL)
-		ss.Scope().SetName(reporterName)
-		ss.Scope().SetVersion(attr.TelemetryDistroVersion())
+		if !hasScope {
+			ss = rs.ScopeSpans().AppendEmpty()
+			ss.SetSchemaUrl(attr.OBISchemaURL)
+			ss.Scope().SetName(reporterName)
+			ss.Scope().SetVersion(attr.TelemetryDistroVersion())
+			hasScope = true
+		}
 
 		t := span.Timings()
 		start := spanStartTime(t)
-		hasSubSpans := t.Start.After(start)
+		hasSubSpans := t.Start.After(start) && !spanWithAttributes.DisableRequestPhaseSpans
 
 		traceID := pcommon.TraceID(span.TraceID)
 		spanID := pcommon.SpanID(idgen.RandomSpanID())
@@ -265,9 +318,10 @@ func generateTracesWithAttributes(
 		if traceID.IsEmpty() {
 			traceID = pcommon.TraceID(idgen.RandomTraceID())
 		}
+		flags := exportedFlags(span, spanWithAttributes.RecordOnly)
 
 		if hasSubSpans {
-			createSubSpans(span, spanID, traceID, &ss, t)
+			createSubSpans(span, spanID, traceID, flags, &ss, t)
 		} else if span.SpanID.IsValid() {
 			spanID = pcommon.SpanID(span.SpanID)
 		}
@@ -281,6 +335,7 @@ func generateTracesWithAttributes(
 		// Set trace and span IDs
 		s.SetSpanID(spanID)
 		s.SetTraceID(traceID)
+		s.SetFlags(flags)
 		if span.ParentSpanID.IsValid() {
 			s.SetParentSpanID(pcommon.SpanID(span.ParentSpanID))
 		}
@@ -373,21 +428,30 @@ func SpanDiscarded(span *request.Span, is instrumentations.InstrumentationSelect
 	return request.IgnoreTraces(span) || span.Service.ExportsOTelTraces() || !acceptSpan(is, span)
 }
 
+// exportedFlags are the W3C trace flags of an exported span: exporting it means
+// it was sampled, unless the sampler only asked for it to be recorded
+func exportedFlags(span *request.Span, recordOnly bool) uint32 {
+	return uint32(trace2.TraceFlags(span.TraceFlags).WithSampled(!recordOnly))
+}
+
 // createSubSpans creates the internal spans for a request.Span
-func createSubSpans(span *request.Span, parentSpanID pcommon.SpanID, traceID pcommon.TraceID, ss *ptrace.ScopeSpans, t request.Timings) {
+func createSubSpans(span *request.Span, parentSpanID pcommon.SpanID, traceID pcommon.TraceID, flags uint32, ss *ptrace.ScopeSpans, t request.Timings) {
 	// Create a child span showing the queue time
 	spQ := ss.Spans().AppendEmpty()
 	spQ.SetName("in queue")
+	spQ.Attributes().PutStr(string(attr.OBIRequestPhase.OTEL()), "queue")
 	spQ.SetStartTimestamp(pcommon.NewTimestampFromTime(t.RequestStart))
 	spQ.SetKind(ptrace.SpanKindInternal)
 	spQ.SetEndTimestamp(pcommon.NewTimestampFromTime(t.Start))
 	spQ.SetTraceID(traceID)
 	spQ.SetSpanID(pcommon.SpanID(idgen.RandomSpanID()))
 	spQ.SetParentSpanID(parentSpanID)
+	spQ.SetFlags(flags)
 
 	// Create a child span showing the processing time
 	spP := ss.Spans().AppendEmpty()
 	spP.SetName("processing")
+	spP.Attributes().PutStr(string(attr.OBIRequestPhase.OTEL()), "processing")
 	spP.SetStartTimestamp(pcommon.NewTimestampFromTime(t.Start))
 	spP.SetKind(ptrace.SpanKindInternal)
 	spP.SetEndTimestamp(pcommon.NewTimestampFromTime(t.End))
@@ -398,6 +462,7 @@ func createSubSpans(span *request.Span, parentSpanID pcommon.SpanID, traceID pco
 		spP.SetSpanID(pcommon.SpanID(idgen.RandomSpanID()))
 	}
 	spP.SetParentSpanID(parentSpanID)
+	spP.SetFlags(flags)
 	appendSpanLinks(spP, span.Links)
 }
 
@@ -442,18 +507,19 @@ func AttrsToMap(attrs []attribute.KeyValue) pcommon.Map {
 func addAttrsToMap(attrs []attribute.KeyValue, dst pcommon.Map) {
 	dst.EnsureCapacity(dst.Len() + len(attrs))
 	for _, attr := range attrs {
-		switch v := attr.Value.AsInterface().(type) {
-		case string:
-			dst.PutStr(string(attr.Key), v)
-		case int64:
-			dst.PutInt(string(attr.Key), v)
-		case float64:
-			dst.PutDouble(string(attr.Key), v)
-		case bool:
-			dst.PutBool(string(attr.Key), v)
-		case []string:
-			s := dst.PutEmptySlice(string(attr.Key))
-			for _, val := range v {
+		key := string(attr.Key)
+		switch attr.Value.Type() {
+		case attribute.STRING:
+			dst.PutStr(key, attr.Value.AsString())
+		case attribute.INT64:
+			dst.PutInt(key, attr.Value.AsInt64())
+		case attribute.FLOAT64:
+			dst.PutDouble(key, attr.Value.AsFloat64())
+		case attribute.BOOL:
+			dst.PutBool(key, attr.Value.AsBool())
+		case attribute.STRINGSLICE:
+			s := dst.PutEmptySlice(key)
+			for _, val := range attr.Value.AsStringSlice() {
 				s.AppendEmpty().SetStr(val)
 			}
 		}
@@ -701,6 +767,34 @@ func httpTransportScopeOf(span *request.Span) httpTransportScope {
 	}
 }
 
+func sqlQueryText(statement string, kind request.SQLKind, sanitize bool) string {
+	if !sanitize {
+		return statement
+	}
+	return sqlprune.SanitizeSQL(statement, kind)
+}
+
+func redisQueryText(span *request.Span, sanitize bool) string {
+	if !sanitize {
+		return span.Path
+	}
+	return span.DBQueryTextSanitized
+}
+
+func sqlppQueryText(statement string, sanitize bool) string {
+	if !sanitize {
+		return statement
+	}
+	return sqlprune.SanitizeSQLPP(statement)
+}
+
+func elasticsearchQueryText(body string, sanitize bool) string {
+	if !sanitize {
+		return body
+	}
+	return sanitizeElasticsearchBody(body)
+}
+
 // appendIfSet reports an attribute only when the parser determined a value for
 // it. OTLP has no absent value, so emitting the key with an empty string would
 // assert that the value is empty rather than unknown. It takes a string
@@ -773,17 +867,23 @@ func appendPeerService(attrs []attribute.KeyValue, span *request.Span, optionalA
 	return appendIfSet(attrs, request.PeerService, request.PeerServiceFromSpan(span))
 }
 
+// httpSpanAttrsCap is enough for the attributes of a typical HTTP span.
+const httpSpanAttrsCap = 16
+
 //nolint:cyclop
-func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.Name]struct{}, redactSet map[string]struct{}) []attribute.KeyValue {
+func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.Name]struct{}, redactSet map[string]struct{}, sanitizeDBQueryText bool, replacement string) []attribute.KeyValue {
 	var attrs []attribute.KeyValue
 
 	switch span.Type {
 	case request.EventTypeHTTP:
-		attrs = []attribute.KeyValue{
-			request.ServerPort(span.HostPort),
-		}
+		attrs = append(make([]attribute.KeyValue, 0, httpSpanAttrsCap), request.ServerPort(span.HostPort))
 		attrs = appendIfSet(attrs, request.ClientAddr, request.PeerAsClient(span))
-		attrs = appendIfSet(attrs, request.ServerAddr, request.SpanHost(span))
+		host := request.HostWithoutPort(request.HostFromSchemeHost(span))
+
+		if span.RequestAuthority != "" {
+			host = request.HostWithoutPort(span.RequestAuthority)
+		}
+		attrs = appendIfSet(attrs, request.ServerAddr, host)
 
 		if httpServerTransportScope(span.SubType) == httpTransportAll {
 			attrs = appendHTTPRequestBodySize(attrs, span, optionalAttrs)
@@ -795,7 +895,7 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 			attrs = appendIfSet(attrs, semconv.HTTPRoute, span.Route)
 			if _, ok := optionalAttrs[attr.HTTPUrlQuery]; ok {
 				if idx := strings.IndexByte(span.FullPath, '?'); idx >= 0 {
-					attrs = appendIfSet(attrs, request.HTTPUrlQuery, scrubQuery(span.FullPath[idx+1:], redactSet))
+					attrs = appendIfSet(attrs, request.HTTPUrlQuery, scrubQuery(span.FullPath[idx+1:], redactSet, replacement))
 				}
 			}
 			attrs = append(attrs, httpHeaderAttributes(span)...)
@@ -835,7 +935,7 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 			attrs = appendIfSet(attrs, request.DBCollectionName, span.Route)
 			attrs = appendIfSet(attrs, request.DBNamespace, span.DBNamespace)
 			if _, ok := optionalAttrs[attr.DBQueryText]; ok {
-				attrs = appendIfSet(attrs, request.DBQueryText, span.Statement)
+				attrs = appendIfSet(attrs, request.DBQueryText, sqlppQueryText(span.Statement, sanitizeDBQueryText))
 			}
 			attrs = appendIfSet(attrs, request.DBOperationName, span.Method)
 			if span.DBError.ErrorCode != "" {
@@ -852,9 +952,11 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 			urlPath = span.FullPath
 		}
 		// Scrub sensitive query parameters from url.full.
+		var scrubbedQS string
 		if idx := strings.IndexByte(urlPath, '?'); idx >= 0 {
-			if qs := scrubQuery(urlPath[idx+1:], redactSet); qs != "" {
+			if qs := scrubQuery(urlPath[idx+1:], redactSet, replacement); qs != "" {
 				urlPath = urlPath[:idx+1] + qs
+				scrubbedQS = qs
 			} else {
 				urlPath = urlPath[:idx]
 			}
@@ -866,9 +968,7 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 
 		transport := httpClientTransportScope(span.SubType)
 
-		attrs = []attribute.KeyValue{
-			request.ServerPort(span.HostPort),
-		}
+		attrs = append(make([]attribute.KeyValue, 0, httpSpanAttrsCap), request.ServerPort(span.HostPort))
 		attrs = appendIfSet(attrs, request.ServerAddr, request.HostWithoutPort(host))
 		attrs = appendPeerService(attrs, span, optionalAttrs)
 
@@ -883,6 +983,11 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 			attrs = appendURLTemplate(attrs, span, optionalAttrs)
 			attrs = appendHTTPRequestBodySize(attrs, span, optionalAttrs)
 			attrs = appendHTTPResponseBodySize(attrs, span, optionalAttrs)
+			if scrubbedQS != "" {
+				if _, ok := optionalAttrs[attr.HTTPUrlQuery]; ok {
+					attrs = append(attrs, request.HTTPUrlQuery(scrubbedQS))
+				}
+			}
 		}
 
 		if span.SubType == request.HTTPSubtypeElasticsearch && span.Elasticsearch != nil {
@@ -891,7 +996,7 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 			attrs = appendIfSet(attrs, request.ElasticsearchNodeName, span.Elasticsearch.NodeName)
 			attrs = appendIfSet(attrs, request.DBNamespace, span.DBNamespace)
 			if _, ok := optionalAttrs[attr.DBQueryText]; ok {
-				attrs = appendIfSet(attrs, request.DBQueryText, span.Elasticsearch.DBQueryText)
+				attrs = appendIfSet(attrs, request.DBQueryText, elasticsearchQueryText(span.Elasticsearch.DBQueryText, sanitizeDBQueryText))
 			}
 			attrs = appendIfSet(attrs, request.DBOperationName, span.Elasticsearch.DBOperationName)
 			attrs = appendIfSet(attrs, request.DBSystemName, span.Elasticsearch.DBSystemName)
@@ -1007,6 +1112,11 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 			attrs = appendIfSet(attrs, semconv.OpenAIResponseServiceTier, ai.ServiceTier)
 			attrs = appendIfSet(attrs, semconv.OpenAIResponseSystemFingerprint, ai.SystemFingerprint)
 			attrs = appendIfSet(attrs, openAIAPITypeKey.String, ai.APIType)
+			if ai.OperationName == request.DecisionOperationName {
+				if _, ok := optionalAttrs[attr.OpenAIRequestQuestions]; ok {
+					attrs = appendIfSet(attrs, openAIRequestQuestionsKey.String, ai.Request.GetQuestions())
+				}
+			}
 			if _, ok := optionalAttrs[attr.GenAIInput]; ok {
 				attrs = appendIfSet(attrs, semconv.GenAIInputMessagesKey.String, ai.Request.GetInput())
 			}
@@ -1265,6 +1375,9 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 				attrs = append(attrs, semconv.GenAIResponseModel(ai.Request.Model))
 			}
 			attrs = append(attrs, genAIUsageAttributes(span)...)
+			if ai.Usage.InputDetails != nil {
+				attrs = appendGenAITokenCount(attrs, genAIUsageCacheReadInputTokens, ai.Usage.InputDetails.CachedTokens)
+			}
 			if reasons := ai.GetFinishReasons(); len(reasons) > 0 {
 				attrs = append(attrs, semconv.GenAIResponseFinishReasons(reasons...))
 			}
@@ -1275,7 +1388,9 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 				attrs = appendIfSet(attrs, semconv.GenAIInputMessagesKey.String, ai.Request.GetInput())
 			}
 			if _, ok := optionalAttrs[attr.GenAIOutput]; ok {
-				attrs = appendIfSet(attrs, semconv.GenAIOutputMessagesKey.String, ai.GetOutput())
+				if ai.OperationName != request.EmbeddingOperationName {
+					attrs = appendIfSet(attrs, semconv.GenAIOutputMessagesKey.String, ai.GetOutput())
+				}
 			}
 			if _, ok := optionalAttrs[attr.GenAIInstructions]; ok {
 				if ai.Request.Instructions != "" {
@@ -1285,6 +1400,11 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 			if _, ok := optionalAttrs[attr.GenAITools]; ok {
 				if len(ai.Request.Tools) > 0 {
 					attrs = appendIfSet(attrs, semconv.GenAIToolDefinitionsKey.String, request.NormalizeToolDefinitions(ai.Request.Tools))
+				}
+			}
+			if ai.OperationName == request.EmbeddingOperationName {
+				if dims := ai.GetEmbeddingDimensions(); dims > 0 {
+					attrs = append(attrs, semconv.GenAIEmbeddingsDimensionCount(dims))
 				}
 			}
 		}
@@ -1577,7 +1697,7 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 			attrs = appendPeerService(attrs, span, optionalAttrs)
 		}
 		if _, ok := optionalAttrs[attr.DBQueryText]; ok {
-			attrs = appendIfSet(attrs, request.DBQueryText, span.Statement)
+			attrs = appendIfSet(attrs, request.DBQueryText, sqlQueryText(span.Statement, request.SQLKind(span.SubType), sanitizeDBQueryText))
 		}
 		operation := span.Method
 		if operation != "" {
@@ -1606,8 +1726,7 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 		if operation != "" {
 			attrs = append(attrs, request.DBOperationName(operation))
 			if _, ok := optionalAttrs[attr.DBQueryText]; ok {
-				query := span.Path
-				attrs = appendIfSet(attrs, request.DBQueryText, query)
+				attrs = appendIfSet(attrs, request.DBQueryText, redisQueryText(span, sanitizeDBQueryText))
 			}
 		}
 		if span.Status == 1 {
@@ -1677,6 +1796,23 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 		attrs = append(attrs, messagingOperationAttrs(span.Method)...)
 
 		attrs = appendPeerService(attrs, span, optionalAttrs)
+	case request.EventTypeISO8583Client, request.EventTypeISO8583Server:
+		attrs = []attribute.KeyValue{
+			semconv.NetworkProtocolName("iso8583"),
+			attr.ISO8583MTI.OTEL().String(span.Method),
+			attr.ISO8583DurationSource.OTEL().String(span.ISO8583DurationSource()),
+		}
+		if refs := span.ISO8583References; refs != nil {
+			attrs = appendIfSet(attrs, attr.ISO8583STAN.OTEL().String, refs.STAN)
+			attrs = appendIfSet(attrs, attr.ISO8583RRN.OTEL().String, refs.RRN)
+		}
+		attrs = appendIfSet(attrs, request.ServerAddr, request.HostAsServer(span))
+		if span.HostPort != 0 {
+			attrs = append(attrs, request.ServerPort(span.HostPort))
+		}
+		if span.Type == request.EventTypeISO8583Client {
+			attrs = appendPeerService(attrs, span, optionalAttrs)
+		}
 	case request.EventTypeSunRPCServer, request.EventTypeSunRPCClient:
 		// https://opentelemetry.io/docs/specs/semconv/registry/attributes/onc-rpc/
 		attrs = []attribute.KeyValue{
@@ -1848,7 +1984,7 @@ func networkPeerAttributes(span *request.Span, optionalAttrs map[attr.Name]struc
 		request.EventTypeSQLServer, request.EventTypeRedisServer,
 		request.EventTypeMemcachedServer, request.EventTypeSunRPCServer,
 		request.EventTypeKafkaServer, request.EventTypeMQTTServer,
-		request.EventTypeNATSServer:
+		request.EventTypeNATSServer, request.EventTypeISO8583Server:
 		addr, port = span.Peer, span.PeerPort
 	case request.EventTypeHTTPClient, request.EventTypeGRPCClient,
 		request.EventTypeSQLClient, request.EventTypeRedisClient,
@@ -1856,7 +1992,7 @@ func networkPeerAttributes(span *request.Span, optionalAttrs map[attr.Name]struc
 		request.EventTypeMemcachedClient, request.EventTypeAerospikeClient,
 		request.EventTypeSunRPCClient, request.EventTypeKafkaClient,
 		request.EventTypeMQTTClient, request.EventTypeNATSClient,
-		request.EventTypeAMQPClient:
+		request.EventTypeAMQPClient, request.EventTypeISO8583Client:
 		addr, port = span.Host, span.HostPort
 	default:
 		return nil
@@ -1886,7 +2022,7 @@ func networkPeerAttributes(span *request.Span, optionalAttrs map[attr.Name]struc
 
 // TraceAttributesSelector returns the []attribute.KeyValue for a single span.
 func TraceAttributesSelector(span *request.Span, optionalAttrs map[attr.Name]struct{}, redactKeys ...string) []attribute.KeyValue {
-	return traceAttributesSelectorInternal(span, optionalAttrs, buildRedactSet(redactKeys))
+	return traceAttributesSelectorInternal(span, optionalAttrs, buildRedactSet(redactKeys), false, defaultQueryParamReplacement)
 }
 
 func removeGenAIResponseErrorControl(attrs []attribute.KeyValue) ([]attribute.KeyValue, bool) {
@@ -1955,9 +2091,9 @@ func spanKind(span *request.Span) trace2.SpanKind {
 	}
 
 	switch span.Type {
-	case request.EventTypeHTTP, request.EventTypeGRPC, request.EventTypeRedisServer, request.EventTypeSunRPCServer, request.EventTypeMemcachedServer, request.EventTypeSQLServer, request.EventTypeAerospikeServer:
+	case request.EventTypeHTTP, request.EventTypeGRPC, request.EventTypeRedisServer, request.EventTypeSunRPCServer, request.EventTypeMemcachedServer, request.EventTypeSQLServer, request.EventTypeAerospikeServer, request.EventTypeISO8583Server:
 		return trace2.SpanKindServer
-	case request.EventTypeHTTPClient, request.EventTypeGRPCClient, request.EventTypeSQLClient, request.EventTypeRedisClient, request.EventTypeMongoClient, request.EventTypeCouchbaseClient, request.EventTypeMemcachedClient, request.EventTypeSunRPCClient, request.EventTypeAerospikeClient, request.EventTypeFailedConnect:
+	case request.EventTypeHTTPClient, request.EventTypeGRPCClient, request.EventTypeSQLClient, request.EventTypeRedisClient, request.EventTypeMongoClient, request.EventTypeCouchbaseClient, request.EventTypeMemcachedClient, request.EventTypeSunRPCClient, request.EventTypeAerospikeClient, request.EventTypeFailedConnect, request.EventTypeISO8583Client:
 		return trace2.SpanKindClient
 	// A messaging span is a producer, a consumer or a client, decided by the
 	// operation rather than by the side OBI observed it from. Semantic

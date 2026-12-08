@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
+	_ "time/tzdata" // The standalone scratch image has no system zoneinfo.
 	"unicode/utf8"
 
 	"go.opentelemetry.io/obi/internal/config/schema"
@@ -19,6 +21,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/export/debug"
 	"go.opentelemetry.io/obi/pkg/export/instrumentations"
 	"go.opentelemetry.io/obi/pkg/filter"
+	"go.opentelemetry.io/obi/pkg/kube/kubecache"
 	"go.opentelemetry.io/obi/pkg/obi"
 	"go.opentelemetry.io/obi/pkg/transform"
 )
@@ -30,7 +33,18 @@ var v2NetworkMetricsFeatureMask = export.FeatureNetwork |
 	export.FeatureNetworkInterZone |
 	export.FeatureNetworkFlowPackets
 
-var v2StatsMetricsFeatureMask = export.FeatureStats
+var v2StatsMetricsFeatureMask = export.FeatureStats |
+	export.FeatureStatsTCPResets
+
+var defaultV2ServiceNameSourcesWithCloud = []transform.Source{
+	transform.SourceK8s,
+	transform.SourceECS,
+	transform.SourceRoute53,
+}
+
+var defaultV2ServiceNameSourcesWithoutCloud = []transform.Source{
+	transform.SourceK8s,
+}
 
 // V2ToRuntime converts a config v2 extension shape into an OBI runtime
 // configuration.
@@ -40,9 +54,11 @@ func V2ToRuntime(src *schema.Extension) (*obi.Config, error) {
 	}
 	_, defaults := RuntimeToV2(nil)
 	// Enable Route53 for new v2 configurations without changing v1 migration defaults.
-	defaults.Enrich.ServiceName.Sources = []transform.Source{transform.SourceK8s, transform.SourceECS, transform.SourceRoute53}
+	defaults.Enrich.ServiceName.Sources = cloneSources(defaultV2ServiceNameSourcesWithCloud)
 	// Omitted features retain the protocol and network enablement mapping.
 	defaults.Capture.Metrics.Features = nil
+	// Check before applying defaults to distinguish omitted sources from explicit ones.
+	serviceNameSourcesOmitted := src.Enrich == nil || src.Enrich.ServiceName.Sources == nil
 	var complete bool
 	var err error
 	src, complete, err = src.WithDefaults(defaults)
@@ -51,6 +67,9 @@ func V2ToRuntime(src *schema.Extension) (*obi.Config, error) {
 	}
 	if src.Capture.Telemetry.Metrics.ConnectionInfoTTL.TimeDuration() < 0 {
 		return nil, errors.New("capture.telemetry.metrics.connection_info_ttl must not be negative")
+	}
+	if src.Capture.Limits.DstNamesPerSource < 0 {
+		return nil, errors.New("capture.limits.dst_names_per_source must be greater than or equal to zero")
 	}
 	if err := validateV2Channels(src.Capture.Channels); err != nil {
 		return nil, err
@@ -92,8 +111,22 @@ func V2ToRuntime(src *schema.Extension) (*obi.Config, error) {
 	src = &normalized
 
 	cfg := runtimeConfigDefaults()
+	if iso := src.Capture.Instrumentation.ISO8583; iso != nil && iso.TransmissionTimezone != "" && iso.TransmissionTimezone != "UTC" {
+		zone, err := time.LoadLocation(iso.TransmissionTimezone)
+		if err != nil {
+			return nil, fmt.Errorf("capture.instrumentation.iso8583.transmission_timezone: %w", err)
+		}
+		cfg.EBPF.ISO8583TransmissionLocation = zone
+	}
+	cfg.Attributes.UseV2Selection = true
 	applyV2Capture(&cfg, src, policy, complete)
+	if cfg.NetworkFlows.DeduperFollowNAT && cfg.NetworkFlows.Deduper != string(schema.DeduplicationStrategyFirstCome) {
+		return nil, errors.New("capture.network.capture.flow_lifecycle.deduplication.follow_nat requires the first_come strategy")
+	}
 	applyV2Standalone(&cfg, src, complete)
+	if err := applyV2PeerMetadata(&cfg, src.Enrich, complete); err != nil {
+		return nil, err
+	}
 	if err := applyV2CaptureAttributes(&cfg, src); err != nil {
 		return nil, err
 	}
@@ -103,6 +136,27 @@ func V2ToRuntime(src *schema.Extension) (*obi.Config, error) {
 	cfg.Attributes.Select.Normalize()
 	if err := cfg.EBPF.LogEnricher.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid log trace annotation: %w", err)
+	}
+	if !cfg.CloudMetadata.DetectionEnabled {
+		if serviceNameSourcesOmitted {
+			cfg.NameResolver.Sources = cloneSources(defaultV2ServiceNameSourcesWithoutCloud)
+		}
+
+		for _, source := range cfg.NameResolver.Sources {
+			switch transform.Source(strings.ToLower(string(source))) {
+			case transform.SourceECS, transform.SourceRoute53, transform.SourceGCE, transform.SourceAzure:
+				return nil, fmt.Errorf(
+					"enrich.service_name.sources: %q requires enrich.enrichers.cloud.detection.enabled to be true",
+					source,
+				)
+			}
+		}
+	}
+
+	if cfg.NameResolver != nil && len(cfg.CloudMetadata.Route53.HostedZoneIDs) == 0 {
+		cfg.CloudMetadata.Route53.DiscoverHostedZones = slices.ContainsFunc(cfg.NameResolver.Sources, func(source transform.Source) bool {
+			return strings.EqualFold(string(source), string(transform.SourceRoute53))
+		})
 	}
 
 	return &cfg, nil
@@ -246,6 +300,7 @@ func validateUnsupportedV2Fields(src *schema.Extension) error {
 		{path: "capture.runtimes.go.filter", filters: src.Capture.Runtimes.Go.Filter},
 		{path: "capture.runtimes.nodejs.filter", filters: src.Capture.Runtimes.NodeJS.Filter},
 		{path: "capture.runtimes.java.filter", filters: src.Capture.Runtimes.Java.Filter},
+		{path: "capture.runtimes.rust.filter", filters: src.Capture.Runtimes.Rust.Filter},
 	}
 	for _, runtimeFilter := range runtimeFilters {
 		if len(runtimeFilter.filters) != 0 {
@@ -306,6 +361,7 @@ func runtimeConfigDefaults() obi.Config {
 }
 
 func applyV2Capture(cfg *obi.Config, src *schema.Extension, policy schema.CapturePolicy, complete bool) {
+	cfg.Exceptions = src.Capture.Exceptions
 	applyV2Policy(cfg, policy, complete || completePolicy(policy))
 	hasRuleRoutePolicies := applyV2Rules(cfg, src.Capture.Rules, policy)
 	applyV2Limits(cfg, src.Capture.Limits, complete || completeLimits(src.Capture.Limits))
@@ -320,6 +376,13 @@ func applyV2Capture(cfg *obi.Config, src *schema.Extension, policy schema.Captur
 	applyV2NetworkStats(cfg, src.Capture.Network.Stats, complete || completeNetworkStats(src.Capture.Network.Stats))
 	applyV2Runtimes(cfg, src.Capture.Runtimes, complete || completeRuntimes(src.Capture.Runtimes))
 	applyV2CaptureTelemetry(cfg, src.Capture.Telemetry, complete || completeCaptureTelemetry(src.Capture.Telemetry))
+	applyV2TargetInfo(cfg, src.Capture.Metrics.TargetInfo)
+}
+
+func applyV2TargetInfo(cfg *obi.Config, targetInfo schema.CaptureTargetInfo) {
+	if targetInfo.Enabled != nil {
+		cfg.Metrics.DisableTargetInfo = !*targetInfo.Enabled
+	}
 }
 
 func applyV2Policy(cfg *obi.Config, policy schema.CapturePolicy, complete bool) {
@@ -371,13 +434,13 @@ func applyV2Rules(cfg *obi.Config, rules []schema.Rule, policy schema.CapturePol
 
 func addDefaultIncludeSelector(rules *runtimeDiscoveryRules) {
 	if len(rules.includeRegex) > 0 || len(rules.excludeRegex) > 0 {
-		rules.includeRegex = append(rules.includeRegex, services.RegexSelector{
+		rules.includeRegex = slices.Insert(rules.includeRegex, 0, services.RegexSelector{
 			Path: services.NewRegexp(".*"),
 		})
 		return
 	}
 
-	rules.includeGlobs = append(rules.includeGlobs, services.GlobAttributes{
+	rules.includeGlobs = slices.Insert(rules.includeGlobs, 0, services.GlobAttributes{
 		Path: services.NewGlob("*"),
 	})
 }
@@ -711,10 +774,15 @@ func validateV2HTTPPayloadExtraction(payload schema.PayloadExtraction) error {
 }
 
 func validV2HTTPPayloadExtractor(extractor string) bool {
+	if _, ok := payloadExtractorGroups[extractor]; ok {
+		return true
+	}
 	switch extractor {
 	case payloadExtractorGraphQL,
 		payloadExtractorElasticsearch,
-		payloadExtractorAWS,
+		payloadExtractorAWSS3,
+		payloadExtractorAWSSQS,
+		payloadExtractorAWSSNS,
 		payloadExtractorSQLPP,
 		payloadExtractorOpenAI,
 		payloadExtractorAnthropic,
@@ -837,6 +905,8 @@ func selectorFromRule(
 			return nil, nil, false
 		}
 		selector := regexSelectorFromRule(rule)
+		selector.Exceptions = rule.Refine.Exceptions
+		selector.JobTraces = jobTracesFromRule(rule.Refine)
 		selector.ExportModes, selector.Routes = v2RuleRefinement(
 			rule.Refine,
 			completeExports,
@@ -846,12 +916,19 @@ func selectorFromRule(
 	}
 
 	selector := globSelectorFromRule(rule)
+	selector.Exceptions = rule.Refine.Exceptions
+	selector.JobTraces = jobTracesFromRule(rule.Refine)
 	selector.ExportModes, selector.Routes = v2RuleRefinement(
 		rule.Refine,
 		completeExports,
 		completeRoutes,
 	)
 	return &selector, nil, true
+}
+
+func jobTracesFromRule(refine schema.RuleRefinement) *services.JobTracesConfig {
+	enabled := refine.GroupJobSpans == nil || *refine.GroupJobSpans
+	return &services.JobTracesConfig{Enabled: enabled}
 }
 
 func ruleMatchOnlyExportsOTLP(match schema.RuleMatch) bool {
@@ -969,6 +1046,9 @@ func v2RoutePolicyOverride(policy *schema.HTTPRoutePolicy) *services.RoutePolicy
 
 func exportModesFromRefinement(refine schema.ExportModeRefinement) services.ExportModes {
 	modes := services.NewExportModes()
+	if refine.Logs {
+		modes.AllowLogs()
+	}
 	if refine.Traces {
 		modes.AllowTraces()
 	}
@@ -1069,12 +1149,16 @@ func applyV2Limits(cfg *obi.Config, limits schema.CaptureLimits, complete bool) 
 
 	if complete || completeLimits(limits) {
 		cfg.Attributes.MetricSpanNameAggregationLimit = limits.MetricSpanNames
+		cfg.Attributes.DstNamesPerSource = limits.DstNamesPerSource
 		cfg.NetworkFlows.CacheMaxFlows = limits.NetworkPackets
 		return
 	}
 
 	if limits.MetricSpanNames != 0 {
 		cfg.Attributes.MetricSpanNameAggregationLimit = limits.MetricSpanNames
+	}
+	if limits.DstNamesPerSource > 0 {
+		cfg.Attributes.DstNamesPerSource = limits.DstNamesPerSource
 	}
 	if limits.NetworkPackets != 0 {
 		cfg.NetworkFlows.CacheMaxFlows = limits.NetworkPackets
@@ -1137,6 +1221,7 @@ func applyFullV2Engine(cfg *obi.Config, engine schema.CaptureEngine) {
 	cfg.EBPF.ProtocolDebug = engine.Debug.ProtocolPrint
 	cfg.Discovery.BPFPidFilterOff = engine.PIDFilter.Disabled
 	cfg.EBPF.WakeupLen = engine.Batching.WakeupLen
+	cfg.EBPF.StatsWakeupDataBytes = engine.Batching.Stats.WakeupBytes
 	cfg.EBPF.BatchLength = engine.Batching.BatchLength
 	cfg.EBPF.BatchTimeout = engine.Batching.BatchTimeout.TimeDuration()
 	cfg.EBPF.ContextPropagation = engine.Propagation.ContextPropagation
@@ -1164,6 +1249,9 @@ func applyPartialV2Engine(cfg *obi.Config, engine schema.CaptureEngine) {
 	}
 	if engine.Batching.WakeupLen != 0 {
 		cfg.EBPF.WakeupLen = engine.Batching.WakeupLen
+	}
+	if engine.Batching.Stats.WakeupBytes != 0 {
+		cfg.EBPF.StatsWakeupDataBytes = engine.Batching.Stats.WakeupBytes
 	}
 	if engine.Batching.BatchLength != 0 {
 		cfg.EBPF.BatchLength = engine.Batching.BatchLength
@@ -1207,14 +1295,13 @@ func applyPartialV2Engine(cfg *obi.Config, engine schema.CaptureEngine) {
 }
 
 func instrumentationWithDefaults(instrumentation schema.Instrumentation) schema.Instrumentation {
-	if !completeInstrumentationWithoutAerospike(instrumentation) || instrumentation.Aerospike != nil {
+	if !completeInstrumentationWithoutAerospike(instrumentation) {
 		return instrumentation
 	}
-
-	aerospike := schema.AerospikeInstrumentation{
-		Enabled: schema.ProtocolEnablement{Traces: true, Metrics: true},
+	enabled := schema.ProtocolEnablement{Traces: true, Metrics: true}
+	if instrumentation.Aerospike == nil {
+		instrumentation.Aerospike = &schema.AerospikeInstrumentation{Enabled: enabled}
 	}
-	instrumentation.Aerospike = &aerospike
 	return instrumentation
 }
 
@@ -1224,6 +1311,7 @@ func applyV2Instrumentation(cfg *obi.Config, instrumentation schema.Instrumentat
 	}
 
 	applyV2InstrumentationFilters(cfg, instrumentation)
+	applyV2HTTPQueryParameters(cfg, instrumentation.HTTP.QueryParameters)
 
 	complete = complete || completeInstrumentation(instrumentation)
 	if !complete {
@@ -1238,6 +1326,8 @@ func applyV2Instrumentation(cfg *obi.Config, instrumentation schema.Instrumentat
 
 func applyFullV2Instrumentation(cfg *obi.Config, instrumentation schema.Instrumentation) {
 	applyFullV2HTTPInstrumentation(cfg, instrumentation.HTTP)
+
+	cfg.EBPF.SanitizeDBQueryText = instrumentation.DB.SanitizeQueryText
 
 	cfg.EBPF.HeuristicSQLDetect = instrumentation.SQL.HeuristicDetect
 	cfg.EBPF.BufferSizes.MySQL = instrumentation.SQL.MySQL.BufferSize
@@ -1261,11 +1351,16 @@ func applyFullV2Instrumentation(cfg *obi.Config, instrumentation schema.Instrume
 	cfg.EBPF.CouchbaseDBCacheSize = instrumentation.Couchbase.DBCacheSize
 	cfg.EBPF.DNSRequestTimeout = instrumentation.DNS.RequestTimeout.TimeDuration()
 	cfg.EBPF.InstrumentCuda = instrumentation.GPU.EnabledMode
+	applyV2GPUDeviceMetrics(cfg, instrumentation.GPU.DeviceMetrics)
 }
 
 func applyPartialV2Instrumentation(cfg *obi.Config, instrumentation schema.Instrumentation) {
 	if !zeroValue(instrumentation.HTTP) {
 		applyPartialV2HTTPInstrumentation(cfg, instrumentation.HTTP)
+	}
+
+	if instrumentation.DB.SanitizeQueryText {
+		cfg.EBPF.SanitizeDBQueryText = true
 	}
 
 	if !zeroValue(instrumentation.SQL) {
@@ -1322,6 +1417,39 @@ func applyPartialV2Instrumentation(cfg *obi.Config, instrumentation schema.Instr
 	if !zeroValue(instrumentation.GPU.EnabledMode) {
 		cfg.EBPF.InstrumentCuda = instrumentation.GPU.EnabledMode
 	}
+	applyV2GPUDeviceMetrics(cfg, instrumentation.GPU.DeviceMetrics)
+}
+
+// applyV2GPUDeviceMetrics keeps the defaults of the settings the document omits.
+func applyV2GPUDeviceMetrics(cfg *obi.Config, deviceMetrics schema.GPUDeviceMetrics) {
+	if deviceMetrics.Enabled != nil {
+		cfg.GPUDevices.Enabled = *deviceMetrics.Enabled
+	}
+	if !zeroValue(deviceMetrics.Interval) {
+		cfg.GPUDevices.Interval = deviceMetrics.Interval.TimeDuration()
+	}
+	if deviceMetrics.DriverRoot != "" {
+		cfg.GPUDevices.DriverRoot = deviceMetrics.DriverRoot
+	}
+}
+
+func applyV2HTTPQueryParameters(cfg *obi.Config, params schema.HTTPQueryParameters) {
+	if params.Redaction == nil {
+		return
+	}
+	redaction := &cfg.Attributes.SensitiveQueryParams
+	redaction.Replacement = params.Redaction.Replacement
+	if params.Redaction.Names == nil {
+		return
+	}
+	redaction.Add = nil
+	redaction.Remove = nil
+	if slices.Equal(*params.Redaction.Names, attributes.DefaultSensitiveQueryParams) {
+		return
+	}
+	// Adapt a complete v2 selection to the existing runtime's default-relative list.
+	redaction.Remove = slices.Clone(attributes.DefaultSensitiveQueryParams)
+	redaction.Add = slices.Clone(*params.Redaction.Names)
 }
 
 func applyFullV2HTTPInstrumentation(cfg *obi.Config, http schema.HTTPInstrumentation) {
@@ -1496,6 +1624,9 @@ func applyV2HTTPPayloadExtractorMembership(http *obiconfig.HTTPConfig, enabled [
 	http.GraphQL.Enabled = false
 	http.Elasticsearch.Enabled = false
 	http.AWS.Enabled = false
+	http.AWS.S3 = false
+	http.AWS.SQS = false
+	http.AWS.SNS = false
 	http.SQLPP.Enabled = false
 	http.GenAI.OpenAI.Enabled = false
 	http.GenAI.Anthropic.Enabled = false
@@ -1512,14 +1643,18 @@ func applyV2HTTPPayloadExtractorMembership(http *obiconfig.HTTPConfig, enabled [
 	http.JSONRPC.Enabled = false
 	http.Enrichment.Enabled = false
 
-	for _, extractor := range enabled {
+	for _, extractor := range expandV2HTTPPayloadExtractors(enabled) {
 		switch extractor {
 		case payloadExtractorGraphQL:
 			http.GraphQL.Enabled = true
 		case payloadExtractorElasticsearch:
 			http.Elasticsearch.Enabled = true
-		case payloadExtractorAWS:
-			http.AWS.Enabled = true
+		case payloadExtractorAWSS3:
+			http.AWS.S3 = true
+		case payloadExtractorAWSSQS:
+			http.AWS.SQS = true
+		case payloadExtractorAWSSNS:
+			http.AWS.SNS = true
 		case payloadExtractorSQLPP:
 			http.SQLPP.Enabled = true
 		case payloadExtractorOpenAI:
@@ -1554,6 +1689,18 @@ func applyV2HTTPPayloadExtractorMembership(http *obiconfig.HTTPConfig, enabled [
 	}
 }
 
+func expandV2HTTPPayloadExtractors(enabled []string) []string {
+	expanded := make([]string, 0, len(enabled))
+	for _, extractor := range enabled {
+		if members, ok := payloadExtractorGroups[extractor]; ok {
+			expanded = append(expanded, members...)
+			continue
+		}
+		expanded = append(expanded, extractor)
+	}
+	return expanded
+}
+
 func applyFullV2HTTPEnrichment(http *obiconfig.HTTPConfig, enrichment schema.HTTPEnrichment) {
 	http.Enrichment.Policy.DefaultAction.Headers = enrichment.Policy.DefaultAction.Headers
 	http.Enrichment.Policy.DefaultAction.Body = enrichment.Policy.DefaultAction.Body
@@ -1580,6 +1727,10 @@ func applyProtocolEnablement(cfg *obi.Config, instrumentation schema.Instrumenta
 	cfg.Traces.Instrumentations = applySignalEnablement(cfg.Traces.Instrumentations, instrumentation, "traces", complete)
 	cfg.OTELMetrics.Instrumentations = applySignalEnablement(cfg.OTELMetrics.Instrumentations, instrumentation, "metrics", complete)
 	cfg.Prometheus.Instrumentations = applySignalEnablement(cfg.Prometheus.Instrumentations, instrumentation, "metrics", complete)
+
+	if enabled := instrumentation.HTTP.Enabled.RequestPhaseSpans; enabled != nil {
+		cfg.Traces.DisableHTTPRequestPhaseSpans = !*enabled
+	}
 }
 
 func applySignalEnablement(
@@ -1588,17 +1739,14 @@ func applySignalEnablement(
 	signal string,
 	complete bool,
 ) []instrumentations.Instrumentation {
-	selected := map[instrumentations.Instrumentation]bool{}
-	hadWildcard := false
-	for _, instr := range current {
-		if instr == instrumentations.InstrumentationALL {
-			hadWildcard = true
-			for _, candidate := range runtimeInstrumentations {
-				selected[candidate] = true
-			}
-			continue
-		}
-		selected[instr] = true
+	newSelection := instrumentations.NewInstrumentationSelection
+	if signal == "metrics" {
+		newSelection = instrumentations.NewMetricInstrumentationSelection
+	}
+	currentSelection := newSelection(current)
+	selected := make(map[instrumentations.Instrumentation]bool, len(runtimeInstrumentations))
+	for _, candidate := range runtimeInstrumentations {
+		selected[candidate] = currentSelection.Enabled(candidate)
 	}
 
 	for _, mapping := range protocolMappings {
@@ -1610,22 +1758,19 @@ func applySignalEnablement(
 		selected[mapping.instr] = enabled
 	}
 
-	allEnabled := true
-	for _, candidate := range runtimeInstrumentations {
-		if !selected[candidate] {
-			allEnabled = false
-			break
-		}
-	}
-	if hadWildcard && allEnabled {
-		return []instrumentations.Instrumentation{instrumentations.InstrumentationALL}
-	}
-
 	out := make([]instrumentations.Instrumentation, 0, len(runtimeInstrumentations))
+	wildcardSelection := newSelection([]instrumentations.Instrumentation{instrumentations.InstrumentationALL})
+	matchesWildcard := slices.Contains(current, instrumentations.InstrumentationALL)
 	for _, candidate := range runtimeInstrumentations {
 		if selected[candidate] {
 			out = append(out, candidate)
 		}
+		if selected[candidate] != wildcardSelection.Enabled(candidate) {
+			matchesWildcard = false
+		}
+	}
+	if matchesWildcard {
+		return []instrumentations.Instrumentation{instrumentations.InstrumentationALL}
 	}
 	return out
 }
@@ -1661,6 +1806,7 @@ func applyFullV2NetworkCapture(cfg *obi.Config, capture schema.NetworkCapture) {
 	cfg.NetworkFlows.CacheActiveTimeout = capture.FlowLifecycle.ActiveTimeout.TimeDuration()
 	cfg.NetworkFlows.Deduper = string(capture.FlowLifecycle.Deduplication.Strategy)
 	cfg.NetworkFlows.DeduperFCTTL = capture.FlowLifecycle.Deduplication.FirstComeTTL.TimeDuration()
+	cfg.NetworkFlows.DeduperFollowNAT = capture.FlowLifecycle.Deduplication.FollowNAT
 	cfg.NetworkFlows.Sampling = capture.FlowLifecycle.Sampling
 	cfg.NetworkFlows.GuessPorts = capture.FlowLifecycle.GuessPorts
 	cfg.NetworkFlows.ListenInterfaces = string(capture.InterfaceDiscovery.Mode)
@@ -1720,6 +1866,9 @@ func applyPartialV2NetworkCapture(cfg *obi.Config, capture schema.NetworkCapture
 	}
 	if !zeroValue(capture.FlowLifecycle.Deduplication.FirstComeTTL) {
 		cfg.NetworkFlows.DeduperFCTTL = capture.FlowLifecycle.Deduplication.FirstComeTTL.TimeDuration()
+	}
+	if capture.FlowLifecycle.Deduplication.FollowNAT {
+		cfg.NetworkFlows.DeduperFollowNAT = true
 	}
 	if capture.FlowLifecycle.Sampling != 0 {
 		cfg.NetworkFlows.Sampling = capture.FlowLifecycle.Sampling
@@ -1869,6 +2018,14 @@ func applyV2Runtimes(cfg *obi.Config, runtimes schema.CaptureRuntimes, complete 
 		return
 	}
 
+	if infer := runtimes.Go.InferServiceNamespace; infer != nil {
+		cfg.Discovery.InferGoServiceNamespace = *infer
+	}
+
+	if enabled := runtimes.Go.ChannelLinks; enabled != nil {
+		cfg.EBPF.DisableGoChannelLinks = !*enabled
+	}
+
 	if complete || completeRuntimes(runtimes) {
 		applyFullV2Runtimes(cfg, runtimes)
 		return
@@ -1884,6 +2041,7 @@ func applyFullV2Runtimes(cfg *obi.Config, runtimes schema.CaptureRuntimes) {
 	cfg.Java.Debug = runtimes.Java.Debug.Enabled
 	cfg.Java.DebugInstrumentation = runtimes.Java.Debug.BytecodeInstrumentation
 	cfg.Java.Timeout = runtimes.Java.AttachTimeout.TimeDuration()
+	cfg.Rust.Enabled = runtimes.Rust.Enabled
 }
 
 func applyPartialV2Runtimes(cfg *obi.Config, runtimes schema.CaptureRuntimes) {
@@ -1904,6 +2062,9 @@ func applyPartialV2Runtimes(cfg *obi.Config, runtimes schema.CaptureRuntimes) {
 	}
 	if !zeroValue(runtimes.Java.AttachTimeout) {
 		cfg.Java.Timeout = runtimes.Java.AttachTimeout.TimeDuration()
+	}
+	if runtimes.Rust.Enabled {
+		cfg.Rust.Enabled = true
 	}
 }
 
@@ -2019,6 +2180,7 @@ func applyFullV2KubernetesEnricher(cfg *obi.Config, kubernetes schema.Kubernetes
 	cfg.Attributes.Kubernetes.DropExternal = kubernetes.DropExternal
 	cfg.Attributes.Kubernetes.DisableInformers = cloneStrings(kubernetes.Informers.Disabled)
 	cfg.Attributes.Kubernetes.MetaCacheAddress = kubernetes.MetadataCache.Address
+	cfg.Attributes.Kubernetes.MetaCacheTLS = kubecache.ClientTLSConfig(kubernetes.MetadataCache.TLS)
 	cfg.Attributes.Kubernetes.MetaRestrictLocalNode = kubernetes.MetadataCache.RestrictLocalNode
 	cfg.Attributes.Kubernetes.MetaSourceLabels.ServiceName = kubernetes.MetadataCache.SourceLabels.ServiceName
 	cfg.Attributes.Kubernetes.MetaSourceLabels.ServiceNamespace = kubernetes.MetadataCache.SourceLabels.ServiceNamespace
@@ -2060,6 +2222,9 @@ func applyPartialV2KubernetesEnricher(cfg *obi.Config, kubernetes schema.Kuberne
 	if kubernetes.MetadataCache.Address != "" {
 		cfg.Attributes.Kubernetes.MetaCacheAddress = kubernetes.MetadataCache.Address
 	}
+	if !zeroValue(kubernetes.MetadataCache.TLS) {
+		cfg.Attributes.Kubernetes.MetaCacheTLS = kubecache.ClientTLSConfig(kubernetes.MetadataCache.TLS)
+	}
 	if kubernetes.MetadataCache.RestrictLocalNode {
 		cfg.Attributes.Kubernetes.MetaRestrictLocalNode = kubernetes.MetadataCache.RestrictLocalNode
 	}
@@ -2077,6 +2242,10 @@ func applyV2CloudEnricher(cfg *obi.Config, enrich *schema.Enrich, complete bool)
 	}
 
 	cloud := enrich.Enrichers.Cloud
+	if cloud.Detection.Enabled != nil {
+		cfg.CloudMetadata.DetectionEnabled = *cloud.Detection.Enabled
+	}
+
 	if complete || completeCloudEnricher(cloud) {
 		applyFullV2CloudEnricher(cfg, cloud)
 		return
@@ -2346,10 +2515,8 @@ func applyV2MetricsEnablement(cfg *obi.Config, src *schema.Extension, complete b
 		return nil
 	}
 
-	appMetricsEnabled, appConfigured := appMetricsEnablement(
-		src.Capture.Instrumentation,
-		complete || completeInstrumentation(src.Capture.Instrumentation),
-	)
+	instrumentation := src.Capture.Instrumentation
+	appMetricsEnabled, appConfigured := appMetricsEnablement(instrumentation, complete || completeInstrumentation(instrumentation))
 	networkConfigured := complete || !zeroValue(src.Capture.Network.Capture)
 	networkMetricsEnabled := src.Capture.Network.Capture.Enabled
 	statsFeatures, statsConfigured := statsMetricsEnablement(src.Capture.Network.Stats)
@@ -2465,6 +2632,7 @@ func completeRuntimes(runtimes schema.CaptureRuntimes) bool {
 		(runtimes.Go.Enabled ||
 			runtimes.NodeJS.Enabled ||
 			runtimes.Java.Enabled ||
+			runtimes.Rust.Enabled ||
 			!zeroValue(runtimes.Java.Debug))
 }
 
@@ -2545,6 +2713,11 @@ func protocolEnablement(instrumentation schema.Instrumentation, name protocolNam
 		return instrumentation.DNS.Enabled, false
 	case protocolGPU:
 		return instrumentation.GPU.Enabled, false
+	case protocolISO8583:
+		if instrumentation.ISO8583 != nil {
+			return instrumentation.ISO8583.Enabled, true
+		}
+		return schema.ProtocolEnablement{}, false
 	case protocolAerospike:
 		if instrumentation.Aerospike != nil {
 			return instrumentation.Aerospike.Enabled, true
@@ -2575,6 +2748,11 @@ func protocolFilters(instrumentation schema.Instrumentation, name protocolName) 
 		return instrumentation.DNS.Filters
 	case protocolGPU:
 		return instrumentation.GPU.Filters
+	case protocolISO8583:
+		if instrumentation.ISO8583 != nil {
+			return instrumentation.ISO8583.Filters
+		}
+		return schema.SignalFilters{}
 	case protocolAerospike:
 		if instrumentation.Aerospike != nil {
 			return instrumentation.Aerospike.Filters
@@ -2609,6 +2787,8 @@ func statsFeatureMask(features []string) export.Features {
 			out |= export.FeatureStatsTCPRetransmits
 		case statsFeatureTCPIo:
 			out |= export.FeatureStatsTCPIo
+		case statsFeatureTCPResets:
+			out |= export.FeatureStatsTCPResets
 		}
 	}
 	return out

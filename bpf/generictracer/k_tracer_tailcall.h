@@ -22,12 +22,16 @@
     entry(k_tail_continue_protocol_http, obi_continue_protocol_http, struct pt_regs *)             \
     entry(k_tail_continue2_protocol_http, obi_continue2_protocol_http, struct pt_regs *)           \
     entry(k_tail_continue_protocol_http_tp, obi_continue_protocol_http_tp, struct pt_regs *)       \
+    entry(k_tail_continue_protocol_http_tp_commit,                                                 \
+          obi_continue_protocol_http_tp_commit,                                                    \
+          struct pt_regs *)                                                                        \
+    entry(k_tail_protocol_http_inherit_tp, obi_protocol_http_inherit_tp, void *)                   \
     /* TCP */                                                                                      \
     entry(k_tail_protocol_tcp, obi_protocol_tcp, void *)                                           \
+    entry(k_tail_continue_protocol_tcp, obi_continue_protocol_tcp, void *)                         \
     /* Generic */                                                                                  \
     entry(k_tail_handle_buf_with_args, obi_handle_buf_with_args, void *)                           \
     /* HTTP/2 + gRPC */                                                                            \
-    entry(k_tail_protocol_http2, obi_protocol_http2, void *)                                       \
     entry(k_tail_protocol_http2_grpc_frames, obi_protocol_http2_grpc_frames, void *)               \
     entry(k_tail_protocol_http2_grpc_handle_start_frame,                                           \
           obi_protocol_http2_grpc_handle_start_frame,                                              \

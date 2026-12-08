@@ -45,6 +45,7 @@ internal/test/cmd/greeting-service/target
 internal/test/integration/components/javatestserver/target/
 internal/test/integration/components/rusttestserver/target/
 internal/test/integration/components/rustssltestserver/target/
+configs/offsets/rust/*.lock
 internal/test/integration/components/grpc_relay/rust/target/
 internal/test/integration/components/nodejsserver/node_modules/
 # Ruby on Rails test
@@ -74,6 +75,7 @@ internal/test/integration/components/rubytestserver/testapi/tmp/storage/*
 !internal/test/internal/integration/components/rubytestserver/testapi/tmp/storage/.keep
 internal/test/integration/components/dotnetserver/obj/*
 internal/test/oats/*/build/*
+internal/test/oats/*/.oats.*
 internal/test/cmd/grpc/client/grpclient
 internal/test/integration/components/gohttp2/client/client
 internal/test/integration/components/gohttp2/server/http2srv

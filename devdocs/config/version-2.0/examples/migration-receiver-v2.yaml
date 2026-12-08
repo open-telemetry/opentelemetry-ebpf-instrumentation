@@ -9,6 +9,8 @@ attributes:
             include:
                 - service.peer.name
             exclude: []
+exceptions:
+    enabled: false
 policy:
     default_action: exclude
     match_order: first_match_wins
@@ -64,6 +66,7 @@ instrumentation:
             traces: true
             metrics: true
             body_size_metrics: true
+            request_phase_spans: true
         filters:
             traces:
                 http.request.method:
@@ -99,6 +102,47 @@ instrumentation:
                 disabled_languages: []
                 java:
                     delay: 5s
+        query_parameters:
+            redaction:
+                names:
+                    - X-Amz-Signature
+                    - X-Amz-Credential
+                    - X-Amz-Security-Token
+                    - AWSAccessKeyId
+                    - Signature
+                    - SecurityToken
+                    - X-Goog-Signature
+                    - sig
+                    - token
+                    - access_token
+                    - refresh_token
+                    - id_token
+                    - jwt
+                    - session
+                    - sid
+                    - signature
+                    - api_key
+                    - apikey
+                    - client_secret
+                    - secret
+                    - password
+                    - pass
+                    - pwd
+                    - reset_token
+                    - invite_token
+                    - verify_token
+                    - otp
+                    - totp
+                    - mfa_code
+                    - verification_code
+                    - SAMLResponse
+                    - assertion
+                    - card
+                    - cc
+                    - pan
+                    - cvv
+                    - ssn
+                    - tax_id
         payload_extraction:
             enabled: []
             sqlpp:
@@ -125,6 +169,8 @@ instrumentation:
             metrics:
                 http.request.method:
                     not_match: OPTIONS
+    db:
+        sanitize_query_text: false
     sql:
         enabled:
             traces: true
@@ -221,6 +267,9 @@ instrumentation:
                 http.request.method:
                     not_match: OPTIONS
         enabled_mode: auto
+        device_metrics:
+            enabled: false
+            interval: 30s
     aerospike:
         enabled:
             traces: true
@@ -233,9 +282,22 @@ instrumentation:
                 http.request.method:
                     not_match: OPTIONS
         buffer_size: 0
+    iso8583:
+        enabled:
+            traces: false
+            metrics: false
+        filters:
+            traces:
+                http.request.method:
+                    not_match: OPTIONS
+            metrics:
+                http.request.method:
+                    not_match: OPTIONS
 runtimes:
     go:
         enabled: true
+        channel_links: true
+        infer_service_namespace: false
     nodejs:
         enabled: true
     java:
@@ -244,6 +306,8 @@ runtimes:
             enabled: false
             bytecode_instrumentation: false
         attach_timeout: 10s
+    rust:
+        enabled: false
 network:
     capture:
         enabled: false
@@ -272,6 +336,7 @@ network:
             deduplication:
                 strategy: first_come
                 first_come_ttl: 0s
+                follow_nat: false
             sampling: 0
             guess_ports: disable
         interface_discovery:
@@ -326,9 +391,12 @@ network:
 metrics:
     features:
         - application
+    target_info:
+        enabled: true
 limits:
     network_packets: 5000
     metric_span_names: 100
+    dst_names_per_source: 0
 engine:
     debug:
         bpf: false
@@ -339,6 +407,8 @@ engine:
         wakeup_len: 500
         batch_length: 100
         batch_timeout: 1s
+        stats:
+            wakeup_bytes: 4096
     propagation:
         context_propagation: disabled
         override_bpfloop_enabled: false

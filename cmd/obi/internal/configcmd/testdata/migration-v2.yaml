@@ -41,6 +41,10 @@ extensions:
                         include:
                             - service.peer.name
                         exclude: []
+            exceptions:
+                enabled: false
+                go:
+                    formatted_errors: false
             policy:
                 default_action: exclude
                 match_order: first_match_wins
@@ -96,6 +100,7 @@ extensions:
                         traces: true
                         metrics: true
                         body_size_metrics: true
+                        request_phase_spans: true
                     filters:
                         traces:
                             http.request.method:
@@ -131,6 +136,47 @@ extensions:
                             disabled_languages: []
                             java:
                                 delay: 5s
+                    query_parameters:
+                        redaction:
+                            names:
+                                - X-Amz-Signature
+                                - X-Amz-Credential
+                                - X-Amz-Security-Token
+                                - AWSAccessKeyId
+                                - Signature
+                                - SecurityToken
+                                - X-Goog-Signature
+                                - sig
+                                - token
+                                - access_token
+                                - refresh_token
+                                - id_token
+                                - jwt
+                                - session
+                                - sid
+                                - signature
+                                - api_key
+                                - apikey
+                                - client_secret
+                                - secret
+                                - password
+                                - pass
+                                - pwd
+                                - reset_token
+                                - invite_token
+                                - verify_token
+                                - otp
+                                - totp
+                                - mfa_code
+                                - verification_code
+                                - SAMLResponse
+                                - assertion
+                                - card
+                                - cc
+                                - pan
+                                - cvv
+                                - ssn
+                                - tax_id
                     payload_extraction:
                         enabled: []
                         sqlpp:
@@ -157,6 +203,8 @@ extensions:
                         metrics:
                             http.request.method:
                                 not_match: OPTIONS
+                db:
+                    sanitize_query_text: false
                 sql:
                     enabled:
                         traces: true
@@ -253,6 +301,9 @@ extensions:
                             http.request.method:
                                 not_match: OPTIONS
                     enabled_mode: auto
+                    device_metrics:
+                        enabled: false
+                        interval: 30s
                 aerospike:
                     enabled:
                         traces: true
@@ -265,9 +316,22 @@ extensions:
                             http.request.method:
                                 not_match: OPTIONS
                     buffer_size: 0
+                iso8583:
+                    enabled:
+                        traces: false
+                        metrics: false
+                    filters:
+                        traces:
+                            http.request.method:
+                                not_match: OPTIONS
+                        metrics:
+                            http.request.method:
+                                not_match: OPTIONS
             runtimes:
                 go:
                     enabled: true
+                    channel_links: true
+                    infer_service_namespace: false
                 nodejs:
                     enabled: true
                 java:
@@ -276,6 +340,8 @@ extensions:
                         enabled: false
                         bytecode_instrumentation: false
                     attach_timeout: 10s
+                rust:
+                    enabled: false
             network:
                 capture:
                     enabled: false
@@ -304,6 +370,7 @@ extensions:
                         deduplication:
                             strategy: first_come
                             first_come_ttl: 0s
+                            follow_nat: false
                         sampling: 0
                         guess_ports: disable
                     interface_discovery:
@@ -358,9 +425,12 @@ extensions:
             metrics:
                 features:
                     - application
+                target_info:
+                    enabled: true
             limits:
                 network_packets: 5000
                 metric_span_names: 100
+                dst_names_per_source: 0
             engine:
                 debug:
                     bpf: false
@@ -371,6 +441,8 @@ extensions:
                     wakeup_len: 500
                     batch_length: 100
                     batch_timeout: 1s
+                    stats:
+                        wakeup_bytes: 4096
                 propagation:
                     context_propagation: disabled
                     override_bpfloop_enabled: false
@@ -429,13 +501,44 @@ extensions:
                         source_labels:
                             service_name: ""
                             service_namespace: ""
+                        tls:
+                            ca_file: ""
+                            cert_file: ""
+                            key_file: ""
+                            server_name: ""
                 cloud:
+                    detection:
+                        enabled: true
                     cluster_name: ""
                     region: ""
                     refresh_interval: 30s
                     route53:
                         refresh_interval: 5m0s
                         hosted_zone_ids: []
+                peer_metadata:
+                    enabled: false
+                    mode: peer
+                    listen_address: ""
+                    port: 8998
+                    peer_cidrs: []
+                    refresh_interval: 10s
+                    caller_ttl: 1m0s
+                    cache_ttl: 1m0s
+                    request_timeout: 2s
+                    max_peers: 1024
+                    max_concurrent: 8
+                    max_caller_entries: 16384
+                    max_response_bytes: 1048576
+                    max_cache_bytes: 67108864
+                    token: ""
+                    tls:
+                        enabled: false
+                        cert_file: ""
+                        key_file: ""
+                        ca_file: ""
+                        server_name: ""
+                    central:
+                        address: ""
             service_name:
                 unresolved_hosts:
                     names:

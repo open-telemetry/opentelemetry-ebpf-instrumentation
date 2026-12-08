@@ -57,11 +57,26 @@ func (m *DynamicMatcher) Run(ctx context.Context) {
 		removedPIDsNotify = m.DynamicSelector.RemovedNotifyContext(ctx)
 	}
 
+	_, samplerChanged := m.DynamicSelector.parent.traceSampler()
 	for {
 		select {
 		case <-ctx.Done():
 			m.Log.Debug("context done, stopping node")
 			return
+		case <-samplerChanged:
+			sampler, changed := m.DynamicSelector.parent.traceSampler()
+			samplerChanged = changed
+			var updates []Event[ProcessMatch]
+			for pid, match := range m.ProcessHistory {
+				if match.SamplerConfig != sampler {
+					match.SamplerConfig = sampler
+					m.ProcessHistory[pid] = match
+					updates = append(updates, Event[ProcessMatch]{Type: EventUpdated, Obj: match})
+				}
+			}
+			if len(updates) > 0 {
+				m.Output.SendCtx(ctx, updates)
+			}
 		case i, ok := <-m.Input:
 			if !ok {
 				m.Log.Debug("input channel closed, stopping node")
@@ -89,8 +104,8 @@ func (m *DynamicMatcher) Run(ctx context.Context) {
 func (m *DynamicMatcher) filter(events []Event[ProcessAttrs]) []Event[ProcessMatch] {
 	var matches []Event[ProcessMatch]
 	for _, ev := range events {
-		if ev.Type == EventDeleted {
-			if ev, ok := m.filterDeleted(ev.Obj); ok {
+		if ev.Type == EventDeleted || ev.Type == EventExecutableReplaced {
+			if ev, ok := m.filterDeleted(ev.Obj, ev.Type); ok {
 				matches = append(matches, ev)
 			}
 		} else {
@@ -116,7 +131,12 @@ func (m *DynamicMatcher) filterCreated(obj ProcessAttrs) (Event[ProcessMatch], b
 		return Event[ProcessMatch]{}, false
 	}
 
+	if isOBIHelper(proc) {
+		return Event[ProcessMatch]{}, false
+	}
+
 	if processMatch := m.matchDynamicCriteria(obj, proc); processMatch != nil {
+		processMatch.SamplerConfig, _ = m.DynamicSelector.parent.traceSampler()
 		m.ProcessHistory[obj.pid] = *processMatch
 
 		return Event[ProcessMatch]{
@@ -130,6 +150,7 @@ func (m *DynamicMatcher) filterCreated(obj ProcessAttrs) (Event[ProcessMatch], b
 		m.Log.Debug("found process by matching the process parent id", "pid", proc.Pid, "ppid", proc.PPid, "comm", proc.ExePath, "metadata", obj.metadata)
 
 		procMatch.Process = proc
+		procMatch.SamplerConfig, _ = m.DynamicSelector.parent.traceSampler()
 
 		m.ProcessHistory[obj.pid] = procMatch
 
@@ -168,15 +189,17 @@ func (m *DynamicMatcher) matchDynamicCriteria(obj ProcessAttrs, proc *services.P
 	}
 }
 
-func (m *DynamicMatcher) filterDeleted(obj ProcessAttrs) (Event[ProcessMatch], bool) {
+func (m *DynamicMatcher) filterDeleted(obj ProcessAttrs, eventType WatchEventType) (Event[ProcessMatch], bool) {
 	procMatch, ok := m.ProcessHistory[obj.pid]
 	if !ok {
 		m.Log.Debug("deleted untracked process. Ignoring", "pid", obj.pid)
 		return Event[ProcessMatch]{}, false
 	}
 	delete(m.ProcessHistory, obj.pid)
-	// Drop materialized workload sources for this PID. Explicit AddPID selection is kept.
-	m.DynamicSelector.clearWorkloadSources(obj.pid)
+	// Workload membership follows the process lifetime, not its executable.
+	if eventType != EventExecutableReplaced {
+		m.DynamicSelector.clearWorkloadSources(obj.pid)
+	}
 	m.Log.Debug("stopped process", "pid", procMatch.Process.Pid, "comm", procMatch.Process.ExePath)
 	return Event[ProcessMatch]{Type: EventDeleted, Obj: procMatch}, true
 }
@@ -184,7 +207,8 @@ func (m *DynamicMatcher) filterDeleted(obj ProcessAttrs) (Event[ProcessMatch], b
 // syntheticDeletesForRemovedPIDs returns EventDeleted for the specific PIDs removed from the
 // dynamic selector. This is the matcher side of the edge-based removal path: the selector sends
 // the exact removed PIDs, so we can look them up directly instead of doing a level-based scan of
-// ProcessHistory against the selector's current PID set.
+// ProcessHistory against the selector's current PID set. A queued removal can arrive after the
+// PID was selected again, so it is ignored when the selection did not change in the meantime.
 func (m *DynamicMatcher) syntheticDeletesForRemovedPIDs(removedPIDs []app.PID) []Event[ProcessMatch] {
 	if len(removedPIDs) == 0 {
 		return nil
@@ -192,7 +216,7 @@ func (m *DynamicMatcher) syntheticDeletesForRemovedPIDs(removedPIDs []app.PID) [
 	var out []Event[ProcessMatch]
 	for _, pid := range removedPIDs {
 		procMatch, instrumented := m.ProcessHistory[pid]
-		if !instrumented {
+		if !instrumented || m.selectionUnchanged(pid, procMatch) {
 			continue
 		}
 		delete(m.ProcessHistory, pid)
@@ -200,4 +224,15 @@ func (m *DynamicMatcher) syntheticDeletesForRemovedPIDs(removedPIDs []app.PID) [
 		out = append(out, Event[ProcessMatch]{Type: EventDeleted, Obj: procMatch})
 	}
 	return out
+}
+
+// selectionUnchanged reports whether the PID is still selected with the same attributes the
+// tracked match was created with.
+func (m *DynamicMatcher) selectionUnchanged(pid app.PID, tracked ProcessMatch) bool {
+	current, ok := m.DynamicSelector.SelectorForPID(pid).(*dynamicPIDCriteriaAdapter)
+	if !ok || len(tracked.Criteria) == 0 {
+		return false
+	}
+	previous, ok := tracked.Criteria[0].(*dynamicPIDCriteriaAdapter)
+	return ok && previous.attrs.equal(current.attrs)
 }

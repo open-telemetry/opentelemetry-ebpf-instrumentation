@@ -46,7 +46,7 @@ func ReadTCPRequestIntoSpan(parseCtx *EBPFParseContext, cfg *config.EBPFTracer, 
 		return request.Span{}, true, nil
 	}
 
-	requestBuffer, responseBuffer := getBuffers(parseCtx, event)
+	requestBuffer, responseBuffer, firstLarge := getBuffers(parseCtx, event)
 
 	if cfg.ProtocolDebug {
 		slog.Debug("ReadTCPRequestIntoSpan: received TCP event",
@@ -55,8 +55,7 @@ func ReadTCPRequestIntoSpan(parseCtx *EBPFParseContext, cfg *config.EBPFTracer, 
 			"protocol", event.ProtocolType,
 			"reqLen", event.Len,
 			"respLen", event.RespLen)
-		fmt.Printf("[>] %v\n", requestBuffer.UnsafeView())
-		fmt.Printf("[<] %v\n", responseBuffer.UnsafeView())
+		logTCPBuffers("", requestBuffer, responseBuffer)
 	}
 
 	if span, ignore, matched, err := dispatchKernelAssignedProtocol(parseCtx, event, requestBuffer, responseBuffer); matched {
@@ -69,17 +68,20 @@ func ReadTCPRequestIntoSpan(parseCtx *EBPFParseContext, cfg *config.EBPFTracer, 
 		return span, ignore, err
 	}
 
-	if span, ignore, matched, err := detectHeuristicProtocol(parseCtx, event, requestBuffer, responseBuffer); matched {
-		span.ParentConditional = event.ParentStatus == parentStatusConditional
+	if span, ignore, matched, err := detectTCPFallback(parseCtx, cfg, event, requestBuffer, responseBuffer, firstLarge, record); matched {
 		return span, ignore, err
 	}
 
 	if cfg.ProtocolDebug {
-		fmt.Printf("![>] %v\n", requestBuffer.UnsafeView())
-		fmt.Printf("![<] %v\n", responseBuffer.UnsafeView())
+		logTCPBuffers("!", requestBuffer, responseBuffer)
 	}
 
 	return request.Span{}, true, nil // ignore if we couldn't parse it
+}
+
+func logTCPBuffers(prefix string, req, resp *largebuf.LargeBuffer) {
+	fmt.Printf("%s[>] %v\n", prefix, req.UnsafeView())
+	fmt.Printf("%s[<] %v\n", prefix, resp.UnsafeView())
 }
 
 func emitTCPExtraSpans(parseCtx *EBPFParseContext, event *TCPRequestInfo, spans ...request.Span) {
@@ -236,7 +238,7 @@ func detectGenericProtocol(parseCtx *EBPFParseContext, cfg *config.EBPFTracer, e
 		return span, ignore, matched, err
 	}
 
-	if span, ignore, matched, err := matchCouchbase(parseCtx, event, requestBuffer, responseBuffer); matched {
+	if span, ignore, matched, err := matchCouchbase(parseCtx, cfg, event, requestBuffer, responseBuffer); matched {
 		return span, ignore, matched, err
 	}
 
@@ -267,8 +269,28 @@ func matchPostgresStartup(parseCtx *EBPFParseContext, event *TCPRequestInfo, req
 	return request.Span{}, false, false, nil
 }
 
+func matchMySQLConnState(parseCtx *EBPFParseContext, event *TCPRequestInfo, requestBuffer, responseBuffer *largebuf.LargeBuffer) (request.Span, bool, bool, error) { //nolint:unparam
+	if parseCtx.mysqlConns == nil {
+		return request.Span{}, false, false, nil
+	}
+
+	if trackMySQLConnState(parseCtx, event.ConnInfo, requestBuffer, skipMySQLNoResponseCommands(requestBuffer, nil), responseBuffer) {
+		return request.Span{}, true, true, nil
+	}
+
+	if trackMySQLConnState(parseCtx, reverseTCPConnInfo(event.ConnInfo), responseBuffer, skipMySQLNoResponseCommands(responseBuffer, nil), requestBuffer) {
+		return request.Span{}, true, true, nil
+	}
+
+	return request.Span{}, false, false, nil
+}
+
 func matchSQL(parseCtx *EBPFParseContext, cfg *config.EBPFTracer, event *TCPRequestInfo, requestBuffer, responseBuffer *largebuf.LargeBuffer) (request.Span, bool, bool, error) {
 	if span, ignore, matched, err := matchPostgresStartup(parseCtx, event, requestBuffer, responseBuffer); matched {
+		return span, ignore, matched, err
+	}
+
+	if span, ignore, matched, err := matchMySQLConnState(parseCtx, event, requestBuffer, responseBuffer); matched {
 		return span, ignore, matched, err
 	}
 
@@ -276,8 +298,11 @@ func matchSQL(parseCtx *EBPFParseContext, cfg *config.EBPFTracer, event *TCPRequ
 
 	if validSQL(op, len(tables) > 0, kind) {
 		span := TCPToSQLToSpan(event, op, tables, sql, kind, "", nil)
-		if kind == request.DBPostgres {
+		switch kind {
+		case request.DBPostgres:
 			span.DBNamespace = postgresNamespaceForConn(parseCtx, event.ConnInfo)
+		case request.DBMySQL:
+			setMySQLConnAttributes(parseCtx, event.ConnInfo, &span)
 		}
 		return span, false, true, nil
 	}
@@ -287,8 +312,11 @@ func matchSQL(parseCtx *EBPFParseContext, cfg *config.EBPFTracer, event *TCPRequ
 	if validSQL(op, len(tables) > 0, kind) {
 		reverseTCPEvent(event)
 		span := TCPToSQLToSpan(event, op, tables, sql, kind, "", nil)
-		if kind == request.DBPostgres {
+		switch kind {
+		case request.DBPostgres:
 			span.DBNamespace = postgresNamespaceForConn(parseCtx, event.ConnInfo)
+		case request.DBMySQL:
+			setMySQLConnAttributes(parseCtx, event.ConnInfo, &span)
 		}
 		return span, false, true, nil
 	}
@@ -312,9 +340,9 @@ func matchMongo(parseCtx *EBPFParseContext, event *TCPRequestInfo, requestBuffer
 	return request.Span{}, false, false, nil
 }
 
-func matchCouchbase(parseCtx *EBPFParseContext, event *TCPRequestInfo, requestBuffer, responseBuffer *largebuf.LargeBuffer) (request.Span, bool, bool, error) { //nolint:unparam
+func matchCouchbase(parseCtx *EBPFParseContext, cfg *config.EBPFTracer, event *TCPRequestInfo, requestBuffer, responseBuffer *largebuf.LargeBuffer) (request.Span, bool, bool, error) { //nolint:unparam
 	// Check for Couchbase memcached binary protocol
-	cbInfo, ignore, err := ProcessPossibleCouchbaseEvent(event, requestBuffer, responseBuffer, parseCtx.couchbaseBucketCache)
+	cbInfo, ignore, err := processPossibleCouchbaseEvent(event, requestBuffer, responseBuffer, parseCtx.couchbaseBucketCache, cfg.SanitizeDBQueryText)
 
 	if err == nil {
 		if ignore {
@@ -340,6 +368,25 @@ func matchMemcachedNoreply(parseCtx *EBPFParseContext, event *TCPRequestInfo, re
 		}
 	}
 	return request.Span{}, false, false, nil
+}
+
+func detectTCPFallback(parseCtx *EBPFParseContext, cfg *config.EBPFTracer, event *TCPRequestInfo, requestBuffer, responseBuffer, firstLarge *largebuf.LargeBuffer, record *ringbuf.Record) (request.Span, bool, bool, error) {
+	span, ignore, matched, err := detectHeuristicProtocol(parseCtx, event, requestBuffer, responseBuffer)
+	if matched {
+		span.ParentConditional = event.ParentStatus == parentStatusConditional
+	} else if event.ProtocolType == ProtocolTypeUnknown && len(parseCtx.tcpMultiplex.protocols) != 0 {
+		x, err := newTCPExchange(record, requestBuffer, responseBuffer, firstLarge)
+		if err == nil {
+			spans := parseCtx.tcpMultiplex.decode(cfg, x)
+			if len(spans) != 0 {
+				parseCtx.emitExtraSpans(spans[1:]...)
+				return spans[0], false, true, nil
+			}
+		} else {
+			slog.Debug("error creating tcp exchange from ebpf record", "error", err)
+		}
+	}
+	return span, ignore, matched, err
 }
 
 // detectHeuristicProtocol runs heuristic-based protocol detection as a last resort:
@@ -467,7 +514,9 @@ func matchRedis(parseCtx *EBPFParseContext, event *TCPRequestInfo, requestBuffer
 			db = -1 // if we don't have the db in cache, we assume it's not set
 		}
 
-		spans = append(spans, TCPToRedisToSpan(event, cmd.op, cmd.text, status, db, redisErr))
+		span := TCPToRedisToSpan(event, cmd.op, cmd.text, status, db, redisErr)
+		span.DBQueryTextSanitized = cmd.sanitizedText
+		spans = append(spans, span)
 	}
 
 	if len(spans) > 1 {
@@ -599,7 +648,7 @@ func matchKafkaFallback(parseCtx *EBPFParseContext, event *TCPRequestInfo, reque
 	return span, ignore, matched, nil
 }
 
-func getBuffers(parseCtx *EBPFParseContext, event *TCPRequestInfo) (req *largebuf.LargeBuffer, resp *largebuf.LargeBuffer) {
+func getBuffers(parseCtx *EBPFParseContext, event *TCPRequestInfo) (req, resp, firstLarge *largebuf.LargeBuffer) {
 	l := int(event.Len)
 	if l < 0 || len(event.Buf) < l {
 		l = len(event.Buf)
@@ -613,15 +662,26 @@ func getBuffers(parseCtx *EBPFParseContext, event *TCPRequestInfo) (req *largebu
 	resp = largebuf.NewLargeBufferFrom(event.Rbuf[:l])
 
 	if event.HasLargeBuffers == 1 {
-		if b, ok := extractTCPLargeBuffer(parseCtx, event.Tp.TraceId, event.Tp.SpanId, packetTypeRequest, directionByPacketType(packetTypeRequest, !event.IsServer), event.ConnInfo, event.ProtocolType); ok {
-			req = b
+		conn := event.ConnInfo
+		first, second := uint8(packetTypeRequest), uint8(packetTypeResponse)
+		if event.ProtocolType == ProtocolTypeUnknown {
+			// The generic wire buffers use the sorted tuple and physical packet direction.
+			sortConnectionInfo(&conn)
+			if event.Direction != directionByPacketType(first, !event.IsServer) {
+				first, second = second, first
+			}
 		}
-		if b, ok := extractTCPLargeBuffer(parseCtx, event.Tp.TraceId, event.Tp.SpanId, packetTypeResponse, directionByPacketType(packetTypeResponse, !event.IsServer), event.ConnInfo, event.ProtocolType); ok {
+
+		if b, ok := extractTCPLargeBuffer(parseCtx, event.Tp.TraceId, event.Tp.SpanId, first, directionByPacketType(first, !event.IsServer), conn, event.ProtocolType); ok {
+			req, firstLarge = b, b
+		}
+
+		if b, ok := extractTCPLargeBuffer(parseCtx, event.Tp.TraceId, event.Tp.SpanId, second, directionByPacketType(second, !event.IsServer), conn, event.ProtocolType); ok {
 			resp = b
 		}
 	}
 
-	return req, resp
+	return req, resp, firstLarge
 }
 
 func reverseTCPEvent(trace *TCPRequestInfo) {

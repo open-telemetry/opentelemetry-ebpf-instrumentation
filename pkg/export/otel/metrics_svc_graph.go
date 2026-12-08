@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -42,6 +43,7 @@ func sglog() *slog.Logger {
 // instances and forwards them as OTEL metrics.
 type SvcGraphMetricsReporter struct {
 	ctx                   context.Context
+	evictions             sync.WaitGroup
 	cfg                   *otelcfg.MetricsConfig
 	nodeMeta              metadata.NodeMeta
 	exporter              sdkmetric.Exporter
@@ -121,7 +123,7 @@ func newSvcGraphMetricsReporter(
 ) (*SvcGraphMetricsReporter, error) {
 	log := sglog()
 
-	is := instrumentations.NewInstrumentationSelection(cfg.Instrumentations)
+	is := instrumentations.NewMetricInstrumentationSelection(cfg.Instrumentations)
 
 	mr := SvcGraphMetricsReporter{
 		ctx:                   ctx,
@@ -145,13 +147,15 @@ func newSvcGraphMetricsReporter(
 		func(id svc.UID, v *SvcGraphMetrics) {
 			llog := log.With("service", id)
 			llog.Debug("evicting metrics reporter from cache")
-			v.cleanupAllMetricsInstances()
 
-			go func() {
-				if err := v.provider.Shutdown(ctx); err != nil {
+			mr.evictions.Go(func() {
+				shutdownCtx, cancel := shutdownContext(ctx)
+				defer cancel()
+				if err := v.provider.Shutdown(shutdownCtx); err != nil {
 					llog.Warn("error shutting down evicted metrics provider", "error", err)
 				}
-			}()
+				v.cleanupAllMetricsInstances()
+			})
 		}, mr.newMetricSet)
 	if err != nil {
 		return nil, fmt.Errorf("creating service graph metrics reporters pool: %w", err)
@@ -293,6 +297,7 @@ func (mr *SvcGraphMetricsReporter) newSvcGraphMetricsInstance(service *svc.Attrs
 		metric.WithResource(resources),
 		metric.WithReader(metric.NewPeriodicReader(sharedExporter{mr.exporter},
 			metric.WithInterval(mr.cfg.Interval))),
+		metric.WithExemplarFilter(mr.cfg.GetExemplarFilter()),
 	}
 
 	if mr.serviceGraphEnabled {
@@ -327,8 +332,19 @@ func (mr *SvcGraphMetricsReporter) newMetricSet(service *svc.Attrs) (*SvcGraphMe
 }
 
 func (mr *SvcGraphMetricsReporter) close() {
+	shutdownCtx, cancel := shutdownContext(mr.ctx)
+	defer cancel()
+	mr.reporters.ForEach(func(id svc.UID, m *SvcGraphMetrics) {
+		if err := m.provider.Shutdown(shutdownCtx); err != nil {
+			mr.log.Warn("error shutting down metrics provider", "service", id, "error", err)
+		}
+	})
+	waitWithin(shutdownCtx, &mr.evictions)
+
 	go func() {
-		if err := mr.exporter.Shutdown(mr.ctx); err != nil {
+		exportCtx, cancel := shutdownContext(mr.ctx)
+		defer cancel()
+		if err := mr.exporter.Shutdown(exportCtx); err != nil {
 			mr.log.Warn("closing metrics provider", "error", err)
 			return
 		}
@@ -491,6 +507,10 @@ func ConnectionTypeForSpan(span *request.Span, tracker *PidServiceTracker) strin
 }
 
 func ClientSpanToUninstrumentedService(tracker *PidServiceTracker, span *request.Span) bool {
+	if request.IgnoreServiceGraphClientCount(span) {
+		return false
+	}
+
 	if span.HostName != "" {
 		n := svc.ServiceNameNamespace{Name: span.HostName, Namespace: span.OtherNamespace}
 		return !tracker.IsTrackingServerService(n)
@@ -599,7 +619,7 @@ func (mr *SvcGraphMetricsReporter) onSpan(spans []request.Span) {
 			continue
 		}
 		// If we are ignoring this span because of route patterns or features, don't do anything
-		if request.IgnoreMetrics(s) || !s.Service.Features.ServiceTopology() {
+		if request.IgnoreMetricsFor(s, mr.is) || !s.Service.Features.ServiceTopology() {
 			continue
 		}
 		reporter, err := mr.reporters.For(&s.Service)

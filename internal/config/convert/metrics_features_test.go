@@ -61,6 +61,24 @@ func TestV2ConnectionInfoFeatureRoundTrip(t *testing.T) {
 	require.True(t, roundTrip.Metrics.Features.ConnectionInfo())
 }
 
+func TestV2StatsTCPResetsFeatureRoundTrip(t *testing.T) {
+	const name = "stats_tcp_resets"
+	ext, err := schema.ParseReceiverYAML([]byte("version: '2.0'\nmetrics:\n  features: [" + name + "]\n"))
+	require.NoError(t, err)
+
+	got, err := V2ToRuntime(ext)
+	require.NoError(t, err)
+	require.True(t, got.Metrics.Features.StatsTCPResets())
+
+	_, doc := RuntimeToV2(got)
+	require.Equal(t, []string{name}, doc.Capture.Metrics.Features)
+	require.Equal(t, []string{"tcp_resets"}, doc.Capture.Network.Stats.Features)
+
+	roundTrip, err := V2ToRuntime(doc)
+	require.NoError(t, err)
+	require.True(t, roundTrip.Metrics.Features.StatsTCPResets())
+}
+
 func TestV2MetricFeaturesOverrideEnablement(t *testing.T) {
 	t.Parallel()
 
@@ -116,6 +134,42 @@ network:
 	require.Equal(t, export.FeatureApplicationRED|export.FeatureNetwork|export.FeatureStatsTCPRtt, got.Metrics.Features)
 }
 
+func TestV2ISO8583MetricsWithAllOtherProtocolsDisabled(t *testing.T) {
+	const legacy = `version: '2.0'
+instrumentation:
+  http: {enabled: {metrics: false}}
+  grpc: {enabled: {metrics: false}}
+  sql: {enabled: {metrics: false}}
+  redis: {enabled: {metrics: false}}
+  kafka: {enabled: {metrics: false}}
+  mongo: {enabled: {metrics: false}}
+  couchbase: {enabled: {metrics: false}}
+  dns: {enabled: {metrics: false}}
+  gpu: {enabled: {metrics: false}}
+  aerospike: {enabled: {metrics: false}}
+`
+	for _, tc := range []struct {
+		name    string
+		extra   string
+		wantRED bool
+	}{
+		{name: "legacy config"},
+		{name: "ISO traces only", extra: "  iso8583: {enabled: {traces: true}}"},
+		{name: "ISO timezone only", extra: "  iso8583: {transmission_timezone: UTC}"},
+		{name: "ISO metrics enabled", extra: "  iso8583: {enabled: {metrics: true}}", wantRED: true},
+		{name: "ISO metrics disabled", extra: "  iso8583: {enabled: {metrics: false}}"},
+		{name: "application feature enabled", extra: "metrics: {features: [application]}", wantRED: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ext, err := schema.ParseReceiverYAML([]byte(legacy + tc.extra))
+			require.NoError(t, err)
+			cfg, err := V2ToRuntime(ext)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantRED, cfg.Metrics.Features.AppRED())
+		})
+	}
+}
+
 func TestV2MetricFeaturesRejectUnknown(t *testing.T) {
 	t.Parallel()
 
@@ -147,7 +201,7 @@ instrumentation:
 	require.NoError(t, err)
 	require.True(t, got.Metrics.Features.SpanMetrics())
 	require.True(t, got.Metrics.Features.ServiceGraph())
-	selection := instrumentations.NewInstrumentationSelection(got.OTELMetrics.Instrumentations)
+	selection := instrumentations.NewMetricInstrumentationSelection(got.OTELMetrics.Instrumentations)
 	require.False(t, selection.HTTPEnabled())
 	require.True(t, selection.GRPCEnabled())
 	require.Equal(t, got.OTELMetrics.Instrumentations, got.Prometheus.Instrumentations)
@@ -156,5 +210,48 @@ instrumentation:
 	_, docExt := RuntimeToV2(got)
 	got, err = V2ToRuntime(docExt)
 	require.NoError(t, err)
-	require.False(t, instrumentations.NewInstrumentationSelection(got.OTELMetrics.Instrumentations).HTTPEnabled())
+	require.False(t, instrumentations.NewMetricInstrumentationSelection(got.OTELMetrics.Instrumentations).HTTPEnabled())
+}
+
+func TestV2TargetInfo(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		body string
+		want bool
+	}{
+		{name: "omitted", body: "metrics:\n  features: [application]\n", want: true},
+		{name: "enabled", body: "metrics:\n  target_info:\n    enabled: true\n", want: true},
+		{name: "disabled", body: "metrics:\n  target_info:\n    enabled: false\n", want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			receiver, err := schema.ParseReceiverYAML([]byte("version: '2.0'\n" + tc.body))
+			require.NoError(t, err)
+			got, err := V2ToRuntime(receiver)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, !got.Metrics.DisableTargetInfo)
+
+			doc, _ := RuntimeToV2(got)
+			data, err := yaml.Marshal(doc)
+			require.NoError(t, err)
+			parsed, ext, err := schema.ParseStandaloneYAML(data)
+			require.NoError(t, err)
+			require.NotNil(t, ext.Capture.Metrics.TargetInfo.Enabled)
+			require.Equal(t, tc.want, *ext.Capture.Metrics.TargetInfo.Enabled)
+			got, err = DocumentToRuntime(parsed)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, !got.Metrics.DisableTargetInfo)
+		})
+	}
+}
+
+func TestV2TargetInfoProgrammaticPartialKeepsDefault(t *testing.T) {
+	t.Parallel()
+
+	got, err := V2ToRuntime(&schema.Extension{Version: schema.SupportedVersion})
+	require.NoError(t, err)
+	require.False(t, got.Metrics.DisableTargetInfo)
 }

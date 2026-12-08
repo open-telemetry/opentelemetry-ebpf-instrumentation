@@ -20,7 +20,7 @@ printer) must be enabled, like the rest of the Node.js injection support.
 
 ## How it works
 
-```
+```text
 customer app (@opentelemetry/api, no SDK)
    │  tracer.startSpan() / span.end()
    ▼
@@ -334,7 +334,7 @@ would otherwise leave two providers active in one process.
 - **eBPF client spans nest under active manual spans.** An outgoing call made
   inside a manual span nests as a child of it, matching the Go path:
 
-  ```
+  ```text
   GET /  (OBI server span)
   └─ process-order (manual)
      ├─ charge-card (manual)

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"sync"
 	"text/template"
+	"time"
 
 	"golang.org/x/sync/errgroup"
 
@@ -23,7 +24,11 @@ import (
 	"go.opentelemetry.io/obi/pkg/export/otel/otelcfg"
 	"go.opentelemetry.io/obi/pkg/health"
 	"go.opentelemetry.io/obi/pkg/internal/appolly"
+	"go.opentelemetry.io/obi/pkg/internal/ebpf/tracefs"
+	"go.opentelemetry.io/obi/pkg/internal/gpuolly"
+	gpuagent "go.opentelemetry.io/obi/pkg/internal/gpuolly/agent"
 	"go.opentelemetry.io/obi/pkg/internal/pipe/rdns"
+	"go.opentelemetry.io/obi/pkg/internal/shutdown"
 	"go.opentelemetry.io/obi/pkg/kube"
 	"go.opentelemetry.io/obi/pkg/metadata"
 	netagent "go.opentelemetry.io/obi/pkg/netolly/agent"
@@ -90,6 +95,9 @@ func runWithContextInfo(
 	for _, opt := range opts {
 		opt(ctxInfo)
 	}
+	if ctxInfo.OverrideAppExportQueue != nil {
+		ctxInfo.ExternalSpanExport = true
+	}
 
 	if ctxInfo.CriteriaUpdates != nil && ctxInfo.DynamicSelector != nil {
 		return errors.New("criteria updates cannot be combined with a dynamic PID selector")
@@ -104,12 +112,20 @@ func runWithContextInfo(
 
 	// if one of nodes fail, the other should stop
 	g, ctx := errgroup.WithContext(ctx)
+	ctx, cancelShutdownBudget := shutdown.WithExportBudget(ctx, func() time.Duration {
+		return tracefs.EffectiveShutdownTimeout(cfg.ShutdownTimeout)
+	})
+	defer cancelShutdownBudget()
 
 	if ctxInfo.EBPFReverseDNS != nil {
 		defer ctxInfo.EBPFReverseDNS.Close(cfg.ShutdownTimeout)
 	}
 
 	startHealthCheck(ctx, g, cfg.HealthCheck)
+
+	if cfg.GPUDevices.Enabled {
+		ctxInfo.GPUProcesses = gpuolly.NewProcesses()
+	}
 
 	if app {
 		g.Go(func() error {
@@ -138,11 +154,34 @@ func runWithContextInfo(
 		})
 	}
 
-	if err := g.Wait(); err != nil {
+	if cfg.GPUDevices.Enabled {
+		g.Go(func() error {
+			if err := gpuagent.Run(ctx, ctxInfo, cfg); err != nil {
+				return fmt.Errorf("GPU device metrics: %w", err)
+			}
+			return nil
+		})
+	}
+
+	err := g.Wait()
+	shutdownInternalMetrics(ctx, cfg.ShutdownTimeout, ctxInfo.Metrics)
+	if err != nil {
 		return err
 	}
 	slog.Debug("OBI main node finished")
 	return nil
+}
+
+func shutdownInternalMetrics(ctx context.Context, shutdownTimeout time.Duration, metrics imetrics.Reporter) {
+	reporter, ok := metrics.(*otel.InternalMetricsReporter)
+	if !ok {
+		return
+	}
+	shutdownCtx, cancel := shutdown.Bounded(ctx, tracefs.EffectiveShutdownTimeout(shutdownTimeout))
+	defer cancel()
+	if err := reporter.Shutdown(shutdownCtx); err != nil {
+		slog.Warn("error shutting down internal metrics provider", "error", err)
+	}
 }
 
 func setupAppO11y(ctx context.Context, ctxInfo *global.ContextInfo, config *obi.Config, selection *instrumentations.InstrumentationSelection) error {
@@ -270,15 +309,19 @@ func BuildCommonContextInfo(
 		ResyncPeriod:             config.Attributes.Kubernetes.InformersResyncPeriod,
 		DisabledInformers:        config.Attributes.Kubernetes.DisableInformers,
 		MetaCacheAddr:            config.Attributes.Kubernetes.MetaCacheAddress,
+		MetaCacheTLS:             config.Attributes.Kubernetes.MetaCacheTLS,
 		ResourceLabels:           resourceLabels,
 		RestrictLocalNode:        config.Attributes.Kubernetes.MetaRestrictLocalNode,
 		ServiceNameTemplate:      templ,
 	}, imetrics.NoopReporter{})
 
-	ctxInfo.NodeMeta = metadata.NewNodeMeta(
+	ctxInfo.NodeMeta = metadata.NewNodeMetaWithMetadataProvider(
 		ctx,
 		config.Attributes.HostID.Override,
-		ctxInfo.K8sInformer,
+		&metadata.MetadataProvider{
+			K8sInformer:   ctxInfo.K8sInformer,
+			CloudMetadata: config.CloudMetadata,
+		},
 		config.Attributes.MetadataRetry,
 	)
 
@@ -294,7 +337,7 @@ func BuildCommonContextInfo(
 	}
 
 	if config.NameResolver != nil {
-		ctxInfo.CloudMetaInventory = cloud.NewInventory(transform.CloudMetadataRefreshers(
+		ctxInfo.CloudMetaInventory = cloud.NewInventory(transform.CloudMetadataRefreshersWithConfig(
 			ctx, &ctxInfo.NodeMeta, config.NameResolver, config.CloudMetadata,
 		))
 	}
@@ -311,6 +354,9 @@ func internalMetrics(
 	promMgr *connector.PrometheusManager,
 ) (imetrics.Reporter, error) {
 	switch {
+	case config.InternalMetrics.MeterProvider != nil:
+		slog.Debug("reporting internal metrics through the provided MeterProvider")
+		return otel.NewInternalMetricsReporterWithProvider(ctx, config.InternalMetrics.MeterProvider, &config.InternalMetrics)
 	case config.InternalMetrics.Exporter == imetrics.InternalMetricsExporterOTEL:
 		slog.Debug("reporting internal metrics as OpenTelemetry")
 		return otel.NewInternalMetricsReporter(ctx, ctxInfo, &config.OTELMetrics, &config.InternalMetrics)
@@ -346,5 +392,11 @@ func attributeGroups(config *obi.Config, ctxInfo *global.ContextInfo) {
 	}
 	if config.NetworkFlows.GeoIP.Enabled() {
 		ctxInfo.MetricAttributeGroups.Add(attributes.GroupNetGeoIP)
+	}
+	if config.Stats.CIDRs.Enabled() {
+		ctxInfo.MetricAttributeGroups.Add(attributes.GroupStatsCIDR)
+	}
+	if config.Stats.GeoIP.Enabled() {
+		ctxInfo.MetricAttributeGroups.Add(attributes.GroupStatsGeoIP)
 	}
 }

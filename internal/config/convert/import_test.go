@@ -34,6 +34,7 @@ func TestV2ToRuntimeDefaultExportFoundation(t *testing.T) {
 	require.Equal(t, obi.DefaultConfig.ChannelSendTimeout, got.ChannelSendTimeout)
 	require.Equal(t, obi.DefaultConfig.EnforceSysCaps, got.EnforceSysCaps)
 	require.Equal(t, obi.DefaultConfig.EBPF.WakeupLen, got.EBPF.WakeupLen)
+	require.Equal(t, obi.DefaultConfig.EBPF.StatsWakeupDataBytes, got.EBPF.StatsWakeupDataBytes)
 	require.Equal(t, obi.DefaultConfig.EBPF.BatchLength, got.EBPF.BatchLength)
 	require.Equal(t, obi.DefaultConfig.EBPF.BatchTimeout, got.EBPF.BatchTimeout)
 	require.Equal(t, obi.DefaultConfig.EBPF.ContextPropagation, got.EBPF.ContextPropagation)
@@ -47,6 +48,7 @@ func TestV2ToRuntimeDefaultExportFoundation(t *testing.T) {
 	require.Equal(t, obi.DefaultConfig.NetworkFlows.ExcludeInterfaces, got.NetworkFlows.ExcludeInterfaces)
 	require.Equal(t, obi.DefaultConfig.NodeJS.Enabled, got.NodeJS.Enabled)
 	require.Equal(t, obi.DefaultConfig.Java.Enabled, got.Java.Enabled)
+	require.Equal(t, obi.DefaultConfig.Rust.Enabled, got.Rust.Enabled)
 	require.Equal(t, obi.DefaultConfig.LogLevel, got.LogLevel)
 	require.Equal(t, obi.DefaultConfig.LogFormat, got.LogFormat)
 	require.Equal(t, obi.DefaultConfig.LogConfig, got.LogConfig)
@@ -198,6 +200,82 @@ network:
 	)
 }
 
+func TestV2ToRuntimeStatsWakeupDataBytes(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name     string
+		batching string
+		want     int
+	}{
+		{"omitted", "wakeup_len: 500", obi.DefaultConfig.EBPF.StatsWakeupDataBytes},
+		{"explicit zero", "stats: {wakeup_bytes: 0}", 0},
+		{"non-default", "stats: {wakeup_bytes: 8192}", 8192},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, standalone, err := schema.ParseStandaloneYAML([]byte(`
+file_format: "1.0"
+extensions:
+  obi:
+    version: "2.0"
+    capture:
+      engine:
+        batching:
+          ` + test.batching + `
+`))
+			require.NoError(t, err)
+			got, err := V2ToRuntime(standalone)
+			require.NoError(t, err)
+			require.Equal(t, test.want, got.EBPF.StatsWakeupDataBytes)
+
+			receiver, err := schema.ParseReceiverYAML([]byte(`
+version: "2.0"
+engine:
+  batching:
+    ` + test.batching + `
+`))
+			require.NoError(t, err)
+			got, err = V2ToRuntime(receiver)
+			require.NoError(t, err)
+			require.Equal(t, test.want, got.EBPF.StatsWakeupDataBytes)
+		})
+	}
+}
+
+func TestV2ToRuntimeStatsWakeupDataBytesExplicitZeroRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	cfg := defaultRuntimeConfig()
+	cfg.EBPF.StatsWakeupDataBytes = 0
+	_, ext := RuntimeToV2(&cfg)
+
+	got, err := V2ToRuntime(ext)
+	require.NoError(t, err)
+	require.Zero(t, got.EBPF.StatsWakeupDataBytes)
+}
+
+func TestV2ToRuntimeRejectsNegativeStatsWakeupDataBytes(t *testing.T) {
+	t.Parallel()
+
+	_, ext, err := schema.ParseStandaloneYAML([]byte(`
+file_format: "1.0"
+extensions:
+  obi:
+    version: "2.0"
+    capture:
+      engine:
+        batching:
+          stats:
+            wakeup_bytes: -1
+`))
+	require.NoError(t, err)
+	got, err := V2ToRuntime(ext)
+	require.NoError(t, err)
+	require.ErrorContains(t, got.ValidateStatic(), "StatsWakeupDataBytes")
+}
+
 func TestV2ToRuntimeRejectsNegativeChannelBufferLength(t *testing.T) {
 	t.Parallel()
 
@@ -208,6 +286,51 @@ func TestV2ToRuntimeRejectsNegativeChannelBufferLength(t *testing.T) {
 		},
 	})
 	require.EqualError(t, err, "capture.channels.buffer_len must be greater than or equal to zero")
+}
+
+func TestV2ToRuntimeRejectsNegativeDstNamesPerSource(t *testing.T) {
+	t.Parallel()
+
+	_, err := V2ToRuntime(&schema.Extension{
+		Version: schema.SupportedVersion,
+		Capture: schema.Capture{
+			Limits: schema.CaptureLimits{DstNamesPerSource: -1},
+		},
+	})
+	require.EqualError(t, err, "capture.limits.dst_names_per_source must be greater than or equal to zero")
+}
+
+func TestV2ToRuntimeFollowNATRequiresFirstCome(t *testing.T) {
+	t.Parallel()
+
+	parse := func(strategy string) *schema.Extension {
+		_, ext, err := schema.ParseStandaloneYAML([]byte(`file_format: "1.0"
+extensions:
+  obi:
+    version: "2.0"
+    capture:
+      network:
+        capture:
+          flow_lifecycle:
+            deduplication:
+              ` + strategy + `
+              follow_nat: true
+`))
+		require.NoError(t, err)
+		return ext
+	}
+
+	got, err := V2ToRuntime(parse(""))
+	require.NoError(t, err)
+	require.True(t, got.NetworkFlows.DeduperFollowNAT)
+
+	got, err = V2ToRuntime(parse("strategy: first_come"))
+	require.NoError(t, err)
+	require.True(t, got.NetworkFlows.DeduperFollowNAT)
+
+	_, err = V2ToRuntime(parse("strategy: none"))
+	require.EqualError(t, err,
+		"capture.network.capture.flow_lifecycle.deduplication.follow_nat requires the first_come strategy")
 }
 
 // A parsed v2 document that never mentions body_size_metrics inherits the default, which
@@ -277,6 +400,53 @@ extensions:
 	require.NoError(t, err)
 	require.True(t, got.Metrics.Features.AppRED())
 	require.False(t, got.Metrics.Features.AppSizes())
+}
+
+func TestDocumentToRuntimeRequestPhaseSpans(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name             string
+		http             string
+		wantHTTPDisabled bool
+	}{
+		{
+			name: "omitted",
+			http: "{}",
+		},
+		{
+			name: "enabled explicitly",
+			http: "{request_phase_spans: true}",
+		},
+		{
+			name:             "HTTP disabled",
+			http:             "{request_phase_spans: false}",
+			wantHTTPDisabled: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			doc, _, err := schema.ParseStandaloneYAML([]byte(`
+file_format: "1.0"
+extensions:
+  obi:
+    version: "2.0"
+    capture:
+      instrumentation:
+        http:
+          enabled: ` + tt.http + `
+`))
+			require.NoError(t, err)
+
+			got, err := DocumentToRuntime(doc)
+			require.NoError(t, err)
+
+			require.Equal(t, tt.wantHTTPDisabled, got.Traces.DisableHTTPRequestPhaseSpans)
+		})
+	}
 }
 
 func TestV2ToRuntimeHTTPBodySizeMetrics(t *testing.T) {
@@ -350,6 +520,52 @@ func TestV2ToRuntimeCompleteInstrumentationCanDisableAerospike(t *testing.T) {
 	require.NotContains(t, got.Prometheus.Instrumentations, instrumentations.InstrumentationAerospike)
 }
 
+func TestV2ISO8583Enablement(t *testing.T) {
+	for _, tc := range []struct {
+		section         string
+		traces, metrics bool
+	}{
+		{"", false, false},
+		{"{}", false, false},
+		{"{transmission_timezone: UTC}", false, false},
+		{"{enabled: {traces: true}}", true, false},
+		{"{enabled: {metrics: true}}", false, true},
+		{"{enabled: {traces: true, metrics: true}}", true, true},
+		{"{enabled: {traces: false, metrics: false}}", false, false},
+	} {
+		t.Run(tc.section, func(t *testing.T) {
+			doc := "version: \"2.0\"\n"
+			if tc.section != "" {
+				doc += "instrumentation:\n  iso8583: " + tc.section + "\n"
+			}
+			ext, err := schema.ParseReceiverYAML([]byte(doc))
+			require.NoError(t, err)
+			cfg, err := V2ToRuntime(ext)
+			require.NoError(t, err)
+			require.Equal(t, tc.traces || tc.metrics, cfg.InstrumentationSelection().ISO8583Enabled())
+			const iso = instrumentations.InstrumentationISO8583
+			require.Equal(t, tc.traces, instrumentations.NewInstrumentationSelection(cfg.Traces.Instrumentations).Enabled(iso))
+			require.Equal(t, tc.metrics, instrumentations.NewMetricInstrumentationSelection(cfg.OTELMetrics.Instrumentations).Enabled(iso))
+			require.Equal(t, tc.metrics, instrumentations.NewMetricInstrumentationSelection(cfg.Prometheus.Instrumentations).Enabled(iso))
+		})
+	}
+}
+
+func TestV2ISO8583TransmissionTimezone(t *testing.T) {
+	ext, err := schema.ParseReceiverYAML([]byte("version: \"2.0\"\ninstrumentation:\n  iso8583:\n    transmission_timezone: Asia/Shanghai\n"))
+	require.NoError(t, err)
+	cfg, err := V2ToRuntime(ext)
+	require.NoError(t, err)
+	require.Equal(t, "Asia/Shanghai", cfg.EBPF.ISO8583TransmissionLocation.String())
+	_, exported := RuntimeToV2(cfg)
+	require.Equal(t, "Asia/Shanghai", exported.Capture.Instrumentation.ISO8583.TransmissionTimezone)
+
+	ext, err = schema.ParseReceiverYAML([]byte("version: \"2.0\"\ninstrumentation:\n  iso8583:\n    transmission_timezone: Unknown/Zone\n"))
+	require.NoError(t, err)
+	_, err = V2ToRuntime(ext)
+	require.ErrorContains(t, err, "iso8583.transmission_timezone")
+}
+
 func TestV2ToRuntimePartialInstrumentationCanDisableAerospike(t *testing.T) {
 	t.Parallel()
 
@@ -410,9 +626,9 @@ func TestV2ToRuntimePartialAerospikeDefaultsOmittedSignals(t *testing.T) {
 			require.Equal(t, test.tracesEnabled,
 				instrumentations.NewInstrumentationSelection(got.Traces.Instrumentations).AerospikeEnabled())
 			require.Equal(t, test.metricsEnabled,
-				instrumentations.NewInstrumentationSelection(got.OTELMetrics.Instrumentations).AerospikeEnabled())
+				instrumentations.NewMetricInstrumentationSelection(got.OTELMetrics.Instrumentations).AerospikeEnabled())
 			require.Equal(t, test.metricsEnabled,
-				instrumentations.NewInstrumentationSelection(got.Prometheus.Instrumentations).AerospikeEnabled())
+				instrumentations.NewMetricInstrumentationSelection(got.Prometheus.Instrumentations).AerospikeEnabled())
 		})
 	}
 }
@@ -449,15 +665,18 @@ func TestV2ToRuntimeCustomFoundation(t *testing.T) {
 	cfg.Java.Debug = true
 	cfg.Java.DebugInstrumentation = true
 	cfg.Java.Timeout = 7 * time.Second
+	cfg.Rust.Enabled = true
 
 	cfg.EBPF.BpfDebug = true
 	cfg.EBPF.ProtocolDebug = true
 	cfg.EBPF.WakeupLen = 8
+	cfg.EBPF.StatsWakeupDataBytes = 8192
 	cfg.EBPF.BatchLength = 9
 	cfg.EBPF.BatchTimeout = 10 * time.Second
 	cfg.EBPF.ContextPropagation = config.ContextPropagationAll
 	cfg.EBPF.OverrideBPFLoopEnabled = true
 	cfg.EBPF.DisableBlackBoxCP = true
+	cfg.EBPF.DisableGoChannelLinks = true
 	cfg.EBPF.PopulateTraceContext = true
 	cfg.EBPF.TCBackend = config.TCBackendTCX
 	cfg.EBPF.HighRequestVolume = true
@@ -476,6 +695,7 @@ func TestV2ToRuntimeCustomFoundation(t *testing.T) {
 	cfg.EBPF.BufferSizes.TCP = 105
 	cfg.EBPF.BufferSizes.Aerospike = 106
 	cfg.EBPF.HeuristicSQLDetect = true
+	cfg.EBPF.SanitizeDBQueryText = true
 	cfg.EBPF.MySQLPreparedStatementsCacheSize = 200
 	cfg.EBPF.PostgresPreparedStatementsCacheSize = 201
 	cfg.EBPF.MSSQLPreparedStatementsCacheSize = 202
@@ -584,7 +804,6 @@ func TestV2ToRuntimeCustomFoundation(t *testing.T) {
 	cfg.Prometheus.AllowServiceGraphSelfReferences = true
 	cfg.Prometheus.SpanMetricsServiceCacheSize = 701
 	cfg.Prometheus.ExtraResourceLabels = []string{"cloud.region"}
-	cfg.Prometheus.ExtraSpanResourceLabels = []string{"service.version"}
 
 	_, ext := RuntimeToV2(&cfg)
 
@@ -601,15 +820,19 @@ func TestV2ToRuntimeCustomFoundation(t *testing.T) {
 	require.True(t, got.Discovery.SkipGoSpecificTracers)
 	require.False(t, got.NodeJS.Enabled)
 	require.False(t, got.Java.Enabled)
+	require.True(t, got.Rust.Enabled)
 	require.True(t, got.Java.DebugInstrumentation)
 	require.Equal(t, 7*time.Second, got.Java.Timeout)
 
+	require.Equal(t, 8192, got.EBPF.StatsWakeupDataBytes)
 	require.Equal(t, config.ContextPropagationAll, got.EBPF.ContextPropagation)
+	require.True(t, got.EBPF.DisableGoChannelLinks)
 	require.Equal(t, config.TCBackendTCX, got.EBPF.TCBackend)
 	require.Equal(t, config.MapReaderLegacy, got.EBPF.ForceBPFMapReader)
 	require.Equal(t, 2, got.EBPF.MapsConfig.GlobalScaleFactor)
 	require.Equal(t, uint32(100), got.EBPF.BufferSizes.HTTP)
 	require.Equal(t, uint32(103), got.EBPF.BufferSizes.MSSQL)
+	require.True(t, got.EBPF.SanitizeDBQueryText)
 	require.Equal(t, 202, got.EBPF.MSSQLPreparedStatementsCacheSize)
 	require.Equal(t, config.CudaModeOn, got.EBPF.InstrumentCuda)
 
@@ -689,7 +912,6 @@ func TestV2ToRuntimeCustomFoundation(t *testing.T) {
 	require.True(t, got.Prometheus.AllowServiceGraphSelfReferences)
 	require.Equal(t, 701, got.Prometheus.SpanMetricsServiceCacheSize)
 	require.Equal(t, []string{"cloud.region"}, got.Prometheus.ExtraResourceLabels)
-	require.Equal(t, []string{"service.version"}, got.Prometheus.ExtraSpanResourceLabels)
 }
 
 func TestV2ToRuntimeImportsRules(t *testing.T) {
@@ -1247,6 +1469,13 @@ func TestV2ToRuntimeRejectsUnsupportedFilters(t *testing.T) {
 			},
 		},
 		{
+			name: "Rust runtime",
+			path: "capture.runtimes.rust.filter",
+			mutate: func(extension *schema.Extension) {
+				extension.Capture.Runtimes.Rust.Filter = filter
+			},
+		},
+		{
 			name: "log trace annotation",
 			path: "correlation.log_trace_annotation.filter",
 			mutate: func(extension *schema.Extension) {
@@ -1367,9 +1596,28 @@ func TestV2ToRuntimePartialInstrumentationPreservesDefaults(t *testing.T) {
 	require.Equal(t, obi.DefaultConfig.EBPF.MySQLPreparedStatementsCacheSize, got.EBPF.MySQLPreparedStatementsCacheSize)
 }
 
+func TestV2ToRuntimePartialDBSanitizeQueryText(t *testing.T) {
+	t.Parallel()
+
+	got, err := V2ToRuntime(&schema.Extension{
+		Version: schema.SupportedVersion,
+		Capture: schema.Capture{
+			Instrumentation: schema.Instrumentation{
+				DB: schema.DBInstrumentation{SanitizeQueryText: true},
+			},
+		},
+	})
+	require.NoError(t, err)
+
+	require.True(t, got.EBPF.SanitizeDBQueryText)
+	require.False(t, obi.DefaultConfig.EBPF.SanitizeDBQueryText)
+	require.Equal(t, obi.DefaultConfig.EBPF.MySQLPreparedStatementsCacheSize, got.EBPF.MySQLPreparedStatementsCacheSize)
+}
+
 func TestV2ToRuntimePartialCaptureSectionsPreserveDefaults(t *testing.T) {
 	t.Parallel()
 
+	goChannelLinks := false
 	got, err := V2ToRuntime(&schema.Extension{
 		Version: schema.SupportedVersion,
 		Capture: schema.Capture{
@@ -1377,7 +1625,8 @@ func TestV2ToRuntimePartialCaptureSectionsPreserveDefaults(t *testing.T) {
 				MinProcessAge: schema.Duration(6 * time.Second),
 			},
 			Limits: schema.CaptureLimits{
-				MetricSpanNames: 400,
+				MetricSpanNames:   400,
+				DstNamesPerSource: 50,
 			},
 			Safety: schema.CaptureSafety{
 				EnforceSystemCapabilities: true,
@@ -1407,6 +1656,9 @@ func TestV2ToRuntimePartialCaptureSectionsPreserveDefaults(t *testing.T) {
 				},
 			},
 			Runtimes: schema.CaptureRuntimes{
+				Go: schema.GoRuntime{
+					ChannelLinks: &goChannelLinks,
+				},
 				Java: schema.JavaRuntime{
 					Debug: schema.JavaDebug{
 						Enabled: true,
@@ -1425,6 +1677,7 @@ func TestV2ToRuntimePartialCaptureSectionsPreserveDefaults(t *testing.T) {
 	require.Equal(t, 6*time.Second, got.Discovery.MinProcessAge)
 	require.Equal(t, obi.DefaultConfig.Discovery.PollInterval, got.Discovery.PollInterval)
 	require.Equal(t, 400, got.Attributes.MetricSpanNameAggregationLimit)
+	require.Equal(t, 50, got.Attributes.DstNamesPerSource)
 	require.Equal(t, obi.DefaultConfig.NetworkFlows.CacheMaxFlows, got.NetworkFlows.CacheMaxFlows)
 	require.True(t, got.EnforceSysCaps)
 
@@ -1434,6 +1687,7 @@ func TestV2ToRuntimePartialCaptureSectionsPreserveDefaults(t *testing.T) {
 
 	require.True(t, got.EBPF.BpfDebug)
 	require.Equal(t, "/host/sys/fs/cgroup", got.EBPF.CgroupFSPath)
+	require.True(t, got.EBPF.DisableGoChannelLinks)
 	require.Equal(t, obi.DefaultConfig.EBPF.BPFFSPath, got.EBPF.BPFFSPath)
 	require.Equal(t, obi.DefaultConfig.EBPF.WakeupLen, got.EBPF.WakeupLen)
 	require.Equal(t, obi.DefaultConfig.EBPF.BatchLength, got.EBPF.BatchLength)
@@ -1458,6 +1712,7 @@ func TestV2ToRuntimePartialCaptureSectionsPreserveDefaults(t *testing.T) {
 	require.Equal(t, obi.DefaultConfig.Discovery.SkipGoSpecificTracers, got.Discovery.SkipGoSpecificTracers)
 	require.Equal(t, obi.DefaultConfig.NodeJS.Enabled, got.NodeJS.Enabled)
 	require.Equal(t, obi.DefaultConfig.Java.Enabled, got.Java.Enabled)
+	require.Equal(t, obi.DefaultConfig.Rust.Enabled, got.Rust.Enabled)
 	require.Equal(t, obi.DefaultConfig.Java.Timeout, got.Java.Timeout)
 
 	require.Equal(t, 301, got.Traces.ReportersCacheLen)
@@ -1485,6 +1740,7 @@ func TestV2ToRuntimeOmittedCaptureSiblingsPreserveDefaults(t *testing.T) {
 	require.Equal(t, obi.DefaultConfig.Discovery.SkipGoSpecificTracers, got.Discovery.SkipGoSpecificTracers)
 	require.Equal(t, obi.DefaultConfig.NodeJS.Enabled, got.NodeJS.Enabled)
 	require.Equal(t, obi.DefaultConfig.Java.Enabled, got.Java.Enabled)
+	require.Equal(t, obi.DefaultConfig.Rust.Enabled, got.Rust.Enabled)
 	require.Equal(t, obi.DefaultConfig.Java.Timeout, got.Java.Timeout)
 	require.Equal(t, obi.DefaultConfig.Traces.ReportersCacheLen, got.Traces.ReportersCacheLen)
 	require.Equal(t, obi.DefaultConfig.OTELMetrics.ReportersCacheLen, got.OTELMetrics.ReportersCacheLen)
@@ -1800,4 +2056,29 @@ func incomingRoutePatterns(routes *services.CustomRoutesConfig) []string {
 		return nil
 	}
 	return *routes.PolicyOverrides.Incoming.Patterns
+}
+
+// The document is decoded over the exported defaults.
+func TestV2ToRuntimeRustRuntimeEnabledKeepsOtherDefaults(t *testing.T) {
+	t.Parallel()
+
+	_, parsed, err := schema.ParseStandaloneYAML([]byte(`file_format: "1.0"
+extensions:
+  obi:
+    version: "2.0"
+    capture:
+      runtimes:
+        rust:
+          enabled: true
+`))
+	require.NoError(t, err)
+
+	got, err := V2ToRuntime(parsed)
+	require.NoError(t, err)
+
+	require.True(t, got.Rust.Enabled)
+	require.Equal(t, obi.DefaultConfig.Discovery.SkipGoSpecificTracers, got.Discovery.SkipGoSpecificTracers)
+	require.Equal(t, obi.DefaultConfig.NodeJS.Enabled, got.NodeJS.Enabled)
+	require.Equal(t, obi.DefaultConfig.Java.Enabled, got.Java.Enabled)
+	require.Equal(t, obi.DefaultConfig.Java.Timeout, got.Java.Timeout)
 }

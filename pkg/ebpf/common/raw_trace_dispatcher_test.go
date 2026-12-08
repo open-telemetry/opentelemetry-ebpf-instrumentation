@@ -53,6 +53,8 @@ func traceRecordBoundaries() []traceRecordBoundary {
 		{"kernel-http2-request-headers", EventTypeKHTTP2RequestHeaders, int(unsafe.Sizeof(BPFHTTP2Info{}))},
 		{"kernel-http2-response-headers", EventTypeKHTTP2ResponseHeaders, int(unsafe.Sizeof(BPFHTTP2Info{}))},
 		{"tcp", EventTypeTCP, int(unsafe.Sizeof(TCPRequestInfo{}))},
+		{"tcp-multiplex", EventTypeTCPMultiplex, int(unsafe.Sizeof(TCPRequestInfo{}))},
+		{"tcp-multiplex-cont", EventTypeTCPMultiplexCont, int(unsafe.Sizeof(BpfTcpMultiplexContT{}))},
 		{"go-sarama", EventTypeGoSarama, int(unsafe.Sizeof(GoSaramaClientInfo{}))},
 		{"go-redis", EventTypeGoRedis, int(unsafe.Sizeof(GoRedisClientInfo{}))},
 		{"go-kafka", EventTypeGoKafkaGo, int(unsafe.Sizeof(GoKafkaGoClientInfo{}))},
@@ -77,12 +79,14 @@ func newTestLRU[K comparable, V any]() *simplelru.LRU[K, V] {
 func newTraceDispatcherTestContext() (*EBPFParseContext, *config.EBPFTracer, ServiceFilter) {
 	h2c, _ := lru.New[uint64, *h2Connection](testParseCacheSize)
 	parseCtx := &EBPFParseContext{
+		tcpMultiplex:               tcpMultiplex{protocols: []tcpMultiplexProtocol{iso8583Protocol}},
 		h2c:                        h2c,
 		redisDBCache:               newTestLRU[BpfConnectionInfoT, int](),
 		couchbaseBucketCache:       newTestLRU[BpfConnectionInfoT, CouchbaseBucketInfo](),
 		largeBuffers:               expirable.NewLRU[largeBufferKey, *largebuf.LargeBuffer](testParseCacheSize, nil, 0),
 		mongoRequestCache:          expirable.NewLRU[MongoRequestKey, *MongoRequestValue](testParseCacheSize, nil, 0),
 		mysqlPreparedStatements:    newTestLRU[mysqlPreparedStatementsKey, string](),
+		mysqlConns:                 newTestLRU[BpfConnectionInfoT, mysqlConnInfo](),
 		postgresPreparedStatements: newTestLRU[postgresPreparedStatementsKey, postgresPreparedStatement](),
 		postgresPortals:            newTestLRU[postgresPortalsKey, string](),
 		postgresNamespaces:         newTestLRU[BpfConnectionInfoT, postgresNamespace](),

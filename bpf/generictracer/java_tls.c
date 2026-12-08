@@ -19,6 +19,7 @@
 #include <generictracer/jvm.h>
 #include <generictracer/k_tracer_defs.h>
 #include <generictracer/maps/java_http1_requests.h>
+#include <generictracer/java_http1_reserve.h>
 #include <generictracer/maps/pid_tid_to_conn.h>
 
 #include <logger/bpf_dbg.h>
@@ -29,7 +30,7 @@
 #include <maps/java_vt_threads.h>
 #include <maps/tp_char_buf_mem.h>
 
-#include <pid/pid.h>
+#include <pid/valid_pid.h>
 
 #include <shared/obi_ctx.h>
 
@@ -70,7 +71,7 @@ static __always_inline void java_http1_parent(unsigned char *uarg) {
     }
     trace_key_t key = {};
     trace_key_from_pid_tid(&key);
-    const tp_info_pid_t *server = find_parent_java_trace(&key);
+    const tp_info_pid_t *server = find_parent_java_trace(&key, NULL);
     const tp_info_t now = {.ts = bpf_ktime_get_ns()};
     java_http1_parent_t parent = {};
     if (server) {
@@ -82,7 +83,7 @@ static __always_inline void java_http1_parent(unsigned char *uarg) {
         }
         bpf_memcpy(parent.trace_id, server->tp.trace_id, sizeof(parent.trace_id));
         bpf_memcpy(parent.span_id, server->tp.span_id, sizeof(parent.span_id));
-        parent.flags = k_flag_sampled;
+        parent.flags = server->tp.flags;
         parent.parent_status = parent_kind(server);
     }
     const u8 complete = 0;
@@ -275,7 +276,7 @@ int BPF_KPROBE_GUARDED(obi_kprobe_sys_ioctl) {
         pid_key_t carrier = {0};
         task_tid(&carrier);
 
-        bpf_dbg_printk("Java VT mount carrier=%d vt=%lld", carrier.tid, vt_id);
+        bpf_dbg_printk("Java VT mount carrier=%d, vt=%lld", carrier.tid, vt_id);
         bpf_map_update_elem(&java_vt_threads, &carrier, &vt_id, BPF_ANY);
 
         return 0;
@@ -306,17 +307,17 @@ int BPF_KPROBE_GUARDED(obi_kprobe_sys_ioctl) {
         parent.tid = parent_tid;
 
         if (parent.tid == child.tid) {
-            bpf_dbg_printk("self referencing thread %d, not recording", child.tid);
+            bpf_dbg_printk("self referencing thread=%d, not recording", child.tid);
             return 0;
         }
 
-        bpf_dbg_printk("Java thread mapping [%d] -> [%d]", parent.tid, child.tid);
+        bpf_dbg_printk("Java thread mapping parent=%d, child=%d", parent.tid, child.tid);
         bpf_map_update_elem(&java_tasks, &child, &parent, BPF_ANY);
 
         // Walk the java_tasks chain to find the parent's server trace and
         // refresh traces_ctx_v1 for this child thread.
         trace_key_t t_key = {.p_key = parent, .extra_id = extra_runtime_id_with_task_id(parent_id)};
-        tp_info_pid_t *server_tp = find_parent_java_trace(&t_key);
+        tp_info_pid_t *server_tp = find_parent_java_trace(&t_key, NULL);
 
         if (server_tp && server_tp->valid) {
             obi_ctx__set(id, &server_tp->tp);

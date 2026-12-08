@@ -20,11 +20,14 @@
 #include <common/http_types.h>
 
 #include <generictracer/maps/connection_meta_mem.h>
-#include <generictracer/maps/iovec_mem.h>
 #include <generictracer/maps/listening_ports.h>
 #include <generictracer/maps/protocol_args_mem.h>
 
 volatile const s32 capture_header_buffer = 0;
+
+static __always_inline bool http_server_index_enabled(void) {
+    return capture_header_buffer != 0;
+}
 
 static __always_inline bool is_listening(const u16 port, const u32 netns) {
     const struct sock_port_ns pn = {
@@ -52,11 +55,6 @@ static __always_inline u8 infer_packet_type(u8 direction, bool is_server) {
 static __always_inline http_connection_metadata_t *empty_connection_meta() {
     int zero = 0;
     return bpf_map_lookup_elem(&connection_meta_mem, &zero);
-}
-
-static __always_inline unsigned char *iovec_memory() {
-    const u32 zero = 0;
-    return bpf_map_lookup_elem(&iovec_mem, &zero);
 }
 
 static __always_inline call_protocol_args_t *protocol_args() {
@@ -93,19 +91,6 @@ static __always_inline http_connection_metadata_t *connection_meta_by_direction(
     task_pid(&meta->pid);
 
     return meta;
-}
-
-static __always_inline int read_msghdr_buf(struct msghdr *msg, unsigned char *buf, size_t max_len) {
-    if (max_len == 0) {
-        return 0;
-    }
-
-    iovec_iter_ctx ctx;
-
-    struct iov_iter___dummy *iov_iter = (struct iov_iter___dummy *)&msg->msg_iter;
-    get_iovec_ctx(&ctx, iov_iter);
-
-    return read_iovec_ctx(&ctx, buf, max_len);
 }
 
 static __always_inline enum event_source_type event_source(lw_thread_t lw_thread) {

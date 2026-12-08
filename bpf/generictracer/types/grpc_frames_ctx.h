@@ -13,7 +13,9 @@ typedef struct grpc_frames_ctx {
     u8 has_prev_info;
     u8 iterations;
     u8 terminate_search;
-    u8 _pad;
+    // the stream the end program ends has ended already: END_STREAM on the frame
+    // that tail-calls it, or a reset of the saved stream earlier in this write
+    u8 stream_ended;
 
     int pos; //FIXME should be size_t equivalent
     int saved_buf_pos;

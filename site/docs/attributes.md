@@ -50,6 +50,16 @@ Attributes carried on OBI's CUDA GPU metrics.
 | `cuda.device.uuid` | string | development | UUID of the CUDA device the call ran on, as reported by the CUDA introspection APIs. It is the bare UUID, which is the uuid column of `nvidia-smi` with its `GPU-` prefix removed. Omitted when the process never asked CUDA about the device. | bed26f36-a0eb-994e-a0a6-a8437e7ca751 |
 | `cuda.memcpy.kind` | enum | development | Direction of a CUDA memory copy, mirroring the `cudaMemcpyKind` enum of the CUDA Runtime API. | MemcpyHostToHost; MemcpyHostToDevice; MemcpyDeviceToHost; MemcpyDeviceToDevice; MemcpyDefault |
 
+## `registry.obi.gpu.device`
+
+Attributes carried on OBI's GPU device metrics.
+
+| Attribute | Type | Stability | Description | Examples |
+| --- | --- | --- | --- | --- |
+| `hw.gpu.clock.throttle.reason` | enum | development | A reason for which the NVIDIA driver can limit the clocks of a GPU. | sw_power_cap; hw_slowdown; sync_boost; sw_thermal_slowdown; hw_thermal_slowdown; hw_power_brake_slowdown |
+| `hw.gpu.clock_domain` | enum | development | Which clock of the GPU a frequency belongs to. | graphics; sm; memory |
+| `hw.gpu.xid.code` | string | development | Code of an Xid error, the error report of the NVIDIA GPU driver. | 48; 79 |
+
 ## `registry.obi.http`
 
 HTTP attributes OBI emits that are not part of upstream semconv (captured request/response bodies).
@@ -79,6 +89,19 @@ Attributes carried by OBI's own internal (obi.*) OTLP metrics. Keys are namespac
 | `subscriber` | string | development | Name of the pipeline stage consuming the internal queue, as given to msg.SubscriberName when the stage subscribed. Subscribers that do not provide a name fall back to the name of the queue they subscribed to. | discover.CriteriaMatcher; traceAttacher |
 | `telemetry.type` | string | development | Which OBI pipeline avoided instrumenting a service that already has OpenTelemetry instrumentation. Value is "metrics" or "traces". | metrics; traces |
 
+## `registry.obi.iso8583`
+
+ISO 8583 attributes defined by OBI.
+
+| Attribute | Type | Stability | Description | Examples |
+| --- | --- | --- | --- | --- |
+| `auth.outcome` | enum | development | Authorization or financial request outcome derived from the reply's DE39. | approved; partially_approved; declined; technical_error; unknown; not_applicable |
+| `duration.source` | enum | development | Source of the ISO 8583 exchange duration. | field_7; capture |
+| `mti` | string | development | Four-digit initiating message type indicator, inferred from the reply when the request was not observed. | 0100; 0200; 0420; 0800 |
+| `request.type` | enum | development | Role of the observed endpoint in the ISO 8583 exchange. | client; server |
+| `rrn` | string | development | Retrieval reference number from ISO 8583 field 37. | 000ABC123456 |
+| `stan` | string | development | Six-digit systems trace audit number from ISO 8583 field 11. | 000123 |
+
 ## `registry.obi.k8s`
 
 Kubernetes metadata OBI's k8s decorator (pkg/transform/k8s.go) attaches to the resource attributes of every decorated signal, beyond the upstream `k8s.*` semconv attributes (`k8s.pod.name`, `k8s.namespace.name`, …) it also sets. Declared here because upstream semconv has no equivalent for the "top-level owner" abstraction OBI uses to name the workload independently of its kind.
@@ -99,7 +122,7 @@ Attributes carried on OBI's network-flow metrics. Emitted when the `network`, `n
 | `dst.asn` | string | development | Autonomous System Number of the destination endpoint, from GeoIP lookup. | AS15169 |
 | `dst.cidr` | string | development | CIDR block matched against the destination IP. | 10.0.0.0/8 |
 | `dst.country` | string | development | ISO country code of the destination endpoint, from GeoIP lookup. | US |
-| `dst.name` | string | development | Resolved name (DNS or workload) for the destination endpoint. | users-api |
+| `dst.name` | string | development | Resolved name (DNS or workload) for the destination endpoint. `~other` when the source reached the `capture.limits.dst_names_per_source` limit. | users-api |
 | `dst.port` | int | development | Destination TCP/UDP port. |  |
 | `dst.zone` | string | development | Zone label attached to the destination side. | us-east-1b |
 | `iface.direction` | enum | development | Direction of the flow relative to the interface. | ingress; egress |
@@ -127,6 +150,14 @@ Attributes carried on OBI's network-flow metrics. Emitted when the `network`, `n
 | `src.port` | int | development | Source TCP/UDP port. |  |
 | `src.zone` | string | development | Zone label attached to the source side (e.g. cloud availability zone). | us-east-1a |
 | `transport` | string | development | Transport protocol of the flow (e.g. TCP, UDP). | TCP |
+
+## `registry.obi.openai`
+
+OpenAI request content attributes defined by OBI.
+
+| Attribute | Type | Stability | Description | Examples |
+| --- | --- | --- | --- | --- |
+| `openai.request.questions` | string | development | The questions submitted to the OpenAI Decisions API, JSON-encoded in request order. | [{"type":"predicate","name":"damaged","instructions":"Does the customer report a damaged item?"}] |
 
 ## `registry.obi.rpc`
 
@@ -170,7 +201,16 @@ Attributes carried on OBI's per-connection TCP statistics. Emitted when the `sta
 | Attribute | Type | Stability | Description | Examples |
 | --- | --- | --- | --- | --- |
 | `network.tcp.handshake.role` | enum | development | Role of the local endpoint in the TCP three-way handshake (`client` initiated the SYN, `server` was awaiting it). | client; server; unknown |
+| `network.tcp.reset.cause` | enum | development | Inferred cause of a TCP reset sent by the local endpoint, from the code path that sent it: `application` when the socket was closed before the reset (close() with unread data, SO_LINGER{0}), `timeout` when the reset was sent with the connection still open, by a keepalive, user-timeout or orphan timer, or by a forced socket destroy such as `ss -K`. Not set when the cause cannot be inferred: received resets, and sent resets that answer an incoming segment. | application; timeout |
 | `reason` | enum | development | Classification of why a TCP connection failed. | refused; reset; timed-out; host-unreachable; net-unreachable; other; unknown |
+
+## `registry.obi.traces`
+
+Attributes carried on OBI request phase spans.
+
+| Attribute | Type | Stability | Description | Examples |
+| --- | --- | --- | --- | --- |
+| `obi.request.phase` | enum | development | Phase of a request represented by an OBI child span. | queue; processing |
 
 ## `x.obi.db`
 
@@ -215,11 +255,11 @@ OBI override of `network.type` extending the upstream enum with `arp` for the AR
 
 ## `x.obi.openai`
 
-OBI override of `openai.api.type` extending the upstream enum with the embeddings and legacy text-completions APIs, which OBI detects but upstream semconv has no members for.
+OBI override of `openai.api.type` extending the upstream enum with the Decisions, embeddings and legacy text-completions APIs, which OBI detects but upstream semconv has no members for.
 
 | Attribute | Type | Stability | Description | Examples |
 | --- | --- | --- | --- | --- |
-| `openai.api.type` | enum | development | The type of OpenAI API being used. | chat_completions; responses; embeddings; text_completions |
+| `openai.api.type` | enum | development | The type of OpenAI API being used. | chat_completions; responses; decisions; embeddings; text_completions |
 
 ## `x.obi.rpc`
 

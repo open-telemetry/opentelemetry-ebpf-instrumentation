@@ -6,15 +6,19 @@ package exec // import "go.opentelemetry.io/obi/pkg/appolly/discover/exec"
 
 import (
 	"debug/elf"
+	"fmt"
 	"maps"
+	"os"
 	"strings"
 	"sync"
+	"syscall"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app"
 	appruntime "go.opentelemetry.io/obi/pkg/appolly/app/runtime"
 	"go.opentelemetry.io/obi/pkg/appolly/app/svc"
-	"go.opentelemetry.io/obi/pkg/export/attributes"
+	"go.opentelemetry.io/obi/pkg/appolly/services"
 	attr "go.opentelemetry.io/obi/pkg/export/attributes/names"
+	"go.opentelemetry.io/obi/pkg/internal/otelenv"
 	"go.opentelemetry.io/obi/pkg/internal/transform/route"
 )
 
@@ -35,6 +39,7 @@ type Init struct {
 	StartTime      uint64
 	Dev            uint64
 	Ino            uint64
+	ChangeTime     int64
 	Ns             uint32
 }
 
@@ -54,6 +59,7 @@ type FileInfo struct {
 	startTime      uint64
 	dev            uint64
 	ino            uint64
+	changeTime     int64
 	ns             uint32
 }
 
@@ -70,6 +76,7 @@ func New(init Init) *FileInfo {
 		startTime:      init.StartTime,
 		dev:            init.Dev,
 		ino:            init.Ino,
+		changeTime:     init.ChangeTime,
 		ns:             init.Ns,
 	}
 }
@@ -133,10 +140,37 @@ func (fi *FileInfo) Ppid() app.PID          { return fi.ppid }
 func (fi *FileInfo) StartTime() uint64      { return fi.startTime }
 func (fi *FileInfo) Dev() uint64            { return fi.dev }
 func (fi *FileInfo) Ino() uint64            { return fi.ino }
+func (fi *FileInfo) ChangeTime() int64      { return fi.changeTime }
 func (fi *FileInfo) Ns() uint32             { return fi.ns }
 func (fi *FileInfo) CmdExePath() string     { return fi.cmdExePath }
 func (fi *FileInfo) ProExeLinkPath() string { return fi.proExeLinkPath }
 func (fi *FileInfo) ELF() *elf.File         { return fi.elfFile }
+
+// OpenExecutable pins the inspected inode for attachment. The caller must keep
+// the descriptor open until every probe has been attached.
+func (fi *FileInfo) OpenExecutable() (*os.File, error) {
+	f, err := os.Open(fi.proExeLinkPath)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || deviceID(stat.Dev) != fi.dev || stat.Ino != fi.ino {
+		_ = f.Close()
+		return nil, fmt.Errorf("executable identity changed for PID %d", fi.pid)
+	}
+	return f, nil
+}
+
+// deviceID widens syscall.Stat_t.Dev, which is int32 on Darwin and uint64 on Linux. The generic
+// conversion keeps the unconvert linter quiet on platforms where it would be redundant.
+func deviceID[T ~int32 | ~uint64](dev T) uint64 {
+	return uint64(dev)
+}
 
 func (fi *FileInfo) ExecutableName() string {
 	parts := strings.Split(fi.cmdExePath, "/")
@@ -198,6 +232,17 @@ func (fi *FileInfo) SetSDKLanguage(t svc.InstrumentableType) {
 	fi.service.SDKLanguage = t
 }
 
+func (fi *FileInfo) SetSampler(cfg *services.SamplerConfig) {
+	fi.mu.Lock()
+	defer fi.mu.Unlock()
+
+	fi.service.SamplerConfig = cfg
+	fi.service.Sampler = nil
+	if cfg != nil {
+		fi.service.Sampler = cfg.Implementation()
+	}
+}
+
 func (fi *FileInfo) SetHarvestedRoutes(m route.Matcher) {
 	fi.mu.Lock()
 	defer fi.mu.Unlock()
@@ -243,8 +288,30 @@ func (fi *FileInfo) SetAutoServiceName(name string) {
 func (fi *FileInfo) SetAutoServiceNamespace(namespace string) {
 	fi.mu.Lock()
 	defer fi.mu.Unlock()
-	fi.service.UID.Namespace = namespace
-	fi.service.SetAutoNamespace()
+	if namespace != "" && fi.service.UID.Namespace == "" {
+		fi.service.UID.Namespace = namespace
+		fi.service.SetAutoNamespace()
+	}
+}
+
+// SetExplicitServiceNamespace replaces an empty or inferred namespace and preserves an existing explicit value.
+func (fi *FileInfo) SetExplicitServiceNamespace(namespace string) {
+	fi.mu.Lock()
+	defer fi.mu.Unlock()
+	if fi.service.UID.Namespace == "" || fi.service.AutoNamespace() {
+		fi.service.SetExplicitNamespace(namespace)
+	}
+}
+
+func (fi *FileInfo) SetSelectedServiceIdentity(name, namespace string) {
+	fi.mu.Lock()
+	defer fi.mu.Unlock()
+	if name != "" {
+		fi.service.UID.Name = name
+	}
+	if namespace != "" {
+		fi.service.SetExplicitNamespace(namespace)
+	}
 }
 
 func (fi *FileInfo) SetUID(uid svc.UID) {
@@ -293,12 +360,12 @@ func (fi *FileInfo) ApplyEnvVariables(envVars map[string]string) {
 	allVars := map[string]string{}
 
 	if resourceAttrs, ok := fi.service.EnvVars[envResourceAttrs]; ok {
-		attributes.ParseOTELResourceVariable(resourceAttrs, func(k, v string) { allVars[k] = v })
+		otelenv.ParseKeyValues(resourceAttrs, func(k, v string) { allVars[k] = v })
 		for k, v := range allVars {
 			if v != "" && !strings.HasPrefix(v, "$") {
 				key := attr.Name(k)
 				if _, exists := m[key]; !exists {
-					m[key] = v
+					m[key] = otelenv.DecodeValue(v)
 				}
 			}
 		}
@@ -308,11 +375,11 @@ func (fi *FileInfo) ApplyEnvVariables(envVars map[string]string) {
 	if svcName := fi.service.EnvVars[envServiceName]; svcName != "" && !strings.HasPrefix(svcName, "$") {
 		fi.service.UID.Name = svcName
 	} else if svcName := allVars[serviceNameKey]; svcName != "" && !strings.HasPrefix(svcName, "$") {
-		fi.service.UID.Name = svcName
+		fi.service.UID.Name = otelenv.DecodeValue(svcName)
 	}
 
 	if svcNamespace := allVars[serviceNamespaceKey]; svcNamespace != "" && !strings.HasPrefix(svcNamespace, "$") {
-		fi.service.UID.Namespace = svcNamespace
+		fi.service.SetExplicitNamespace(otelenv.DecodeValue(svcNamespace))
 	}
 }
 

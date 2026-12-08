@@ -70,6 +70,7 @@ type Tracer struct {
 	pidsFilter              ebpfcommon.ServiceFilter
 	pidsMu                  sync.Mutex
 	instrumentedPids        ebpfcommon.PIDBitmap
+	otelTracesPids          otelTracePIDs
 	pidsStopped             bool
 	closerMu                sync.Mutex
 	detached                bool
@@ -208,6 +209,9 @@ func (p *Tracer) LoadSpecs() ([]*ebpfcommon.SpecBundle, error) {
 	if err != nil {
 		return nil, err
 	}
+	if !p.cfg.Rust.Enabled {
+		ebpfcommon.ShrinkRustMaps(spec)
+	}
 	if err := verifyH2MutationSupport(); err != nil {
 		p.log.Warn("HTTP/2 socket mutation disabled because the rollback helper is unavailable",
 			"error", err)
@@ -303,6 +307,8 @@ func (p *Tracer) constants() map[string]any {
 		"inject_flags":             flags,
 		"enroll_instrumented_only": p.enrollInstrumentedOnly,
 		"g_bpf_debug":              p.cfg.EBPF.BpfDebug,
+		// parent lookups for injected context follow the jobs the generic tracer starts
+		"g_job_traces_enabled": p.cfg.JobTracesEnabled(),
 	}
 	maps.Copy(m, ebpfcommon.PIDFilterConstants())
 
@@ -364,6 +370,11 @@ func (p *Tracer) detach() {
 	p.closers = nil
 	p.detached = true
 	p.closerMu.Unlock()
+
+	// once detached is set, Run cannot register the writer again before the maps close
+	if filter, ok := p.pidsFilter.(*ebpfcommon.PIDsFilter); ok {
+		filter.RemoveOTelTracesPIDFilter()
+	}
 
 	p.closeAllReverse(closers)
 
@@ -481,6 +492,7 @@ func (p *Tracer) AlreadyInstrumentedLib(uint64) bool {
 
 func (p *Tracer) Run(ctx context.Context, _ *ebpfcommon.EBPFEventContext, _ *msg.Queue[[]request.Span]) {
 	p.log.Debug("tpinjector started")
+	p.registerOTelTracesPIDFilter()
 
 	// with enrollment scoped to instrumented processes, AllowPID backfills each of them instead
 	if !p.enrollInstrumentedOnly {
@@ -496,6 +508,48 @@ func (p *Tracer) Run(ctx context.Context, _ *ebpfcommon.EBPFEventContext, _ *msg
 	p.detach()
 
 	p.log.Debug("tpinjector terminated")
+}
+
+// under closerMu, so detach cannot close the maps between the check and the registration
+func (p *Tracer) registerOTelTracesPIDFilter() {
+	if !p.cfg.Discovery.ExcludeOTelInstrumentedServices || !p.cfg.EBPF.ContextPropagation.HasHeaders() {
+		return
+	}
+
+	filter, ok := p.pidsFilter.(*ebpfcommon.PIDsFilter)
+	if !ok {
+		return
+	}
+
+	p.closerMu.Lock()
+	defer p.closerMu.Unlock()
+
+	if p.detached {
+		return
+	}
+
+	filter.SetOTelTracesPIDFilter(otelTracesPIDFilter{tracer: p})
+}
+
+// otel_traces_pids, as PIDsFilter marks the processes exporting OTLP traces in it
+type otelTracesPIDFilter struct {
+	tracer *Tracer
+}
+
+func (f otelTracesPIDFilter) Marked(pid app.PID) bool {
+	return f.tracer.otelTracesPids.exporter(pid)
+}
+
+func (f otelTracesPIDFilter) Mark(pid app.PID, exportsTraces bool) error {
+	state := otelPIDNonExporter
+	if exportsTraces {
+		state = otelPIDExporter
+	}
+	return f.tracer.otelTracesPids.set(f.tracer.bpfObjects.OtelTracesPids, pid, state)
+}
+
+func (f otelTracesPIDFilter) Forget(pid app.PID) error {
+	return f.tracer.otelTracesPids.set(f.tracer.bpfObjects.OtelTracesPids, pid, otelPIDUnknown)
 }
 
 func (p *Tracer) SetEventContext(_ *ebpfcommon.EBPFEventContext) {}

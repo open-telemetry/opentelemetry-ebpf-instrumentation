@@ -429,6 +429,11 @@ func TestAppMetrics_ByInstrumentation(t *testing.T) {
 			},
 		},
 		{
+			name:     "ISO 8583 only",
+			instr:    []instrumentations.Instrumentation{instrumentations.InstrumentationISO8583},
+			expected: []string{"iso8583.request.duration", "iso8583.request.duration"},
+		},
+		{
 			name:      "sunrpc only",
 			instr:     []instrumentations.Instrumentation{instrumentations.InstrumentationSunRPC},
 			extraColl: 0,
@@ -529,6 +534,8 @@ func TestAppMetrics_ByInstrumentation(t *testing.T) {
 				{Service: svc.Attrs{Features: export.FeatureApplicationRED | export.FeatureApplicationSizes, UID: svc.UID{Instance: "foo"}}, Type: request.EventTypeAMQPClient, Method: "process", RequestStart: 150, End: 175},
 				{Service: svc.Attrs{Features: export.FeatureApplicationRED | export.FeatureApplicationSizes, UID: svc.UID{Instance: "foo"}}, Type: request.EventTypeSunRPCClient, Path: "portmapper", Route: "0", Method: "0", SubType: 2, HostPort: 111, RequestStart: 150, End: 175},
 				{Service: svc.Attrs{Features: export.FeatureApplicationRED | export.FeatureApplicationSizes, UID: svc.UID{Instance: "foo"}}, Type: request.EventTypeSunRPCServer, Path: "portmapper", Route: "0", Method: "0", SubType: 2, HostPort: 111, RequestStart: 150, End: 175},
+				{Service: svc.Attrs{Features: export.FeatureApplicationRED | export.FeatureApplicationSizes, UID: svc.UID{Instance: "foo"}}, Type: request.EventTypeISO8583Client, Method: "0200", ISO8583References: &request.ISO8583References{STAN: "000123", RRN: "00ABC1234567"}, ISO8583Field7Timing: true, ISO8583Outcome: request.ISO8583Approved, RequestStart: 150, End: 175},
+				{Service: svc.Attrs{Features: export.FeatureApplicationRED | export.FeatureApplicationSizes, UID: svc.UID{Instance: "foo"}}, Type: request.EventTypeISO8583Server, Method: "0200", ISO8583Outcome: request.ISO8583Declined, RequestStart: 150, End: 175},
 				{Service: svc.Attrs{Features: export.FeatureApplicationRED | export.FeatureApplicationSizes, UID: svc.UID{Instance: "foo"}}, Type: request.EventTypeGPUCudaKernelLaunch, ContentLength: 100, SubType: 200},
 				{Service: svc.Attrs{Features: export.FeatureApplicationRED | export.FeatureApplicationSizes, UID: svc.UID{Instance: "foo"}}, Type: request.EventTypeGPUCudaMemcpy, ContentLength: 100, SubType: 1},
 				{Service: svc.Attrs{Features: export.FeatureApplicationRED | export.FeatureApplicationSizes, UID: svc.UID{Instance: "foo"}}, Type: request.EventTypeGPUCudaMalloc, ContentLength: 100},
@@ -547,8 +554,20 @@ func TestAppMetrics_ByInstrumentation(t *testing.T) {
 			assert.Len(t, m, len(tt.expected))
 
 			operations := make([]string, 0, len(m))
+			iso8583SourcesByType := map[string]string{}
 			for _, record := range m {
 				operations = append(operations, record.Attributes["db.operation.name"])
+				if record.Name == "iso8583.request.duration" {
+					assert.NotContains(t, record.Attributes, "stan")
+					assert.NotContains(t, record.Attributes, "rrn")
+					assert.Equal(t, "0200", record.Attributes["mti"])
+					iso8583SourcesByType[record.Attributes["request.type"]] = record.Attributes["duration.source"]
+					assert.Equal(t, map[string]string{"client": "approved", "server": "declined"}[record.Attributes["request.type"]], record.Attributes["auth.outcome"])
+					assert.NotContains(t, record.Attributes, "span.kind")
+				}
+			}
+			if slices.Contains(tt.instr, instrumentations.InstrumentationISO8583) {
+				assert.Equal(t, map[string]string{"client": "field_7", "server": "capture"}, iso8583SourcesByType)
 			}
 			for _, operation := range tt.expectedOperations {
 				assert.Contains(t, operations, operation)
@@ -904,6 +923,109 @@ func TestAppMetrics_DBClientAttributes(t *testing.T) {
 	assert.Equal(t, "5432", records[0].Attributes[string(attr.ServerPort)])
 }
 
+func TestAppMetrics_HTTPProtocolVersion(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		selection       attributes.Selection
+		durationVersion bool
+		bodySizeVersion bool
+	}{
+		{name: "default", bodySizeVersion: true},
+		{
+			name: "included",
+			selection: attributes.Selection{
+				"http.*": {Include: []string{string(attr.NetworkProtocolVersion)}},
+			},
+			durationVersion: true,
+			bodySizeVersion: true,
+		},
+		{
+			name: "excluded",
+			selection: attributes.Selection{
+				"http.*": {Exclude: []string{string(attr.NetworkProtocolVersion)}},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			features := export.FeatureApplicationRED | export.FeatureApplicationSizes
+			ctx := t.Context()
+			metricRecords := make(chan collector.MetricRecord, 256)
+			metrics := msg.NewQueue[[]request.Span](msg.ChannelBufferLen(10))
+			processEvents := msg.NewQueue[exec.ProcessEvent](msg.ChannelBufferLen(10))
+			mcfg := &otelcfg.MetricsConfig{
+				Interval:          50 * time.Millisecond,
+				TTL:               30 * time.Minute,
+				ReportersCacheLen: 10,
+				Instrumentations:  []instrumentations.Instrumentation{instrumentations.InstrumentationHTTP},
+				MetricsExport:     testMetricsConsumer(metricRecords),
+			}
+			tc.selection.Normalize()
+			reporter, err := newMetricsReporter(
+				ctx,
+				&global.ContextInfo{OTELMetricsExporter: &otelcfg.MetricsExporterInstancer{Cfg: mcfg}},
+				mcfg,
+				&perapp.GlobalMetricsConfig{Features: features},
+				&attributes.SelectorConfig{SelectionCfg: tc.selection, UseV2Selection: true},
+				request.UnresolvedNames{}, metrics, processEvents,
+			)
+			require.NoError(t, err)
+			go reporter.reportMetrics(ctx)
+
+			versions := []request.ProtoVersion{
+				request.ProtoVersionHTTP10, request.ProtoVersionHTTP11, request.ProtoVersionHTTP2, request.ProtoVersionUnknown,
+			}
+			var spans []request.Span
+			for _, version := range versions {
+				for _, event := range []request.EventType{request.EventTypeHTTP, request.EventTypeHTTPClient} {
+					spans = append(spans, request.Span{
+						Service: svc.Attrs{Features: features, UID: svc.UID{Instance: "foo"}},
+						Type:    event, ProtoVersion: version, Method: "GET", Status: 200,
+						RequestStart: 100, End: 200, ContentLength: 512,
+					})
+				}
+			}
+			metrics.Send(spans)
+
+			pending := map[string]int{}
+			for _, name := range []attributes.Name{
+				attributes.HTTPServerDuration, attributes.HTTPServerRequestSize, attributes.HTTPServerResponseSize,
+				attributes.HTTPClientDuration, attributes.HTTPClientRequestSize, attributes.HTTPClientResponseSize,
+			} {
+				versionEnabled := tc.bodySizeVersion
+				if name == attributes.HTTPServerDuration || name == attributes.HTTPClientDuration {
+					versionEnabled = tc.durationVersion
+				}
+				if !versionEnabled {
+					pending[name.OTEL+"/"] = len(versions)
+					continue
+				}
+				for _, version := range versions {
+					pending[name.OTEL+"/"+version.String()] = 1
+				}
+			}
+			deadline := time.After(timeout)
+			for len(pending) > 0 {
+				select {
+				case record := <-metricRecords:
+					version := record.Attributes[string(attr.NetworkProtocolVersion)]
+					key := record.Name + "/" + version
+					want, ok := pending[key]
+					if !ok || record.Count < want {
+						continue
+					}
+					assert.Equal(t, want, record.Count, key)
+					if version == "" {
+						assert.NotContains(t, record.Attributes, string(attr.NetworkProtocolVersion), key)
+					}
+					delete(pending, key)
+				case <-deadline:
+					require.Failf(t, "timeout while waiting for metric records", "missing: %v", pending)
+				}
+			}
+		})
+	}
+}
+
 func TestAppMetrics_HTTPErrorType(t *testing.T) {
 	features := export.FeatureApplicationRED | export.FeatureApplicationSizes
 	ctx := t.Context()
@@ -972,7 +1094,72 @@ func TestAppMetrics_HTTPErrorType(t *testing.T) {
 	}
 }
 
+func TestAppMetrics_HTTP2ServerAddress(t *testing.T) {
+	ctx := t.Context()
+	metricRecords := make(chan collector.MetricRecord, 20)
+	metrics := msg.NewQueue[[]request.Span](msg.ChannelBufferLen(10))
+	processEvents := msg.NewQueue[exec.ProcessEvent](msg.ChannelBufferLen(10))
+	mcfg := &otelcfg.MetricsConfig{
+		Interval:          50 * time.Millisecond,
+		TTL:               30 * time.Minute,
+		ReportersCacheLen: 10,
+		Instrumentations:  []instrumentations.Instrumentation{instrumentations.InstrumentationHTTP},
+		MetricsExport:     testMetricsConsumer(metricRecords),
+	}
+	reporter, err := newMetricsReporter(
+		ctx,
+		&global.ContextInfo{OTELMetricsExporter: &otelcfg.MetricsExporterInstancer{Cfg: mcfg}},
+		mcfg,
+		&perapp.GlobalMetricsConfig{Features: export.FeatureApplicationRED},
+		&attributes.SelectorConfig{SelectionCfg: attributes.Selection{
+			attributes.HTTPServerDuration.Section: attributes.InclusionLists{Include: []string{string(attr.ServerAddr)}},
+		}},
+		request.UnresolvedNames{}, metrics, processEvents,
+	)
+	require.NoError(t, err)
+	go reporter.reportMetrics(ctx)
+
+	span := request.Span{
+		Type:             request.EventTypeHTTP,
+		Method:           "GET",
+		Path:             "/users",
+		Status:           200,
+		Host:             "10.0.0.1",
+		RequestAuthority: "api.example.com:8443",
+	}
+	span.HostName = "service-name"
+	span.Service = svc.Attrs{Features: export.FeatureApplicationRED, UID: svc.UID{Instance: "foo"}}
+	metrics.Send([]request.Span{span})
+	deadline := time.After(timeout)
+	for {
+		select {
+		case record := <-metricRecords:
+			if record.Name == attributes.HTTPServerDuration.OTEL {
+				assert.Equal(t, "api.example.com", record.Attributes[string(attr.ServerAddr)])
+				return
+			}
+		case <-deadline:
+			t.Fatal("timeout while waiting for HTTP/2 server metric")
+		}
+	}
+}
+
 func TestAppMetrics_HTTPRouteAttributes(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		serverRoute string
+		clientRoute string
+	}{
+		{name: "known route", serverRoute: "/server/{id}", clientRoute: "/client/{id}"},
+		{name: "unknown route"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testHTTPRouteAttributes(t, tc.serverRoute, tc.clientRoute)
+		})
+	}
+}
+
+func testHTTPRouteAttributes(t *testing.T, serverRoute, clientRoute string) {
 	features := export.FeatureApplicationRED | export.FeatureApplicationSizes
 	ctx := t.Context()
 	metricRecords := make(chan collector.MetricRecord, 20)
@@ -1004,8 +1191,8 @@ func TestAppMetrics_HTTPRouteAttributes(t *testing.T) {
 
 	svcAttrs := svc.Attrs{Features: features, UID: svc.UID{Instance: "foo"}}
 	metrics.Send([]request.Span{
-		{Service: svcAttrs, Type: request.EventTypeHTTP, Method: "GET", Route: "/server/{id}", Path: "/server/1", Status: 200, RequestStart: 100, End: 200},
-		{Service: svcAttrs, Type: request.EventTypeHTTPClient, Method: "GET", Route: "/client/{id}", Path: "/client/1", Status: 200, RequestStart: 100, End: 200},
+		{Service: svcAttrs, Type: request.EventTypeHTTP, Method: "GET", Route: serverRoute, Path: "/server/1", Status: 200, RequestStart: 100, End: 200},
+		{Service: svcAttrs, Type: request.EventTypeHTTPClient, Method: "GET", Route: clientRoute, Path: "/client/1", Status: 200, RequestStart: 100, End: 200},
 	})
 
 	pending := map[string]bool{}
@@ -1014,6 +1201,14 @@ func TestAppMetrics_HTTPRouteAttributes(t *testing.T) {
 		attributes.HTTPClientDuration.OTEL, attributes.HTTPClientRequestSize.OTEL, attributes.HTTPClientResponseSize.OTEL,
 	} {
 		pending[name] = true
+	}
+
+	assertRoute := func(record collector.MetricRecord, key attr.Name, want string) {
+		if want == "" {
+			assert.NotContains(t, record.Attributes, string(key), record.Name)
+			return
+		}
+		assert.Equal(t, want, record.Attributes[string(key)], record.Name)
 	}
 
 	deadline := time.After(timeout)
@@ -1030,10 +1225,10 @@ func TestAppMetrics_HTTPRouteAttributes(t *testing.T) {
 				assert.NotContains(t, record.Attributes, string(attr.HTTPUrlTemplate), record.Name)
 				assert.NotContains(t, record.Attributes, string(attr.HTTPRoute), record.Name)
 			case strings.HasPrefix(record.Name, "http.client."):
-				assert.Equal(t, "/client/{id}", record.Attributes[string(attr.HTTPUrlTemplate)], record.Name)
+				assertRoute(record, attr.HTTPUrlTemplate, clientRoute)
 				assert.NotContains(t, record.Attributes, string(attr.HTTPRoute), record.Name)
 			default:
-				assert.Equal(t, "/server/{id}", record.Attributes[string(attr.HTTPRoute)], record.Name)
+				assertRoute(record, attr.HTTPRoute, serverRoute)
 				assert.NotContains(t, record.Attributes, string(attr.HTTPUrlTemplate), record.Name)
 			}
 			delete(pending, record.Name)
@@ -1404,6 +1599,71 @@ func TestSpanMetrics_ExtraResourceAttributes(t *testing.T) {
 	}
 
 	assert.Empty(t, expected)
+}
+
+func TestSpanMetrics_V2AttributeSelection(t *testing.T) {
+	defer otelcfg.RestoreEnvAfterExecution()()
+
+	ctx := t.Context()
+	metricRecords := make(chan collector.MetricRecord, 100)
+
+	now := syncedClock{now: time.Now()}
+	timeNow = now.Now
+
+	metrics := msg.NewQueue[[]request.Span](msg.ChannelBufferLen(20))
+	processEvents := msg.NewQueue[exec.ProcessEvent](msg.ChannelBufferLen(20))
+	mcfg := &otelcfg.MetricsConfig{
+		Interval:                50 * time.Millisecond,
+		MetricsProtocol:         otelcfg.ProtocolHTTPProtobuf,
+		TTL:                     30 * time.Minute,
+		ReportersCacheLen:       100,
+		Instrumentations:        []instrumentations.Instrumentation{instrumentations.InstrumentationHTTP},
+		MetricsExport:           testMetricsConsumer(metricRecords),
+	}
+	selection := attributes.Selection{
+		"traces.span.metrics.duration": {Include: []string{"deployment.environment"}},
+	}
+	selection.Normalize()
+
+	reporter, err := newMetricsReporter(
+		ctx,
+		&global.ContextInfo{OTELMetricsExporter: &otelcfg.MetricsExporterInstancer{Cfg: mcfg}},
+		mcfg,
+		&perapp.GlobalMetricsConfig{Features: export.FeatureSpanOTel},
+		&attributes.SelectorConfig{SelectionCfg: selection, UseV2Selection: true},
+		request.UnresolvedNames{},
+		metrics,
+		processEvents,
+	)
+	require.NoError(t, err)
+
+	go reporter.reportMetrics(ctx)
+
+	metrics.Send([]request.Span{{
+		Service: svc.Attrs{
+			Features: export.FeatureSpanOTel,
+			UID:      svc.UID{Instance: "foo"},
+			Metadata: map[attr.Name]string{
+				attr.Name("deployment.environment"): "production",
+				attr.Name("service.version"):        "1.2.3",
+			},
+		},
+		Type:         request.EventTypeHTTPClient,
+		Method:       "GET",
+		Route:        "/v1/traces",
+		RequestStart: 100,
+		End:          200,
+	}})
+
+	res := readMetricsByName(t, metricRecords, timeout,
+		reporter.spanMetricsLatencyName(),
+		reporter.spanMetricsCallsName(),
+	)
+	require.Len(t, res, 2)
+	for _, record := range res {
+		assert.NotContains(t, record.Attributes, "service.version", record.Name)
+		assert.Equal(t, "production", record.Attributes["deployment.environment"], record.Name)
+	}
 }
 
 // Span metrics are the highest-cardinality family OBI emits, so the base attribute set that

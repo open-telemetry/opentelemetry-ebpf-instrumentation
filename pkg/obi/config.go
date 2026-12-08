@@ -41,6 +41,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/kube/klogbridge"
 	"go.opentelemetry.io/obi/pkg/kube/kubeflags"
 	"go.opentelemetry.io/obi/pkg/metadata"
+	"go.opentelemetry.io/obi/pkg/metadata/peer"
 	"go.opentelemetry.io/obi/pkg/transform"
 )
 
@@ -118,6 +119,7 @@ var (
 )
 
 var DefaultConfig = Config{
+	Logs:                    otelcfg.LogsConfig{BatchMaxSize: 512, QueueSize: 2048, BatchTimeout: time.Second},
 	ChannelBufferLen:        50,
 	ChannelSendTimeout:      time.Minute,
 	ChannelSendTimeoutPanic: false,
@@ -227,9 +229,14 @@ var DefaultConfig = Config{
 		BPFFSPath:      "/sys/fs/bpf/",
 		InstrumentCuda: config.CudaModeAuto,
 	},
+	PeerMetadata: peer.DefaultConfig(),
+	GPUDevices: config.GPUDeviceMetrics{
+		Interval: 30 * time.Second,
+	},
 	CloudMetadata: transform.CloudMetadataConfig{
-		RefreshInterval: 30 * time.Second,
-		Route53:         transform.Route53MetadataConfig{RefreshInterval: cloud.DefaultRoute53RefreshInterval},
+		DetectionEnabled: true,
+		RefreshInterval:  30 * time.Second,
+		Route53:          transform.Route53MetadataConfig{RefreshInterval: cloud.DefaultRoute53RefreshInterval},
 	},
 	NameResolver: &transform.NameResolverConfig{
 		Sources: []transform.Source{
@@ -390,6 +397,8 @@ type Config struct {
 
 	Attributes    Attributes                    `yaml:"attributes"`
 	CloudMetadata transform.CloudMetadataConfig `yaml:"cloud_metadata"`
+
+	PeerMetadata peer.MetadataConfig `yaml:"-" env:"-" jsonschema:"-" validate:"-"`
 	// Routes configures URL path grouping. If not set, data will be directly forwarded to exporters.
 	Routes       *transform.RoutesConfig       `yaml:"routes"`
 	NameResolver *transform.NameResolverConfig `yaml:"name_resolver"`
@@ -397,6 +406,13 @@ type Config struct {
 	Traces       otelcfg.TracesConfig          `yaml:"otel_traces_export"`
 	Prometheus   prom.PrometheusConfig         `yaml:"prometheus_export"`
 	TracePrinter debug.TracePrinter            `yaml:"trace_printer" env:"OTEL_EBPF_TRACE_PRINTER"`
+
+	// Exceptions and Logs are set only by config v2.
+	Exceptions services.ExceptionsConfig `yaml:"-" env:"-"`
+	Logs       otelcfg.LogsConfig        `yaml:"-" env:"-"`
+
+	// GPUDevices is set only by config v2.
+	GPUDevices config.GPUDeviceMetrics `yaml:"-" env:"-"`
 
 	// Exec allows selecting the instrumented executable whose complete path contains the Exec value.
 	//
@@ -467,11 +483,19 @@ type Config struct {
 
 	NodeJS NodeJSConfig `yaml:"nodejs"`
 	Java   JavaConfig   `yaml:"javaagent"`
+	Rust   RustConfig   `yaml:"-" env:"-"`
 
 	JVMRuntimeMetrics    JVMRuntimeMetricsConfig    `yaml:"jvm_runtime_metrics"`
 	DotnetRuntimeMetrics DotnetRuntimeMetricsConfig `yaml:"dotnet_runtime_metrics"`
 
 	HealthCheck HealthCheckConfig `yaml:"health_check"`
+}
+
+// InstrumentationSelection includes protocols selected for traces or metrics.
+func (c *Config) InstrumentationSelection() instrumentations.InstrumentationSelection {
+	return instrumentations.NewInstrumentationSelection(c.Traces.Instrumentations) |
+		instrumentations.NewMetricInstrumentationSelection(c.OTELMetrics.Instrumentations) |
+		instrumentations.NewMetricInstrumentationSelection(c.Prometheus.Instrumentations)
 }
 
 // JoinMetricsConfig returns a combination of the base and per-application metrics config.
@@ -524,6 +548,11 @@ func (c *Config) UnmarshalMap(raw map[string]any) error {
 	if raw == nil {
 		return nil
 	}
+
+	// The map decoder reuses slice storage. A receiver can share these lists with DefaultConfig.
+	c.Traces.Instrumentations = slices.Clone(c.Traces.Instrumentations)
+	c.OTELMetrics.Instrumentations = slices.Clone(c.OTELMetrics.Instrumentations)
+	c.Prometheus.Instrumentations = slices.Clone(c.Prometheus.Instrumentations)
 
 	dec, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
 		TagName:          "yaml",
@@ -718,8 +747,15 @@ type Attributes struct {
 	// If the value <= 0, it is disabled.
 	MetricSpanNameAggregationLimit int `yaml:"metric_span_names_limit" env:"OTEL_EBPF_METRIC_SPAN_NAMES_LIMIT"`
 
+	// DstNamesPerSource bounds the dst.name values of each source in the network and stat metrics
+	// of the OTLP and Prometheus exporters.
+	// It is set only by config v2. If the value <= 0, it is disabled.
+	DstNamesPerSource int `yaml:"-" env:"-"`
+
 	// SensitiveQueryParams controls which query-parameter keys are redacted in url.full and url.query.
 	SensitiveQueryParams attributes.SensitiveQueryParamsConfig `yaml:"sensitive_query_params"`
+
+	UseV2Selection bool `yaml:"-" env:"-" json:"-"`
 }
 
 type HostIDConfig struct {
@@ -736,6 +772,15 @@ type NodeJSConfig struct {
 	// processes, capturing spans the application creates through the
 	// OpenTelemetry API when no OpenTelemetry SDK is registered.
 	ManualSpans bool `yaml:"manual_spans" env:"OTEL_EBPF_NODEJS_MANUAL_SPANS"`
+}
+
+// RustConfig controls experimental Tokio task tracking and Rustls plaintext capture.
+// Config v2 only (capture.runtimes.rust.enabled):
+type RustConfig struct {
+	// Enabled attaches the supported Tokio and Rustls probes. Off (the default), no Rust
+	// probe is attached, the Rust maps are shrunk at load, and parents are resolved
+	// by thread identity, as for any native binary.
+	Enabled bool
 }
 
 type JavaConfig struct {
@@ -874,7 +919,7 @@ func (c *Config) validate(context validationContext) error {
 	networkEnabled := c.enabledForValidation(FeatureNetO11y, context)
 	applicationEnabled := context.applicationPipelineInitialized || c.enabledForValidation(FeatureAppO11y, context)
 	statsEnabled := c.enabledForValidation(FeatureStatsO11y, context)
-	if !networkEnabled && !applicationEnabled && !statsEnabled {
+	if !networkEnabled && !applicationEnabled && !statsEnabled && !c.GPUDevices.Enabled {
 		return ConfigError("at least one of 'network', 'application' or 'stats' features must be enabled. " +
 			"Enable an OpenTelemetry or Prometheus metrics export, then enable any of the network*, application* or stats*" +
 			"features using the 'OTEL_EBPF_METRICS_FEATURES=network,application,stats' environment variable " +
@@ -887,8 +932,20 @@ func (c *Config) validate(context validationContext) error {
 		}
 	}
 
+	if err := c.Logs.Validate(); err != nil {
+		return ConfigError(err.Error())
+	}
+	if c.ExceptionsEnabled() && !c.Logs.Enabled() {
+		return ConfigError("exception capture requires a logger_provider exporter or a logs consumer")
+	}
 	otelMetricsEnabled := context.hostMetricsSink || c.OTELMetrics.EndpointEnabled()
 	tracesEnabled := context.hostTracesSink || c.Traces.Enabled()
+
+	if c.GPUDevices.Enabled && !otelMetricsEnabled && !c.Prometheus.EndpointEnabled() {
+		return ConfigError("enabling the GPU device metrics requires to enable at least the OpenTelemetry" +
+			" metrics exporter: otel_metrics_export or prometheus_export sections in the YAML configuration file; or the" +
+			" OTEL_EXPORTER_OTLP_ENDPOINT, OTEL_EXPORTER_OTLP_METRICS_ENDPOINT or OTEL_EBPF_PROMETHEUS_PORT environment variables")
+	}
 
 	if networkEnabled && !otelMetricsEnabled &&
 		!c.Prometheus.EndpointEnabled() && !c.NetworkFlows.Print {
@@ -911,7 +968,7 @@ func (c *Config) validate(context validationContext) error {
 	}
 
 	if applicationEnabled && !c.TracePrinter.Enabled() &&
-		!otelMetricsEnabled && !tracesEnabled &&
+		!otelMetricsEnabled && !tracesEnabled && !c.Logs.Enabled() &&
 		!c.Prometheus.EndpointEnabled() && !c.TracePrinter.Enabled() {
 		return ConfigError("you need to define at least one exporter: trace_printer," +
 			" otel_metrics_export, otel_traces_export or prometheus_export")
@@ -934,6 +991,14 @@ func (c *Config) validate(context validationContext) error {
 	}
 	if c.InternalMetrics.Exporter == imetrics.InternalMetricsExporterOTEL && !otelMetricsEnabled {
 		return ConfigError("you can't enable OTEL internal metrics without enabling OTEL metrics")
+	}
+
+	if err := c.PeerMetadata.Validate(); err != nil {
+		return ConfigError(err.Error())
+	}
+
+	if err := c.Attributes.Kubernetes.MetaCacheTLS.Validate(); err != nil {
+		return ConfigError(err.Error())
 	}
 
 	return nil
@@ -1084,6 +1149,15 @@ func (c *Config) Enabled(feature Feature) bool {
 	return false
 }
 
+// EBPFPipelinesEnabled reports whether a feature that loads eBPF programs is
+// enabled. The GPU device metrics are the only feature that does not. The
+// selected metrics are taken into account as well, as the pipeline they
+// describe can be enabled by whatever consumes them, such as a Collector.
+func (c *Config) EBPFPipelinesEnabled() bool {
+	return c.Enabled(FeatureAppO11y) || c.Enabled(FeatureNetO11y) || c.Enabled(FeatureStatsO11y) ||
+		c.Metrics.Features.AnyNetwork() || c.Metrics.Features.StatMetrics()
+}
+
 func (c *Config) SpanMetricsEnabledForTraces() bool {
 	return c.Metrics.Features.AnySpanMetrics() &&
 		(c.OTELMetrics.EndpointEnabled() || c.Prometheus.EndpointEnabled())
@@ -1178,4 +1252,41 @@ func (c *Config) normalize() {
 	if c.NetworkFlows.Enable {
 		c.Metrics.Features |= export.FeatureNetwork
 	}
+}
+
+// JobTracesEnabled reports whether any selected workload groups its job spans, which all do unless a rule turns it off.
+func (c *Config) JobTracesEnabled() bool {
+	// the top-level target options select workloads that no rule refines
+	if c.TargetPIDs.Len() > 0 || c.AutoTargetExe.IsSet() || c.AutoTargetLanguage.IsSet() || c.Exec.IsSet() || c.Port.Len() > 0 {
+		return true
+	}
+	for _, s := range c.Discovery.Instrument {
+		if s.JobTraces.IsEnabled() {
+			return true
+		}
+	}
+	for _, s := range c.Discovery.Services {
+		if s.JobTraces.IsEnabled() {
+			return true
+		}
+	}
+	return false
+}
+
+// ExceptionsEnabled reports whether any selected workload can request capture.
+func (c *Config) ExceptionsEnabled() bool {
+	if c.Exceptions.Enabled {
+		return true
+	}
+	for _, s := range c.Discovery.Instrument {
+		if s.Exceptions.Resolve(c.Exceptions).Enabled {
+			return true
+		}
+	}
+	for _, s := range c.Discovery.Services {
+		if s.Exceptions.Resolve(c.Exceptions).Enabled {
+			return true
+		}
+	}
+	return false
 }

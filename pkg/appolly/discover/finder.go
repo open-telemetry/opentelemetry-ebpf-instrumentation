@@ -119,17 +119,13 @@ func (pf *ProcessFinder) Start(ctx context.Context, opts ...ProcessFinderStartOp
 	processEvents := msgh.QueueFromConfig[[]Event[ProcessAttrs]](pf.cfg, pf.ctxInfo.Metrics, "processEvents")
 
 	var rescan ProcessWatcherRescan
-	if updates != nil {
-		rescan.TargetsChanged = updates.Changed()
-	}
-
 	if appDynamicSelector != nil {
 		rescan = ProcessWatcherRescan{
 			AddedPIDs:      appDynamicSelector.AddedPIDsNotifyContext(ctx),
 			TargetsChanged: startConfig.dynamicSelector.TargetsChangedNotifyContext(ctx),
 		}
 	}
-	swi.Add(swarm.DirectInstance(ProcessWatcherFunc(pf.cfg, pf.ebpfEventContext, processEvents, configCriteria, rescan, updates)),
+	swi.Add(swarm.DirectInstance(ProcessWatcherWithCriteriaUpdates(pf.cfg, pf.ebpfEventContext, processEvents, configCriteria, rescan, updates)),
 		swarm.WithID("ProcessWatcher"))
 
 	kubeEnrichedEvents := msgh.QueueFromConfig[[]Event[ProcessAttrs]](pf.cfg, pf.ctxInfo.Metrics, "kubeEnrichedEvents")
@@ -178,6 +174,7 @@ func (pf *ProcessFinder) Start(ctx context.Context, opts ...ProcessFinderStartOp
 		Cfg:                 pf.cfg,
 		OutputTracerEvents:  tracerEvents,
 		Metrics:             pf.ctxInfo.Metrics,
+		ExternalSpanExport:  pf.ctxInfo.ExternalSpanExport,
 		SpanSignalsShortcut: pf.tracesInput,
 		RuntimeMetrics:      pf.runtimeMetrics,
 		DynamicSelector:     startConfig.dynamicSelector,
@@ -234,8 +231,9 @@ func newGoTracersGroup(
 	pidFilter ebpfcommon.ServiceFilter,
 	cfg *obi.Config,
 	metrics imetrics.Reporter,
+	externalSpanExport bool,
 ) []ebpf.Tracer {
-	return []ebpf.Tracer{gotracer.New(pidFilter, cfg, metrics)}
+	return []ebpf.Tracer{gotracer.New(pidFilter, cfg, metrics, externalSpanExport)}
 }
 
 func newGenericTracersGroup(pidFilter ebpfcommon.ServiceFilter, cfg *obi.Config, metrics imetrics.Reporter) []ebpf.Tracer {

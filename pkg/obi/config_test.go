@@ -38,6 +38,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/internal/avoidedsvc"
 	"go.opentelemetry.io/obi/pkg/internal/pipe/cidr"
 	"go.opentelemetry.io/obi/pkg/kube"
+	"go.opentelemetry.io/obi/pkg/kube/kubecache"
 	"go.opentelemetry.io/obi/pkg/kube/kubeflags"
 	"go.opentelemetry.io/obi/pkg/metadata"
 	"go.opentelemetry.io/obi/pkg/netolly/flowdef"
@@ -83,6 +84,40 @@ func TestPopulateTraceContext(t *testing.T) {
 	manualSpans := DefaultConfig
 	manualSpans.NodeJS.ManualSpans = true
 	assert.False(t, manualSpans.PopulateTraceContext())
+}
+
+func TestV1ISO8583Selection(t *testing.T) {
+	require.False(t, DefaultConfig.InstrumentationSelection().ISO8583Enabled())
+
+	for _, tc := range []struct {
+		section, env       string
+		wildcardEnablesISO bool
+	}{
+		{"otel_traces_export", "OTEL_EBPF_TRACES_INSTRUMENTATIONS", true},
+		{"otel_metrics_export", "OTEL_EBPF_METRICS_INSTRUMENTATIONS", false},
+		{"prometheus_export", "OTEL_EBPF_PROMETHEUS_INSTRUMENTATIONS", false},
+	} {
+		for _, value := range []string{"*", "iso8583"} {
+			t.Run(tc.section+"/"+value, func(t *testing.T) {
+				want := tc.wildcardEnablesISO || value == "iso8583"
+
+				cfg, err := LoadConfig(strings.NewReader(tc.section + ": {instrumentations: ['" + value + "']}"))
+				require.NoError(t, err)
+				require.Equal(t, want, cfg.InstrumentationSelection().ISO8583Enabled())
+
+				receiver := DefaultConfig
+				err = receiver.UnmarshalMap(map[string]any{tc.section: map[string]any{"instrumentations": []any{value}}})
+				require.NoError(t, err)
+				require.Equal(t, want, receiver.InstrumentationSelection().ISO8583Enabled())
+				require.False(t, DefaultConfig.InstrumentationSelection().ISO8583Enabled())
+
+				t.Setenv(tc.env, value)
+				cfg, err = LoadConfig(nil)
+				require.NoError(t, err)
+				require.Equal(t, want, cfg.InstrumentationSelection().ISO8583Enabled())
+			})
+		}
+	}
 }
 
 func TestConfig_Overrides(t *testing.T) {
@@ -271,6 +306,7 @@ discovery:
 			// after normalization, network feature is added from network > enable: true
 			Features: export.FeatureApplicationRED | export.FeatureApplicationSizes | export.FeatureNetwork,
 		},
+		Logs: otelcfg.LogsConfig{BatchMaxSize: 512, QueueSize: 2048, BatchTimeout: time.Second},
 		OTELMetrics: otelcfg.MetricsConfig{
 			OTELIntervalMS:    60_000,
 			CommonEndpoint:    "localhost:3131",
@@ -395,9 +431,14 @@ discovery:
 			CacheLen: 1024,
 			CacheTTL: 5 * time.Minute,
 		},
+		PeerMetadata: DefaultConfig.PeerMetadata,
+		GPUDevices: config.GPUDeviceMetrics{
+			Interval: 30 * time.Second,
+		},
 		CloudMetadata: transform.CloudMetadataConfig{
-			Route53:         transform.Route53MetadataConfig{RefreshInterval: 5 * time.Minute},
-			RefreshInterval: 30 * time.Second,
+			DetectionEnabled: true,
+			Route53:          transform.Route53MetadataConfig{RefreshInterval: 5 * time.Minute},
+			RefreshInterval:  30 * time.Second,
 		},
 		Discovery: services.DiscoveryConfig{
 			ExcludeOTelInstrumentedServices: true,
@@ -586,6 +627,24 @@ func TestUnmarshalMapIgnoresGCESettings(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, cfg.NameResolver.GCE)
 	assert.Equal(t, []transform.Source{transform.SourceRDNS}, cfg.NameResolver.Sources)
+}
+
+func TestConfigV1KeepsQueryRedactionReplacement(t *testing.T) {
+	t.Setenv("OTEL_EBPF_SENSITIVE_QUERY_PARAMS_REPLACEMENT", "hidden")
+	cfg, err := LoadConfig(bytes.NewBufferString(`attributes:
+  sensitive_query_params_replacement: hidden
+  sensitive_query_params:
+    add: [customer_secret]
+    replacement: hidden
+`))
+	require.NoError(t, err)
+	require.Nil(t, cfg.Attributes.SensitiveQueryParams.Replacement)
+	require.Contains(t, cfg.Attributes.SensitiveQueryParams.Effective(), "customer_secret")
+
+	cfg.Attributes.SensitiveQueryParams.Replacement = new("hidden")
+	data, err := yaml.Marshal(cfg.Attributes)
+	require.NoError(t, err)
+	require.NotContains(t, string(data), "replacement")
 }
 
 func TestConfig_ShutdownTimeout(t *testing.T) {
@@ -1101,6 +1160,25 @@ network:
 	require.NoError(t, cfg.Validate())
 }
 
+func TestConfigValidate_KubeMetaCacheTLS(t *testing.T) {
+	cfg, err := LoadConfig(bytes.NewBufferString(`
+otel_metrics_export:
+  endpoint: http://otelcol:4318
+attributes:
+  kubernetes:
+    enable: true
+    meta_cache_address: k8s-cache:50055
+network:
+  enable: true
+`))
+	require.NoError(t, err)
+	cfg.Attributes.Kubernetes.MetaCacheTLS = kubecache.ClientTLSConfig{CAFile: "ca.pem"}
+	require.NoError(t, cfg.Validate())
+
+	cfg.Attributes.Kubernetes.MetaCacheTLS.CertFile = "client.pem"
+	require.ErrorContains(t, cfg.Validate(), "cert_file and key_file must be set together")
+}
+
 func TestConfigValidate_KubeReconnectInitialIntervalZero(t *testing.T) {
 	userConfig := bytes.NewBufferString(`
 otel_metrics_export:
@@ -1202,6 +1280,14 @@ func TestConfigValidateForReceiverUsesHostMetricsForStats(t *testing.T) {
 
 	require.ErrorContains(t, cfg.Validate(), "at least one of 'network', 'application' or 'stats'")
 	require.NoError(t, cfg.ValidateForReceiver())
+}
+
+func TestConfigValidateAcceptsOnlyGPUDeviceMetrics(t *testing.T) {
+	cfg := loadConfig(t, envMap{"OTEL_EBPF_PROMETHEUS_PORT": "8080"})
+	require.ErrorContains(t, cfg.Validate(), "at least one of 'network', 'application' or 'stats'")
+
+	cfg.GPUDevices.Enabled = true
+	require.NoError(t, cfg.Validate())
 }
 
 func TestConfigValidateStaticSkipsHostCompatibility(t *testing.T) {
@@ -2059,13 +2145,13 @@ func TestConfigValidateRoute53HostedZones(t *testing.T) {
 		zones     []string
 		wantError bool
 	}{
-		{name: "enabled without zones", sources: []transform.Source{transform.SourceRoute53}},
-		{name: "enabled with empty list", sources: []transform.Source{transform.SourceRoute53}, zones: []string{}},
+		{name: "enabled without zones", sources: []transform.Source{transform.SourceRoute53}, wantError: true},
+		{name: "enabled with empty list", sources: []transform.Source{transform.SourceRoute53}, zones: []string{}, wantError: true},
 		{name: "blank ID", sources: []transform.Source{transform.SourceRoute53}, zones: []string{""}, wantError: true},
 		{name: "whitespace ID", sources: []transform.Source{transform.SourceRoute53}, zones: []string{" \t"}, wantError: true},
 		{name: "prefix without ID", sources: []transform.Source{transform.SourceRoute53}, zones: []string{" /hostedzone/ "}, wantError: true},
 		{name: "blank among valid IDs", sources: []transform.Source{transform.SourceRoute53}, zones: []string{"Z123", ""}, wantError: true},
-		{name: "case insensitive source", sources: []transform.Source{"Route53"}},
+		{name: "case insensitive source", sources: []transform.Source{"Route53"}, wantError: true},
 		{name: "valid IDs", sources: []transform.Source{transform.SourceRoute53}, zones: []string{"Z123", "/hostedzone/Z456"}},
 		{name: "disabled without zones", sources: []transform.Source{transform.SourceDNS}},
 		{name: "disabled with blank IDs", sources: []transform.Source{transform.SourceDNS}, zones: []string{""}},
@@ -2108,4 +2194,22 @@ func TestConfigV1IgnoresAzure(t *testing.T) {
 	cfg = &Config{}
 	require.NoError(t, cfg.UnmarshalMap(map[string]any{"name_resolver": map[string]any{"sources": []any{"azure", "rdns"}}}))
 	require.Equal(t, []transform.Source{transform.SourceRDNS}, cfg.NameResolver.Sources)
+}
+
+func TestEBPFPipelinesEnabled(t *testing.T) {
+	cfg := loadConfig(t, envMap{"OTEL_EBPF_PROMETHEUS_PORT": "8080"})
+	cfg.GPUDevices.Enabled = true
+	assert.False(t, cfg.EBPFPipelinesEnabled(), "the GPU device metrics load no eBPF program")
+
+	withNetwork := loadConfig(t, envMap{"OTEL_EBPF_PROMETHEUS_PORT": "8080", "OTEL_EBPF_METRICS_FEATURES": "network"})
+	assert.True(t, withNetwork.EBPFPipelinesEnabled())
+
+	withApp := loadConfig(t, envMap{"OTEL_EBPF_PROMETHEUS_PORT": "8080", "OTEL_EBPF_AUTO_TARGET_EXE": "*"})
+	assert.True(t, withApp.EBPFPipelinesEnabled())
+}
+
+func TestConfigValidateRejectsGPUDeviceMetricsWithoutExporter(t *testing.T) {
+	cfg := loadConfig(t, envMap{})
+	cfg.GPUDevices.Enabled = true
+	require.ErrorContains(t, cfg.Validate(), "GPU device metrics requires")
 }

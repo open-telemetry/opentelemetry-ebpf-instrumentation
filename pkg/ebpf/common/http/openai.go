@@ -63,6 +63,15 @@ func parseOpenAICompatibleResponse(respB []byte) (*request.VendorOpenAI, []reque
 	return parseOpenAIStream(reader)
 }
 
+func isOpenAIHTTP1Path(path string) bool {
+	switch path {
+	case "/v1/chat/completions", "/v1/completions", "/v1/embeddings", "/v1/responses", "/v1/decisions":
+		return true
+	default:
+		return false
+	}
+}
+
 func looksLikeOpenAIBody(reqB, respB []byte, path string) bool {
 	model := strings.ToLower(genaiModel(reqB, respB))
 
@@ -99,6 +108,10 @@ func OpenAISpan(baseSpan *request.Span, req *http.Request, resp *http.Response) 
 		maybeOpenAI = true
 	}
 
+	return openAISpan(baseSpan, req, resp, maybeOpenAI)
+}
+
+func openAISpan(baseSpan *request.Span, req *http.Request, resp *http.Response, requireEvidence bool) (request.Span, bool) {
 	reqB, ok := readHTTPRequestBody("OpenAISpan", req, baseSpan, "headers", resp.Header)
 	if !ok {
 		return *baseSpan, false
@@ -109,7 +122,7 @@ func OpenAISpan(baseSpan *request.Span, req *http.Request, resp *http.Response) 
 		return *baseSpan, false
 	}
 
-	if maybeOpenAI {
+	if requireEvidence {
 		if !looksLikeOpenAIBody(reqB, respB, baseSpan.Path) {
 			return *baseSpan, false
 		}
@@ -117,7 +130,10 @@ func OpenAISpan(baseSpan *request.Span, req *http.Request, resp *http.Response) 
 
 	slog.Debug("OpenAI", "request", string(reqB), "response", string(respB))
 
-	parsedRequest := parseOpenAIInput(reqB, isOpenAIResponsesRequest(req))
+	parsedRequest := parseOpenAIInput(reqB, isOpenAIResponsesRequest(req) || isOpenAIDecisionsRequest(req))
+	if isOpenAIDecisionsRequest(req) {
+		parsedRequest.Questions = extractOpenAIDecisionQuestions(reqB)
+	}
 	parsedResponse, toolCalls := parseOpenAICompatibleResponse(respB)
 
 	if parsedResponse.ResponseModel == "" {
@@ -153,6 +169,7 @@ const (
 	openAIAPITypeTextCompletions = "text_completions"
 	openAIAPITypeEmbeddings      = "embeddings"
 	openAIAPITypeResponses       = "responses"
+	openAIAPITypeDecisions       = "decisions"
 )
 
 var openAIAPITypes = map[string]struct{}{
@@ -160,6 +177,7 @@ var openAIAPITypes = map[string]struct{}{
 	openAIAPITypeTextCompletions: {},
 	openAIAPITypeEmbeddings:      {},
 	openAIAPITypeResponses:       {},
+	openAIAPITypeDecisions:       {},
 }
 
 // Endpoints that name a GenAI operation, matched in order so that
@@ -173,6 +191,7 @@ var openAIEndpoints = []struct {
 	{"/completions", request.CompletionOperationName, openAIAPITypeTextCompletions},
 	{"/embeddings", request.EmbeddingOperationName, openAIAPITypeEmbeddings},
 	{"/responses", request.ResponseOperationName, openAIAPITypeResponses},
+	{"/v1/decisions", request.DecisionOperationName, openAIAPITypeDecisions},
 	{"/conversations", request.ConversationOperationName, ""},
 	{"/chatkit/sessions", request.ChatKitSessionOperationName, ""},
 	{"/chatkit/threads", request.ChatKitThreadOperationName, ""},

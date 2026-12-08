@@ -13,16 +13,18 @@
 
 #include <generictracer/k_send_receive.h>
 #include <generictracer/k_tracer_defs.h>
+#include <generictracer/msghdr_buf.h>
 #include <generictracer/protocol_http.h>
-#include <generictracer/protocol_tcp.h>
 
 #include <generictracer/maps/active_recv_args.h>
+#include <generictracer/maps/tcp_req_mem.h>
 
 #include <logger/bpf_dbg.h>
 
 #include <maps/active_unix_socks.h>
+#include <maps/ongoing_tcp_req.h>
 
-#include <pid/pid.h>
+#include <pid/valid_pid.h>
 
 static __always_inline struct unix_sock *unix_sock_from_socket(struct socket *sock) {
     struct sock *sk;
@@ -69,7 +71,7 @@ int BPF_KPROBE_GUARDED(obi_kprobe_unix_stream_recvmsg,
         return 0;
     }
 
-    bpf_dbg_printk("=== unix_stream recvmsg %d ===", id);
+    bpf_dbg_printk("=== unix_stream recvmsg id=%d ===", id);
 
     struct sock *sk;
     BPF_CORE_READ_INTO(&sk, sock, sk);
@@ -88,7 +90,7 @@ int BPF_KPROBE_GUARDED(obi_kprobe_unix_stream_recvmsg,
     if (usock) {
         BPF_CORE_READ_INTO(&peer_inode_number, usock, peer, sk_socket, file, f_inode, i_ino);
     }
-    bpf_dbg_printk("ino %d, peer ino %d", inode_number, peer_inode_number);
+    bpf_dbg_printk("ino=%d, peer_ino=%d", inode_number, peer_inode_number);
 
     if (peer_inode_number) {
         pid_connection_info_t p_conn = {.conn = {0}};
@@ -120,7 +122,7 @@ int BPF_KPROBE_GUARDED(obi_kprobe_unix_stream_recvmsg,
         tcp_req_t *existing_tcp =
             (tcp_req_t *)bpf_map_lookup_elem(&ongoing_tcp_req, &partial_p_conn);
         if (existing_tcp) {
-            tcp_req_t *req = empty_tcp_req();
+            tcp_req_t *req = tcp_req_mem();
             if (req) {
                 __builtin_memcpy(req, existing_tcp, sizeof(tcp_req_t));
                 bpf_map_delete_elem(&ongoing_tcp_req, &partial_p_conn);
@@ -163,7 +165,7 @@ static __always_inline int return_unix_recvmsg(void *ctx, u64 id, int copied_len
     recv_args_t *args = (recv_args_t *)bpf_map_lookup_elem(&active_recv_args, &id);
 
     bpf_dbg_printk(
-        "=== return unix recvmsg id=%d args=%llx copied_len %d ===", id, args, copied_len);
+        "=== return unix recvmsg id=%d, args=%llx, copied_len=%d ===", id, args, copied_len);
 
     if (!args || (copied_len <= 0)) {
         return 0;
@@ -200,7 +202,7 @@ static __always_inline int return_unix_recvmsg(void *ctx, u64 id, int copied_len
         BPF_CORE_READ_INTO(&peer_inode_number, usock, peer, sk_socket, file, f_inode, i_ino);
     }
 
-    bpf_dbg_printk("ino %d, peer ino %d", inode_number, peer_inode_number);
+    bpf_dbg_printk("ino=%d, peer_ino=%d", inode_number, peer_inode_number);
 
     pid_connection_info_t p_conn = {.conn = {0}};
 
@@ -219,14 +221,14 @@ static __always_inline int return_unix_recvmsg(void *ctx, u64 id, int copied_len
 }
 
 SEC("kretprobe/unix_stream_recvmsg")
-int BPF_KRETPROBE_GUARDED(obi_kretprobe_unix_stream_recvmsg, size_t copied) {
+int BPF_KRETPROBE_GUARDED(obi_kretprobe_unix_stream_recvmsg, int copied) {
     const u64 id = bpf_get_current_pid_tgid();
 
     if (!valid_pid(id)) {
         return 0;
     }
 
-    bpf_dbg_printk("=== kretprobe_unix_stream_recvmsg id=%d copied_len %d ===", id, copied);
+    bpf_dbg_printk("=== kretprobe_unix_stream_recvmsg id=%d, copied_len=%d ===", id, copied);
 
     return return_unix_recvmsg(ctx, id, copied);
 }
@@ -242,7 +244,7 @@ int BPF_KPROBE_GUARDED(obi_kprobe_unix_stream_sendmsg,
         return 0;
     }
 
-    bpf_dbg_printk("=== unix_stream sendmsg %d ===", id);
+    bpf_dbg_printk("=== unix_stream sendmsg id=%d ===", id);
 
     struct sock *sk;
     BPF_CORE_READ_INTO(&sk, sock, sk);
@@ -256,7 +258,7 @@ int BPF_KPROBE_GUARDED(obi_kprobe_unix_stream_sendmsg,
     if (usock) {
         BPF_CORE_READ_INTO(&peer_inode_number, usock, peer, sk_socket, file, f_inode, i_ino);
     }
-    bpf_dbg_printk("ino %d, peer ino %d", inode_number, peer_inode_number);
+    bpf_dbg_printk("ino=%d, peer_ino=%d", inode_number, peer_inode_number);
 
     send_args_t s_args = {.size = size, .p_conn = {.conn = {0}}, .sock_ptr = (u64)sk};
 
@@ -292,7 +294,7 @@ int BPF_KRETPROBE_GUARDED(obi_kretprobe_unix_stream_sendmsg, int sent_len) {
         return 0;
     }
 
-    bpf_dbg_printk("=== kretprobe unix_stream sendmsg=%d sent %d===", id, sent_len);
+    bpf_dbg_printk("=== kretprobe unix_stream sendmsg id=%d, sent=%d ===", id, sent_len);
 
     send_args_t *s_args = (send_args_t *)bpf_map_lookup_elem(&active_send_args, &id);
     if (s_args) {

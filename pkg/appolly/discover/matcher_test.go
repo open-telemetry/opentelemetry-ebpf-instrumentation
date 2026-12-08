@@ -575,6 +575,61 @@ func TestDynamicMatcher_ChildInheritsDynamicSelectorPID(t *testing.T) {
 	testutil.DrainUntilClosed(filteredProcesses)
 }
 
+func TestDynamicSelectorSetTraceSampler(t *testing.T) {
+	selector := NewDynamicSelector()
+	off := services.SamplerConfig{Name: services.SamplerAlwaysOff}
+	selector.SetTraceSampler(off)
+
+	original := processInfo
+	t.Cleanup(func() { processInfo = original })
+	processInfo = func(p ProcessAttrs) (*services.ProcessInfo, error) {
+		info := &services.ProcessInfo{Pid: p.pid}
+		if p.pid == 101 {
+			info.PPid = 100
+		}
+		return info, nil
+	}
+	in := msg.NewQueue[[]Event[ProcessAttrs]](msg.ChannelBufferLen(1))
+	out := msg.NewQueue[[]Event[ProcessMatch]](msg.ChannelBufferLen(1))
+	matches := out.Subscribe()
+	run, err := dynamicMatcherProvider(in, out, selector.appSignals())(t.Context())
+	require.NoError(t, err)
+	go run(t.Context())
+	t.Cleanup(func() {
+		in.Close()
+		testutil.DrainUntilClosed(matches)
+	})
+
+	selector.AddPIDs(100)
+	in.Send([]Event[ProcessAttrs]{
+		{Type: EventCreated, Obj: ProcessAttrs{pid: 100}},
+		{Type: EventCreated, Obj: ProcessAttrs{pid: 101}},
+		{Type: EventCreated, Obj: ProcessAttrs{pid: 999}},
+	})
+	check := func(kind WatchEventType, sampler services.SamplerConfig, pids ...app.PID) {
+		t.Helper()
+		var got []app.PID
+		for _, event := range testutil.ReadChannel(t, matches, testTimeout) {
+			assert.Equal(t, kind, event.Type)
+			assert.Equal(t, &sampler, event.Obj.SamplerConfig)
+			got = append(got, event.Obj.Process.Pid)
+		}
+		assert.ElementsMatch(t, pids, got)
+	}
+	check(EventCreated, off, 100, 101)
+
+	ratio := services.SamplerConfig{Name: services.SamplerTraceIDRatio, Arg: "0.25"}
+	selector.SetTraceSampler(ratio)
+	check(EventUpdated, ratio, 100, 101)
+	selector.SetTraceSampler(ratio)
+	selector.AddPIDs(200)
+	in.Send([]Event[ProcessAttrs]{{Type: EventCreated, Obj: ProcessAttrs{pid: 200}}})
+	check(EventCreated, ratio, 200)
+	ratio.Arg = "0.75"
+	selector.SetTraceSampler(ratio)
+	check(EventUpdated, ratio, 100, 101, 200)
+}
+
 func TestCriteriaMatcherContainersOnly(t *testing.T) {
 	pipeConfig := obi.Config{}
 	require.NoError(t, yaml.Unmarshal([]byte(`discovery:
@@ -632,6 +687,48 @@ func TestCriteriaMatcherContainersOnly(t *testing.T) {
 	require.Len(t, matches, 2)
 	testMatch(t, matches[0], "port-only-containers", "foo", services.ProcessInfo{Pid: 2, ExePath: "/bin/weird33", OpenPorts: []uint32{80}, PPid: 0})
 	testMatch(t, matches[1], "port-only-containers", "foo", services.ProcessInfo{Pid: 3, ExePath: "/bin/weird33", OpenPorts: []uint32{80}, PPid: 1})
+}
+
+// OBI does not instrument the helpers it starts for itself, such as the NVML
+// one, even when they match the discovery criteria. Its other children are
+// workloads like any other.
+func TestCriteriaMatcherSkipsItsOwnHelpers(t *testing.T) {
+	pipeConfig := obi.Config{}
+	require.NoError(t, yaml.Unmarshal([]byte(`discovery:
+  instrument:
+  - exe_path: "*"
+`), &pipeConfig))
+
+	originalPid, originalNamespace, originalHelper := osPidFunc, namespaceFetcherFunc, nvmlHelperFunc
+	osPidFunc = func() int { return 100 }
+	namespaceFetcherFunc = func(app.PID) (string, error) { return "host", nil }
+	nvmlHelperFunc = func(pid int) bool { return pid == 2 }
+	t.Cleanup(func() {
+		osPidFunc, namespaceFetcherFunc, nvmlHelperFunc = originalPid, originalNamespace, originalHelper
+	})
+
+	discoveredProcesses := msg.NewQueue[[]Event[ProcessAttrs]](msg.ChannelBufferLen(10))
+	filteredProcessesQu := msg.NewQueue[[]Event[ProcessMatch]](msg.ChannelBufferLen(10))
+	filteredProcesses := filteredProcessesQu.Subscribe()
+	matcherFunc, err := criteriaMatcherProvider(&pipeConfig, discoveredProcesses, filteredProcessesQu, FindingCriteria(&pipeConfig), nil, nil)(t.Context())
+	require.NoError(t, err)
+	go matcherFunc(t.Context())
+	defer filteredProcessesQu.Close()
+
+	processInfo = func(pp ProcessAttrs) (*services.ProcessInfo, error) {
+		ppid := map[app.PID]app.PID{1: 50, 2: 100, 3: 100}[pp.pid]
+		return &services.ProcessInfo{Pid: pp.pid, ExePath: "/bin/app", PPid: ppid}, nil
+	}
+	discoveredProcesses.Send([]Event[ProcessAttrs]{
+		{Type: EventCreated, Obj: ProcessAttrs{pid: 1}},
+		{Type: EventCreated, Obj: ProcessAttrs{pid: 2}}, // the helper of OBI
+		{Type: EventCreated, Obj: ProcessAttrs{pid: 3}}, // another process OBI started
+	})
+
+	matches := testutil.ReadChannel(t, filteredProcesses, testTimeout)
+	require.Len(t, matches, 2)
+	assert.Equal(t, app.PID(1), matches[0].Obj.Process.Pid)
+	assert.Equal(t, app.PID(3), matches[1].Obj.Process.Pid)
 }
 
 func TestInstrumentation_CoexistingWithDeprecatedServices(t *testing.T) {

@@ -91,6 +91,7 @@ calls and eBPF programs on other CPUs can still run independently.
 #### Ownership protocol
 
 The [slot storage and ownership helpers](../bpf/generictracer/maps/java_http1_requests.h)
+and the [reservation helpers](../bpf/generictracer/java_http1_reserve.h)
 separate request identity from the connection used to find it. Cleanup carries
 the original request ID in its native packet. The parser and socket-close path
 read that ID from the connection index.

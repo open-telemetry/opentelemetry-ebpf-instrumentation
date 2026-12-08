@@ -14,7 +14,7 @@ Cross-process propagation is network-only.
 
 ### sk_msg Injection Chain
 
-```
+```text
 obi_packet_extender
   └─ detect_h2           — find HEADERS frame, extract stream_id
        └─ find_existing   — check if traceparent already exists in HPACK
@@ -132,14 +132,14 @@ For streams OBI owns, the chain then honors the `written` handshake: `written=1`
 
 ## Ingress
 
-- **kprobe HPACK parser** (`http2_grpc_start`, SERVER side): parses HPACK first (per-stream, immune to per-connection trace_map race on multiplexed streams), bounded to the actual frame payload length so trailing batched HEADERS aren't adopted, with PADDED/PRIORITY shrink applied. Falls back to `find_trace_for_server_request` only if HPACK parsing finds no traceparent. Requests 2+ on a persistent connection carry `traceparent` as an HPACK dyn-table indexed name — no literal name on the wire — so the server finalize stage additionally runs `find_hpack_traceparent_value` (value fingerprint: `0x37` length byte + `00-` prefix + dash positions + hex spot-checks). That scan lives in its own tail-call program (`..._server_finalize` → `..._server_commit`, jump table slot 14): sharing a program with the commit body exceeds the verifier's 1M-instruction ceiling on kernels 6.12+
+- **kprobe HPACK parser** (`http2_grpc_start`, SERVER side): parses HPACK first (per-stream, immune to per-connection trace_map race on multiplexed streams), bounded to the actual frame payload length so trailing batched HEADERS aren't adopted, with PADDED/PRIORITY shrink applied. Falls back to `find_trace_for_server_request` only if HPACK parsing finds no traceparent. Requests 2+ on a persistent connection carry `traceparent` as an HPACK dyn-table indexed name — no literal name on the wire — so the server finalize stage additionally runs `find_hpack_traceparent_value` (value fingerprint: `0x37` length byte + `00-` prefix + dash positions + hex spot-checks). That scan lives in its own tail-call program (`..._server_finalize` → `..._server_commit`): sharing a program with the commit body exceeds the verifier's 1M-instruction ceiling on kernels 6.12+
 - **Huffman values**: SDKs usually huffman-compress the traceparent value — 35 octets on the wire instead of 55 — so none of the plain-text scans above can read it. Decoding is cheap because the traceparent alphabet is tiny: every character it can contain (`0-9a-f-`) has a 5- or 6-bit code in RFC 7541 Appendix B, so reading 6 bits is always enough to identify the next character, and `h2_tp_huffman.h` does exactly that with a single 64-entry lookup table. The table doubles as the validator: 41 of its slots name no traceparent character, so decoding anything else hits an empty slot and rejects. The EOS prefix lands on slot `0x3f`, so encoded EOS rejects the same way.
 
   The work spans three stages because a decode loop nested inside the HPACK scan is too much for one BPF program:
 
   1. The scan only *records* where a compressed value sits (`h2_tp_huff_candidate_t`).
-  2. `..._server_huffman` (jump table slot 15) decodes it with `bpf_loop`.
-  3. `..._server_huffscan` (slot 16) covers the indexed-name case: a dyn-table name reference leaves no name on the wire to match, so this program sweeps the block for a plausible compressed value on its own. Its verdict ranks above `find_trace_for_server_request` — a successful decode is self-validating — while the weaker plain value fingerprint in finalize stays below it.
+  2. `..._server_huffman` decodes it with `bpf_loop`.
+  3. `..._server_huffscan` covers the indexed-name case: a dyn-table name reference leaves no name on the wire to match, so this program sweeps the block for a plausible compressed value on its own. Its verdict ranks above `find_trace_for_server_request` — a successful decode is self-validating — while the weaker plain value fingerprint in finalize stays below it.
 
   `bpf_loop` puts the feature's kernel floor at **5.17**. On older kernels `g_bpf_loop_enabled` is false, the decode never runs, and ingress keeps its existing fallbacks.
 - **Go uprobe** (`http2Server_operateHeaders` + `server_handleStream`): writes parsed traceparent to `ongoing_grpc_server_stream_tps[{tr_ptr, stream_id}]`. `handleStream` reads per-stream first, falls back to the legacy `ongoing_grpc_transports` per-transport entry. Per-stream key avoids the last-writer-wins race when the same transport carries concurrent streams
@@ -166,9 +166,9 @@ Request completion or cancellation deletes only `grpc_pending_header_by_request`
 
 ## Why not TCP options
 
-HTTP/1 CP uses TCP option kind 25 (`schedule_write_tcp_option` → sock_ops `write_hdr_cb`) as a robust per-connection channel for `trace_id`+`span_id`. gRPC/H2 deliberately does not.
+HTTP/1 CP uses TCP option kind 25 (`schedule_write_tcp_option` → sock_ops `write_hdr_cb`) as a robust per-connection channel for `trace_id`+`span_id`+flags. gRPC/H2 deliberately does not.
 
-**Multiplexing.** A single H2 connection carries many concurrent streams, each with its own trace context. TCP option kind 25 is **connection-scoped**: a single 24-byte payload carrying one `trace_id`+`span_id`. It cannot represent N distinct per-stream contexts. The first stream's context "wins" and all other streams on the same connection get the wrong context via TCP option. HPACK is per-frame and naturally per-stream.
+**Multiplexing.** A single H2 connection carries many concurrent streams, each with its own trace context. TCP option kind 25 is **connection-scoped**: a single 25-byte payload carrying one `trace_id`+`span_id`+flags. It cannot represent N distinct per-stream contexts. The first stream's context "wins" and all other streams on the same connection get the wrong context via TCP option. HPACK is per-frame and naturally per-stream.
 
 **Enforcement.** `handle_existing_tp_pid` in `bpf/tpinjector/tpinjector.c` gates the TCP-option schedule on `!is_h2_socket(msg)`. The H2 tail-call chain (`detect_h2` → `find_existing_h2_tp` → `create_h2_tp` → `write_h2_tp`) never calls `schedule_write_tcp_option`, and the Go gRPC branch (`is_go_grpc_client_conn`) enters that chain directly, also without scheduling.
 

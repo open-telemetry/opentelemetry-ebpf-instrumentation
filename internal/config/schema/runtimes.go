@@ -5,15 +5,24 @@ package schema // import "go.opentelemetry.io/obi/internal/config/schema"
 
 // CaptureRuntimes groups language runtime capture settings.
 type CaptureRuntimes struct {
-	Go     Runtime     `yaml:"go"`
+	Go     GoRuntime   `yaml:"go"`
 	NodeJS Runtime     `yaml:"nodejs"`
 	Java   JavaRuntime `yaml:"java"`
+	Rust   Runtime     `yaml:"rust"`
 }
 
 // Runtime describes generic language runtime capture settings.
 type Runtime struct {
 	Enabled bool             `yaml:"enabled"`
 	Filter  AttributeFilters `yaml:"filter,omitempty"`
+}
+
+// GoRuntime describes Go probe enablement and channel span links.
+type GoRuntime struct {
+	Enabled               bool             `yaml:"enabled"`
+	Filter                AttributeFilters `yaml:"filter,omitempty"`
+	ChannelLinks          *bool            `yaml:"channel_links,omitempty"`
+	InferServiceNamespace *bool            `yaml:"infer_service_namespace,omitempty"`
 }
 
 // JavaRuntime describes Java runtime capture and debug settings.

@@ -7,7 +7,9 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	osexec "os/exec"
 	"path"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -23,6 +25,7 @@ import (
 // left the integration suite vulnerable to a compromise of the OBI ghcr
 // publish workflow swapping in a malicious image.
 const (
+	obiTestImgCurl       = "curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93"
 	obiTestImgJavaNative = "ghcr.io/open-telemetry/obi-testimg:java-native-0.1.5@sha256:0cbc4280dcf187a5d33a39dc1f2e8fc3d7cc6ad17533f859f9898292d9fb26c0"
 	obiTestImgJavaJar    = "ghcr.io/open-telemetry/obi-testimg:java-jar-0.1.5@sha256:7918fd747a6a1bd34f1fc1402a30fd6066e5e405296ad2b62070cf1488262cc4"
 	obiTestImgRust       = "ghcr.io/open-telemetry/obi-testimg:rust-0.1.5@sha256:bbfe374eae5ac96ef08fda0a8e28401775c7311f3b0d4fe510dec62852c3a58f"
@@ -64,6 +67,9 @@ func TestSuite_Go(t *testing.T) {
 			t.Run("RED JSON RPC metrics", testREDMetricsJSONRPCHTTP)
 			t.Run("JSON RPC traces", testGoJSONRPCTraces)
 			t.Run("HTTP traces", testHTTPTraces)
+			t.Run("HTTP traces (go-restful routes)", testHTTPTracesRestfulRoutes)
+			t.Run("HTTP traces (Echo v5 routes)", testHTTPTracesEchoRoutes)
+			t.Run("HTTP traces (Echo v4 routes)", testHTTPTracesEchoV4Routes)
 			t.Run("HTTP traces (no traceID)", testHTTPTracesNoTraceID)
 			t.Run("HTTP traces (url.query redaction)", testHTTPTracesURLQuery)
 			t.Run("HTTP traces (manual spans)", testHTTPTracesNestedManualSpans)
@@ -218,6 +224,9 @@ func TestSuite_NoDebugInfo(t *testing.T) {
 
 	t.Run("RED metrics", testREDMetricsHTTP)
 	t.Run("HTTP traces", testHTTPTraces)
+	t.Run("HTTP traces (go-restful routes)", testHTTPTracesRestfulRoutes)
+	t.Run("HTTP traces (Echo v5 routes)", testHTTPTracesEchoRoutes)
+	t.Run("HTTP traces (Echo v4 routes)", testHTTPTracesEchoV4Routes)
 	t.Run("HTTP traces (url.query redaction)", testHTTPTracesURLQuery)
 	t.Run("HTTP traces (unknown method clamped to _OTHER)", testHTTPTracesUnknownMethod)
 	t.Run("GRPC traces", testGRPCTraces)
@@ -235,6 +244,67 @@ func TestSuite_StaticCompilation(t *testing.T) {
 	require.NoError(t, err)
 
 	compose.Env = append(compose.Env, `TESTSERVER_DOCKERFILE_SUFFIX=_static`)
+	require.NoError(t, compose.Up())
+
+	config := ti.DefaultOBIConfig()
+
+	t.Run("RED metrics", testREDMetricsHTTP)
+	t.Run("HTTP traces", testHTTPTraces)
+	t.Run("GRPC traces", testGRPCTraces)
+	t.Run("GRPC RED metrics", testREDMetricsGRPC)
+	t.Run("Internal Prometheus metrics", func(t *testing.T) { ti.InternalPrometheusExport(t, config) })
+
+	runWeaverValidation(t)
+
+	require.NoError(t, compose.Close())
+}
+
+// x86-64-v3 CPU flags, as named in /proc/cpuinfo.
+var amd64v3CPUFlags = []string{"avx", "avx2", "bmi1", "bmi2", "f16c", "fma", "abm", "movbe", "xsave"}
+
+// dockerHostSupportsAMD64v3 inspects the CPU flags seen from inside a
+// container, since the Docker host may differ from the machine running the tests.
+func dockerHostSupportsAMD64v3(t *testing.T) bool {
+	t.Helper()
+
+	out, err := osexec.CommandContext(t.Context(), "docker", "run", "--rm", "--entrypoint", "cat",
+		obiTestImgCurl, "/proc/cpuinfo").Output()
+	require.NoError(t, err, "cannot read CPU flags from the Docker host")
+
+	flags := map[string]struct{}{}
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if !strings.HasPrefix(line, "flags") {
+			continue
+		}
+		for flag := range strings.FieldsSeq(line) {
+			flags[flag] = struct{}{}
+		}
+		break
+	}
+	for _, required := range amd64v3CPUFlags {
+		if _, ok := flags[required]; !ok {
+			t.Logf("Docker host CPU is missing flag %q", required)
+			return false
+		}
+	}
+
+	return true
+}
+
+// Same as Test suite, but the test image is built with GOAMD64=v3, so the Go
+// compiler emits VEX-encoded (AVX2/BMI2) instructions in the instrumented code.
+func TestSuite_GOAMD64v3(t *testing.T) {
+	if runtime.GOARCH != "amd64" {
+		t.Skip("GOAMD64 only affects amd64 builds")
+	}
+	if !dockerHostSupportsAMD64v3(t) {
+		t.Skip("Docker execution host lacks the x86-64-v3 CPU feature level")
+	}
+
+	compose, err := docker.ComposeSuite("docker-compose.yml", path.Join(pathOutput, "test-suite-goamd64v3.log"))
+	require.NoError(t, err)
+
+	compose.Env = append(compose.Env, `TESTSERVER_DOCKERFILE_SUFFIX=_goamd64v3`)
 	require.NoError(t, compose.Up())
 
 	config := ti.DefaultOBIConfig()
@@ -350,7 +420,7 @@ func TestSuite_Java(t *testing.T) {
 
 	compose.Env = append(compose.Env, `TESTSERVER_IMAGE=`+obiTestImgJavaNative)
 	require.NoError(t, compose.Up())
-	t.Run("Java RED metrics", func(t *testing.T) { testREDMetricsJavaHTTP(t, "greeting") })
+	t.Run("Java RED metrics", func(t *testing.T) { testREDMetricsJavaHTTP(t, "greeting", "integration-test") })
 	runWeaverValidation(t)
 	require.NoError(t, compose.Close())
 }
@@ -362,23 +432,37 @@ func TestSuite_Java_PID(t *testing.T) {
 
 	compose.Env = append(compose.Env, `JAVA_OPEN_PORT=8085`, `JAVA_EXECUTABLE_PATH=`, `TESTSERVER_IMAGE=`+obiTestImgJavaJar)
 	require.NoError(t, compose.Up())
-	t.Run("Java RED metrics", func(t *testing.T) { testREDMetricsJavaHTTP(t, "greeting-service") })
+	t.Run("Java RED metrics", func(t *testing.T) {
+		testREDMetricsJavaHTTP(t, "greeting-service", "integration-test")
+	})
 	runWeaverValidation(t)
 	require.NoError(t, compose.Close())
 }
 
 // Same as Java Test suite, but searching the executable by port instead of executable name. We also run the jar version of Java instead of native image
 func TestSuite_Java_OpenPort(t *testing.T) {
-	compose, err := docker.ComposeSuite("docker-compose-java.yml", path.Join(pathOutput, "test-suite-java-openport.log"))
+	compose, err := docker.ComposeSuiteWithConfigMigration(
+		"docker-compose-java.yml",
+		path.Join(pathOutput, "test-suite-java-openport.log"),
+		docker.ConfigMigration{
+			Source: "obi-config-java.yml",
+			Output: "obi-config-java-v2.yml",
+			Image:  "hatest-javaobi",
+		},
+	)
 	require.NoError(t, err)
 
 	compose.Env = append(compose.Env, `JAVA_EXECUTABLE_PATH=`, `TESTSERVER_IMAGE=`+obiTestImgJavaJar)
 	require.NoError(t, compose.Up())
-	t.Run("Java RED metrics", func(t *testing.T) { testREDMetricsJavaHTTP(t, "greeting-service") })
+	t.Cleanup(func() {
+		require.NoError(t, compose.Close())
+	})
+	t.Cleanup(func() {
+		runWeaverValidation(t)
+	})
 
-	runWeaverValidation(t)
-
-	require.NoError(t, compose.Close())
+	requireOBIConfigV2(t, compose, "java")
+	t.Run("Java RED metrics", func(t *testing.T) { testREDMetricsJavaHTTP(t, "greeting-service", "") })
 }
 
 // Test that we can also instrument when running with host network mode
@@ -388,7 +472,7 @@ func TestSuite_Java_Host_Network(t *testing.T) {
 
 	compose.Env = append(compose.Env, `TESTSERVER_IMAGE=`+obiTestImgJavaNative)
 	require.NoError(t, compose.Up())
-	t.Run("Java RED metrics", func(t *testing.T) { testREDMetricsJavaHTTP(t, "greeting") })
+	t.Run("Java RED metrics", func(t *testing.T) { testREDMetricsJavaHTTP(t, "greeting", "integration-test") })
 	runWeaverValidation(t)
 	require.NoError(t, compose.Close())
 }
@@ -604,6 +688,7 @@ func TestSuite_Python(t *testing.T) {
 	t.Run("Python RED metrics", testREDMetricsPythonHTTP)
 	t.Run("Python RED metrics with timeouts", testREDMetricsTimeoutPythonHTTP)
 	t.Run("Python DNS RED metrics", testREDMetricsDNSPython)
+	t.Run("Python forked children", testForkedChildrenPython)
 	runWeaverValidation(t)
 	require.NoError(t, compose.Close())
 }
@@ -897,6 +982,17 @@ func TestSuite_PythonRedis(t *testing.T) {
 	compose.Env = append(compose.Env, `OTEL_EBPF_OPEN_PORT=8080`, `OTEL_EBPF_EXECUTABLE_PATH=`, `TEST_SERVICE_PORTS=8381:8080`)
 	require.NoError(t, compose.Up())
 	t.Run("Python Redis metrics", testREDMetricsPythonRedisOnly)
+	t.Run("Redis jobs run on the fetching thread", testTracesRedisJobsInline)
+	t.Run("Redis jobs run on a thread of their own", testTracesRedisJobsThreadPerJob)
+	t.Run("Redis jobs run on a process of their own", testTracesRedisJobsProcessPerJob)
+	t.Run("Redis jobs run on a reused pool thread", testTracesRedisJobsPool)
+	t.Run("Redis jobs waited for on a reused pool thread", testTracesRedisJobsPoolWaited)
+	t.Run("Redis jobs on a reused pool thread while each job starts a thread", testTracesRedisJobsPoolWithHelper)
+	t.Run("Redis jobs taken by polling", testTracesRedisJobsPolled)
+	t.Run("Redis jobs taken off a stream", testTracesRedisJobsStream)
+	t.Run("Redis fetch that takes no job", testTracesRedisEmptyFetch)
+	t.Run("Redis jobs on a thread serving other connections", testTracesRedisJobsBusyThread)
+	t.Run("Redis jobs over a request an ancestor thread serves", testTracesRedisJobOverAncestorRequest)
 	runWeaverValidation(t)
 	require.NoError(t, compose.Close())
 }
@@ -909,6 +1005,7 @@ func TestSuite_PythonRedisPipeline(t *testing.T) {
 	require.NoError(t, compose.Up())
 	t.Run("Redis pipeline traces", testTracesRedisPipeline)
 	t.Run("Redis pipeline traces without a parent", testTracesRedisPipelineNoParent)
+	t.Run("Redis fetch in a request", testTracesRedisFetchInRequest)
 	runWeaverValidation(t)
 	require.NoError(t, compose.Close())
 }
@@ -1118,36 +1215,16 @@ func TestSuite_PythonElasticsearch(t *testing.T) {
 	require.NoError(t, compose.Close())
 }
 
-func TestSuite_PythonAWSS3(t *testing.T) {
-	compose, err := docker.ComposeSuite("docker-compose-python-aws.yml", path.Join(pathOutput, "test-suite-python-aws-s3.log"))
-	require.NoError(t, err)
-
-	compose.Env = append(compose.Env, `OTEL_EBPF_OPEN_PORT=8080`, `OTEL_EBPF_EXECUTABLE_PATH=`, `TEST_SERVICE_PORTS=8381:8080`)
-	require.NoError(t, compose.Up())
-	t.Run("Python AWS S3", testPythonAWSS3)
-	runWeaverValidation(t)
-	require.NoError(t, compose.Close())
-}
-
-func TestSuite_PythonAWSSQS(t *testing.T) {
-	compose, err := docker.ComposeSuite("docker-compose-python-aws.yml", path.Join(pathOutput, "test-suite-python-aws-sqs.log"))
-	require.NoError(t, err)
-
-	compose.Env = append(compose.Env, `OTEL_EBPF_OPEN_PORT=8080`, `OTEL_EBPF_EXECUTABLE_PATH=`, `TEST_SERVICE_PORTS=8381:8080`)
-	require.NoError(t, compose.Up())
-	t.Run("Python AWS SQS", testPythonAWSSQS)
-	runWeaverValidation(t)
-	require.NoError(t, compose.Close())
-}
-
-func TestSuite_PythonAWSSNS(t *testing.T) {
-	compose, err := docker.ComposeSuite("docker-compose-python-aws.yml", path.Join(pathOutput, "test-suite-python-aws-sns.log"))
+func TestSuite_PythonAWS(t *testing.T) {
+	compose, err := docker.ComposeSuite("docker-compose-python-aws.yml", path.Join(pathOutput, "test-suite-python-aws.log"))
 	require.NoError(t, err)
 
 	compose.Env = append(compose.Env, `OTEL_EBPF_OPEN_PORT=8080`, `OTEL_EBPF_EXECUTABLE_PATH=`, `TEST_SERVICE_PORTS=8381:8080`)
 	require.NoError(t, compose.Up())
 	t.Cleanup(func() { require.NoError(t, compose.Close()) })
 	t.Cleanup(func() { runWeaverValidation(t) })
+	t.Run("Python AWS S3", testPythonAWSS3)
+	t.Run("Python AWS SQS", testPythonAWSSQS)
 	t.Run("Python AWS SNS", testPythonAWSSNS)
 }
 
@@ -1317,6 +1394,7 @@ func TestSuite_Elixir(t *testing.T) {
 	compose, err := docker.ComposeSuite("docker-compose-elixir.yml", path.Join(pathOutput, "test-suite-elixir.log"))
 	require.NoError(t, err)
 	require.NoError(t, compose.Up())
+	requireOBIConfigV2(t, compose, "beam.smp")
 	t.Run("Elixir RED metrics", testREDMetricsElixirHTTP)
 	runWeaverValidation(t)
 	require.NoError(t, compose.Close())

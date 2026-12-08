@@ -72,10 +72,13 @@ type Stats struct {
 	agentIP net.IP
 
 	// stat metrics
-	rbTracer *stats.RingBufTracer
+	rbTracer  *stats.RingBufTracer
+	ioSweeper *stats.TCPIoSweeper
 
 	// focuses on TCP/UDP stack internals (kprobes/tracepoints)
 	fetcher ebpFetcher
+	// closed once fetcher.Close returns, so the io sweeper's last sweep sees no more writes
+	probesDetached chan struct{}
 
 	status Status
 }
@@ -84,6 +87,7 @@ type ebpFetcher interface {
 	io.Closer
 	StatsEventsMap() *ciliumebpf.Map
 	DebugEventsMap() *ciliumebpf.Map
+	TCPIoAccumMap() *ciliumebpf.Map
 }
 
 func StatsAgent(ctxInfo *global.ContextInfo, cfg *obi.Config) (*Stats, error) {
@@ -105,6 +109,7 @@ func StatsAgent(ctxInfo *global.ContextInfo, cfg *obi.Config) (*Stats, error) {
 
 	selectorCfg := &attributes.SelectorConfig{
 		SelectionCfg:            cfg.Attributes.Select,
+		UseV2Selection:          cfg.Attributes.UseV2Selection,
 		ExtraGroupAttributesCfg: cfg.Attributes.ExtraGroupAttributes,
 	}
 	statsFetcher, err = newFetcher(&cfg.EBPF, &cfg.Metrics.Features, selectorCfg)
@@ -126,14 +131,24 @@ func statsAgent(
 	statsFetcher ebpFetcher,
 	agentIP net.IP,
 ) (*Stats, error) {
-	rbTracer := stats.NewRingBufTracer(statsFetcher.StatsEventsMap(), &cfg.EBPF)
+	ioTotals := stats.NewTCPIoTotals()
+	rbTracer := stats.NewRingBufTracer(statsFetcher.StatsEventsMap(), &cfg.EBPF, cfg.ShutdownTimeout, ioTotals)
+
+	var ioAccum *ciliumebpf.Map
+	if cfg.Metrics.Features.StatsTCPIo() {
+		ioAccum = statsFetcher.TCPIoAccumMap()
+	}
+
+	probesDetached := make(chan struct{})
 
 	return &Stats{
-		ctxInfo:  ctxInfo,
-		cfg:      cfg,
-		rbTracer: rbTracer,
-		agentIP:  agentIP,
-		fetcher:  statsFetcher,
+		ctxInfo:        ctxInfo,
+		cfg:            cfg,
+		rbTracer:       rbTracer,
+		ioSweeper:      stats.NewTCPIoSweeper(ioTotals, ioAccum, cfg.ShutdownTimeout, probesDetached),
+		agentIP:        agentIP,
+		fetcher:        statsFetcher,
+		probesDetached: probesDetached,
 	}, nil
 }
 
@@ -152,14 +167,17 @@ func (s *Stats) Run(ctx context.Context) error {
 			slog.With("component", "statsolly.BPFDebug"))
 	}
 
-	graph, err := s.buildPipeline(ctx)
+	pipelineCtx, cancelPipeline := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancelPipeline()
+
+	graph, err := s.buildPipeline(pipelineCtx, ctx)
 	if err != nil {
 		return fmt.Errorf("starting processing graph: %w", err)
 	}
 
 	s.graph = graph
 
-	s.graph.Start(ctx, swarm.WithCancelTimeout(tracefs.EffectiveShutdownTimeout(s.cfg.ShutdownTimeout)))
+	s.graph.Start(pipelineCtx, swarm.WithCancelTimeout(tracefs.EffectiveShutdownTimeout(s.cfg.ShutdownTimeout)))
 	s.status = StatusStarted
 
 	alog.Info("Stats agent successfully started")
@@ -183,6 +201,7 @@ func (s *Stats) stop() error {
 		if err := s.fetcher.Close(); err != nil {
 			alog.Warn("eBPF resources not correctly closed", "error", err)
 		}
+		close(s.probesDetached)
 
 		alog.Debug("waiting for all nodes to finish their pending work")
 

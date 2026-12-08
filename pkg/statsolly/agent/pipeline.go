@@ -20,6 +20,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/internal/pipe/transform/k8s"
 	"go.opentelemetry.io/obi/pkg/internal/statsolly/ebpf"
 	"go.opentelemetry.io/obi/pkg/internal/statsolly/export"
+	"go.opentelemetry.io/obi/pkg/metadata"
 	"go.opentelemetry.io/obi/pkg/pipe/msg"
 	"go.opentelemetry.io/obi/pkg/pipe/swarm"
 	"go.opentelemetry.io/obi/pkg/selection"
@@ -34,26 +35,36 @@ var newRingBufTracer = func(s *Stats, out *msg.Queue[[]*ebpf.Stat]) swarm.RunFun
 
 // buildPipeline defines the different nodes in the OBI's StatsO11y module,
 // as well as how they are interconnected (in its Connect() method)
-func (s *Stats) buildPipeline(ctx context.Context) (*swarm.Runner, error) {
+func (s *Stats) buildPipeline(ctx, readerCtx context.Context) (*swarm.Runner, error) {
 	alog := alog()
 
 	alog.Debug("creating stats processing graph")
 
 	selectorCfg := &attributes.SelectorConfig{
 		SelectionCfg:            s.cfg.Attributes.Select,
+		UseV2Selection:          s.cfg.Attributes.UseV2Selection,
 		ExtraGroupAttributesCfg: s.cfg.Attributes.ExtraGroupAttributes,
 	}
 
 	swi := &swarm.Instancer{}
 	// Start nodes: those generating stats (reading them from eBPF)
-	ebpfStats := msgh.QueueFromConfig[[]*ebpf.Stat](s.cfg, s.ctxInfo.Metrics, "ebpfStats")
-	swi.Add(swarm.DirectInstance(newRingBufTracer(s, ebpfStats)), swarm.WithID("RingBufTracer"))
+	// The ring buffer tracer and the tcp io sweeper both send to ebpfStats, which is closed after
+	// both of them have marked it closeable, hence ClosingAttempts(2).
+	ebpfStats := msgh.QueueFromConfig[[]*ebpf.Stat](s.cfg, s.ctxInfo.Metrics, "ebpfStats", msg.ClosingAttempts(2))
+	readRingBuf := newRingBufTracer(s, ebpfStats)
+	swi.Add(swarm.DirectInstance(func(_ context.Context) { readRingBuf(readerCtx) }), swarm.WithID("RingBufTracer"))
+	sweepTCPIo := s.ioSweeper.Loop(ebpfStats)
+	swi.Add(swarm.DirectInstance(func(_ context.Context) { sweepTCPIo(readerCtx) }), swarm.WithID("TCPIoSweeper"))
 
 	// Middle nodes: transforming stats and passing them to the next stage in the pipeline.
 	// Many of the nodes here are not mandatory. It's decision of each InstanceFunc to decide
 	// whether the node needs to be instantiated or just bypass their input/output channels.
 	kubeDecoratedStats := msgh.QueueFromConfig[[]*ebpf.Stat](s.cfg, s.ctxInfo.Metrics, "kubeDecoratedStats")
-	swi.Add(k8s.MetadataDecoratorProvider(ctx, &s.cfg.Attributes.Kubernetes, s.ctxInfo.K8sInformer,
+	swi.Add(k8s.MetadataDecoratorProvider(ctx, &s.cfg.Attributes.Kubernetes,
+		&metadata.MetadataProvider{
+			K8sInformer:   s.ctxInfo.K8sInformer,
+			CloudMetadata: s.cfg.CloudMetadata,
+		},
 		statAttrs, ebpfStats, kubeDecoratedStats), swarm.WithID("K8sMetadataDecorator"))
 
 	dnsDecoratedStats := msgh.QueueFromConfig[[]*ebpf.Stat](s.cfg, s.ctxInfo.Metrics, "dnsDecoratedStats")
@@ -96,15 +107,17 @@ func (s *Stats) buildPipeline(ctx context.Context) (*swarm.Runner, error) {
 	// Not all the nodes are mandatory here. Is the responsibility of each Provider function to decide
 	// whether each node is going to be instantiated or just ignored.
 	swi.Add(otel.StatMetricsExporterProvider(s.ctxInfo, &otel.StatMetricsConfig{
-		Metrics:     &s.cfg.OTELMetrics,
-		SelectorCfg: selectorCfg,
-		CommonCfg:   &s.cfg.Metrics,
+		Metrics:           &s.cfg.OTELMetrics,
+		SelectorCfg:       selectorCfg,
+		CommonCfg:         &s.cfg.Metrics,
+		DstNamesPerSource: s.cfg.Attributes.DstNamesPerSource,
 	}, filteredStats), swarm.WithID("OTelExporter"))
 
 	swi.Add(prom.StatsPrometheusEndpoint(s.ctxInfo, &prom.StatsPrometheusConfig{
-		Config:      &s.cfg.Prometheus,
-		SelectorCfg: selectorCfg,
-		CommonCfg:   &s.cfg.Metrics,
+		Config:            &s.cfg.Prometheus,
+		SelectorCfg:       selectorCfg,
+		CommonCfg:         &s.cfg.Metrics,
+		DstNamesPerSource: s.cfg.Attributes.DstNamesPerSource,
 	}, filteredStats), swarm.WithID("PrometheusExporter"))
 
 	swi.Add(swarm.DirectInstance(export.StatPrinterProvider(s.cfg.Stats.Print, filteredStats)),

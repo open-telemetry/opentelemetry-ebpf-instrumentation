@@ -31,6 +31,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/appolly/services"
 	obiconfig "go.opentelemetry.io/obi/pkg/config"
 	featureexport "go.opentelemetry.io/obi/pkg/export"
+	"go.opentelemetry.io/obi/pkg/export/attributes"
 	"go.opentelemetry.io/obi/pkg/export/instrumentations"
 	"go.opentelemetry.io/obi/pkg/obi"
 	"go.opentelemetry.io/obi/pkg/transform"
@@ -402,11 +403,11 @@ func receiverExporterPaths(data []byte) []string {
 
 func preserveV1DNSMetrics(cfg *obi.Config, ext *schema.Extension) {
 	otelDNS := cfg.OTELMetrics.EndpointEnabled() &&
-		instrumentations.NewInstrumentationSelection(
+		instrumentations.NewMetricInstrumentationSelection(
 			cfg.OTELMetrics.Instrumentations,
 		).DNSEnabled()
 	prometheusDNS := cfg.Prometheus.EndpointEnabled() &&
-		instrumentations.NewInstrumentationSelection(
+		instrumentations.NewMetricInstrumentationSelection(
 			cfg.Prometheus.Instrumentations,
 		).DNSEnabled()
 	if otelDNS || prometheusDNS {
@@ -664,7 +665,11 @@ func changedInputFields(data []byte, before, after *obi.Config) ([]string, error
 		return nil, err
 	}
 
+	root, _ := source.(map[string]any)
 	var changed []string
+	if hasAnyPath(root, "attributes.select") && before.Attributes.Select.RequiresV2Review() {
+		changed = append(changed, "attributes.select")
+	}
 	languageDetectionSkipsPath := yamlPath{"discovery", "excluded_linux_system_paths"}
 	languageDetectionSkipsName := formatPath(languageDetectionSkipsPath)
 	if _, configured := valueAtPath(source, languageDetectionSkipsPath); configured {
@@ -687,9 +692,20 @@ func changedInputFields(data []byte, before, after *obi.Config) ([]string, error
 		}
 	}
 
+	awsEnabledPath := yamlPath{"ebpf", "payload_extraction", "http", "aws", "enabled"}
+	awsEnabledName := formatPath(awsEnabledPath)
+	if _, configured := valueAtPath(source, awsEnabledPath); configured {
+		if !sameAWSServiceEnablement(before.EBPF.PayloadExtraction.HTTP.AWS, after.EBPF.PayloadExtraction.HTTP.AWS) {
+			changed = append(changed, awsEnabledName)
+		}
+	}
+
 	for _, path := range leafPaths(source, nil) {
 		name := formatPath(path)
 		if name == languageDetectionSkipsName || strings.HasPrefix(name, languageDetectionSkipsName+"[") {
+			continue
+		}
+		if name == awsEnabledName {
 			continue
 		}
 		if name == logEnricherName || strings.HasPrefix(name, logEnricherName+"[") {
@@ -718,7 +734,15 @@ func changedInputFields(data []byte, before, after *obi.Config) ([]string, error
 			changed = append(changed, name)
 		}
 	}
-	root, _ := source.(map[string]any)
+	if hasAnyPath(root, "attributes.sensitive_query_params") {
+		beforeKeys := slices.Clone(before.Attributes.SensitiveQueryParams.Effective())
+		afterKeys := slices.Clone(after.Attributes.SensitiveQueryParams.Effective())
+		slices.Sort(beforeKeys)
+		slices.Sort(afterKeys)
+		if !slices.Equal(slices.Compact(beforeKeys), slices.Compact(afterKeys)) {
+			changed = append(changed, "attributes.sensitive_query_params")
+		}
+	}
 	changed = append(changed, unsupportedLayeredRoutePaths(root, before.Routes)...)
 	changed = append(changed, unsupportedFeaturePaths(root)...)
 	if hasAnyPath(root, "otel_traces_export.sampler") {
@@ -754,6 +778,14 @@ func changedInputFields(data []byte, before, after *obi.Config) ([]string, error
 			}
 		}
 	}
+	if changedExemplarFilter(before, after) {
+		changed = append(changed, "prometheus_export.exemplar_filter")
+	}
+	spanMetricPaths, err := changedSpanMetricAttributes(before, after)
+	if err != nil {
+		return nil, err
+	}
+	changed = append(changed, spanMetricPaths...)
 	if before.Enabled(obi.FeatureNetO11y) != after.Enabled(obi.FeatureNetO11y) {
 		changed = append(changed, migrationNetworkEnablePath(root))
 	}
@@ -799,10 +831,56 @@ func changedInputFields(data []byte, before, after *obi.Config) ([]string, error
 	return slices.Compact(changed), nil
 }
 
+func changedSpanMetricAttributes(before, after *obi.Config) ([]string, error) {
+	selector, err := attributes.NewAttrSelector(attributes.AttrGroups(-1), &attributes.SelectorConfig{
+		SelectionCfg:            after.Attributes.Select,
+		ExtraGroupAttributesCfg: after.Attributes.ExtraGroupAttributes,
+		UseV2Selection:          after.Attributes.UseV2Selection,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var changed []string
+	for _, exporter := range convert.ActiveSpanMetricExporterAttributes(before) {
+		for _, pair := range convert.EnabledSpanMetricPairs(before) {
+			if !convert.SameSpanMetricAttributes(exporter.Attributes, selector.ForSpanMetrics(nil, pair...)) {
+				changed = append(changed, exporter.Path)
+				break
+			}
+		}
+	}
+	return changed, nil
+}
+
+func changedExemplarFilter(before, after *obi.Config) bool {
+	if before.OTELMetrics.EndpointEnabled() &&
+		effectiveOTLPExemplarFilter(before) != effectiveOTLPExemplarFilter(after) {
+		return true
+	}
+	return before.Prometheus.EndpointEnabled() &&
+		effectivePrometheusExemplarFilter(before) != effectivePrometheusExemplarFilter(after)
+}
+
+func effectiveOTLPExemplarFilter(cfg *obi.Config) string {
+	if cfg.OTELMetrics.ExemplarFilter == "" {
+		return "trace_based"
+	}
+	return cfg.OTELMetrics.ExemplarFilter
+}
+
+func effectivePrometheusExemplarFilter(cfg *obi.Config) string {
+	switch cfg.Prometheus.ExemplarFilter {
+	case "always_on", "trace_based":
+		return cfg.Prometheus.ExemplarFilter
+	default:
+		return "always_off"
+	}
+}
+
 func preservesV1DerivedMetricProtocols(protocols []instrumentations.Instrumentation) bool {
-	selection := instrumentations.NewInstrumentationSelection(protocols)
-	// V1 derived metrics bypass protocol selection. DNS does not emit derived
-	// metrics; protocols without a v2 switch retain their default selection.
+	selection := instrumentations.NewMetricInstrumentationSelection(protocols)
+	// These legacy protocols emit v1 derived metrics even when unselected.
+	// DNS has no derived metrics. ISO 8583 honors selection for all metrics.
 	for _, protocol := range []instrumentations.Instrumentation{
 		instrumentations.InstrumentationHTTP,
 		instrumentations.InstrumentationGRPC,
@@ -938,6 +1016,12 @@ func zeroMigrationValue(value any) bool {
 	}
 }
 
+func sameAWSServiceEnablement(before, after obiconfig.AWSConfig) bool {
+	return before.S3Enabled() == after.S3Enabled() &&
+		before.SQSEnabled() == after.SQSEnabled() &&
+		before.SNSEnabled() == after.SNSEnabled()
+}
+
 func equalMigrationValues(path string, before, after any) bool {
 	if path == "log_level" {
 		return strings.EqualFold(fmt.Sprint(before), fmt.Sprint(after))
@@ -1053,6 +1137,7 @@ func migrationAlias(path string) bool {
 		return true
 	}
 	for _, prefix := range []string{
+		"attributes.sensitive_query_params",
 		"executable_path",
 		"filter.application",
 		"open_port",
@@ -1061,7 +1146,10 @@ func migrationAlias(path string) bool {
 		"otel_metrics_export.features",
 		"otel_metrics_export.interval",
 		"otel_metrics_export.protocol",
+		"prometheus_export.exemplar_filter",
 		"prometheus_export.features",
+		convert.OTLPSpanMetricAttributesPath,
+		convert.PrometheusSpanMetricAttributesPath,
 		"routes",
 		"otel_traces_export.protocol",
 		"otel_traces_export.sampler",

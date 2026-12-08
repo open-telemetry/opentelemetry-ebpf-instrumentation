@@ -21,6 +21,8 @@
   ],
   "prConcurrentLimit": 10,
   "prHourlyLimit": 3,
+  // the post-process workflow commits on top of Renovate branches as this bot; ignoring it lets Renovate keep rebasing them
+  "gitIgnoredAuthors": ["358818252+otelbot-ebpf-instrumentation[bot]@users.noreply.github.com"],
   "pip-compile": {
     "managerFilePatterns": [
       "/^internal\\/test\\/integration\\/components\\/.*\\/requirements(-[^/]+)?\\.txt$/",
@@ -95,6 +97,16 @@
       ],
       "datasourceTemplate": "docker",
       "versioningTemplate": "regex:^(?:(?<compatibility>.+?)-)?v?(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
+    },
+    {
+      // Track the OATS and GCX release pins and the checksum for each Linux
+      // architecture together. The release-attachments datasource maps each
+      // checksum to the corresponding versioned archive.
+      "customType": "regex",
+      "managerFilePatterns": ["/^scripts\\/install-oats-tools\\.sh$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>[^\\s]+) depName=(?<depName>[^\\s]+) packageName=(?<packageName>[^\\s]+) versioning=(?<versioning>[^\\s]+)\\s+\\w+_VERSION=(?<currentValue>v\\d+\\.\\d+\\.\\d+)\\s+\\w+_SHA256=(?<currentDigest>[a-f0-9]{64})"
+      ]
     }
   ],
   "packageRules": [
@@ -107,6 +119,23 @@
       "matchManagers": ["gomod"],
       "matchUpdateTypes": ["patch", "digest", "minor"],
       "schedule": ["before 6am on Monday"]
+    },
+    {
+      "description": "Keep Echo v4 offset and integration fixtures on v4; separate fixtures cover v5",
+      "matchManagers": ["gomod"],
+      "matchFileNames": ["go.mod"],
+      "matchPackageNames": ["github.com/labstack/echo/v4"],
+      "allowedVersions": "<5"
+    },
+    {
+      "description": "Keep MongoDB v1 offset and integration fixtures on driver v1; separate fixtures cover v2",
+      "matchManagers": ["gomod"],
+      "matchFileNames": [
+        "configs/offsets/mongo/go.mod",
+        "internal/test/integration/components/gomongo/go.mod"
+      ],
+      "matchPackageNames": ["go.mongodb.org/mongo-driver"],
+      "allowedVersions": "<2"
     },
     {
       "groupName": "OpenTelemetry Collector Go packages",
@@ -212,6 +241,13 @@
       "enabled": false
     },
     {
+      "description": "Keep go.yaml.in/yaml on v3 until otelconf migrates UnmarshalYAML(*go.yaml.in/yaml/v3.Node) (otelconf v0.27.0)",
+      "matchManagers": ["gomod"],
+      "matchPackageNames": ["go.yaml.in/yaml/v3"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
       "description": "Block golang Docker image minor and major upgrades (these require coordinated manual changes)",
       "matchDatasources": ["docker"],
       "matchPackageNames": [
@@ -227,6 +263,18 @@
       "matchManagers": ["dockerfile"],
       "matchFileNames": ["internal/test/integration/components/go-runtime-metrics-server/Dockerfile_1.17"],
       "allowedVersions": "/^1\\.17\\./"
+    },
+    {
+      "description": "Keep the Tokio task-tracking fixture on a Rust compiler line covered by the rust-context integration matrix",
+      "matchManagers": ["dockerfile"],
+      "matchFileNames": ["internal/test/integration/components/rusttokiotest/Dockerfile"],
+      "matchPackageNames": [
+        "rust",
+        "docker.io/library/rust",
+        "library/rust"
+      ],
+      "matchUpdateTypes": ["minor", "major"],
+      "enabled": false
     },
     {
       "groupName": "Docker",
@@ -291,6 +339,15 @@
       "allowedVersions": "/^3\\.14(\\.|-|$)/"
     },
     {
+      "description": "Keep ZooKeeper-based Kafka test fixtures on the 3.9 release line",
+      "matchManagers": ["docker-compose"],
+      "matchFileNames": ["internal/test/**"],
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["bitnamilegacy/kafka", "docker.io/bitnamilegacy/kafka"],
+      "matchCurrentValue": "/^3\\.9(\\.|$)/",
+      "allowedVersions": "/^3\\.9(\\.|$)/"
+    },
+    {
       "description": "Keep MongoDB fixtures on 7.x until MongoDB 8+ supports the CI kernels (SERVER-121912)",
       "matchFileNames": [
         "internal/test/integration/components/mongo/Dockerfile",
@@ -319,15 +376,52 @@
       "schedule": ["before 6am on Thursday"]
     },
     {
+      "description": "Keep the OpenTelemetry API compatible with the fixtures' SDK 2.x peer dependency",
+      "matchManagers": ["npm"],
+      "matchFileNames": [
+        "internal/test/integration/components/tpclient/package.json",
+        "pkg/internal/nodejs/spanbridge_test/package.json"
+      ],
+      "matchPackageNames": ["@opentelemetry/api"],
+      "allowedVersions": "<1.10.0"
+    },
+    {
+      "description": "Keep tpclient on the SDK 2.x experimental packages while it runs on Node 20; 0.300+ requires Node 22",
+      "matchManagers": ["npm"],
+      "matchFileNames": ["internal/test/integration/components/tpclient/package.json"],
+      "matchPackageNames": [
+        "@opentelemetry/exporter-trace-otlp-http",
+        "@opentelemetry/instrumentation",
+        "@opentelemetry/instrumentation-http"
+      ],
+      "allowedVersions": "<0.300.0"
+    },
+    {
       "groupName": "Rust",
       "matchManagers": ["cargo"],
       "matchUpdateTypes": ["patch", "digest", "minor", "major"],
       "schedule": ["before 6am on Thursday"]
     },
     {
+      "description": "Keep the Rustls compatibility fixture on its paired Rustls and tokio-rustls versions",
+      "matchManagers": ["cargo"],
+      "matchFileNames": ["internal/test/integration/components/rustls/Cargo.toml"],
+      "matchPackageNames": ["rustls", "tokio-rustls"],
+      "enabled": false
+    },
+    {
       "groupName": "Python",
       "matchManagers": ["pip-compile"],
       "matchUpdateTypes": ["minor", "major"],
+      "schedule": ["before 6am on Thursday"]
+    },
+    {
+      "groupName": "Ruby",
+      "matchManagers": ["bundler"],
+      // also propose in-range lockfile bumps, e.g. rails 8.1.3.1 -> 8.1.4.1 under "~> 8.0"
+      "rangeStrategy": "update-lockfile",
+      // keep majors in the same PR, so a gem major lands with the framework release that supports it
+      "separateMajorMinor": false,
       "schedule": ["before 6am on Thursday"]
     },
     {
@@ -345,6 +439,18 @@
       "matchFileNames": ["internal/test/**"],
       "matchUpdateTypes": ["patch", "digest"],
       "enabled": false
+    },
+    {
+      "description": "Keep Laravel and Slim route fixtures on PHP 8.5 until their locked dependencies support PHP 8.6",
+      "matchManagers": ["dockerfile"],
+      "matchFileNames": [
+        "internal/test/integration/components/php/harvest/laravel/Dockerfile",
+        "internal/test/integration/components/php/harvest/slim/Dockerfile"
+      ],
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["php", "docker.io/library/php", "library/php"],
+      "allowedVersions": "/^8\\.5\\./",
+      "enabled": true
     },
     {
       "description": "Keep the Java HttpClient fixture's pinned Gradle images current",
@@ -440,6 +546,14 @@
       "enabled": false
     },
     {
+      "description": "Keep the Java Kafka OATS broker on Confluent 7.9 (Kafka 3.9) with patch and digest updates",
+      "matchFileNames": ["internal/test/oats/kafka/docker-compose-obi-java-kafka.yml"],
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["confluentinc/cp-kafka"],
+      "allowedVersions": "/^7\\.9\\./",
+      "enabled": true
+    },
+    {
       "description": "Block kafka-clients major upgrades for javakafka test component",
       "matchFileNames": ["internal/test/integration/components/javakafka/pom.xml"],
       "matchManagers": ["maven"],
@@ -533,6 +647,29 @@
       "groupName": "OBI example images",
       "enabled": true,
       "schedule": ["before 6am on Tuesday"]
+    },
+    {
+      "description": "Keep both OATS Linux architecture archives and checksums on one release",
+      "matchManagers": ["custom.regex"],
+      "matchFileNames": ["scripts/install-oats-tools.sh"],
+      "matchPackageNames": ["grafana/oats"],
+      "groupName": "OATS CLI",
+      "enabled": true
+    },
+    {
+      "description": "Keep both GCX Linux architecture archives and checksums on one release",
+      "matchManagers": ["custom.regex"],
+      "matchFileNames": ["scripts/install-oats-tools.sh"],
+      "matchPackageNames": ["grafana/gcx"],
+      "groupName": "GCX CLI",
+      "enabled": true
+    },
+    {
+      // Must come after the per-ecosystem groups above, since packageRules are last-match-wins.
+      "description": "Group all examples/ dependency updates into one weekly PR",
+      "matchFileNames": ["examples/**"],
+      "groupName": "Examples",
+      "schedule": ["before 6am on Monday"]
     },
     {
       // Pin every otel/weaver reference to one version in a single PR. The refs

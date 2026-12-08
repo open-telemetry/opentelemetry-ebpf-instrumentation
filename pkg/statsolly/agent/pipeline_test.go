@@ -18,6 +18,9 @@ import (
 	"go.opentelemetry.io/obi/pkg/export/otel/perapp"
 	"go.opentelemetry.io/obi/pkg/export/prom"
 	"go.opentelemetry.io/obi/pkg/internal/pipe"
+	"go.opentelemetry.io/obi/pkg/internal/pipe/cidr"
+	"go.opentelemetry.io/obi/pkg/internal/pipe/dstlimit"
+	"go.opentelemetry.io/obi/pkg/internal/pipe/geoip"
 	"go.opentelemetry.io/obi/pkg/internal/statsolly/ebpf"
 	"go.opentelemetry.io/obi/pkg/internal/testutil"
 	"go.opentelemetry.io/obi/pkg/obi"
@@ -44,7 +47,7 @@ func TestFilter(t *testing.T) {
 				Path: "/metrics",
 				TTL:  time.Hour,
 			},
-			Metrics: perapp.GlobalMetricsConfig{Features: export.FeatureStatsTCPRtt | export.FeatureStatsTCPFailedConnections | export.FeatureStatsTCPRetransmits | export.FeatureStatsTCPIo | export.FeatureStatsTCPSuccessfulConnections},
+			Metrics: perapp.GlobalMetricsConfig{Features: export.FeatureStatsTCPRtt | export.FeatureStatsTCPFailedConnections | export.FeatureStatsTCPRetransmits | export.FeatureStatsTCPIo | export.FeatureStatsTCPSuccessfulConnections | export.FeatureStatsTCPResets},
 			Attributes: obi.Attributes{Select: attributes.Selection{
 				attributes.StatTCPRtt.Section: attributes.InclusionLists{
 					Include: []string{"obi_ip", "dst_port", "src_port"},
@@ -61,6 +64,9 @@ func TestFilter(t *testing.T) {
 				attributes.StatTCPIo.Section: attributes.InclusionLists{
 					Include: []string{"obi_ip", "dst_port", "src_port", "network_io_direction"},
 				},
+				attributes.StatTCPResets.Section: attributes.InclusionLists{
+					Include: []string{"obi_ip", "dst_port", "src_port", "network_io_direction", "network_tcp_reset_cause"},
+				},
 			}},
 		},
 	}
@@ -75,7 +81,7 @@ func TestFilter(t *testing.T) {
 		}
 	}
 
-	runner, err := stats.buildPipeline(ctx)
+	runner, err := stats.buildPipeline(ctx, ctx)
 	require.NoError(t, err)
 
 	go runner.Start(ctx)
@@ -108,6 +114,11 @@ func TestFilter(t *testing.T) {
 		fakeIoRecord(100, 200, uint8(ebpf.CodeDirectionReceive), 2000),
 	}
 
+	ringBuf <- []*ebpf.Stat{
+		fakeResetRecord(8082, 40000, uint8(ebpf.CodeDirectionTransmit), uint8(ebpf.CodeResetCauseApplication)),
+		fakeResetRecord(40000, 8082, uint8(ebpf.CodeDirectionReceive), uint8(ebpf.CodeResetCauseUnknown)),
+	}
+
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
 		allMetrics, err := promtest.Scrape(promServer.URL)
 		require.NoError(ct, err)
@@ -121,6 +132,7 @@ func TestFilter(t *testing.T) {
 				"obi_stat_tcp_successful_connections_total",
 				"obi_stat_tcp_retransmits_total",
 				"obi_stat_tcp_io_bytes_total",
+				"obi_stat_tcp_resets_total",
 				"promhttp_metric_handler_errors_total":
 				// Reset values to 0 if you don't care about the specific count,
 				// or keep them if you want to verify the Value: 1 seen in your logs.
@@ -140,10 +152,142 @@ func TestFilter(t *testing.T) {
 			{Name: "obi_stat_tcp_retransmits_total", Value: 1, Labels: map[string]string{"obi_ip": "1.2.3.4", "dst_port": "888", "src_port": "777"}},
 			{Name: "obi_stat_tcp_io_bytes_total", Value: 1500, Labels: map[string]string{"obi_ip": "1.2.3.4", "dst_port": "200", "src_port": "100", "network_io_direction": "transmit"}},
 			{Name: "obi_stat_tcp_io_bytes_total", Value: 2000, Labels: map[string]string{"obi_ip": "1.2.3.4", "dst_port": "200", "src_port": "100", "network_io_direction": "receive"}},
+			{Name: "obi_stat_tcp_resets_total", Value: 1, Labels: map[string]string{"obi_ip": "1.2.3.4", "dst_port": "40000", "src_port": "8082", "network_io_direction": "transmit", "network_tcp_reset_cause": "application"}},
+			{Name: "obi_stat_tcp_resets_total", Value: 1, Labels: map[string]string{"obi_ip": "1.2.3.4", "dst_port": "8082", "src_port": "40000", "network_io_direction": "receive", "network_tcp_reset_cause": ""}},
 			{Name: "promhttp_metric_handler_errors_total", Value: 0, Labels: map[string]string{"cause": "encoding"}},
 			{Name: "promhttp_metric_handler_errors_total", Value: 0, Labels: map[string]string{"cause": "gathering"}},
 		}, filtered)
 	}, timeout, 100*time.Millisecond)
+}
+
+func TestCIDRAttributes(t *testing.T) {
+	ringBuf, promURL := startIoPipeline(t, attributes.GroupStatsCIDR, &obi.Config{Stats: obi.StatsConfig{CIDRs: cidr.Definitions{
+		{CIDR: "0.0.0.0/0", Name: "external"},
+		{CIDR: "10.0.0.0/8", Name: "internal"},
+	}}})
+
+	ringBuf <- []*ebpf.Stat{
+		fakeIoRecordWithAddrs("10.0.0.5", "140.82.112.3", 1500),
+		fakeIoRecordWithAddrs("10.0.0.5", "10.0.0.9", 700),
+	}
+
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		assert.ElementsMatch(ct, []promtest.ScrapedMetric{
+			{Name: "obi_stat_tcp_io_bytes_total", Value: 1500, Labels: map[string]string{
+				"src_address": "10.0.0.5", "dst_address": "140.82.112.3", "network_io_direction": "transmit",
+				"src_cidr": "internal", "dst_cidr": "external",
+			}},
+			{Name: "obi_stat_tcp_io_bytes_total", Value: 700, Labels: map[string]string{
+				"src_address": "10.0.0.5", "dst_address": "10.0.0.9", "network_io_direction": "transmit",
+				"src_cidr": "internal", "dst_cidr": "internal",
+			}},
+		}, scrapeIo(ct, promURL))
+	}, timeout, 100*time.Millisecond)
+}
+
+func TestGeoIPAttributes(t *testing.T) {
+	ringBuf, promURL := startIoPipeline(t, attributes.GroupStatsGeoIP, &obi.Config{Stats: obi.StatsConfig{GeoIP: geoip.GeoIP{
+		MaxMindInfo: geoip.MaxMindConfig{
+			ASNPath:     "../../../internal/test/geoip/GeoLite2-ASN-Test.mmdb",
+			CountryPath: "../../../internal/test/geoip/GeoIP2-Country-Test.mmdb",
+		},
+		CacheLen: 16,
+		CacheTTL: time.Hour,
+	}}})
+
+	ringBuf <- []*ebpf.Stat{
+		fakeIoRecordWithAddrs("10.0.0.5", "216.160.83.57", 1500),
+	}
+
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		assert.ElementsMatch(ct, []promtest.ScrapedMetric{
+			{Name: "obi_stat_tcp_io_bytes_total", Value: 1500, Labels: map[string]string{
+				"src_address": "10.0.0.5", "dst_address": "216.160.83.57", "network_io_direction": "transmit",
+				"src_country": "", "dst_country": "US", "src_asn": "", "dst_asn": "AS209",
+			}},
+		}, scrapeIo(ct, promURL))
+	}, timeout, 100*time.Millisecond)
+}
+
+func TestDstNamesLimit(t *testing.T) {
+	ringBuf, promURL := startIoPipeline(t, 0, &obi.Config{Attributes: obi.Attributes{
+		DstNamesPerSource: 1,
+		Select: attributes.Selection{
+			attributes.StatTCPIo.Section: attributes.InclusionLists{Include: []string{"src.name", "dst.name"}},
+		},
+	}})
+
+	ringBuf <- []*ebpf.Stat{
+		fakeIoRecordWithAddrs("10.0.0.5", "10.0.0.9", 700),
+		fakeIoRecordWithAddrs("10.0.0.5", "140.82.112.3", 1500),
+		fakeIoRecordWithAddrs("10.0.0.6", "140.82.112.3", 300),
+	}
+
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		assert.ElementsMatch(ct, []promtest.ScrapedMetric{
+			{Name: "obi_stat_tcp_io_bytes_total", Value: 700, Labels: map[string]string{"src_name": "10.0.0.5", "dst_name": "10.0.0.9"}},
+			{Name: "obi_stat_tcp_io_bytes_total", Value: 1500, Labels: map[string]string{"src_name": "10.0.0.5", "dst_name": dstlimit.OtherName}},
+			{Name: "obi_stat_tcp_io_bytes_total", Value: 300, Labels: map[string]string{"src_name": "10.0.0.6", "dst_name": "140.82.112.3"}},
+		}, scrapeIo(ct, promURL))
+	}, timeout, 100*time.Millisecond)
+}
+
+func startIoPipeline(t *testing.T, groups attributes.AttrGroups, cfg *obi.Config) (chan<- []*ebpf.Stat, string) {
+	ctx := t.Context()
+	promServer := testutil.NewPrometheusServer(t)
+
+	cfg.Prometheus = prom.PrometheusConfig{
+		Port: promServer.Port,
+		Path: "/metrics",
+		TTL:  time.Hour,
+	}
+	cfg.Metrics = perapp.GlobalMetricsConfig{Features: export.FeatureStatsTCPIo}
+	stats := Stats{
+		agentIP: net.ParseIP("1.2.3.4"),
+		ctxInfo: &global.ContextInfo{
+			Prometheus:            promServer.Manager,
+			MetricAttributeGroups: groups,
+		},
+		cfg: cfg,
+	}
+
+	ringBuf := make(chan []*ebpf.Stat, 10)
+	origRingBufTracer := newRingBufTracer
+	t.Cleanup(func() { newRingBufTracer = origRingBufTracer })
+	newRingBufTracer = func(_ *Stats, out *msg.Queue[[]*ebpf.Stat]) swarm.RunFunc {
+		return func(ctx context.Context) {
+			for i := range ringBuf {
+				out.SendCtx(ctx, i)
+			}
+		}
+	}
+
+	runner, err := stats.buildPipeline(ctx, ctx)
+	require.NoError(t, err)
+
+	go runner.Start(ctx)
+
+	return ringBuf, promServer.URL
+}
+
+func scrapeIo(ct *assert.CollectT, url string) []promtest.ScrapedMetric {
+	allMetrics, err := promtest.Scrape(url)
+	require.NoError(ct, err)
+
+	var io []promtest.ScrapedMetric
+	for _, m := range allMetrics {
+		if m.Name == "obi_stat_tcp_io_bytes_total" {
+			io = append(io, m)
+		}
+	}
+	return io
+}
+
+func fakeIoRecordWithAddrs(src, dst string, bytes uint64) *ebpf.Stat {
+	record := fakeIoRecord(40000, 443, uint8(ebpf.CodeDirectionTransmit), bytes)
+	copy(record.CommonAttrs.SrcAddr[:], net.ParseIP(src).To16())
+	copy(record.CommonAttrs.DstAddr[:], net.ParseIP(dst).To16())
+	return record
 }
 
 func fakeRecord(srcPort, dstPort uint16) *ebpf.Stat {
@@ -193,11 +337,25 @@ func fakeRetransmitRecord(srcPort, dstPort uint16) *ebpf.Stat {
 	}
 }
 
-func fakeIoRecord(srcPort, dstPort uint16, direction uint8, bytes uint32) *ebpf.Stat {
+func fakeIoRecord(srcPort, dstPort uint16, direction uint8, bytes uint64) *ebpf.Stat {
 	return &ebpf.Stat{
 		TCPIo: &ebpf.TCPIo{
 			Direction: direction,
 			Bytes:     bytes,
+		},
+		CommonAttrs: pipe.CommonAttrs{
+			SrcPort: srcPort,
+			DstPort: dstPort,
+		},
+	}
+}
+
+func fakeResetRecord(srcPort, dstPort uint16, direction, cause uint8) *ebpf.Stat {
+	return &ebpf.Stat{
+		Type: ebpf.StatTypeTCPReset,
+		TCPReset: &ebpf.TCPReset{
+			Direction: direction,
+			Cause:     cause,
 		},
 		CommonAttrs: pipe.CommonAttrs{
 			SrcPort: srcPort,

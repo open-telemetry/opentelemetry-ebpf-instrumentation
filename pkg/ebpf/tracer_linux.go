@@ -40,8 +40,6 @@ type instrumenter struct {
 	key                   ExecutableKey
 	uprobeKey             ExecutableKey
 	offsets               *goexec.Offsets
-	exe                   *link.Executable
-	exePath               string
 	closables             []io.Closer
 	processScopedGoProbes []processScopedGoProbeRegistration
 	modules               map[uint64]struct{}
@@ -58,6 +56,10 @@ const goUprobeTargetProbeSymbol = "runtime.newproc1"
 var errTracerStopped = errors.New("the process tracer is shutting down")
 
 func loadSpec(eventContext *common.EBPFEventContext, bundle *common.SpecBundle, otelBPFFSPath string, idx int, cache *btf.Cache) error {
+	if !runtimeAllocatedHashMapsAllowed(common.KernelVersion()) {
+		preallocateHashMaps(bundle.Spec)
+	}
+
 	if err := ebpfconvenience.LoadSpec(
 		bundle.Spec,
 		bundle.Objects,
@@ -244,6 +246,20 @@ func keepTrackedSockCookiesAtLeast(spec *ebpf.CollectionSpec, declared uint32) {
 	}
 }
 
+// before 6.1 the verifier WARNs (or rejects, on PREEMPT_RT) tracing programs using non-preallocated hash maps
+func runtimeAllocatedHashMapsAllowed(major, minor int) bool {
+	return major > 6 || (major == 6 && minor >= 1)
+}
+
+func preallocateHashMaps(spec *ebpf.CollectionSpec) {
+	for _, m := range spec.Maps {
+		switch m.Type {
+		case ebpf.Hash, ebpf.PerCPUHash, ebpf.HashOfMaps:
+			m.Flags &^= unix.BPF_F_NO_PREALLOC
+		}
+	}
+}
+
 func (pt *ProcessTracer) loadAndAssign(eventContext *common.EBPFEventContext, p Tracer, cfg *obi.Config, cache *btf.Cache) error {
 	uprobe.ConfigureMulti(cfg.EBPF.DisableUprobeMulti)
 	p.SetEventContext(eventContext)
@@ -424,7 +440,24 @@ func (pt *ProcessTracer) NewExecutableInstance(ie *Instrumentable) error {
 	return nil
 }
 
+// NewExecutable attaches probes to exe.
+//
+// Compatibility v1: Use [ProcessTracer.NewExecutableFile] to pin the attachment target instead.
+// link.Executable is unstable for processes that replace the binary with exec.
 func (pt *ProcessTracer) NewExecutable(exe *link.Executable, ie *Instrumentable) error {
+	pt.instrumentablesMu.Lock()
+	defer pt.instrumentablesMu.Unlock()
+
+	if pt.stopped {
+		return errTracerStopped
+	}
+
+	return pt.attachExecutable(exe, ie.FileInfo.ProExeLinkPath(), ie)
+}
+
+// NewExecutableFile attaches to a pinned executable. The caller owns file and must
+// keep it open until this method returns.
+func (pt *ProcessTracer) NewExecutableFile(file *os.File, ie *Instrumentable) error {
 	// held for the whole attachment so shutdown either waits for it or rejects it
 	pt.instrumentablesMu.Lock()
 	defer pt.instrumentablesMu.Unlock()
@@ -433,20 +466,38 @@ func (pt *ProcessTracer) NewExecutable(exe *link.Executable, ie *Instrumentable)
 		return errTracerStopped
 	}
 
+	exePath := fmt.Sprintf("/proc/self/fd/%d", file.Fd())
+	exe, err := link.OpenExecutable(exePath)
+	if err != nil {
+		return err
+	}
+
+	return pt.attachExecutable(exe, exePath, ie)
+}
+
+// The caller holds instrumentablesMu for the entire attachment and commit.
+func (pt *ProcessTracer) attachExecutable(exe *link.Executable, exePath string, ie *Instrumentable) error {
 	i := instrumenter{
 		key:         ExecutableKey{Dev: ie.FileInfo.Dev(), Ino: ie.FileInfo.Ino()},
-		exe:         exe,
-		exePath:     ie.FileInfo.ProExeLinkPath(),
 		offsets:     ie.Offsets, // this is needed for the function offsets, not fields
 		modules:     map[uint64]struct{}{},
 		metrics:     pt.metrics,
 		processName: ie.FileInfo.ExecutableName(),
 	}
 	committed := false
+	offsetsRegistered := false
 	defer func() {
 		// an uncommitted instrumenter owns probes nobody else will ever close
 		if !committed {
 			pt.unlinkInstrumenter(&i)
+			if offsetsRegistered {
+				keepExecutable := pt.Instrumentables[i.key] != nil
+				for _, p := range pt.Programs {
+					if rb, ok := p.(uncommittedOffsetsRollbacker); ok {
+						rb.RollbackUncommittedOffsets(ie.FileInfo, keepExecutable)
+					}
+				}
+			}
 		}
 	}()
 
@@ -458,8 +509,9 @@ func (pt *ProcessTracer) NewExecutable(exe *link.Executable, ie *Instrumentable)
 	for _, p := range pt.Programs {
 		p.RegisterOffsets(ie.FileInfo, ie.Offsets)
 	}
+	offsetsRegistered = true
 
-	if uprobeKey, ok := pt.resolveUprobeTarget(exe, ie.FileInfo.ProExeLinkPath(), ie.Offsets); ok {
+	if uprobeKey, ok := pt.resolveUprobeTarget(exe, exePath, ie.Offsets); ok {
 		i.uprobeKey = uprobeKey
 		if existing := pt.instrumenterForUprobeTarget(uprobeKey); existing != nil {
 			for _, p := range pt.Programs {
@@ -482,7 +534,7 @@ func (pt *ProcessTracer) NewExecutable(exe *link.Executable, ie *Instrumentable)
 
 	for _, p := range pt.Programs {
 		// Go style Uprobes
-		if err := i.goprobes(p); err != nil {
+		if err := i.goprobes(exe, exePath, p); err != nil {
 			printVerifierErrorInfo(err)
 			return err
 		}
@@ -562,6 +614,11 @@ func (pt *ProcessTracer) commitInstrumenterForKey(key ExecutableKey, i *instrume
 	pt.Instrumentables[key] = i
 	ie.ExecutableGeneration = pt.recordExecutableGeneration(key)
 	i.registerProcessScopedGoProbes(key)
+	for _, p := range pt.Programs {
+		if executableTracer, ok := p.(executableScopedTracer); ok {
+			executableTracer.RegisterExecutable(ie.FileInfo)
+		}
+	}
 }
 
 func (pt *ProcessTracer) recordExecutableGeneration(key ExecutableKey) uint64 {
@@ -604,12 +661,21 @@ func (pt *ProcessTracer) UnlinkExecutable(info *exec.FileInfo, generation uint64
 	pt.removeInstrumenter(key, i)
 }
 
+// executableScopedTracer keeps state shared by all processes of an executable
+// while the executable is instrumented.
+type executableScopedTracer interface {
+	RegisterExecutable(*exec.FileInfo)
+	UnregisterExecutable(dev, ino uint64)
+}
+
+// uncommittedOffsetsRollbacker cleans up BPF map state written during
+// RegisterOffsets if probe attachment fails before the executable is committed.
+type uncommittedOffsetsRollbacker interface {
+	RollbackUncommittedOffsets(fileInfo *exec.FileInfo, keepExecutable bool)
+}
+
 func (pt *ProcessTracer) removeInstrumenter(key ExecutableKey, i *instrumenter) {
-	for _, p := range pt.Programs {
-		if processScopedTracer, ok := p.(processScopedGoProbeTracer); ok {
-			processScopedTracer.UnregisterProcessScopedGoProbes(key.Dev, key.Ino)
-		}
-	}
+	pt.unregisterExecutable(key)
 	delete(pt.Instrumentables, key)
 	delete(pt.instrumentableGenerations, key)
 	for _, remaining := range pt.Instrumentables {
@@ -618,6 +684,17 @@ func (pt *ProcessTracer) removeInstrumenter(key ExecutableKey, i *instrumenter) 
 		}
 	}
 	pt.unlinkInstrumenter(i)
+}
+
+func (pt *ProcessTracer) unregisterExecutable(key ExecutableKey) {
+	for _, p := range pt.Programs {
+		if processScopedTracer, ok := p.(processScopedGoProbeTracer); ok {
+			processScopedTracer.UnregisterProcessScopedGoProbes(key.Dev, key.Ino)
+		}
+		if executableTracer, ok := p.(executableScopedTracer); ok {
+			executableTracer.UnregisterExecutable(key.Dev, key.Ino)
+		}
+	}
 }
 
 // closes in parallel: the kernel waits several RCU grace periods per probe
@@ -645,6 +722,10 @@ func (pt *ProcessTracer) closeInstrumenters() {
 	defer pt.instrumentablesMu.Unlock()
 
 	pt.stopped = true
+
+	for key := range pt.Instrumentables {
+		pt.unregisterExecutable(key)
+	}
 
 	var wg sync.WaitGroup
 	for _, i := range pt.distinctInstrumenters() {

@@ -10,16 +10,20 @@ import (
 	"log/slog"
 	"os"
 	"slices"
+	"strings"
+
+	lru "github.com/hashicorp/golang-lru/v2"
+	"golang.org/x/sys/unix"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app"
 	"go.opentelemetry.io/obi/pkg/appolly/app/svc"
 	"go.opentelemetry.io/obi/pkg/internal/fastelf"
 )
 
-func FindProcLanguage(pid app.PID) svc.InstrumentableType {
+func FindProcLanguage(pid app.PID) (svc.InstrumentableType, error) {
 	maps, err := FindLibMaps(pid)
 	if err != nil {
-		return svc.InstrumentableGeneric
+		return svc.InstrumentableGeneric, err
 	}
 
 	// We first check for the languages as cheaply as possible when
@@ -27,7 +31,7 @@ func FindProcLanguage(pid app.PID) svc.InstrumentableType {
 	for _, m := range maps {
 		t := instrumentableFromModuleMapSharedLib(m.Pathname)
 		if t != svc.InstrumentableGeneric {
-			return t
+			return t, nil
 		}
 	}
 
@@ -35,108 +39,190 @@ func FindProcLanguage(pid app.PID) svc.InstrumentableType {
 	// before resorting to discovery by path or environment variables.
 	// For example, a Go application can be called 'node' and we must
 	// not identify this application as Node.js.
-	filePath, err := resolveProcBinary(pid)
-	if err != nil {
-		return svc.InstrumentableGeneric
-	}
-
-	t := findLanguageFromElf(filePath)
-
+	exePath := fmt.Sprintf("/proc/%d/exe", pid)
+	t, elfErr := findLanguageFromElf(exePath)
 	if t != svc.InstrumentableGeneric {
-		return t
+		return t, nil
 	}
 
 	for _, m := range maps {
 		t := instrumentableFromModuleMap(m.Pathname)
 		if t != svc.InstrumentableGeneric {
-			return t
+			return t, nil
 		}
 	}
 
+	filePath, err := os.Readlink(exePath)
+	if err != nil {
+		return svc.InstrumentableGeneric, fmt.Errorf("failed to read process binary: %w", err)
+	}
 	t = instrumentableFromPath(filePath)
 	if t != svc.InstrumentableGeneric {
-		return t
+		return t, nil
 	}
 
 	// Last resort to tell Generic from C++ (and maybe others in the future)
 	for _, m := range maps {
 		t := instrumentableLastResort(m.Pathname)
 		if t != svc.InstrumentableGeneric {
-			return t
+			return t, nil
 		}
 	}
 
-	return svc.InstrumentableGeneric
+	return svc.InstrumentableGeneric, elfErr
 }
 
-func resolveProcBinary(pid app.PID) (string, error) {
-	exePath := fmt.Sprintf("/proc/%d/exe", pid)
-
-	realPath, err := os.Readlink(exePath)
-	if err != nil {
-		return "", fmt.Errorf("failed to read process binary: %w", err)
-	}
-
-	return fmt.Sprintf("/proc/%d/root%s", pid, realPath), nil
+type elfLanguageKey struct {
+	device     uint64
+	inode      uint64
+	changeTime int64
 }
 
-func findLanguageFromElf(filePath string) (result svc.InstrumentableType) {
+// Only ELF evidence is shared across PIDs. The mapped libraries and path
+// heuristics are evaluated by FindProcLanguage for each process.
+var elfLanguages, _ = lru.New[elfLanguageKey, svc.InstrumentableType](1000)
+
+func findLanguageFromElf(filePath string) (result svc.InstrumentableType, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			slog.Warn("panic while parsing ELF file", "file", filePath, "panic", r)
 			result = svc.InstrumentableGeneric
+			err = fmt.Errorf("parsing ELF file %s: %v", filePath, r)
 		}
 	}()
 
-	ctx, err := fastelf.NewElfContextFromFile(filePath)
+	file, err := os.Open(filePath)
 	if err != nil {
-		return svc.InstrumentableGeneric
+		return svc.InstrumentableGeneric, err
+	}
+	defer file.Close()
+
+	var stat unix.Stat_t
+	if err := unix.Fstat(int(file.Fd()), &stat); err != nil {
+		return svc.InstrumentableGeneric, err
+	}
+	key := elfLanguageKey{device: stat.Dev, inode: stat.Ino, changeTime: stat.Ctim.Nano()}
+	if lang, ok := elfLanguages.Get(key); ok {
+		return lang, nil
 	}
 
+	ctx, err := fastelf.NewElfContextFromFileHandle(file, stat.Size)
+	if err != nil {
+		return svc.InstrumentableGeneric, err
+	}
 	defer ctx.Close()
 
 	if ctx.HasSection(".gopclntab") {
-		return svc.InstrumentableGolang
+		result = svc.InstrumentableGolang
+	} else {
+		result = matchExeSymbols(ctx)
 	}
-
-	return matchExeSymbols(ctx)
-}
-
-func collectSymbols(f *elf.File, syms []elf.Symbol, symbolNames []string, addresses map[string]Sym, types ...elf.SymType) {
-	if len(types) == 0 {
-		types = []elf.SymType{elf.STT_FUNC}
-	}
-	for _, s := range syms {
-		if !slices.Contains(types, elf.ST_TYPE(s.Info)) {
-			continue
-		}
-
-		if !slices.Contains(symbolNames, s.Name) {
-			continue
-		}
-
-		addresses[s.Name] = resolveSymbol(f, s)
-	}
+	elfLanguages.Add(key, result)
+	return result, nil
 }
 
 func FindExeSymbols(f *elf.File, symbolNames []string, types ...elf.SymType) (map[string]Sym, error) {
+	wanted := make(map[string]string, len(symbolNames))
+	for _, name := range symbolNames {
+		if name != "" {
+			wanted[name] = name
+		}
+	}
+
+	return findExeSymbols(f, wanted, nil, types...)
+}
+
+// FindExeSymbolsMatching returns the symbols whose name satisfies match, keyed by name.
+func FindExeSymbolsMatching(f *elf.File, match func(name string) bool, types ...elf.SymType) (map[string]Sym, error) {
+	return findExeSymbols(f, nil, match, types...)
+}
+
+func findExeSymbols(f *elf.File, wanted map[string]string, match func(string) bool, types ...elf.SymType) (map[string]Sym, error) {
 	addresses := map[string]Sym{}
-
-	syms, err := f.Symbols()
-	if err != nil && !errors.Is(err, elf.ErrNoSymbols) {
-		return nil, err
+	if f.SectionByType(elf.SHT_SYMTAB) == nil && f.SectionByType(elf.SHT_DYNSYM) == nil {
+		return addresses, nil
 	}
 
-	collectSymbols(f, syms, symbolNames, addresses, types...)
-
-	dynsyms, err := f.DynamicSymbols()
-	if err != nil && !errors.Is(err, elf.ErrNoSymbols) {
+	ctx, err := fastelf.NewElfContextFromELF(f)
+	if err != nil {
 		return nil, err
 	}
+	defer ctx.Close()
 
-	collectSymbols(f, dynsyms, symbolNames, addresses, types...)
+	if len(types) == 0 {
+		types = []elf.SymType{elf.STT_FUNC}
+	}
 
+	for _, sectionType := range []uint32{fastelf.SHT_SYMTAB, fastelf.SHT_DYNSYM} {
+		for _, section := range ctx.Sections {
+			if section == nil || section.Type != sectionType {
+				continue
+			}
+
+			if section.Size == 0 {
+				break
+			}
+
+			if section.Link == 0 || uint64(section.Link) >= uint64(len(ctx.Sections)) {
+				return nil, errors.New("section has invalid string table link")
+			}
+
+			strtab, ok := ctx.SectionData(ctx.Sections[section.Link])
+			if !ok {
+				return nil, errors.New("invalid string table bounds")
+			}
+
+			offset, entrySize, count, ok := ctx.SymbolTableBounds(section)
+			if !ok || section.Entsize != elf.Sym64Size || section.Size%section.Entsize != 0 {
+				return nil, errors.New("invalid symbol table bounds or entry size")
+			}
+
+			populateRange(ctx.Data, ctx.Sections[section.Link].Offset, ctx.Sections[section.Link].Size)
+			populateRange(ctx.Data, uint64(offset), uint64(count*entrySize))
+
+			// Symbol tables begin with a reserved null entry.
+			for i := 1; i < count; i++ {
+				symbol := fastelf.ReadStruct[fastelf.Elf64_Sym](ctx.Data, offset+i*entrySize)
+				if !slices.Contains(types, elf.ST_TYPE(symbol.Info)) {
+					continue
+				}
+
+				name := fastelf.GetCStringUnsafe(strtab, symbol.Name)
+				var requested string
+				var ok bool
+				if match == nil {
+					requested, ok = wanted[name]
+				} else if match(name) {
+					requested, ok = strings.Clone(name), true
+				}
+				if !ok {
+					continue
+				}
+
+				addresses[requested] = resolveSymbol(f, elf.Symbol{
+					Name: requested, Value: symbol.Value, Size: symbol.Size,
+				})
+			}
+			break
+		}
+	}
 	return addresses, nil
+}
+
+// populateRange asks the kernel to read the given range of a mapped file in a
+// single batch instead of faulting it in page by page during the scan, which
+// is several times faster when the symbol tables are not in the page cache.
+// It is best effort: MADV_POPULATE_READ needs Linux 5.14, and failing to
+// populate only means the pages are faulted in lazily as before.
+func populateRange(data []byte, offset, size uint64) {
+	end := offset + size
+	if size == 0 || end < offset || end > uint64(len(data)) {
+		return
+	}
+
+	pageMask := uint64(os.Getpagesize()) - 1
+
+	_ = unix.Madvise(data[offset&^pageMask:end], unix.MADV_POPULATE_READ)
 }
 
 func resolveSymbol(f *elf.File, s elf.Symbol) Sym {
@@ -191,8 +277,7 @@ func matchExeSymbols(ctx *fastelf.ElfContext) svc.InstrumentableType {
 		for i := range symCount {
 			sym := fastelf.ReadStruct[fastelf.Elf64_Sym](ctx.Data, symOffset+i*symEntrySize)
 
-			if sym == nil ||
-				fastelf.SymType(sym.Info) != fastelf.STT_FUNC ||
+			if sym == nil || fastelf.SymType(sym.Info) != fastelf.STT_FUNC ||
 				sym.Size == 0 ||
 				sym.Value == 0 {
 				continue

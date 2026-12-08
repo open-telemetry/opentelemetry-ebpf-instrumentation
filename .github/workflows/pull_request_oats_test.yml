@@ -8,9 +8,13 @@ on:
     paths:
       - ".github/workflows/pull_request_oats_test.yml"
       - ".github/actions/free-disk/**"
+      - ".github/actions/build-java-agent/**"
+      - "javaagent.Dockerfile*"
+      - ".dockerignore"
       - "**.go"
       - "go.mod"
       - "go.sum"
+      - "Makefile"
       - "bpf/**"
       - "cmd/**"
       - "configs/**"
@@ -29,13 +33,28 @@ on:
         required: false
 
 concurrency:
-  group: pr-oats-${{ github.head_ref || github.run_id }}
+  # A late retry must not cancel a newer commit's initial run.
+  group: pr-oats-${{ github.head_ref || github.run_id }}-${{ github.run_attempt > 1 && format('retry-{0}', github.run_id) || 'initial' }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
+  build-java-agent:
+    name: Build Java agent
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+
+      - uses: $/.github/actions/build-java-agent
+        with:
+          artifact-name: oats-java-agent-${{ github.run_id }}
+
   generate-bpf:
     name: Generate BPF
     runs-on: ubuntu-26.04
@@ -48,7 +67,7 @@ jobs:
 
       - uses: $/.github/actions/generate-bpf
         with:
-          cache-key-prefix: go-build-oats
+          artifact-name: oats-bpf-generated-${{ github.run_id }}
 
   test-matrix:
     name: "Build matrix"
@@ -62,14 +81,20 @@ jobs:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
 
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: "go.mod"
+          cache: false
+
       - name: Build test matrix
         id: build-matrix
         run: |
           echo -n "matrix=" >> "$GITHUB_OUTPUT"
           make oats-integration-test-matrix-json >> "$GITHUB_OUTPUT"
 
-  harness-unit-tests:
-    name: "OATS harness unit tests"
+  finalizer-unit-tests:
+    name: "OATS Weaver finalizer unit tests"
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
@@ -84,15 +109,15 @@ jobs:
           go-version-file: "go.mod"
           cache: false
 
-      - name: Run harness unit tests
-        working-directory: internal/test/oats/harness
+      - name: Run finalizer unit tests
+        working-directory: internal/test/oats/finalizer
         run: go test -race ./...
 
   build-obi-image:
     name: "Build OBI test image (${{ matrix.platform.arch }})"
     runs-on: ${{ matrix.platform.runner }}
     timeout-minutes: 20
-    needs: [generate-bpf]
+    needs: [generate-bpf, build-java-agent]
     strategy:
       fail-fast: false
       matrix:
@@ -110,7 +135,13 @@ jobs:
       - name: Download generated BPF files
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: bpf-generated-${{ github.run_id }}
+          name: oats-bpf-generated-${{ github.run_id }}
+
+      - name: Download Java agent
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: oats-java-agent-${{ github.run_id }}
+          path: pkg/internal/java/embedded
 
       - name: Build and save OBI test image
         run: |
@@ -122,7 +153,7 @@ jobs:
         with:
           name: oats-obi-image-${{ matrix.platform.arch }}-${{ github.run_id }}
           path: /tmp/hatest-obi.tar
-          retention-days: 1
+          retention-days: 4
           overwrite: true
 
   test:
@@ -164,7 +195,7 @@ jobs:
 
       - name: Log in to Docker Hub
         if: steps.check-docker-token.outputs.has_token == 'true'
-        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
         with:
           username: ${{ vars.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_TOKEN_EBPF_INSTRUMENTATION }}
@@ -186,7 +217,7 @@ jobs:
       - name: Download generated BPF files
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: bpf-generated-${{ github.run_id }}
+          name: oats-bpf-generated-${{ github.run_id }}
 
       - name: Upstream semconv registry cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 # zizmor: ignore[cache-poisoning] pinned upstream semconv tarball, keyed on the version in schemas/obi/manifest.yaml
@@ -208,26 +239,34 @@ jobs:
           docker load -i /tmp/obi-image/hatest-obi.tar
           rm -f /tmp/obi-image/hatest-obi.tar
 
+      - name: Download Java agent for HTTP fixtures
+        if: matrix.shard.suite == 'http'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: oats-java-agent-${{ github.run_id }}
+          path: pkg/internal/java/embedded
+
       - name: Run oats tests
         env:
-          MATRIX_BASENAME: ${{ matrix.shard.basename }}
+          MATRIX_SUITE: ${{ matrix.shard.suite }}
+          OATS_CASES: ${{ join(matrix.shard.cases, ' ') }}
           TESTCASE_TIMEOUT: 5m
           PREBUILT_IMAGES: hatest-obi
-        run: make "oats-test-$MATRIX_BASENAME"
+        run: make "oats-test-$MATRIX_SUITE"
 
       - name: Upload oats test logs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: oats-logs-${{ matrix.shard.basename }}-${{ matrix.platform.arch }}-${{ github.run_number }}
-          path: internal/test/oats/${{ matrix.shard.basename }}/build/*
+          path: internal/test/oats/${{ matrix.shard.suite }}/build/*
 
       - name: Upload weaver live-check reports
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: weaver-reports-oats-${{ matrix.shard.basename }}-${{ matrix.platform.arch }}-${{ github.run_number }}-${{ github.run_attempt }}
-          path: internal/test/oats/${{ matrix.shard.basename }}/build/**/weaver-report-*.json
+          path: internal/test/oats/${{ matrix.shard.suite }}/build/**/weaver-report-*.json
           if-no-files-found: ignore
           retention-days: 5
 

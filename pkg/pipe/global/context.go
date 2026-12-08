@@ -4,17 +4,22 @@
 package global // import "go.opentelemetry.io/obi/pkg/pipe/global"
 
 import (
+	"context"
+
 	"go.opentelemetry.io/otel/attribute"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app/request"
 	"go.opentelemetry.io/obi/pkg/appolly/services"
 	"go.opentelemetry.io/obi/pkg/cloud"
+	"go.opentelemetry.io/obi/pkg/config"
 	"go.opentelemetry.io/obi/pkg/docker"
 	ebpfcommon "go.opentelemetry.io/obi/pkg/ebpf/common"
+	"go.opentelemetry.io/obi/pkg/exceptions"
 	"go.opentelemetry.io/obi/pkg/export/attributes"
 	"go.opentelemetry.io/obi/pkg/export/connector"
 	"go.opentelemetry.io/obi/pkg/export/imetrics"
 	"go.opentelemetry.io/obi/pkg/export/otel/otelcfg"
+	"go.opentelemetry.io/obi/pkg/internal/gpuolly"
 	netebpf "go.opentelemetry.io/obi/pkg/internal/netolly/ebpf"
 	"go.opentelemetry.io/obi/pkg/internal/pipe/rdns"
 	statsebpf "go.opentelemetry.io/obi/pkg/internal/statsolly/ebpf"
@@ -52,11 +57,23 @@ type ContextInfo struct {
 	// EBPFReverseDNS is shared by the network and stats pipelines.
 	EBPFReverseDNS *rdns.EBPFLookup
 
+	// GPUProcesses is shared by the application pipeline, which tracks the
+	// instrumented processes in it, and by the GPU device metrics. It is nil
+	// when the GPU device metrics are disabled.
+	GPUProcesses *gpuolly.Processes
+
 	// OverrideAppExportQueue allows overriding the output queue of the application exporter
 	// to connect your own application exporters outside the OBI code base. If left unset, OBI will
 	// create its own private queue.
 	// This is useful when OBI runs in vendored mode
 	OverrideAppExportQueue *msg.Queue[[]request.Span]
+
+	// ExternalSpanExport indicates whether spans are exported
+	// by a consumer outside OBI's own exporters.
+	ExternalSpanExport bool
+
+	// ExceptionInput carries capture-time events independently of span sampling.
+	ExceptionInput *msg.Queue[[]exceptions.Event]
 
 	// OverrideNetExportQueue allows overriding the output queue of the network exporter
 	// to connect your own network exporters outside the OBI code base. If left unset, OBI will
@@ -88,4 +105,8 @@ type AppO11y struct {
 	ReportRoutes bool
 	// EBPFEventContext provides shared eBPF maps to application observability nodes.
 	EBPFEventContext *ebpfcommon.EBPFEventContext
+}
+
+func NewEBPFReverseDNS(ctx context.Context, ebpfCfg *config.EBPFTracer, cfgs ...*rdns.ReverseDNS) *rdns.EBPFLookup {
+	return rdns.NewEBPFLookup(ctx, ebpfCfg, cfgs...)
 }

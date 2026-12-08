@@ -22,6 +22,8 @@ import (
 	"go.opentelemetry.io/obi/pkg/export/otel/otelcfg"
 	"go.opentelemetry.io/obi/pkg/export/otel/perapp"
 	"go.opentelemetry.io/obi/pkg/internal/netolly/ebpf"
+	"go.opentelemetry.io/obi/pkg/internal/pipe"
+	"go.opentelemetry.io/obi/pkg/internal/pipe/dstlimit"
 	"go.opentelemetry.io/obi/pkg/netolly/flowdef"
 	"go.opentelemetry.io/obi/pkg/pipe/global"
 	"go.opentelemetry.io/obi/pkg/pipe/msg"
@@ -34,6 +36,8 @@ type NetMetricsConfig struct {
 	CommonCfg   *perapp.GlobalMetricsConfig
 	SelectorCfg *attributes.SelectorConfig
 	GuessPorts  flowdef.PortGuessPolicy
+	// DstNamesPerSource bounds the dst.name values of each source. Zero means no limit.
+	DstNamesPerSource int
 }
 
 func (mc *NetMetricsConfig) Enabled() bool {
@@ -67,18 +71,21 @@ func createFilteredNetworkResource(hostID string, attrSelector attributes.Select
 	return resource.NewWithAttributes(attr.OBISchemaURL, attrs...)
 }
 
-func newMeterProvider(res *resource.Resource, exporter *sdkmetric.Exporter, interval time.Duration) *metric.MeterProvider {
+func newMeterProvider(res *resource.Resource, exporter *sdkmetric.Exporter, cfg *otelcfg.MetricsConfig) *metric.MeterProvider {
 	return metric.NewMeterProvider(
 		metric.WithResource(res),
-		metric.WithReader(metric.NewPeriodicReader(*exporter, metric.WithInterval(interval))),
+		metric.WithReader(metric.NewPeriodicReader(*exporter, metric.WithInterval(cfg.Interval))),
+		metric.WithExemplarFilter(cfg.GetExemplarFilter()),
 	)
 }
 
 type netMetricsExporter struct {
+	provider       *metric.MeterProvider
 	flowBytes      *Expirer[*ebpf.Record, metric2.Int64Counter, float64]
 	flowPackets    *Expirer[*ebpf.Record, metric2.Int64Counter, float64]
 	interZoneBytes *Expirer[*ebpf.Record, metric2.Int64Counter, float64]
 	expireTTL      time.Duration
+	dstNames       *dstlimit.Limiter[ebpf.Record]
 	in             <-chan []*ebpf.Record
 }
 
@@ -108,7 +115,7 @@ func newMetricsExporter(
 	ctxInfo *global.ContextInfo,
 	cfg *NetMetricsConfig,
 	input *msg.Queue[[]*ebpf.Record],
-) (*netMetricsExporter, error) {
+) (_ *netMetricsExporter, retErr error) {
 	log := nmlog()
 	log.Debug("instantiating network metrics exporter provider")
 	exporter, err := ctxInfo.OTELMetricsExporter.Instantiate(ctx)
@@ -116,10 +123,11 @@ func newMetricsExporter(
 		log.Error("can't instantiate metrics exporter", "error", err)
 		return nil, err
 	}
+	defer releaseExporterOnError(ctx, exporter, &retErr)
 	exporter = instrumentMetricsExporter(ctxInfo.Metrics, exporter)
 
 	resource := createFilteredNetworkResource(ctxInfo.NodeMeta.HostID, cfg.SelectorCfg.SelectionCfg)
-	provider := newMeterProvider(resource, &exporter, cfg.Metrics.Interval)
+	provider := newMeterProvider(resource, &exporter, cfg.Metrics)
 
 	attrProv, err := attributes.NewAttrSelector(ctxInfo.MetricAttributeGroups, cfg.SelectorCfg)
 	if err != nil {
@@ -129,7 +137,10 @@ func newMetricsExporter(
 	ebpfEvents := provider.Meter("network_ebpf_events", obiMeterOptions()...)
 
 	nme := &netMetricsExporter{
+		provider:  provider,
 		expireTTL: cfg.Metrics.TTL,
+		dstNames: dstlimit.New(cfg.DstNamesPerSource, cfg.Metrics.TTL,
+			func(r *ebpf.Record) *pipe.CommonAttrs { return &r.CommonAttrs }, timeNow),
 	}
 	recordGettersConfig := ebpf.RecordGettersConfig{
 		PortGuessPolicy: cfg.GuessPorts,
@@ -195,20 +206,38 @@ func newMetricsExporter(
 }
 
 func (me *netMetricsExporter) Do(ctx context.Context) {
+	defer me.shutdown(ctx)
 	for i := range me.in {
-		for _, v := range i {
+		me.dstNames.Export(i, func(v *ebpf.Record) bool {
+			reported := false
 			if me.flowBytes != nil {
 				flowBytes, attrs := me.flowBytes.ForRecord(v)
 				flowBytes.Add(ctx, int64(v.Metrics.Bytes), metric2.WithAttributeSet(attrs))
+				reported = reported || reportsDstName(attrs)
 			}
-			if me.interZoneBytes != nil && v.CommonAttrs.SrcZone != v.CommonAttrs.DstZone {
+			if me.interZoneBytes != nil && v.CrossesZones() {
 				izBytes, attrs := me.interZoneBytes.ForRecord(v)
 				izBytes.Add(ctx, int64(v.Metrics.Bytes), metric2.WithAttributeSet(attrs))
+				reported = reported || reportsDstName(attrs)
 			}
 			if me.flowPackets != nil {
 				flowPackets, attrs := me.flowPackets.ForRecord(v)
 				flowPackets.Add(ctx, int64(v.Metrics.Packets), metric2.WithAttributeSet(attrs))
+				reported = reported || reportsDstName(attrs)
 			}
-		}
+			return reported
+		})
+	}
+}
+
+func reportsDstName(attrs attribute.Set) bool {
+	return attrs.HasValue(attr.DstName.OTEL())
+}
+
+func (me *netMetricsExporter) shutdown(ctx context.Context) {
+	shutdownCtx, cancel := shutdownContext(ctx)
+	defer cancel()
+	if err := me.provider.Shutdown(shutdownCtx); err != nil {
+		nmlog().Warn("error shutting down network metrics provider", "error", err)
 	}
 }

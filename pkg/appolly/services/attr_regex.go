@@ -126,6 +126,13 @@ type RegexSelector struct {
 
 	Routes *CustomRoutesConfig `yaml:"routes"`
 
+	// Exceptions overrides capture settings for this workload. Only config v2
+	// sets it, from a rule's refine.exceptions.
+	Exceptions *ExceptionsOverride `yaml:"-" env:"-"`
+
+	// Only config v2 sets it, from a rule's refine.group_job_spans
+	JobTraces *JobTracesConfig `yaml:"-" env:"-"`
+
 	// Metrics configuration that is custom for this service match
 	Metrics perapp.SvcMetricsConfig `yaml:"metrics"`
 }
@@ -144,10 +151,15 @@ func (RegexpAttr) JSONSchema() *jsonschema.Schema {
 	}
 }
 
+// NewRegexp compiles pattern into a RegexpAttr. It panics if pattern is not a
+// valid regular expression, because it uses regexp.MustCompile. Use
+// [RegexpAttr.UnmarshalText] to parse a pattern and get an error back instead.
 func NewRegexp(pattern string) RegexpAttr {
 	return RegexpAttr{re: regexp.MustCompile(pattern)}
 }
 
+// IsSet reports whether p holds a compiled regular expression. An unset
+// RegexpAttr is reported as unset and MatchString accepts every input.
 func (p *RegexpAttr) IsSet() bool {
 	return p.re != nil
 }
@@ -175,6 +187,9 @@ func (p RegexpAttr) MarshalYAML() (any, error) {
 	return "", nil
 }
 
+// UnmarshalText implements encoding.TextUnmarshaler. Empty text removes the
+// compiled expression, leaving p unset. Otherwise text is compiled and a
+// syntax error is returned if it is not a valid regular expression.
 func (p *RegexpAttr) UnmarshalText(text []byte) error {
 	if len(text) == 0 {
 		p.re = nil
@@ -188,6 +203,10 @@ func (p *RegexpAttr) UnmarshalText(text []byte) error {
 	return nil
 }
 
+// MatchString reports whether input contains any match of the regular
+// expression, as [regexp.Regexp.MatchString] does. To require the whole input
+// to match, anchor the expression with ^ and $. An unset RegexpAttr (see
+// [RegexpAttr.IsSet]) matches every input.
 func (p *RegexpAttr) MatchString(input string) bool {
 	// no regexp means "empty regexp", so anything will match it
 	if p.re == nil {
@@ -252,3 +271,7 @@ func (a *RegexSelector) pids() ([]app.PID, bool) {
 	}
 	return out, true
 }
+
+func (a *RegexSelector) GetExceptionsConfig() *ExceptionsOverride { return a.Exceptions }
+
+func (a *RegexSelector) GetJobTracesConfig() *JobTracesConfig { return a.JobTraces }

@@ -5,9 +5,9 @@
 
 Generated from the OBI semantic-convention registry in `schemas/obi/`.
 
-- [Attributes](attributes.md) — 20 attribute groups
-- [Metrics](metrics.md) — 116 metrics
-- [Spans](spans.md) — 33 spans
+- [Attributes](attributes.md) — 24 attribute groups
+- [Metrics](metrics.md) — 128 metrics
+- [Spans](spans.md) — 35 spans
 
 Counts cover what OBI defines. Metrics OBI emits unchanged from upstream are imported
 rather than redeclared and are documented upstream.

@@ -15,18 +15,19 @@ import (
 // Known capture sections are typed so exporter-owned fields and nesting have
 // compile-time coverage.
 type Capture struct {
-	Attributes      *CaptureAttributes `yaml:"attributes,omitempty"`
-	Policy          CapturePolicy      `yaml:"policy"`
-	Rules           []Rule             `yaml:"rules"`
-	Instrumentation Instrumentation    `yaml:"instrumentation"`
-	Runtimes        CaptureRuntimes    `yaml:"runtimes"`
-	Network         CaptureNetwork     `yaml:"network"`
-	Metrics         CaptureMetrics     `yaml:"metrics"`
-	Limits          CaptureLimits      `yaml:"limits"`
-	Engine          CaptureEngine      `yaml:"engine"`
-	Safety          CaptureSafety      `yaml:"safety"`
-	Channels        CaptureChannels    `yaml:"channels"`
-	Telemetry       CaptureTelemetry   `yaml:"telemetry"`
+	Attributes      *CaptureAttributes        `yaml:"attributes,omitempty"`
+	Exceptions      services.ExceptionsConfig `yaml:"exceptions"`
+	Policy          CapturePolicy             `yaml:"policy"`
+	Rules           []Rule                    `yaml:"rules"`
+	Instrumentation Instrumentation           `yaml:"instrumentation"`
+	Runtimes        CaptureRuntimes           `yaml:"runtimes"`
+	Network         CaptureNetwork            `yaml:"network"`
+	Metrics         CaptureMetrics            `yaml:"metrics"`
+	Limits          CaptureLimits             `yaml:"limits"`
+	Engine          CaptureEngine             `yaml:"engine"`
+	Safety          CaptureSafety             `yaml:"safety"`
+	Channels        CaptureChannels           `yaml:"channels"`
+	Telemetry       CaptureTelemetry          `yaml:"telemetry"`
 }
 
 // CaptureAttributes selects supported fields while OBI constructs telemetry.
@@ -87,12 +88,15 @@ type Rule struct {
 
 // RuleRefinement holds per-rule overrides that apply after a rule matches.
 type RuleRefinement struct {
-	Exports *ExportModeRefinement `yaml:"exports,omitempty"`
-	HTTP    *HTTPRefinement       `yaml:"http,omitempty"`
+	Exceptions    *services.ExceptionsOverride `yaml:"exceptions,omitempty"`
+	Exports       *ExportModeRefinement        `yaml:"exports,omitempty"`
+	HTTP          *HTTPRefinement              `yaml:"http,omitempty"`
+	GroupJobSpans *bool                        `yaml:"group_job_spans,omitempty"`
 }
 
 // ExportModeRefinement overrides trace and metric exports for a matched rule.
 type ExportModeRefinement struct {
+	Logs    bool `yaml:"logs,omitempty"`
 	Traces  bool `yaml:"traces"`
 	Metrics bool `yaml:"metrics"`
 }
@@ -154,8 +158,9 @@ type HTTPRefinementRoutes struct {
 
 // CaptureLimits describes capture cardinality and buffering limits.
 type CaptureLimits struct {
-	NetworkPackets  int `yaml:"network_packets"`
-	MetricSpanNames int `yaml:"metric_span_names"`
+	NetworkPackets    int `yaml:"network_packets"`
+	MetricSpanNames   int `yaml:"metric_span_names"`
+	DstNamesPerSource int `yaml:"dst_names_per_source"`
 }
 
 // CaptureSafety describes runtime safety requirements for capture.
@@ -191,5 +196,11 @@ type MetricsTelemetry struct {
 
 // CaptureMetrics selects the metric families emitted by OBI.
 type CaptureMetrics struct {
-	Features []string `yaml:"features"`
+	Features   []string          `yaml:"features"`
+	TargetInfo CaptureTargetInfo `yaml:"target_info"`
+}
+
+// CaptureTargetInfo controls the target.info and traces.target.info metrics.
+type CaptureTargetInfo struct {
+	Enabled *bool `yaml:"enabled,omitempty"`
 }

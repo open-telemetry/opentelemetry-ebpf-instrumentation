@@ -28,6 +28,7 @@
 #include <common/map_sizing.h>
 #include <common/preempt_guard.h>
 #include <common/ringbuf.h>
+#include <common/sampling.h>
 #include <common/scratch_mem.h>
 
 #include <gotracer/go_common.h>
@@ -107,6 +108,7 @@ struct {
     __type(key, u32);
     __type(value, u64);
     __uint(max_entries, k_max_concurrent_pids);
+    __uint(map_flags, BPF_F_NO_PREALLOC);
     __uint(pinning, OBI_PIN_INTERNAL);
 } go_auto_targets SEC(".maps");
 
@@ -280,11 +282,11 @@ static __always_inline void init_go_auto_span_context(go_auto_span_state_t *stat
         __builtin_memcpy(&state->prev_tp, parent, sizeof(state->prev_tp));
         tp_from_parent(child, parent);
     } else {
-        child->flags = k_flag_sampled;
         urand_bytes(child->trace_id, sizeof(child->trace_id));
         if (!valid_trace(child->trace_id)) {
             child->trace_id[0] = 1;
         }
+        sample_new_trace(child);
     }
 
     state->goroutine = (u64)goroutine_addr;
@@ -937,7 +939,7 @@ int GUARDED_PROG(obi_uprobe_RecordError, struct pt_regs *, ctx) {
             struct go_string go_str = {0};
             bpf_probe_read_user(&go_str, sizeof(struct go_string), str_err);
             u8 valid_attrs = span->span_attrs.valid_attrs;
-            bpf_dbg_printk("valid_attrs=%d, len=%d, str=%s", valid_attrs, go_str.len, go_str.str);
+            bpf_dbg_printk("valid_attrs=%d, len=%d, str=[%s]", valid_attrs, go_str.len, go_str.str);
 
             if ((go_str.len > 0) && (valid_attrs < OTEL_ATTRIBUTE_MAX_COUNT)) {
                 u32 val_len = (u32)go_str.len;

@@ -14,7 +14,9 @@ import (
 
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/consumer"
+	"go.opentelemetry.io/collector/pipeline"
 	"go.opentelemetry.io/collector/receiver"
+	"go.opentelemetry.io/otel/attribute"
 
 	"go.opentelemetry.io/obi/collector/internal"
 	"go.opentelemetry.io/obi/pkg/kube/klogbridge"
@@ -28,6 +30,19 @@ func initLogger(rs receiver.Settings) {
 		slog.SetDefault(slog.New(zapslog.NewHandler(rs.Logger.Core())))
 		klogbridge.Install()
 	})
+}
+
+// componentIDKey is the scope attribute that the Collector's telemetry.newPipelineTelemetry
+// feature gate adds to identify a component. Setting it here keeps the internal metrics of
+// several OBI receivers apart while the gate is disabled, and matches what the gate adds.
+const componentIDKey = "otelcol.component.id"
+
+// useServiceTelemetry reports the OBI internal metrics through the Collector service telemetry.
+// The BPF metrics stay off because collecting them enables the kernel BPF stats host-wide.
+func useServiceTelemetry(cfg *obi.Config, rs receiver.Settings) {
+	cfg.InternalMetrics.MeterProvider = rs.MeterProvider
+	cfg.InternalMetrics.MeterAttributes = attribute.NewSet(attribute.String(componentIDKey, rs.ID.String()))
+	cfg.InternalMetrics.BpfMetricScrapeInterval = 0
 }
 
 func BuildTracesReceiver() receiver.CreateTracesFunc {
@@ -48,7 +63,10 @@ func BuildTracesReceiver() receiver.CreateTracesFunc {
 		if receiverCfg, ok := baseCfg.(*receiverConfig); ok {
 			v2 = receiverCfg.v2
 		}
-		return internal.NewController(rs.ID, cfg, v2)
+		if v2 {
+			useServiceTelemetry(cfg, rs)
+		}
+		return internal.NewController(rs.ID, cfg, v2, pipeline.SignalTraces)
 	}
 }
 
@@ -70,7 +88,35 @@ func BuildMetricsReceiver() receiver.CreateMetricsFunc {
 		if receiverCfg, ok := baseCfg.(*receiverConfig); ok {
 			v2 = receiverCfg.v2
 		}
-		return internal.NewController(rs.ID, cfg, v2)
+		if v2 {
+			useServiceTelemetry(cfg, rs)
+		}
+		return internal.NewController(rs.ID, cfg, v2, pipeline.SignalMetrics)
+	}
+}
+
+func BuildLogsReceiver() receiver.CreateLogsFunc {
+	return func(_ context.Context,
+		rs receiver.Settings,
+		baseCfg component.Config,
+		nextConsumer consumer.Logs,
+	) (receiver.Logs, error) {
+		initLogger(rs)
+
+		cfg, ok := runtimeConfig(baseCfg)
+		if !ok {
+			return nil, errInvalidConfig
+		}
+		cfg.Logs.LogsExport = logsExport(nextConsumer)
+
+		v2 := false
+		if receiverCfg, ok := baseCfg.(*receiverConfig); ok {
+			v2 = receiverCfg.v2
+		}
+		if v2 {
+			useServiceTelemetry(cfg, rs)
+		}
+		return internal.NewController(rs.ID, cfg, v2, pipeline.SignalLogs)
 	}
 }
 
@@ -79,12 +125,19 @@ func defaultConfig() component.Config {
 }
 
 func runtimeConfig(baseCfg component.Config) (*obi.Config, bool) {
-	switch cfg := baseCfg.(type) {
+	var cfg *obi.Config
+	switch value := baseCfg.(type) {
 	case *receiverConfig:
-		return cfg.runtime, cfg.runtime != nil
+		if value != nil {
+			cfg = value.runtime
+		}
 	case *obi.Config:
-		return cfg, cfg != nil
-	default:
+		cfg = value
+	}
+	if cfg == nil {
 		return nil, false
 	}
+	// Each receiver binds its consumer on a copy of the validated config.
+	runtime := *cfg
+	return &runtime, true
 }

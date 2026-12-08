@@ -21,6 +21,8 @@ import (
 	metric2 "go.opentelemetry.io/obi/pkg/export/otel/metric/api/metric"
 	"go.opentelemetry.io/obi/pkg/export/otel/otelcfg"
 	"go.opentelemetry.io/obi/pkg/export/otel/perapp"
+	"go.opentelemetry.io/obi/pkg/internal/pipe"
+	"go.opentelemetry.io/obi/pkg/internal/pipe/dstlimit"
 	"go.opentelemetry.io/obi/pkg/internal/statsolly/ebpf"
 	"go.opentelemetry.io/obi/pkg/pipe/global"
 	"go.opentelemetry.io/obi/pkg/pipe/msg"
@@ -34,6 +36,8 @@ type StatMetricsConfig struct {
 	Metrics     *otelcfg.MetricsConfig
 	CommonCfg   *perapp.GlobalMetricsConfig
 	SelectorCfg *attributes.SelectorConfig
+	// DstNamesPerSource bounds the dst.name values of each source. Zero means no limit.
+	DstNamesPerSource int
 }
 
 func (mc *StatMetricsConfig) Enabled() bool {
@@ -45,21 +49,24 @@ func smlog() *slog.Logger {
 	return slog.With("component", "otel.StatMetricsExporter")
 }
 
-// getFilteredStatsResourceAttrs returns resource attributes that can be filtered based on the attribute selector
-// for statistical metrics.
-func getFilteredStatsResourceAttrs(hostID string, attrSelector attributes.Selection) []attribute.KeyValue {
-	baseAttrs := []attribute.KeyValue{
+// baseResourceAttrs identify the OBI build that reports the stats and GPU metrics.
+func baseResourceAttrs() []attribute.KeyValue {
+	return []attribute.KeyValue{
 		attribute.String(attr.VendorPrefix+string(attr.VendorVersionSuffix), buildinfo.Version),
 		attribute.String(attr.VendorPrefix+string(attr.VendorRevisionSuffix), buildinfo.Revision),
 		semconv.TelemetryDistroName(attr.TelemetryDistroName),
 		semconv.TelemetryDistroVersion(attr.TelemetryDistroVersion()),
 	}
+}
 
+// getFilteredStatsResourceAttrs returns resource attributes that can be filtered based on the attribute selector
+// for statistical metrics.
+func getFilteredStatsResourceAttrs(hostID string, attrSelector attributes.Selection) []attribute.KeyValue {
 	extraAttrs := []attribute.KeyValue{
 		semconv.HostID(hostID),
 	}
 
-	return otelcfg.GetFilteredAttributesByPrefix(baseAttrs, attrSelector, extraAttrs, []string{"stats.", attr.VendorPrefix + ".stats"})
+	return otelcfg.GetFilteredAttributesByPrefix(baseResourceAttrs(), attrSelector, extraAttrs, []string{"stats.", attr.VendorPrefix + ".stats"})
 }
 
 func createFilteredStatsResource(hostID string, attrSelector attributes.Selection) *resource.Resource {
@@ -77,6 +84,7 @@ func newStatMeterProvider(res *resource.Resource, exporter *sdkmetric.Exporter, 
 	return metric.NewMeterProvider(
 		metric.WithResource(res),
 		metric.WithReader(metric.NewPeriodicReader(*exporter, metric.WithInterval(interval))),
+		metric.WithExemplarFilter(cfg.GetExemplarFilter()),
 		metric.WithView(statHistogramView(attributes.StatTCPRtt.OTEL, cfg.Buckets.StatTCPRttHistogram, isExponential, cfg.ExponentialHistogram)),
 	)
 }
@@ -86,12 +94,15 @@ func statHistogramView(metricName string, buckets []float64, isExponential bool,
 }
 
 type statMetricsExporter struct {
+	provider                 *metric.MeterProvider
 	tcpRtt                   *Expirer[*ebpf.Stat, metric2.Float64Histogram, float64]
 	tcpFailedConnections     *Expirer[*ebpf.Stat, metric2.Int64Counter, int64]
 	tcpRetransmits           *Expirer[*ebpf.Stat, metric2.Int64Counter, int64]
 	tcpIo                    *Expirer[*ebpf.Stat, metric2.Int64Counter, int64]
 	tcpSuccessfulConnections *Expirer[*ebpf.Stat, metric2.Int64Counter, int64]
+	tcpResets                *Expirer[*ebpf.Stat, metric2.Int64Counter, int64]
 	expireTTL                time.Duration
+	dstNames                 *dstlimit.Limiter[ebpf.Stat]
 	in                       <-chan []*ebpf.Stat
 }
 
@@ -121,7 +132,7 @@ func newStatMetricsExporter(
 	ctxInfo *global.ContextInfo,
 	cfg *StatMetricsConfig,
 	input *msg.Queue[[]*ebpf.Stat],
-) (*statMetricsExporter, error) {
+) (_ *statMetricsExporter, retErr error) {
 	log := smlog()
 	log.Debug("instantiating stat metrics exporter provider")
 	exporter, err := ctxInfo.OTELMetricsExporter.Instantiate(ctx)
@@ -129,6 +140,7 @@ func newStatMetricsExporter(
 		log.Error("can't instantiate metrics exporter", "error", err)
 		return nil, err
 	}
+	defer releaseExporterOnError(ctx, exporter, &retErr)
 	exporter = instrumentMetricsExporter(ctxInfo.Metrics, exporter)
 
 	resource := createFilteredStatsResource(ctxInfo.NodeMeta.HostID, cfg.SelectorCfg.SelectionCfg)
@@ -142,7 +154,10 @@ func newStatMetricsExporter(
 	ebpfEvents := provider.Meter(statScopeName, obiMeterOptions()...)
 
 	nme := &statMetricsExporter{
+		provider:  provider,
 		expireTTL: cfg.Metrics.TTL,
+		dstNames: dstlimit.New(cfg.DstNamesPerSource, cfg.Metrics.TTL,
+			func(s *ebpf.Stat) *pipe.CommonAttrs { return &s.CommonAttrs }, timeNow),
 	}
 
 	if cfg.CommonCfg.Features.StatsTCPRtt() {
@@ -229,33 +244,70 @@ func newStatMetricsExporter(
 		nme.tcpSuccessfulConnections = NewExpirer[*ebpf.Stat, metric2.Int64Counter, int64](ctx, tcpSuccessfulConnections, attrs, timeNow, cfg.Metrics.TTL)
 	}
 
+	if cfg.CommonCfg.Features.StatsTCPResets() {
+		log := log.With("metricFamily", "StatsTCPResets")
+
+		tcpResets, err := ebpfEvents.Int64Counter(attributes.StatTCPResets.OTEL, metric2.WithUnit(attributes.StatTCPResets.Unit))
+		if err != nil {
+			log.Error("creating stats tcp resets counter", "error", err)
+			return nil, err
+		}
+
+		attrs := attributes.OpenTelemetryGetters(
+			ebpf.StatGetters,
+			attrProv.For(attributes.StatTCPResets))
+
+		nme.tcpResets = NewExpirer[*ebpf.Stat, metric2.Int64Counter, int64](ctx, tcpResets, attrs, timeNow, cfg.Metrics.TTL)
+	}
+
 	nme.in = input.Subscribe(msg.SubscriberName("otel.StatMetricsExporter"))
 	return nme, nil
 }
 
 func (me *statMetricsExporter) Do(ctx context.Context) {
+	defer me.shutdown(ctx)
 	for i := range me.in {
-		for _, v := range i {
+		me.dstNames.Export(i, func(v *ebpf.Stat) bool {
+			reported := false
 			if me.tcpRtt != nil && v.TCPRtt != nil {
 				tcpRtt, attrs := me.tcpRtt.ForRecord(v)
 				tcpRtt.Record(ctx, float64(v.TCPRtt.SrttUs)/1_000_000.0, metric2.WithAttributeSet(attrs))
+				reported = reported || reportsDstName(attrs)
 			}
 			if me.tcpFailedConnections != nil && v.TCPFailedConnection != nil {
 				tcpFailedConnections, attrs := me.tcpFailedConnections.ForRecord(v)
 				tcpFailedConnections.Add(ctx, 1, metric2.WithAttributeSet(attrs))
+				reported = reported || reportsDstName(attrs)
 			}
 			if me.tcpSuccessfulConnections != nil && v.TCPSuccessfulConnection != nil {
 				tcpSuccessfulConnections, attrs := me.tcpSuccessfulConnections.ForRecord(v)
 				tcpSuccessfulConnections.Add(ctx, 1, metric2.WithAttributeSet(attrs))
+				reported = reported || reportsDstName(attrs)
 			}
 			if me.tcpRetransmits != nil && v.TCPRetransmit {
 				tcpRetransmits, attrs := me.tcpRetransmits.ForRecord(v)
 				tcpRetransmits.Add(ctx, 1, metric2.WithAttributeSet(attrs))
+				reported = reported || reportsDstName(attrs)
 			}
 			if me.tcpIo != nil && v.TCPIo != nil {
 				tcpIo, attrs := me.tcpIo.ForRecord(v)
 				tcpIo.Add(ctx, int64(v.TCPIo.Bytes), metric2.WithAttributeSet(attrs))
+				reported = reported || reportsDstName(attrs)
 			}
-		}
+			if me.tcpResets != nil && v.TCPReset != nil {
+				tcpResets, attrs := me.tcpResets.ForRecord(v)
+				tcpResets.Add(ctx, 1, metric2.WithAttributeSet(attrs))
+				reported = reported || reportsDstName(attrs)
+			}
+			return reported
+		})
+	}
+}
+
+func (me *statMetricsExporter) shutdown(ctx context.Context) {
+	shutdownCtx, cancel := shutdownContext(ctx)
+	defer cancel()
+	if err := me.provider.Shutdown(shutdownCtx); err != nil {
+		smlog().Warn("error shutting down stat metrics provider", "error", err)
 	}
 }

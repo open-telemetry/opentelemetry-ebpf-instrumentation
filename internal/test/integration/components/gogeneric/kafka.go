@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v3"
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
@@ -31,7 +31,7 @@ func newKafkaTLSClient(brokers string) *kgo.Client {
 		)
 		if err == nil {
 			ctx, cancel := context.WithTimeout(context.Background(), kafkaRetryDelay)
-			err = ensureTopics(ctx, client, "my-topic")
+			err = prepareKafkaProducer(ctx, client, "my-topic")
 			cancel()
 			if err == nil {
 				return client
@@ -44,7 +44,7 @@ func newKafkaTLSClient(brokers string) *kgo.Client {
 	}
 }
 
-func ensureTopics(ctx context.Context, client *kgo.Client, topics ...string) error {
+func prepareKafkaProducer(ctx context.Context, client *kgo.Client, topics ...string) error {
 	adm := kadm.NewClient(client)
 	resp, err := adm.CreateTopics(ctx, 1, 1, nil, topics...)
 	if err != nil {
@@ -56,16 +56,24 @@ func ensureTopics(ctx context.Context, client *kgo.Client, topics ...string) err
 		}
 	}
 
+	// The first produce is drained by franz-go's metadata goroutine rather than
+	// a descendant of the HTTP handler. Finish that work before serving requests.
+	for _, topic := range topics {
+		if err := client.ProduceSync(ctx, &kgo.Record{Topic: topic, Value: []byte("warmup")}).FirstErr(); err != nil {
+			return fmt.Errorf("warm up topic %s: %w", topic, err)
+		}
+	}
+
 	return nil
 }
 
 func producerHandler(client *kgo.Client) fiber.Handler {
-	return func(c *fiber.Ctx) error {
+	return func(c fiber.Ctx) error {
 		record := &kgo.Record{
 			Key:   []byte(fmt.Sprintf("address-%s", c.IP())),
 			Value: c.Body(),
 		}
-		results := client.ProduceSync(c.Context(), record)
+		results := client.ProduceSync(c.RequestCtx(), record)
 		if err := results.FirstErr(); err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
@@ -74,13 +82,13 @@ func producerHandler(client *kgo.Client) fiber.Handler {
 }
 
 func producerHandlerWithTopic(client *kgo.Client, topic string) fiber.Handler {
-	return func(c *fiber.Ctx) error {
+	return func(c fiber.Ctx) error {
 		record := &kgo.Record{
 			Key:   []byte(fmt.Sprintf("address-%s", c.IP())),
 			Value: c.Body(),
 			Topic: topic,
 		}
-		results := client.ProduceSync(c.Context(), record)
+		results := client.ProduceSync(c.RequestCtx(), record)
 		if err := results.FirstErr(); err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
@@ -113,8 +121,8 @@ func stdProducerHandlerWithTopic(client *kgo.Client, topic string) http.HandlerF
 // consumerHandler polls for available records and returns them.
 // The client must be created with kgo.ConsumeTopics(...) or kgo.ConsumePartitions(...).
 func consumerHandler(client *kgo.Client) fiber.Handler {
-	return func(c *fiber.Ctx) error {
-		fetches := client.PollFetches(c.Context())
+	return func(c fiber.Ctx) error {
+		fetches := client.PollFetches(c.RequestCtx())
 		if errs := fetches.Errors(); len(errs) > 0 {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": errs[0].Err.Error()})
 		}

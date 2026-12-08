@@ -69,12 +69,15 @@ func driveFailedConnectWorkload(t *testing.T) {
 // the connect was not reported rather than that nothing was watched at all.
 func testFailedConnectInstrumented(t *testing.T) {
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		// Probe attachment can take longer than the workload's traffic window.
+		ti.DoHTTPGet(ct, "http://localhost:8080/work", http.StatusOK)
+
 		var served int
 		for _, trace := range failedConnectTraces(ct) {
 			served += len(trace.FindByOperationName("GET /work", "server"))
 		}
 		assert.Positive(ct, served)
-	}, testTimeout, 100*time.Millisecond)
+	}, testTimeout, time.Second)
 }
 
 // A connect that is refused is a genuine failure and stays reported.
@@ -112,14 +115,15 @@ func testNoSpanStartsBeforeItsParent(t *testing.T) {
 func TestSuite_FailedConnect(t *testing.T) {
 	compose, err := docker.ComposeSuite("docker-compose-failed-connect.yml", path.Join(pathOutput, "test-suite-failed-connect.log"))
 	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, compose.Close()) })
 	require.NoError(t, compose.Up())
 
+	if !t.Run("the workload is instrumented", testFailedConnectInstrumented) {
+		return
+	}
 	driveFailedConnectWorkload(t)
 
-	t.Run("the workload is instrumented", testFailedConnectInstrumented)
 	t.Run("a refused connect is reported", testRefusedConnectIsReported)
 	t.Run("an idle pooled connection is not a failed connect", testIdlePooledConnectionIsNotAFailedConnect)
 	t.Run("no span starts before its parent", testNoSpanStartsBeforeItsParent)
-
-	require.NoError(t, compose.Close())
 }

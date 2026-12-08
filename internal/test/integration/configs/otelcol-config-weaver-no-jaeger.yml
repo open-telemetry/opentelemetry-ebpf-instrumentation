@@ -17,11 +17,15 @@ receivers:
     protocols:
       http:
         endpoint: 0.0.0.0:4319
+processors:
+  # one point per series per second for weaver: it needs the shapes, and 10ms exports keep its queue full
+  interval:
+    interval: 1s
 exporters:
   prometheus:
     endpoint: "otelcol:9464"
-    resource_to_telemetry_conversion:
-      enabled: true
+    resource_constant_labels:
+      included: ["*"]
     enable_open_metrics: true
   # See note in otelcol-config-weaver.yml — weaver tap is bounded and
   # non-blocking so it never back-pressures the production prometheus
@@ -48,6 +52,7 @@ service:
     # weaver-only and naturally has nothing to back-pressure.
     metrics/weaver:
       receivers: [otlp]
+      processors: [interval]
       exporters: [otlp/weaver]
     traces:
       receivers: [otlp]

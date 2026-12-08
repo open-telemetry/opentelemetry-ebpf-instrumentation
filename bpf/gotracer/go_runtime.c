@@ -73,7 +73,7 @@ static __always_inline void go_runtime_collect_histogram(u64 histogram_addr,
                                                          u64 underflow_offset,
                                                          u64 overflow_offset,
                                                          go_runtime_histogram_kind_t kind,
-                                                         const pid_info *pid,
+                                                         const pid_info_t *pid,
                                                          u64 generation) {
     if (!histogram_addr || underflow_offset % sizeof(u64)) {
         return;
@@ -282,7 +282,7 @@ typedef struct go_runtime_heap_stats_totals {
 static __always_inline void
 go_runtime_collect_heap_stats_totals(const go_runtime_metric_target_t *target,
                                      off_table_t *ot,
-                                     const pid_info *pid,
+                                     const pid_info_t *pid,
                                      bool collect_memory_used,
                                      bool collect_memory_allocations,
                                      go_runtime_heap_stats_totals_t *totals) {
@@ -305,7 +305,8 @@ go_runtime_collect_heap_stats_totals(const go_runtime_metric_target_t *target,
 
     if (small_alloc_count_pos % sizeof(u64) || small_free_count_pos % sizeof(u64) ||
         small_free_count_pos <= small_alloc_count_pos) {
-        bpf_dbg_printk("invalid Go runtime size-class layout pid=%d ns=%d", pid->user_pid, pid->ns);
+        bpf_dbg_printk(
+            "invalid Go runtime size-class layout pid=%d, ns=%d", pid->user_pid, pid->ns);
         return;
     }
 
@@ -316,7 +317,7 @@ go_runtime_collect_heap_stats_totals(const go_runtime_metric_target_t *target,
     if (size_class_arrays_gap <= intervening_fields_size ||
         (size_class_arrays_gap - intervening_fields_size) % sizeof(u64)) {
         bpf_dbg_printk(
-            "invalid Go runtime size-class array gap pid=%d ns=%d", pid->user_pid, pid->ns);
+            "invalid Go runtime size-class array gap pid=%d, ns=%d", pid->user_pid, pid->ns);
         return;
     }
 
@@ -325,7 +326,7 @@ go_runtime_collect_heap_stats_totals(const go_runtime_metric_target_t *target,
     if (!derived_size_class_count || derived_size_class_count > k_go_runtime_max_size_classes ||
         small_free_count_pos + size_class_counts_size < small_free_count_pos) {
         bpf_dbg_printk(
-            "unsupported Go runtime size-class layout pid=%d ns=%d", pid->user_pid, pid->ns);
+            "unsupported Go runtime size-class layout pid=%d, ns=%d", pid->user_pid, pid->ns);
         return;
     }
     const u32 size_class_count = (u32)derived_size_class_count;
@@ -420,12 +421,12 @@ go_runtime_collect_heap_stats_totals(const go_runtime_metric_target_t *target,
 
     if (collect_memory_used && !(totals->valid_mask & go_runtime_metric_valid_memory_used)) {
         bpf_dbg_printk(
-            "can't read Go runtime memory-used heap stats pid=%d ns=%d", pid->user_pid, pid->ns);
+            "can't read Go runtime memory-used heap stats pid=%d, ns=%d", pid->user_pid, pid->ns);
     }
     if (collect_memory_allocations &&
         !(totals->valid_mask & go_runtime_metric_valid_memory_allocations)) {
         bpf_dbg_printk(
-            "can't read Go runtime allocation heap stats pid=%d ns=%d", pid->user_pid, pid->ns);
+            "can't read Go runtime allocation heap stats pid=%d, ns=%d", pid->user_pid, pid->ns);
     }
 
     totals->committed = committed;
@@ -436,7 +437,7 @@ go_runtime_collect_heap_stats_totals(const go_runtime_metric_target_t *target,
 
 static __always_inline void go_runtime_collect_heap_stats(const go_runtime_metric_target_t *target,
                                                           off_table_t *ot,
-                                                          const pid_info *pid,
+                                                          const pid_info_t *pid,
                                                           go_runtime_metric_snapshot_t *snapshot) {
     const bool collect_memory_used = target->available_mask & go_runtime_metric_valid_memory_used;
     const bool collect_memory_allocations =
@@ -470,7 +471,7 @@ static __always_inline void go_runtime_collect_heap_stats(const go_runtime_metri
             sizeof(stacks_sys),
             target->memstats_addr,
             go_offset_of(ot, (go_offset){.v = _runtime_memstats_stacks_sys_pos}))) {
-        bpf_dbg_printk("can't read Go runtime stacks_sys pid=%d ns=%d", pid->user_pid, pid->ns);
+        bpf_dbg_printk("can't read Go runtime stacks_sys pid=%d, ns=%d", pid->user_pid, pid->ns);
         return;
     }
     if (!go_runtime_read_offset(
@@ -478,7 +479,7 @@ static __always_inline void go_runtime_collect_heap_stats(const go_runtime_metri
             sizeof(mspan_sys),
             target->memstats_addr,
             go_offset_of(ot, (go_offset){.v = _runtime_memstats_mspan_sys_pos}))) {
-        bpf_dbg_printk("can't read Go runtime mspan_sys pid=%d ns=%d", pid->user_pid, pid->ns);
+        bpf_dbg_printk("can't read Go runtime mspan_sys pid=%d, ns=%d", pid->user_pid, pid->ns);
         return;
     }
     if (!go_runtime_read_offset(
@@ -486,7 +487,7 @@ static __always_inline void go_runtime_collect_heap_stats(const go_runtime_metri
             sizeof(mcache_sys),
             target->memstats_addr,
             go_offset_of(ot, (go_offset){.v = _runtime_memstats_mcache_sys_pos}))) {
-        bpf_dbg_printk("can't read Go runtime mcache_sys pid=%d ns=%d", pid->user_pid, pid->ns);
+        bpf_dbg_printk("can't read Go runtime mcache_sys pid=%d, ns=%d", pid->user_pid, pid->ns);
         return;
     }
     if (!go_runtime_read_offset(
@@ -494,7 +495,7 @@ static __always_inline void go_runtime_collect_heap_stats(const go_runtime_metri
             sizeof(buckhash_sys),
             target->memstats_addr,
             go_offset_of(ot, (go_offset){.v = _runtime_memstats_buckhash_sys_pos}))) {
-        bpf_dbg_printk("can't read Go runtime buckhash_sys pid=%d ns=%d", pid->user_pid, pid->ns);
+        bpf_dbg_printk("can't read Go runtime buckhash_sys pid=%d, ns=%d", pid->user_pid, pid->ns);
         return;
     }
     if (!go_runtime_read_offset(
@@ -502,7 +503,7 @@ static __always_inline void go_runtime_collect_heap_stats(const go_runtime_metri
             sizeof(gc_misc_sys),
             target->memstats_addr,
             go_offset_of(ot, (go_offset){.v = _runtime_memstats_gc_misc_sys_pos}))) {
-        bpf_dbg_printk("can't read Go runtime gc_misc_sys pid=%d ns=%d", pid->user_pid, pid->ns);
+        bpf_dbg_printk("can't read Go runtime gc_misc_sys pid=%d, ns=%d", pid->user_pid, pid->ns);
         return;
     }
     if (!go_runtime_read_offset(
@@ -510,7 +511,7 @@ static __always_inline void go_runtime_collect_heap_stats(const go_runtime_metri
             sizeof(other_sys),
             target->memstats_addr,
             go_offset_of(ot, (go_offset){.v = _runtime_memstats_other_sys_pos}))) {
-        bpf_dbg_printk("can't read Go runtime other_sys pid=%d ns=%d", pid->user_pid, pid->ns);
+        bpf_dbg_printk("can't read Go runtime other_sys pid=%d, ns=%d", pid->user_pid, pid->ns);
         return;
     }
 
@@ -610,8 +611,8 @@ struct {
 // the process (a sidecar with shareProcessNamespace), it cannot see the root
 // namespace tgid that task_pid() puts in host_pid.
 static __always_inline go_runtime_metric_target_t *
-go_runtime_metric_target_lookup(const pid_info *pid) {
-    pid_info key = *pid;
+go_runtime_metric_target_lookup(const pid_info_t *pid) {
+    pid_info_t key = *pid;
     key.host_pid = 0;
 
     return bpf_map_lookup_elem(&go_runtime_metric_targets, &key);
@@ -621,10 +622,10 @@ SEC("uprobe/go_runtime_metrics")
 int GUARDED_PROG(obi_uprobe_go_runtime_metrics, struct pt_regs *, ctx) {
     (void)ctx;
 
-    pid_info key = {};
+    pid_info_t key = {};
     task_pid(&key);
 
-    bpf_dbg_printk("collecting Go runtime metrics pid=%d ns=%d", key.user_pid, key.ns);
+    bpf_dbg_printk("collecting Go runtime metrics pid=%d, ns=%d", key.user_pid, key.ns);
 
     go_runtime_metric_target_t *target = go_runtime_metric_target_lookup(&key);
     if (!target) {
@@ -687,7 +688,7 @@ int GUARDED_PROG(obi_uprobe_go_runtime_metrics, struct pt_regs *, ctx) {
 
 SEC("uprobe/go_runtime_gc_goal")
 int GUARDED_PROG(obi_uprobe_go_runtime_gc_goal, struct pt_regs *, ctx) {
-    pid_info key = {};
+    pid_info_t key = {};
     task_pid(&key);
 
     go_runtime_metric_target_t *target = go_runtime_metric_target_lookup(&key);
@@ -753,7 +754,8 @@ int GUARDED_PROG(obi_uprobe_runtime_newproc1_return, struct pt_regs *, ctx) {
     if (g_metadata) {
         // Don't create cycles at one level on immediate goroutine reuse
         if (g_metadata->parent.addr == (u64)goroutine_addr) {
-            bpf_dbg_printk("avoiding cycle %llx -> %llx", parent_goroutine, goroutine_addr);
+            bpf_dbg_printk(
+                "avoiding cycle parent=%llx, goroutine=%llx", parent_goroutine, goroutine_addr);
             goto done;
         }
     }
@@ -845,7 +847,8 @@ static __always_inline bool current_obi_handoff(struct pt_regs *ctx, chan_handof
         __builtin_memcpy(handoff->tp.trace_id, obi_ctx->trace_id, sizeof(handoff->tp.trace_id));
         __builtin_memcpy(handoff->tp.span_id, obi_ctx->span_id, sizeof(handoff->tp.span_id));
         *((u64 *)handoff->tp.parent_id) = 0;
-        handoff->tp.flags = 0;
+        // obi_ctx_info_t carries no flags, so fall back to the default for traces OBI starts
+        handoff->tp.flags = k_flag_sampled;
         return true;
     }
 
@@ -1274,6 +1277,14 @@ enum gstatus {
 enum offsets : u8 {
     k_g_m_off = 0x30,
 };
+
+SEC("uprobe/runtime.goexit1")
+int GUARDED_PROG(obi_uprobe_runtime_goexit1, struct pt_regs *, ctx) {
+    go_addr_key_t g_key = {};
+    go_addr_key_from_id(&g_key, GOROUTINE_PTR(ctx));
+    bpf_map_delete_elem(&ongoing_http_server_requests, &g_key);
+    return 0;
+}
 
 // gp *g, oldval, newval uint32
 SEC("uprobe/runtime.casgstatus")

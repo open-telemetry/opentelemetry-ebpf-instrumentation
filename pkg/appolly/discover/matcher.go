@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"reflect"
 	"slices"
 	"strings"
 
@@ -18,6 +17,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/appolly/app"
 	"go.opentelemetry.io/obi/pkg/appolly/services"
 	ebpfcommon "go.opentelemetry.io/obi/pkg/ebpf/common"
+	"go.opentelemetry.io/obi/pkg/internal/nvml"
 	"go.opentelemetry.io/obi/pkg/obi"
 	"go.opentelemetry.io/obi/pkg/pipe/msg"
 	"go.opentelemetry.io/obi/pkg/pipe/swarm"
@@ -27,6 +27,7 @@ var (
 	namespaceFetcherFunc = ebpfcommon.FindNetworkNamespace
 	hasHostPidAccess     = ebpfcommon.HasHostPidAccess
 	osPidFunc            = os.Getpid
+	nvmlHelperFunc       = nvml.IsHelper
 )
 
 // criteriaMatcherProvider filters the processes that match the discovery criteria.
@@ -79,6 +80,9 @@ type Matcher struct {
 	HasHostPidAccess bool
 	CriteriaUpdates  *services.CriteriaUpdates
 	observed         map[app.PID]observedProcess
+	// samplerConfig is the global sampler when criteria updates can replace it. Every match
+	// carries it, so a refresh can replace it per process instead of in each of its consumers.
+	samplerConfig *services.SamplerConfig
 }
 
 // ProcessMatch matches a found process with the first selection criteria it fulfilled.
@@ -86,6 +90,7 @@ type ProcessMatch struct {
 	Criteria            []services.Selector
 	LogEnricherCriteria []services.Selector
 	Process             *services.ProcessInfo
+	SamplerConfig       *services.SamplerConfig
 	// DynamicSelectorPID is the runtime dynamic-selection owner PID. It is set by DynamicMatcher
 	// on direct matches and inherited unchanged by child processes matched via PPid. CriteriaMatcher
 	// leaves it zero so static discovery continues to use ProcPID downstream.
@@ -105,6 +110,7 @@ func (m *Matcher) Run(ctx context.Context) {
 		updates = m.CriteriaUpdates.Requests()
 		defer m.CriteriaUpdates.Stop()
 		m.observed = map[app.PID]observedProcess{}
+		m.samplerConfig = m.CriteriaUpdates.Sampler()
 	}
 
 	for {
@@ -130,7 +136,7 @@ func (m *Matcher) Run(ctx context.Context) {
 func (m *Matcher) filter(events []Event[ProcessAttrs]) []Event[ProcessMatch] {
 	var matches []Event[ProcessMatch]
 	for _, ev := range events {
-		if ev.Type == EventDeleted {
+		if ev.Type == EventDeleted || ev.Type == EventExecutableReplaced {
 			delete(m.observed, ev.Obj.pid)
 			if ev, ok := m.filterDeleted(ev.Obj); ok {
 				matches = append(matches, ev)
@@ -165,7 +171,7 @@ func (m *Matcher) confirmedMatch(pid app.PID, criterion services.Selector) bool 
 
 func containsCriterion(criteria []services.Selector, criterion services.Selector) bool {
 	return slices.ContainsFunc(criteria, func(previous services.Selector) bool {
-		return reflect.DeepEqual(previous, criterion)
+		return sameCriterion(previous, criterion)
 	})
 }
 
@@ -216,7 +222,7 @@ func (m *Matcher) matchCriteria(obj ProcessAttrs, proc *services.ProcessInfo, fi
 		m.Log.Debug("found process", "pid", proc.Pid, "comm", proc.ExePath, "metadata",
 			obj.metadata, "podLabels", obj.podLabels, "criteria", criteria, "logEnricherCriteria", logEnricherCriteria)
 
-		return &ProcessMatch{Criteria: criteria, LogEnricherCriteria: logEnricherCriteria, Process: proc}
+		return &ProcessMatch{Criteria: criteria, LogEnricherCriteria: logEnricherCriteria, Process: proc, SamplerConfig: m.samplerConfig}
 	}
 
 	if len(logEnricherCriteria) > 0 {
@@ -243,6 +249,10 @@ func (m *Matcher) filterCreated(obj ProcessAttrs, findingCriteria []services.Sel
 	proc, err := m.processInfo(obj)
 	if err != nil {
 		m.Log.Debug("can't get information for process", "pid", obj.pid, "error", err)
+		return Event[ProcessMatch]{}, false
+	}
+
+	if isOBIHelper(proc) {
 		return Event[ProcessMatch]{}, false
 	}
 
@@ -547,6 +557,12 @@ func FindingCriteria(cfg *obi.Config) []services.Selector {
 			OpenPorts: cfg.Port,
 		},
 	}
+}
+
+// isOBIHelper reports whether the process is a helper that OBI started for
+// itself, such as the NVML one, rather than a workload of the host.
+func isOBIHelper(proc *services.ProcessInfo) bool {
+	return proc.PPid == app.PID(osPidFunc()) && nvmlHelperFunc(int(proc.Pid))
 }
 
 func ExcludingCriteria(cfg *obi.Config) []services.Selector {

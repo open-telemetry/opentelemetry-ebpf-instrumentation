@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"sync"
@@ -27,6 +28,111 @@ import (
 )
 
 const testTimeout = 5 * time.Second
+
+func TestWatcherExecutableReplacement(t *testing.T) {
+	for _, ports := range [][]uint32{nil, {8080, 8081}} {
+		for _, replacement := range []cacheKey{{Dev: 1, Ino: 3}, {Dev: 2, Ino: 2}} {
+			t.Run(fmt.Sprintf("ports=%v/executable=%v", ports, replacement), func(t *testing.T) {
+				acc := pollAccounter{
+					cfg:               &obi.Config{},
+					executableReady:   func(app.PID) (string, bool) { return "", true },
+					bpfWatcherEnabled: true,
+					portsOfInterest:   services.IntEnum{Ranges: []services.IntRange{{Start: 8080}}},
+				}
+				original := ProcessAttrs{pid: 123, executable: cacheKey{Dev: 1, Ino: 2}, openPorts: ports}
+				require.Equal(t, []Event[ProcessAttrs]{{Type: EventCreated, Obj: original}}, acc.snapshot(map[app.PID]ProcessAttrs{123: original}, false))
+				require.Empty(t, acc.snapshot(map[app.PID]ProcessAttrs{123: original}, false))
+				unreadable := original
+				unreadable.executable = cacheKey{}
+				require.Empty(t, acc.snapshot(map[app.PID]ProcessAttrs{123: unreadable}, false))
+				require.Equal(t, original.executable, acc.pids[123].executable)
+				current := original
+				current.executable = replacement
+				require.Equal(t, []Event[ProcessAttrs]{
+					{Type: EventDeleted, Obj: original},
+					{Type: EventCreated, Obj: current},
+				}, acc.snapshot(map[app.PID]ProcessAttrs{123: current}, false))
+				fetchPorts, forceRescan := acc.pollRequirements()
+				require.True(t, fetchPorts)
+				require.False(t, forceRescan)
+				require.Empty(t, acc.snapshot(map[app.PID]ProcessAttrs{123: current}, false))
+				require.Equal(t, []Event[ProcessAttrs]{{Type: EventDeleted, Obj: current}}, acc.snapshot(nil, false))
+			})
+		}
+	}
+}
+
+func TestWatcherProcessLifetime(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		startTime uint64
+		exe       cacheKey
+		eventType WatchEventType
+	}{
+		{name: "exec", startTime: 100, exe: cacheKey{Dev: 1, Ino: 3}, eventType: EventExecutableReplaced},
+		{name: "pid reuse with same binary", startTime: 200, exe: cacheKey{Dev: 1, Ino: 2}, eventType: EventDeleted},
+		{name: "pid reuse with different binary", startTime: 200, exe: cacheKey{Dev: 1, Ino: 3}, eventType: EventDeleted},
+		{name: "unreadable start time", exe: cacheKey{Dev: 1, Ino: 3}, eventType: EventDeleted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			acc := pollAccounter{cfg: &obi.Config{}, executableReady: func(app.PID) (string, bool) { return "", true }}
+			original := ProcessAttrs{pid: 123, startTime: 100, executable: cacheKey{Dev: 1, Ino: 2}}
+			require.Len(t, acc.snapshot(map[app.PID]ProcessAttrs{123: original}, false), 1)
+			current := original
+			current.startTime = tc.startTime
+			current.executable = tc.exe
+			processes := map[app.PID]ProcessAttrs{123: current}
+			events := acc.snapshot(processes, false)
+			require.Len(t, events, 2)
+			require.Equal(t, tc.eventType, events[0].Type)
+			require.Equal(t, original, events[0].Obj)
+			require.Equal(t, EventCreated, events[1].Type)
+			require.Equal(t, tc.exe, events[1].Obj.executable)
+			require.Empty(t, acc.snapshot(processes, false))
+		})
+	}
+}
+
+func TestWatcherRescanPreservesExecutableIdentity(t *testing.T) {
+	for _, reset := range []struct {
+		name string
+		run  func(*pollAccounter)
+	}{
+		{name: "pid", run: func(pa *pollAccounter) { pa.forgetPIDs([]app.PID{123}) }},
+		{name: "all", run: (*pollAccounter).forgetAll},
+	} {
+		for _, ports := range [][]uint32{nil, {8080, 8081}} {
+			t.Run(fmt.Sprintf("%s/ports=%v", reset.name, ports), func(t *testing.T) {
+				acc := pollAccounter{
+					cfg:             &obi.Config{},
+					executableReady: func(app.PID) (string, bool) { return "", true },
+				}
+				original := ProcessAttrs{pid: 123, executable: cacheKey{Dev: 1, Ino: 2}, openPorts: ports}
+				require.Equal(t, []Event[ProcessAttrs]{{Type: EventCreated, Obj: original}}, acc.snapshot(map[app.PID]ProcessAttrs{123: original}, false))
+
+				reset.run(&acc)
+				unreadable := original
+				unreadable.executable = cacheKey{}
+				require.Equal(t, []Event[ProcessAttrs]{{Type: EventCreated, Obj: original}}, acc.snapshot(map[app.PID]ProcessAttrs{123: unreadable}, false))
+
+				reset.run(&acc)
+				current := original
+				current.executable.Ino++
+				require.Equal(t, []Event[ProcessAttrs]{
+					{Type: EventDeleted, Obj: original},
+					{Type: EventCreated, Obj: current},
+				}, acc.snapshot(map[app.PID]ProcessAttrs{123: current}, false))
+				for range 2 {
+					require.Empty(t, acc.snapshot(map[app.PID]ProcessAttrs{123: current}, false))
+				}
+
+				reset.run(&acc)
+				require.Equal(t, []Event[ProcessAttrs]{{Type: EventDeleted, Obj: current}}, acc.snapshot(nil, false))
+				require.Empty(t, acc.snapshot(nil, false))
+			})
+		}
+	}
+}
 
 func TestWatcher_Poll(t *testing.T) {
 	// mocking a fake listProcesses method
@@ -147,7 +253,7 @@ func TestWatcherRescanDuringPoll(t *testing.T) {
 			cfg: cfg, interval: time.Second,
 			pids: map[app.PID]ProcessAttrs{}, pidPorts: map[pidPort]ProcessAttrs{},
 			bpfWatcherEnabled: true, fetchPorts: true,
-			criteriaUpdates: services.NewCriteriaUpdates(FindingCriteria(cfg), nil),
+			criteriaUpdates: services.NewCriteriaUpdatesWithSampler(FindingCriteria(cfg), nil, nil),
 			rescan:          ProcessWatcherRescan{TargetsChanged: targetsChanged},
 			listProcesses: func(fetchPorts bool) (map[app.PID]ProcessAttrs, error) {
 				select {
@@ -270,6 +376,102 @@ func TestProcessNotReady(t *testing.T) {
 
 func TestPortsFetchRequired(t *testing.T) {
 	synctest.Test(t, testPortsFetchRequired)
+}
+
+func TestWatcherStartupPortScans(t *testing.T) {
+	originalPIDs, originalPorts, originalAge := processPidsFunc, processPorts, processAgeFunc
+	t.Cleanup(func() { processPidsFunc, processPorts, processAgeFunc = originalPIDs, originalPorts, originalAge })
+	processPidsFunc = func() ([]int32, error) { return []int32{42}, nil }
+	processAgeFunc = func(app.PID) time.Duration { return time.Second }
+
+	const metadataOnly = "discovery:\n  min_process_age: 5s\n  instrument:\n    - k8s_namespace: production\n"
+	for _, tc := range []struct {
+		name      string
+		config    string
+		wantReads int
+	}{
+		{name: "Kubernetes namespace", config: metadataOnly},
+		{name: "exclude", config: metadataOnly + "  exclude_instrument:\n    - open_ports: 8080-8089\n", wantReads: 1},
+		{name: "log enrichment", config: metadataOnly + "ebpf:\n  log_enricher:\n    services:\n    - service:\n      - open_ports: 8080-8089\n", wantReads: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := obi.LoadConfig(bytes.NewBufferString(tc.config))
+			require.NoError(t, err)
+			acc := pollAccounter{
+				cfg: cfg, findingCriteria: FindingCriteria(cfg), logCriteria: LogEnricherFindingCriteria(cfg), fetchPorts: true,
+			}
+			acc.refreshPortCriteria()
+			portReads := 0
+			processPorts = func(context.Context, app.PID) ([]uint32, error) {
+				portReads++
+				return []uint32{8081}, nil
+			}
+
+			for _, watcherReady := range []bool{false, true} {
+				if watcherReady {
+					acc.bpfWatcherIsReady()
+				}
+				fetchPorts, _ := acc.pollRequirements()
+				procs, err := fetchProcessInfo(fetchPorts)
+				require.NoError(t, err)
+				require.Contains(t, procs, app.PID(42))
+				require.Equal(t, tc.wantReads == 0, acc.processTooNew(procs[42]), "only a port scan bypasses min_process_age")
+				require.Equal(t, tc.wantReads, portReads)
+				portReads = 0
+			}
+
+			acc.portOpened(8081)
+			fetchPorts, _ := acc.pollRequirements()
+			require.Equal(t, tc.wantReads > 0, fetchPorts)
+			fetchPorts, _ = acc.pollRequirements()
+			require.False(t, fetchPorts)
+		})
+	}
+}
+
+func TestWatcherRefreshPortScans(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		initial, err := obi.LoadConfig(bytes.NewBufferString("open_port: 8080"))
+		require.NoError(t, err)
+		updater := NewCriteriaUpdater(initial)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		matcher := Matcher{
+			Log: slog.Default(), Criteria: FindingCriteria(initial), CriteriaUpdates: updater.Updates(),
+			Output: msg.NewQueue[[]Event[ProcessMatch]](),
+		}
+		go matcher.Run(ctx)
+
+		acc := pollAccounter{cfg: initial, criteriaUpdates: updater.Updates(), fetchPorts: true}
+		acc.refreshPortCriteria()
+		acc.bpfWatcherIsReady()
+		fetchPorts, _ := acc.pollRequirements()
+		require.True(t, fetchPorts)
+
+		refresh := func(cfg *obi.Config, wantPorts bool) {
+			t.Helper()
+			require.NoError(t, updater.Update(ctx, cfg))
+			fetchPorts, forceRescan := acc.pollRequirements()
+			require.True(t, forceRescan)
+			require.Equal(t, wantPorts, fetchPorts)
+		}
+		pathOnly := criteriaConfig(t, "    - exe_path: /srv/app\n")
+		refresh(pathOnly, false)
+		acc.portOpened(8080)
+		fetchPorts, _ = acc.pollRequirements()
+		require.False(t, fetchPorts, "the startup port no longer selects processes")
+
+		withExclusion := criteriaConfig(t, "    - exe_path: /srv/app\n")
+		withExclusion.Discovery.ExcludeInstrument = services.GlobDefinitionCriteria{{OpenPorts: initial.Port}}
+		refresh(withExclusion, true)
+		acc.portOpened(8080)
+		fetchPorts, _ = acc.pollRequirements()
+		require.True(t, fetchPorts)
+
+		acc.portOpened(8080)
+		refresh(pathOnly, false)
+		refresh(criteriaConfig(t, "    - open_ports: 9090\n"), true)
+	})
 }
 
 func testPortsFetchRequired(t *testing.T) {
@@ -409,7 +611,7 @@ func TestMinProcessAge(t *testing.T) {
 		output:            msg.NewQueue[[]Event[ProcessAttrs]](msg.ChannelBufferLen(1)),
 	}
 
-	procs, err := fetchProcessPorts(false)
+	procs, err := fetchProcessInfo(false)
 	require.NoError(t, err)
 	process, ok := procs[app.PID(1)]
 
@@ -424,7 +626,7 @@ func TestMinProcessAge(t *testing.T) {
 	assert.False(t, acc.processTooNew(process))
 
 	for range 10 {
-		procs, err = fetchProcessPorts(false)
+		procs, err = fetchProcessInfo(false)
 		require.NoError(t, err)
 	}
 

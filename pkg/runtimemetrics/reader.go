@@ -46,6 +46,10 @@ type RuntimeMetricSnapshot struct {
 	Python          *PythonRuntimeMetricSnapshot
 	Dotnet          *DotnetRuntimeMetricSnapshot
 
+	// DotnetExceptions accompanies Dotnet with cumulative counts since attachment,
+	// keyed by error.type. Nil means unavailable; published maps must not be mutated.
+	DotnetExceptions map[string]uint64
+
 	Histogram *GoRuntimeHistogramSnapshot
 }
 
@@ -119,9 +123,6 @@ type DotnetRuntimeMetricSnapshot struct {
 	JITCompilationTime      *float64
 	ThreadPoolWorkItemCount *uint64
 	MonitorLockContentions  *uint64
-	// Exceptions contains cumulative counts since attachment, keyed by error.type.
-	// Nil means unavailable; a published map must not be mutated.
-	Exceptions map[string]uint64
 }
 
 type GoRuntimeMetricSnapshot struct {
@@ -138,6 +139,8 @@ type GoRuntimeMetricSnapshot struct {
 	MemoryGCGoal      *int64
 }
 
+// GoRuntimeCPUTimeSnapshot contains the raw Go CPU time counters. Values are
+// cumulative since the process started and are in nanoseconds.
 type GoRuntimeCPUTimeSnapshot struct {
 	GCAssistTime       int64
 	GCDedicatedTime    int64
@@ -151,10 +154,15 @@ type GoRuntimeCPUTimeSnapshot struct {
 
 const goRuntimeCPUTimeValueCount = 8
 
+// GoRuntimeCPUTimeValue identifies one exported Go CPU time series.
 type GoRuntimeCPUTimeValue struct {
-	State         string
+	// State is the CPU state, such as "user", "gc", "scavenge", or "idle".
+	State string
+	// DetailedState further identifies a state, such as "gc/mark/assist", and is
+	// empty when the state has no detailed series.
 	DetailedState string
-	Nanoseconds   int64
+	// Nanoseconds is the raw counter value.
+	Nanoseconds int64
 }
 
 // GoRuntimeCPUTimeValues returns every CPU time series. A nil snapshot returns

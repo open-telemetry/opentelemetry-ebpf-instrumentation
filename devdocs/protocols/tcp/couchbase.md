@@ -17,7 +17,7 @@ based on the magic byte (classic vs flexible framing format).
 
 #### Classic Format (magic 0x80, 0x81, 0x82, 0x83)
 
-```
+```text
 Header (24 bytes):
   magic         => UINT8   (byte 0)
   opcode        => UINT8   (byte 1)
@@ -35,7 +35,7 @@ Header (24 bytes):
 Flexible framing (also called "Alt Format") allows additional framing extras to be included
 in the packet. The header interpretation of bytes 2-3 changes:
 
-```
+```text
 Header (24 bytes):
   magic              => UINT8   (byte 0)
   opcode             => UINT8   (byte 1)
@@ -142,7 +142,7 @@ The Couchbase packet parsing flow:
 1. TCP packets arrive at `ReadTCPRequestIntoSpan`
    in [tcp_detect_transform.go](../../../pkg/ebpf/common/tcp_detect_transform.go)
 
-2. `ProcessPossibleCouchbaseEvent`
+2. `processPossibleCouchbaseEvent`
    in [couchbase_detect_transform.go](../../../pkg/ebpf/common/couchbase_detect_transform.go) attempts to parse the
    packet
 
@@ -203,6 +203,9 @@ It is optionally added to the `db.query.text` attribute and must be included in 
 - Truncated values are included as-is.
 - SET/ADD/REPLACE extras: flags field is always omitted; TTL is shown only when non-zero.
 - INCREMENT/DECREMENT extras: DELTA is always shown; INITIAL is omitted; TTL is shown only when non-zero.
+- With `capture.instrumentation.db.sanitize_query_text: true` (config v2), a value that would be included,
+  truncated or not, is replaced with `?`, for example `SET user::42 TTL=3600 ?`. Operations without a value
+  are unchanged.
 
 **Collection ID prefix stripping:**
 
@@ -257,7 +260,7 @@ SQL++ requests can be sent in two formats:
 
 **Form-encoded:**
 
-```
+```text
 statement=SELECT+*+FROM+users&query_context=default:`mybucket`.`myscope`
 ```
 
@@ -334,6 +337,8 @@ SQL++ spans are generated with the following attributes:
 | `error.type`              | Error message (on error)   | `"Keyspace not found..."`            |
 
 For prepared statements, `db.operation.name` and `db.query.text` come from the prepared statement. A PREPARE without `auto_execute` reports `db.operation.name` = `"PREPARE"`. An execution whose name OBI never saw prepared reports `db.operation.name` = `"EXECUTE"`; `db.query.text` is the `EXECUTE ...` text when the SQL++ form was used, and empty for a name-only request.
+
+Set `capture.instrumentation.db.sanitize_query_text: true` (config v2) to replace string, numeric and boolean literals in `db.query.text` with `?`, as for SQL spans.
 
 ### Configuration
 

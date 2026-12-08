@@ -159,7 +159,7 @@ func (p *PrometheusConfig) EndpointEnabled() bool {
 type metricsReporter struct {
 	cfg                     *PrometheusConfig
 	extraMetadataLabels     []attr.Name
-	extraSpanMetadataLabels []attr.Name
+	extraSpanMetadataLabels spanMetricExtraLabels
 
 	input         <-chan []request.Span
 	processEvents <-chan exec.ProcessEvent
@@ -210,6 +210,7 @@ type metricsReporter struct {
 	attrCudaMemoryCopies           []attributes.Field[*request.Span, string]
 	attrSvcGraph                   []attributes.Field[*request.Span, string]
 	attrDNSLookupDuration          []attributes.Field[*request.Span, string]
+	attrISO8583RequestDuration     []attributes.Field[*request.Span, string]
 	attrGenAIClientDuration        []attributes.Field[*request.Span, string]
 	attrGenAIInputTokenUsage       []attributes.Field[*request.Span, string]
 	attrGenAIOutputTokenUsage      []attributes.Field[*request.Span, string]
@@ -249,8 +250,9 @@ type metricsReporter struct {
 	cudaKernelBlockSize             *Expirer[prometheus.Histogram]
 	cudaMemoryCopySize              *Expirer[prometheus.Histogram]
 
-	// dns related metrics
-	dnsLookupDuration *Expirer[prometheus.Histogram]
+	// DNS and ISO 8583
+	dnsLookupDuration      *Expirer[prometheus.Histogram]
+	iso8583RequestDuration *Expirer[prometheus.Histogram]
 
 	// genAI related metrics
 	genAIClientDuration *Expirer[prometheus.Histogram]
@@ -326,18 +328,26 @@ func PrometheusEndpoint(
 	}
 }
 
-func spanMetricsLatencyName(mp *perapp.GlobalMetricsConfig) string {
+func spanMetricsLatencyMetric(mp *perapp.GlobalMetricsConfig) attributes.Name {
 	if mp.Features.LegacySpanMetrics() {
-		return SpanMetricsLatency
+		return attributes.SpanMetricsLatencyLegacy
 	}
-	return SpanMetricsLatencyOTel
+	return attributes.SpanMetricsDurationOTel
+}
+
+func spanMetricsCallsMetric(mp *perapp.GlobalMetricsConfig) attributes.Name {
+	if mp.Features.LegacySpanMetrics() {
+		return attributes.SpanMetricsCallsLegacy
+	}
+	return attributes.SpanMetricsCallsOTel
+}
+
+func spanMetricsLatencyName(mp *perapp.GlobalMetricsConfig) string {
+	return spanMetricsLatencyMetric(mp).Prom
 }
 
 func spanMetricsCallsName(mp *perapp.GlobalMetricsConfig) string {
-	if mp.Features.LegacySpanMetrics() {
-		return SpanMetricsCalls
-	}
-	return SpanMetricsCallsOTel
+	return spanMetricsCallsMetric(mp).Prom
 }
 
 //nolint:cyclop
@@ -360,7 +370,7 @@ func newReporter(
 		return nil, fmt.Errorf("selecting metrics attributes: %w", err)
 	}
 
-	is := instrumentations.NewInstrumentationSelection(cfg.Instrumentations)
+	is := instrumentations.NewMetricInstrumentationSelection(cfg.Instrumentations)
 
 	var attrHTTPDuration, attrHTTPClientDuration, attrHTTPRequestSize, attrHTTPResponseSize, attrHTTPClientRequestSize, attrHTTPClientResponseSize, attrSvcGraph []attributes.Field[*request.Span, string]
 
@@ -463,8 +473,12 @@ func newReporter(
 			attrsProvider.For(attributes.GPUCudaHostRegisterBytes))
 	}
 
-	var attrDNSLookupDuration []attributes.Field[*request.Span, string]
+	var attrISO8583RequestDuration []attributes.Field[*request.Span, string]
+	if is.ISO8583Enabled() {
+		attrISO8583RequestDuration = attributes.PrometheusGetters(attributeGetters, attrsProvider.For(attributes.ISO8583RequestDuration))
+	}
 
+	var attrDNSLookupDuration []attributes.Field[*request.Span, string]
 	if is.DNSEnabled() {
 		attrDNSLookupDuration = attributes.PrometheusGetters(attributeGetters,
 			attrsProvider.For(attributes.DNSLookupDuration))
@@ -510,12 +524,18 @@ func newReporter(
 	// If service name is not explicitly set, we take the service name as set by the
 	// executable inspector
 	extraMetadataLabels := parseExtraMetadata(cfg.ExtraResourceLabels)
-	extraSpanMetadataLabels := parseExtraMetadata(cfg.ExtraSpanResourceLabels)
+	legacySpanMetadataLabels := parseExtraMetadata(cfg.ExtraSpanResourceLabels)
+	extraSpanMetadataLabels := spanMetricExtraLabels{
+		requests: attrsProvider.ForSpanMetrics(legacySpanMetadataLabels, spanMetricsLatencyMetric(jointMetricsConfig), spanMetricsCallsMetric(jointMetricsConfig)),
+		sizes:    attrsProvider.ForSpanMetrics(legacySpanMetadataLabels, attributes.SpanMetricsRequestSize, attributes.SpanMetricsResponseSize),
+		aliases:  attrsProvider.UsesV2Selection(),
+	}
 	var inputCh <-chan []request.Span
 	if input != nil {
 		inputCh = input.Subscribe(msg.SubscriberName("prom.InputSpans"))
 	}
 	runtimeMetricsEnabled := runtimemetrics.EnabledFeatures(jointMetricsConfig.Features)
+	targetInfoEnabled := !jointMetricsConfig.DisableTargetInfo
 	var runtimeInputCh <-chan []runtimemetrics.RuntimeMetricSnapshot
 	if runtimeMetricCh != nil {
 		runtimeInputCh = runtimeMetricCh.Subscribe(msg.SubscriberName("prom.RuntimeMetrics"))
@@ -566,6 +586,7 @@ func newReporter(
 		attrCudaKernelBlockSize:        attrCudaKernelBlockSize,
 		attrCudaMemoryCopies:           attrCudaMemoryCopies,
 		attrDNSLookupDuration:          attrDNSLookupDuration,
+		attrISO8583RequestDuration:     attrISO8583RequestDuration,
 		attrGenAIClientDuration:        attrGenAIClientDuration,
 		attrGenAIInputTokenUsage:       attrGenAIInputTokenUsage,
 		attrGenAIOutputTokenUsage:      attrGenAIOutputTokenUsage,
@@ -716,27 +737,27 @@ func newReporter(
 				NativeHistogramBucketFactor:     cfg.NativeHistogram.BucketFactor,
 				NativeHistogramMaxBucketNumber:  cfg.NativeHistogram.MaxBucketNumber,
 				NativeHistogramMinResetDuration: cfg.NativeHistogram.MinResetDuration,
-			}, labelNamesSpans(extraSpanMetadataLabels)).MetricVec, timeNow, cfg.TTL)
+			}, labelNamesSpans(extraSpanMetadataLabels.requests)).MetricVec, timeNow, cfg.TTL)
 		}),
 		spanMetricsCallsTotal: optionalCounterProvider(jointMetricsConfig.Features.SpanMetrics(), func() *Expirer[prometheus.Counter] {
 			return NewExpirer[prometheus.Counter](prometheus.NewCounterVec(prometheus.CounterOpts{
 				Name: spanMetricsCallsName(jointMetricsConfig),
 				Help: "number of service calls in trace span metrics format",
-			}, labelNamesSpans(extraSpanMetadataLabels)).MetricVec, timeNow, cfg.TTL)
+			}, labelNamesSpans(extraSpanMetadataLabels.requests)).MetricVec, timeNow, cfg.TTL)
 		}),
 		spanMetricsRequestSizeTotal: optionalCounterProvider(jointMetricsConfig.Features.SpanSizes(), func() *Expirer[prometheus.Counter] {
 			return NewExpirer[prometheus.Counter](prometheus.NewCounterVec(prometheus.CounterOpts{
 				Name: SpanMetricsRequestSizes,
 				Help: "size of service calls, in bytes, in trace span metrics format",
-			}, labelNamesSpans(extraSpanMetadataLabels)).MetricVec, timeNow, cfg.TTL)
+			}, labelNamesSpans(extraSpanMetadataLabels.sizes)).MetricVec, timeNow, cfg.TTL)
 		}),
 		spanMetricsResponseSizeTotal: optionalCounterProvider(jointMetricsConfig.Features.SpanSizes(), func() *Expirer[prometheus.Counter] {
 			return NewExpirer[prometheus.Counter](prometheus.NewCounterVec(prometheus.CounterOpts{
 				Name: SpanMetricsResponseSizes,
 				Help: "size of service responses, in bytes, in trace span metrics format",
-			}, labelNamesSpans(extraSpanMetadataLabels)).MetricVec, timeNow, cfg.TTL)
+			}, labelNamesSpans(extraSpanMetadataLabels.sizes)).MetricVec, timeNow, cfg.TTL)
 		}),
-		tracesTargetInfo: optionalDirectGaugeProvider(jointMetricsConfig.Features.AnySpanMetrics(), func() *prometheus.GaugeVec {
+		tracesTargetInfo: optionalDirectGaugeProvider(targetInfoEnabled && jointMetricsConfig.Features.AnySpanMetrics(), func() *prometheus.GaugeVec {
 			return prometheus.NewGaugeVec(prometheus.GaugeOpts{
 				Name: TracesTargetInfo,
 				Help: "target service information in trace span metric format",
@@ -780,10 +801,12 @@ func newReporter(
 				Help: "whether a client-to-server connection has been observed recently",
 			}, labelNamesSvcGraph(attrSvcGraph)).MetricVec, timeNow, connectionInfoExpireTTL)
 		}),
-		targetInfo: prometheus.NewGaugeVec(prometheus.GaugeOpts{
-			Name: TargetInfo,
-			Help: "attributes associated to a given monitored entity",
-		}, labelNamesTargetInfo(kubeEnabled, dockerEnabled, &ctxInfo.NodeMeta, extraMetadataLabels, selectorCfg.SelectionCfg)),
+		targetInfo: optionalDirectGaugeProvider(targetInfoEnabled, func() *prometheus.GaugeVec {
+			return prometheus.NewGaugeVec(prometheus.GaugeOpts{
+				Name: TargetInfo,
+				Help: "attributes associated to a given monitored entity",
+			}, labelNamesTargetInfo(kubeEnabled, dockerEnabled, &ctxInfo.NodeMeta, extraMetadataLabels, selectorCfg.SelectionCfg))
+		}),
 		cudaKernelCallsTotal: optionalCounterProvider(is.GPUEnabled(), func() *Expirer[prometheus.Counter] {
 			return NewExpirer[prometheus.Counter](prometheus.NewCounterVec(prometheus.CounterOpts{
 				Name: attributes.GPUCudaKernelLaunchCalls.Prom,
@@ -886,6 +909,16 @@ func newReporter(
 				Help: "amount of NVIDIA GPU cuda host registered memory in bytes",
 			}, labelNames(attrCudaHostRegisterBytes)).MetricVec, timeNow, cfg.TTL)
 		}),
+		iso8583RequestDuration: optionalHistogramProvider(is.ISO8583Enabled(), func() *Expirer[prometheus.Histogram] {
+			return NewExpirer[prometheus.Histogram](prometheus.NewHistogramVec(prometheus.HistogramOpts{
+				Name:                            attributes.ISO8583RequestDuration.Prom,
+				Help:                            "Duration of ISO 8583 request/response exchanges in seconds.",
+				Buckets:                         cfg.Buckets.DurationHistogram,
+				NativeHistogramBucketFactor:     cfg.NativeHistogram.BucketFactor,
+				NativeHistogramMaxBucketNumber:  cfg.NativeHistogram.MaxBucketNumber,
+				NativeHistogramMinResetDuration: cfg.NativeHistogram.MinResetDuration,
+			}, labelNames(attrISO8583RequestDuration)).MetricVec, timeNow, cfg.TTL)
+		}),
 		dnsLookupDuration: optionalHistogramProvider(is.DNSEnabled(), func() *Expirer[prometheus.Histogram] {
 			return NewExpirer[prometheus.Histogram](prometheus.NewHistogramVec(prometheus.HistogramOpts{
 				Name:                            attributes.DNSLookupDuration.Prom,
@@ -980,7 +1013,11 @@ func newReporter(
 	mr.deleteEventMetricsPreservingHistograms = mr.deleteMetricsForServicePreservingRuntimeHistograms
 	mr.createEventMetrics = mr.createTargetInfos
 
-	registeredMetrics := []prometheus.Collector{mr.targetInfo}
+	var registeredMetrics []prometheus.Collector
+
+	if mr.targetInfo != nil {
+		registeredMetrics = append(registeredMetrics, mr.targetInfo)
+	}
 
 	if !mr.cfg.DisableBuildInfo {
 		registeredMetrics = append(registeredMetrics, mr.obiInfo)
@@ -1027,6 +1064,9 @@ func newReporter(
 		if is.DNSEnabled() {
 			registeredMetrics = append(registeredMetrics, mr.dnsLookupDuration)
 		}
+		if is.ISO8583Enabled() {
+			registeredMetrics = append(registeredMetrics, mr.iso8583RequestDuration)
+		}
 
 		if is.GenAIEnabled() {
 			registeredMetrics = append(registeredMetrics, mr.genAIClientDuration)
@@ -1064,7 +1104,7 @@ func newReporter(
 		registeredMetrics = append(registeredMetrics, mr.serviceGraphConnectionInfo)
 	}
 
-	if jointMetricsConfig.Features.AnySpanMetrics() {
+	if mr.tracesTargetInfo != nil {
 		registeredMetrics = append(registeredMetrics, mr.tracesTargetInfo)
 	}
 
@@ -1261,7 +1301,7 @@ func (r *metricsReporter) otelSpanMetricsObserved(span *request.Span) bool {
 }
 
 func (r *metricsReporter) otelSpanFiltered(span *request.Span) bool {
-	return span.InternalSignal() || request.IgnoreMetrics(span)
+	return span.InternalSignal() || request.IgnoreMetricsFor(span, r.is)
 }
 
 func exemplarFilter(filter string) func(*request.Span) bool {
@@ -1534,6 +1574,10 @@ func (r *metricsReporter) observe(span *request.Span) {
 			if r.is.GPUEnabled() {
 				r.addCounter(r.cudaHostRegisterBytesTotal.WithLabelValues(labelValues(span, r.attrCudaHostRegisterBytes)...).Metric, float64(span.ContentLength), span)
 			}
+		case request.EventTypeISO8583Client, request.EventTypeISO8583Server:
+			if r.is.ISO8583Enabled() {
+				r.observeHistogram(r.iso8583RequestDuration.WithLabelValues(labelValues(span, r.attrISO8583RequestDuration)...).Metric, duration, span)
+			}
 		case request.EventTypeDNS:
 			if r.is.DNSEnabled() {
 				r.observeHistogram(r.dnsLookupDuration.WithLabelValues(labelValues(span, r.attrDNSLookupDuration)...).Metric, duration, span)
@@ -1547,13 +1591,13 @@ func (r *metricsReporter) observe(span *request.Span) {
 		durationMeasured := !request.IgnoreDurations(span)
 
 		if span.Service.Features.SpanMetrics() && durationMeasured {
-			lv := r.labelValuesSpans(span)
+			lv := r.labelValuesSpans(span, r.extraSpanMetadataLabels.requests)
 			r.observeHistogram(r.spanMetricsLatency.WithLabelValues(lv...).Metric, duration, span)
 			r.addCounter(r.spanMetricsCallsTotal.WithLabelValues(lv...).Metric, 1, span)
 		}
 
 		if span.Service.Features.SpanSizes() && durationMeasured {
-			lv := r.labelValuesSpans(span)
+			lv := r.labelValuesSpans(span, r.extraSpanMetadataLabels.sizes)
 			r.addCounter(r.spanMetricsRequestSizeTotal.WithLabelValues(lv...).Metric, float64(span.RequestBodyLength()), span)
 			r.addCounter(r.spanMetricsResponseSizeTotal.WithLabelValues(lv...).Metric, float64(span.ResponseBodyLength()), span)
 		}
@@ -1614,7 +1658,13 @@ func labelNamesSpans(extraMetadataLabelNames []attr.Name) []string {
 	return names
 }
 
-func (r *metricsReporter) labelValuesSpans(span *request.Span) []string {
+type spanMetricExtraLabels struct {
+	requests []attr.Name
+	sizes    []attr.Name
+	aliases  bool
+}
+
+func (r *metricsReporter) labelValuesSpans(span *request.Span, extraMetadataLabels []attr.Name) []string {
 	values := []string{
 		span.Service.UID.Name,
 		span.Service.UID.Namespace,
@@ -1627,8 +1677,9 @@ func (r *metricsReporter) labelValuesSpans(span *request.Span) []string {
 		span.Service.SDKLanguage.String(),
 	}
 
-	for _, k := range r.extraSpanMetadataLabels {
-		values = append(values, span.Service.Metadata[k])
+	for _, k := range extraMetadataLabels {
+		_, value, _ := attributes.SpanMetadataValue(span.Service.Metadata, k, r.extraSpanMetadataLabels.aliases)
+		values = append(values, value)
 	}
 
 	return sanitizeValues(values)
@@ -1815,12 +1866,15 @@ func sanitizeValues(values []string) []string {
 }
 
 func (r *metricsReporter) createTargetInfo(service *svc.Attrs) {
+	if r.targetInfo == nil {
+		return
+	}
 	targetInfoLabelValues := r.labelValuesTargetInfo(service)
 	r.targetInfo.WithLabelValues(targetInfoLabelValues...).Set(1)
 }
 
 func (r *metricsReporter) createTracesTargetInfo(service *svc.Attrs) {
-	if !service.Features.AnySpanMetrics() {
+	if r.tracesTargetInfo == nil || !service.Features.AnySpanMetrics() {
 		return
 	}
 	targetInfoLabelValues := r.labelValuesTargetInfo(service)
@@ -1836,12 +1890,15 @@ func (r *metricsReporter) origService(uid svc.UID, service *svc.Attrs) *svc.Attr
 }
 
 func (r *metricsReporter) deleteTargetInfoMetric(service *svc.Attrs) {
+	if r.targetInfo == nil {
+		return
+	}
 	targetInfoLabelValues := r.labelValuesTargetInfo(service)
 	r.targetInfo.DeleteLabelValues(targetInfoLabelValues...)
 }
 
 func (r *metricsReporter) deleteTracesTargetInfoMetric(service *svc.Attrs) {
-	if !service.Features.AnySpanMetrics() {
+	if r.tracesTargetInfo == nil || !service.Features.AnySpanMetrics() {
 		return
 	}
 	targetInfoLabelValues := r.labelValuesTargetInfo(service)

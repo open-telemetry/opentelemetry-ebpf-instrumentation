@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"runtime"
 	"testing"
 
 	"github.com/grafana/go-offsets-tracker/pkg/offsets"
@@ -27,32 +28,38 @@ var (
 	grpcElf             *dwarf.Data
 	spanContextData     *dwarf.Data
 	autoSDKSpanData     *dwarf.Data
+	restfulData         *dwarf.Data
 	smallELF            *elf.File
 	smallGRPCElf        *elf.File
 	smallSpanContextELF *elf.File
 	autoSDKSpanELF      *elf.File
 	smallAutoSDKSpanELF *elf.File
+	smallRestfulELF     *elf.File
 )
 
 func compileELF(source string, extraArgs ...string) *elf.File {
+	execELF, err := compileELFWithEnv(source, nil, extraArgs...)
+	if err != nil {
+		panic(err)
+	}
+	return execELF
+}
+
+// compileELFWithEnv is compileELF with extra environment variables for go build.
+func compileELFWithEnv(source string, env []string, extraArgs ...string) (*elf.File, error) {
 	tempDir := os.TempDir()
 	tmpFilePath := path.Join(tempDir, "server.testexec")
 	cmdParts := []string{"build"}
 	cmdParts = append(cmdParts, extraArgs...)
 	cmdParts = append(cmdParts, "-o", tmpFilePath, source)
 	cmd := exec.Command("go", cmdParts...)
-	cmd.Env = []string{"GOOS=linux", "HOME=" + tempDir, "TMPDIR=" + tempDir}
+	cmd.Env = append([]string{"GOOS=linux", "HOME=" + tempDir, "TMPDIR=" + tempDir}, env...)
 	out := &bytes.Buffer{}
 	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Run(); err != nil {
-		fmt.Println("command output:\n" + out.String())
-		panic(err)
+		return nil, fmt.Errorf("%w, command output:\n%s", err, out.String())
 	}
-	execELF, err := elf.Open(tmpFilePath)
-	if err != nil {
-		panic(err)
-	}
-	return execELF
+	return elf.Open(tmpFilePath)
 }
 
 func TestMain(m *testing.M) {
@@ -80,6 +87,11 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	smallAutoSDKSpanELF = compileELF(baseDir+"/configs/offsets/autosdk/inspect.go", "-ldflags", "-s -w")
+	restfulData, err = compileELF(baseDir + "/configs/offsets/go-restful/inspect.go").DWARF()
+	if err != nil {
+		panic(err)
+	}
+	smallRestfulELF = compileELF(baseDir+"/configs/offsets/go-restful/inspect.go", "-ldflags", "-s -w")
 	m.Run()
 }
 
@@ -123,10 +135,12 @@ func dwarfStructField(t *testing.T, structType *dwarf.StructType, name string) *
 
 func TestGoOffsetsFromDwarf(t *testing.T) {
 	offsets, _ := structMemberOffsetsFromDwarf(debugData)
+	readerType := dwarfStruct(t, debugData, "bufio.Reader")
 	requestType := dwarfStruct(t, debugData, "net/http.Request")
 	responseType := dwarfStruct(t, debugData, "net/http.Response")
 	// this test might fail if a future Go version updates the internal structure of the used structs.
 	mustMatch(t, FieldOffsets{
+		BufReaderRPos:     uint64(dwarfStructField(t, readerType, "r").ByteOffset),
 		URLPtrPos:         uint64(16),
 		ReqProtoMajorPos:  uint64(dwarfStructField(t, requestType, "ProtoMajor").ByteOffset),
 		ReqProtoMinorPos:  uint64(dwarfStructField(t, requestType, "ProtoMinor").ByteOffset),
@@ -181,12 +195,14 @@ func TestGrpcOffsetsFromDwarf(t *testing.T) {
 }
 
 func TestGoOffsetsWithoutDwarf(t *testing.T) {
+	readerType := dwarfStruct(t, debugData, "bufio.Reader")
 	offsets, err := structMemberOffsets(smallELF)
 	require.NoError(t, err)
 	requestType := dwarfStruct(t, debugData, "net/http.Request")
 	responseType := dwarfStruct(t, debugData, "net/http.Response")
 	// this test might fail if a future Go version updates the internal structure of the used structs.
 	mustMatch(t, FieldOffsets{
+		BufReaderRPos:                     uint64(dwarfStructField(t, readerType, "r").ByteOffset),
 		URLPtrPos:                         uint64(16),
 		ReqProtoMajorPos:                  uint64(dwarfStructField(t, requestType, "ProtoMajor").ByteOffset),
 		ReqProtoMinorPos:                  uint64(dwarfStructField(t, requestType, "ProtoMinor").ByteOffset),
@@ -341,6 +357,129 @@ func TestSpanContextOffsetsWithoutDwarf(t *testing.T) {
 		SpanContextSpanIDPos:     uint64(16),
 		SpanContextTraceFlagsPos: uint64(24),
 	}, offsets)
+}
+
+func TestRestfulOffsetsFromDwarf(t *testing.T) {
+	offsets, _ := structMemberOffsetsFromDwarf(restfulData)
+	routeType := dwarfStruct(t, restfulData, "github.com/emicklei/go-restful/v3.Route")
+	pathOffset := uint64(dwarfStructField(t, routeType, "Path").ByteOffset)
+
+	assert.Equal(t, pathOffset, offsets[RestfulRoutePathPos])
+}
+
+func TestEchoV5OffsetsAndProbes(t *testing.T) {
+	testEchoOffsetsAndProbes(t, "echo-v5", "github.com/labstack/echo/v5.(*DefaultRouter).Route",
+		"github.com/labstack/echo/v5.Context", "github.com/labstack/echo/v5", EchoV5ContextPathPos, EchoV5ContextRequestPos)
+}
+
+func TestEchoV4OffsetsAndProbes(t *testing.T) {
+	testEchoOffsetsAndProbes(t, "echo-v4", "github.com/labstack/echo/v4.(*Router).Find",
+		"github.com/labstack/echo/v4.context", "github.com/labstack/echo/v4", EchoV4ContextPathPos, EchoV4ContextRequestPos)
+}
+
+func TestPrefetchedEchoOffsets(t *testing.T) {
+	track, err := offsets.Read(bytes.NewBufferString(prefetchedOffsets))
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, typeName, version string
+		path, request           uint64
+	}{
+		{"v4 minimum", "github.com/labstack/echo/v4.context", "4.13.4", 88, 16},
+		{"v4 latest tracked", "github.com/labstack/echo/v4.context", "4.16.6", 88, 16},
+		{"v5 minimum", "github.com/labstack/echo/v5.Context", "5.0.0", 88, 0},
+		{"v5 path moved", "github.com/labstack/echo/v5.Context", "5.2.0", 128, 0},
+		{"v5 latest tracked", "github.com/labstack/echo/v5.Context", "5.4.7", 128, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assertPrefetchedOffset(t, track, tc.typeName, "path", tc.version, tc.path)
+			assertPrefetchedOffset(t, track, tc.typeName, "request", tc.version, tc.request)
+		})
+	}
+}
+
+func testEchoOffsetsAndProbes(t *testing.T, fixture, symbol, typeName, modulePath string, pathField, requestField GoOffset) {
+	t.Helper()
+	for _, arch := range []string{"amd64", "arm64"} {
+		t.Run(arch, func(t *testing.T) {
+			source := tools.ProjectDir() + "/configs/offsets/" + fixture + "/inspect.go"
+			debugFile, err := compileELFWithEnv(source, []string{"GOARCH=" + arch})
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, debugFile.Close()) })
+			libVersions, err := findLibraryVersions(debugFile)
+			require.NoError(t, err)
+			version := libVersions.versions[modulePath]
+			require.NotEmpty(t, version, "missing version for %s", modulePath)
+			data, err := debugFile.DWARF()
+			require.NoError(t, err)
+			contextType := dwarfStruct(t, data, typeName)
+			pathOffset := uint64(dwarfStructField(t, contextType, "path").ByteOffset)
+			requestOffset := uint64(dwarfStructField(t, contextType, "request").ByteOffset)
+			track, err := offsets.Read(bytes.NewBufferString(prefetchedOffsets))
+			require.NoError(t, err)
+			assertPrefetchedOffset(t, track, typeName, "path", version, pathOffset)
+			assertPrefetchedOffset(t, track, typeName, "request", version, requestOffset)
+			for _, stripped := range []bool{false, true} {
+				t.Run(fmt.Sprintf("stripped=%t", stripped), func(t *testing.T) {
+					file := debugFile
+					if stripped {
+						var err error
+						file, err = compileELFWithEnv(source, []string{"GOARCH=" + arch}, "-ldflags", "-s -w")
+						require.NoError(t, err)
+						t.Cleanup(func() { require.NoError(t, file.Close()) })
+					}
+					if !stripped {
+						fields, _ := structMemberOffsetsFromDwarf(data)
+						require.Equal(t, pathOffset, fields[pathField])
+						require.Equal(t, requestOffset, fields[requestField])
+					} else {
+						fields, err := structMemberOffsets(file)
+						require.NoError(t, err)
+						require.Equal(t, pathOffset, fields[pathField])
+						require.Equal(t, requestOffset, fields[requestField])
+					}
+					// Instruction decoding is compiled for the host architecture.
+					if arch != runtime.GOARCH {
+						return
+					}
+					points, err := instrumentationPoints(file, []string{symbol})
+					require.NoError(t, err)
+					require.NotEmpty(t, points[symbol])
+					for _, point := range points[symbol] {
+						require.NotZero(t, point.Start)
+						require.NotEmpty(t, point.Returns)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestRestfulOffsetsWithoutDwarf(t *testing.T) {
+	offsets, err := structMemberOffsets(smallRestfulELF)
+	require.NoError(t, err)
+
+	routeType := dwarfStruct(t, restfulData, "github.com/emicklei/go-restful/v3.Route")
+	pathOffset := uint64(dwarfStructField(t, routeType, "Path").ByteOffset)
+
+	assert.Equal(t, pathOffset, offsets[RestfulRoutePathPos])
+}
+
+func TestPrefetchedRestfulRoutePathOffsets(t *testing.T) {
+	track, err := offsets.Read(bytes.NewBufferString(prefetchedOffsets))
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		version string
+		offset  uint64
+	}{
+		{"3.0.0", 64},
+		{"3.5.2", 64},
+		{"3.6.0", 72},
+		{"3.13.0", 72},
+		{"3.14.0", 72},
+	} {
+		assertPrefetchedOffset(t, track, "github.com/emicklei/go-restful/v3.Route", "Path", tc.version, tc.offset)
+	}
 }
 
 func TestCurrentAutoSDKDependencyABI(t *testing.T) {
@@ -502,6 +641,42 @@ func TestOffsetsForLibVersions_PreVersionFlags(t *testing.T) {
 		HTTP2ZeroFortyFive: uint64(0),
 		PqOneElevenZero:    uint64(0),
 	}, offsets)
+}
+
+func TestOffsetsForLibVersions_MongoV2(t *testing.T) {
+	offsets := offsetsForLibVersions(FieldOffsets{}, map[string]string{
+		"go.mongodb.org/mongo-driver/v2": "v2.8.0",
+	}, slog.Default())
+
+	mustMatch(t, FieldOffsets{
+		MongoOneThirteenOne: uint64(1),
+	}, offsets)
+}
+
+func TestOffsetsForLibVersions_MongoV1AndV2(t *testing.T) {
+	// map iteration order is random, so repeat to catch an order-dependent flag
+	const runs = 50
+
+	for _, tc := range []struct {
+		v1   string
+		want uint64
+	}{
+		{v1: "v1.12.1", want: 0},
+		{v1: "v1.17.0", want: 1},
+	} {
+		t.Run(tc.v1, func(t *testing.T) {
+			for range runs {
+				offsets := offsetsForLibVersions(FieldOffsets{}, map[string]string{
+					"go.mongodb.org/mongo-driver":    tc.v1,
+					"go.mongodb.org/mongo-driver/v2": "v2.8.0",
+				}, slog.Default())
+
+				mustMatch(t, FieldOffsets{
+					MongoOneThirteenOne: tc.want,
+				}, offsets)
+			}
+		})
+	}
 }
 
 func goAutoSDKActivationTestModules() moduleVersions {
