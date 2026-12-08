@@ -11,6 +11,7 @@
 #include <common/preempt_guard.h>
 #include <common/rust_abi.h>
 #include <common/rustls.h>
+#include <generictracer/msghdr_buf.h>
 #include <generictracer/ssl_defs.h>
 
 enum { k_rustls_max_buffer_len = 1 << 20 };
