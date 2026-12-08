@@ -88,6 +88,10 @@ int GUARDED_PROG(obi_uprobe_redis_process_ret, struct pt_regs *, ctx) {
             task_pid(&trace->pid);
             bpf_ringbuf_submit(trace, get_flags());
         }
+
+        connection_info_t sorted_conn = req->conn;
+        sort_connection_info(&sorted_conn);
+        remove_go_handled_connection(&sorted_conn);
     }
 
     go_obi_ctx__end(&g_key, k_obi_ctx_redis, req ? &req->tp : NULL);
@@ -113,11 +117,6 @@ int GUARDED_PROG(obi_uprobe_redis_with_writer, struct pt_regs *, ctx) {
     go_addr_key_from_id(&g_key, goroutine_addr);
 
     redis_client_req_t *req = bpf_map_lookup_elem(&ongoing_redis_requests, &g_key);
-
-    if (!req) {
-        setup_request(goroutine_addr);
-        req = bpf_map_lookup_elem(&ongoing_redis_requests, &g_key);
-    }
 
     if (req) {
         void *bw_ptr = 0;
