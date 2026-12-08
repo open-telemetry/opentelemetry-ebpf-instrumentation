@@ -32,6 +32,12 @@
 
 SCRATCH_MEM_TYPED(req_client, redis_client_req_t);
 
+static __always_inline void release_redis_connection(const redis_client_req_t *req) {
+    connection_info_t sorted_conn = req->conn;
+    sort_connection_info(&sorted_conn);
+    remove_go_handled_connection(&sorted_conn);
+}
+
 static __always_inline void setup_request(void *goroutine_addr) {
     redis_client_req_t *req = req_client_mem();
 
@@ -88,10 +94,6 @@ int GUARDED_PROG(obi_uprobe_redis_process_ret, struct pt_regs *, ctx) {
             task_pid(&trace->pid);
             bpf_ringbuf_submit(trace, get_flags());
         }
-
-        connection_info_t sorted_conn = req->conn;
-        sort_connection_info(&sorted_conn);
-        remove_go_handled_connection(&sorted_conn);
     }
 
     go_obi_ctx__end(&g_key, k_obi_ctx_redis, req ? &req->tp : NULL);
@@ -183,6 +185,22 @@ int GUARDED_PROG(obi_uprobe_redis_with_writer_ret, struct pt_regs *, ctx) {
                 }
             }
         }
+        if (GO_PARAM1(ctx)) {
+            release_redis_connection(req);
+        }
+    }
+    return 0;
+}
+
+// The caller still owns the pooled connection here. _process returns after
+// withConn has released it, when another goroutine may already be using it.
+SEC("uprobe/redis_with_reader_return")
+int GUARDED_PROG(obi_uprobe_redis_with_reader_ret, struct pt_regs *, ctx) {
+    go_addr_key_t key = {};
+    go_addr_key_from_id(&key, GOROUTINE_PTR(ctx));
+    const redis_client_req_t *req = bpf_map_lookup_elem(&ongoing_redis_requests, &key);
+    if (req) {
+        release_redis_connection(req);
     }
     return 0;
 }
