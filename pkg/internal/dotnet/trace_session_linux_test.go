@@ -50,6 +50,8 @@ func TestTraceSessionProviders(t *testing.T) {
 		require.Equal(t, expected.keywords, keywords)
 		require.Equal(t, expected.level, level)
 		if expected.keywords == 0x3 {
+			require.Contains(t, arguments, "FilterAndPayloadSpecs=\"Microsoft.AspNetCore/")
+			require.Equal(t, byte('"'), arguments[len(arguments)-1])
 			require.Contains(t, arguments, "HttpHandlerDiagnosticListener/System.Net.Http.HttpRequestOut:-\n")
 			require.Contains(t, arguments, "HttpRequestIn.Start@Activity1Start:-"+traceProjection)
 			require.Contains(t, arguments, "HttpRequestOut.Start@Activity2Start:-"+traceProjection)
