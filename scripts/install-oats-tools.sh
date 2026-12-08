@@ -26,16 +26,16 @@ amd64)
   OATS_VERSION=v0.11.0
   OATS_SHA256=35608cc075c3c9af15559c52652096272cf7a1aaf49c455a1646d825025e7e75
   # renovate: datasource=github-release-attachments depName=gcx-linux-amd64 packageName=grafana/gcx versioning=semver
-  GCX_VERSION=v1.9.1
-  GCX_SHA256=c40c250d10df7e7955dc276d1c47f329560a68c3774aa8e2fb4ed10308b57651
+  GCX_VERSION=v1.10.0
+  GCX_SHA256=6d2732e6577a12b24bddb4509365dd67039a2a767e5c5e50eb4e915e4ad193da
   ;;
 arm64)
   # renovate: datasource=github-release-attachments depName=oats-linux-arm64 packageName=grafana/oats versioning=semver
   OATS_VERSION=v0.11.0
   OATS_SHA256=35b63d3b53291dc8f05f1f1981b01a5119d41d0820602a655100881ac72e05eb
   # renovate: datasource=github-release-attachments depName=gcx-linux-arm64 packageName=grafana/gcx versioning=semver
-  GCX_VERSION=v1.9.1
-  GCX_SHA256=e5e1e096e863adcbede30cea1b3fff1da170a7bb81d5b4f67a66a7bd452b8f7e
+  GCX_VERSION=v1.10.0
+  GCX_SHA256=7c17100897bfea9996305f71a5bcf50eace6a7b9fb3ef900b102dc4defb1e7f3
   ;;
 esac
 

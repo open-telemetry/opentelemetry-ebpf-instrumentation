@@ -6,6 +6,8 @@
 #include <common/rust_task.h>
 #include <common/executable.h>
 
+#include <pid/valid_pid.h>
+
 typedef struct rust_hyper_offsets {
     u32 sender_pointer;
     u32 receiver_pointer;

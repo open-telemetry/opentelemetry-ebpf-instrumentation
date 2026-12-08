@@ -8,6 +8,8 @@ on:
     paths:
       - ".github/workflows/pull_request.yml"
       - ".github/actions/generate-bpf/**"
+      - ".github/actions/build-java-agent/**"
+      - ".dockerignore"
       - "**.go"
       - "go.mod"
       - "go.sum"
@@ -39,6 +41,20 @@ permissions:
   contents: read
 
 jobs:
+  build-java-agent:
+    name: Build Java agent
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+
+      - uses: $/.github/actions/build-java-agent
+        with:
+          artifact-name: checks-java-agent-${{ github.run_id }}
+
   generate-bpf:
     name: Generate BPF
     runs-on: ubuntu-26.04
@@ -93,7 +109,7 @@ jobs:
         run: make prereqs
 
       - name: Run checks
-        run: make go-mod-tidy license-header-check notices-update check-go-mod check-ebpf-ver-synced check-config-schema check-config-v2-artifacts check-clean-work-tree
+        run: make check-java-agent-placeholder go-mod-tidy license-header-check notices-update check-go-mod check-ebpf-ver-synced check-config-schema check-config-v2-artifacts check-clean-work-tree
 
   clang-format:
     name: Clang format
@@ -137,7 +153,7 @@ jobs:
 
   collector-cross-compile:
     name: "Collector cross-compile (${{ matrix.goos }}/${{ matrix.goarch }})"
-    needs: generate-bpf
+    needs: [generate-bpf, build-java-agent]
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     strategy:
@@ -180,6 +196,12 @@ jobs:
         with:
           name: checks-bpf-generated-${{ github.run_id }}
 
+      - name: Download Java agent
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: checks-java-agent-${{ github.run_id }}
+          path: pkg/internal/java/embedded
+
       - name: Build collector package
         working-directory: collector
         env:
@@ -189,7 +211,7 @@ jobs:
 
   otel-collector-example:
     name: OTel Collector example (ocb build)
-    needs: generate-bpf
+    needs: [generate-bpf, build-java-agent]
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
@@ -216,6 +238,12 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: checks-bpf-generated-${{ github.run_id }}
+
+      - name: Download Java agent
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: checks-java-agent-${{ github.run_id }}
+          path: pkg/internal/java/embedded
 
       - name: Resolve ocb version from builder config
         id: ocb

@@ -15,7 +15,7 @@
 #include <common/preempt_guard.h>
 #include <common/ringbuf.h>
 #include <logger/bpf_dbg.h>
-#include <pid/pid.h>
+#include <pid/valid_pid.h>
 #include <common/usdt.h>
 
 enum { k_jvm_task_comm_len = 16 };

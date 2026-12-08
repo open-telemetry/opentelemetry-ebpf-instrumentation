@@ -12,7 +12,7 @@
 
 #include <generictracer/rust_hyper.h>
 
-#include <pid/pid.h>
+#include <pid/valid_pid.h>
 
 #include <shared/obi_ctx.h>
 

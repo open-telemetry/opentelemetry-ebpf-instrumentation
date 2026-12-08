@@ -31,7 +31,7 @@
 #include <common/trace_util.h>
 #include <common/tracing.h>
 
-#include <pid/pid.h>
+#include <pid/valid_pid.h>
 
 #include <logger/bpf_dbg.h>
 

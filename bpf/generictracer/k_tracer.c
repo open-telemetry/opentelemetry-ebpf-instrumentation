@@ -60,7 +60,7 @@
 #include <maps/rust_tasks.h>
 #include <maps/sock_pids.h>
 #include <maps/unreadable_buffer_ports.h>
-#include <pid/pid.h>
+#include <pid/valid_pid.h>
 
 #include <shared/obi_ctx.h>
 
