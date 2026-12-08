@@ -9,9 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/obi/pkg/internal/procs"
 )
 
 func TestRustExecutableAnalysisSharedPerFileVersion(t *testing.T) {
@@ -28,6 +30,10 @@ func TestRustExecutableAnalysisSharedPerFileVersion(t *testing.T) {
 
 	first := analyzeRustExecutable(cache, open())
 	require.Error(t, first.err, "a file that is not an ELF executable cannot be analyzed")
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	stat := info.Sys().(*syscall.Stat_t)
+	require.Equal(t, BpfExecutableKeyT{Dev: procs.KernelDeviceNumber(stat.Dev), Ino: stat.Ino}, first.identity)
 
 	// Concurrent attaches of one binary, each with its own descriptor, share one analysis.
 	files := make([]*os.File, 8)

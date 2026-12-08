@@ -34,6 +34,25 @@ environment variables, so a Config v1 deployment has to migrate first: see the
 switch is off, OBI attaches no Rust probe, shrinks the Rust maps to one entry
 at load, and traces a Rust service like any other native binary.
 
+
+## Hyper HTTP request handoff
+
+For pooled HTTP/1 clients, OBI copies the caller's context to the connection task
+for each queued request. It records the shared queue address and next send counter
+at Hyper `Sender::send` or `try_send` entry. At `Receiver::poll_recv` return, a
+bumped receive counter identifies which request was taken.
+
+If the Hyper receiver hook is unavailable (because of inlining), OBI tries these 
+backup receive hooks in order: Tokio `UnboundedReceiver::poll_recv`, `chan::Rx::recv`, 
+and finally `list::Rx::pop`. Each lower hook requires a matching HTTP/1 
+`Client::poll_msg` or `Dispatcher::poll_write` scope. Tokio `chan::Rx::drop` can 
+replace Hyper's receiver destruction hook. OBI attaches
+one complete path per request/response type and rolls back a failed attachment
+before trying the next path.
+
+This handoff applies only to HTTP/1's non-cloneable sender. HTTP/2's cloneable
+senders can reserve positions concurrently and are not handled by these probes.
+
 ## Tasks that outlive their request
 
 A spawned task keeps the request it inherited until OBI sees that request

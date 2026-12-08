@@ -1,0 +1,89 @@
+services:
+  hyperserver:
+    build:
+      context: ../../..
+      dockerfile: ./internal/test/integration/components/rust-hyper-handoff/Dockerfile
+    image: hatest-rust-hyper-handoff
+    command: ["frontend"]
+    ports:
+      - "8092:8092"
+      - "8094:8094"
+    depends_on:
+      otelcol:
+        condition: service_started
+
+  inventory:
+    image: hatest-rust-hyper-handoff
+    command: ["inventory"]
+    network_mode: "service:hyperserver"
+
+  payments:
+    image: hatest-rust-hyper-handoff
+    command: ["payments"]
+    network_mode: "service:hyperserver"
+
+  obi:
+    build:
+      context: ../../..
+      dockerfile: ./internal/test/integration/components/obi/Dockerfile
+    command:
+      - --config=/configs/obi-config-rust-hyper-handoff-v2.yml
+    volumes:
+      - ./configs/:/configs
+      - ./system/sys/kernel/security:/sys/kernel/security
+      - /sys/kernel/tracing:/sys/kernel/tracing:ro
+      - /sys/fs/cgroup:/sys/fs/cgroup
+      - ../../../testoutput:/coverage
+      - ../../../testoutput/run-rust-hyper-handoff:/var/run/obi
+    image: hatest-obi
+    privileged: true # in some environments (not GH Pull Requests) you can set it to false and then cap_add: [ SYS_ADMIN ]
+    network_mode: "service:hyperserver"
+    pid: "service:hyperserver"
+    environment:
+      GOCOVERDIR: "/coverage"
+    depends_on:
+      hyperserver:
+        condition: service_started
+      inventory:
+        condition: service_started
+      payments:
+        condition: service_started
+
+  # OpenTelemetry Collector
+  otelcol:
+    image: otel/opentelemetry-collector-contrib:0.166.0@sha256:3e18fe04181de50bdd72e23ad4a4d6214b54351e63d496f1c58127cc4541ad7f
+    container_name: otel-col
+    deploy:
+      resources:
+        limits:
+          memory: 125M
+    restart: unless-stopped
+    command: ["--config=/etc/otelcol-config/otelcol-config-weaver.yml"]
+    volumes:
+      - ./configs/:/etc/otelcol-config
+    ports:
+      - "4317" # OTLP over gRPC receiver
+      - "4318" # OTLP over HTTP receiver
+      - "9464" # Prometheus exporter
+      - "8888" # metrics endpoint
+    depends_on:
+      jaeger:
+        condition: service_started
+      weaver:
+        condition: service_healthy
+
+  weaver:
+    extends:
+      file: components/weaver/service.yml
+      service: weaver
+    volumes:
+      - ../../../schemas/obi:/obi-registry:ro
+
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e
+    ports:
+      - "16686:16686" # Query frontend
+      - "4317" # OTEL GRPC traces collector
+      - "4318" # OTEL HTTP traces collector
+    command:
+      - "--set=service.telemetry.logs.level=debug"

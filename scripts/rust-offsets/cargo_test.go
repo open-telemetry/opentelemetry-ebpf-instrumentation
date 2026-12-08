@@ -22,7 +22,7 @@ import (
 func testBuilder(tb testing.TB) cargoBuilder {
 	tb.Helper()
 	root := tb.TempDir()
-	for _, path := range []string{versionsPath, dependenciesPath, fixturePath + "/Cargo.toml", fixturePath + "/library.rs"} {
+	for _, path := range []string{versionsPath, dependenciesPath, fixturePath + "/Cargo.toml", fixturePath + "/library.rs", offsetsDir + "/hyper/Cargo.toml", offsetsDir + "/hyper/library.rs", offsetsDir + "/tokio/Cargo.toml", offsetsDir + "/tokio/library.rs"} {
 		require.NoError(tb, copyFile(filepath.Join("../..", path), filepath.Join(root, path)))
 	}
 	return cargoBuilder{root: root, work: tb.TempDir(), offline: true, log: io.Discard}
@@ -176,4 +176,26 @@ printf '# refreshed\n' > "${manifest%/*}/Cargo.lock"
 	lock, err := os.ReadFile(filepath.Join(filepath.Dir(manifest), "Cargo.lock"))
 	require.NoError(t, err)
 	require.Equal(t, "# refreshed\n", string(lock))
+}
+
+func TestHandoffFixturesUseIndependentSnapshots(t *testing.T) {
+	builder := testBuilder(t)
+	t.Setenv("PATH", t.TempDir())
+	var versions releaseConfig
+	require.NoError(t, readJSON(filepath.Join(builder.root, versionsPath), &versions))
+	for _, c := range versions.cases() {
+		if c.Library == "rustls" {
+			continue
+		}
+		t.Run(c.Name, func(t *testing.T) {
+			manifest, err := builder.prepare(t.Context(), c, "1.100.1", prepareOptions{})
+			require.NoError(t, err)
+			data, err := os.ReadFile(manifest)
+			require.NoError(t, err)
+			require.Contains(t, string(data), c.Library+" = { version = \"="+c.Version+"\"")
+			require.Contains(t, string(data), "name = \""+c.Library+"-offsets\"")
+			require.NotContains(t, string(data), "reqwest")
+			require.NotContains(t, string(data), "rustls")
+		})
+	}
 }
