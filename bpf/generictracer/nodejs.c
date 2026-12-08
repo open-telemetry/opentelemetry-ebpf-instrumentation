@@ -26,7 +26,7 @@
 #include <maps/node_manual_ctx_shadow.h>
 #include <maps/nodejs_fd_map.h>
 
-#include <pid/pid.h>
+#include <pid/valid_pid.h>
 
 #include <shared/obi_ctx.h>
 

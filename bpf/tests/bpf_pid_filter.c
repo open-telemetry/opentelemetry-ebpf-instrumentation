@@ -1,7 +1,7 @@
 // Copyright The OpenTelemetry Authors
 // SPDX-License-Identifier: Apache-2.0
 
-// valid_pid() (pid/pid.h) runs at the top of every kprobe, for every process
+// valid_pid() (pid/valid_pid.h) runs at the top of every kprobe, for every process
 // on the node. valid_pids holds one bit per pid, keyed by the tgid OBI's /proc
 // numbers the task with: the host tgid when OBI runs in the initial pid
 // namespace, the tgid in OBI's namespace otherwise (a sidecar, a node that is
@@ -62,7 +62,7 @@ static long test_probe_read_kernel(void *dst, u32 size, const void *src) {
 // the pointer trick above turns pid_ns_mode's enum initializer into a null pointer
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wnon-literal-null-conversion"
-#include <pid/pid.h>
+#include <pid/valid_pid.h>
 #include <tpinjector/otel_traces.h>
 #pragma clang diagnostic pop
 

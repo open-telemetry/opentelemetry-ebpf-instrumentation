@@ -10,6 +10,7 @@
 #include <logger/bpf_dbg.h>
 
 #include <maps/python_context_task.h>
+#include <maps/python_task_generation.h>
 #include <maps/python_task_state.h>
 #include <maps/python_thread_state.h>
 #include <maps/connection_tracker.h>
@@ -21,7 +22,7 @@
 
 #include <generictracer/maps/pid_tid_to_conn.h>
 
-#include <pid/pid.h>
+#include <pid/valid_pid.h>
 
 #include <shared/obi_ctx.h>
 
