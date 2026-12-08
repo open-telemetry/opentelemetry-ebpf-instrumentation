@@ -1327,6 +1327,7 @@ func (e *RouteExtractor) scanFile(ctx context.Context, filePath string) error {
 	lineNum := 0
 	var line string
 	var save string
+	inBlockComment := false
 
 	// NestJS controller prefixes, versions, and buffered decorator stacks
 	// never span files
@@ -1347,9 +1348,22 @@ func (e *RouteExtractor) scanFile(ctx context.Context, filePath string) error {
 
 		lineNum++
 		line = scanner.Text()
-		if line == "" || strings.HasPrefix(line, "//") {
+
+		// comment lines are skipped even inside a buffered call, so that the
+		// code they quote is not read
+		physical := strings.TrimSpace(line)
+		if inBlockComment {
+			inBlockComment = !strings.Contains(physical, "*/")
 			continue
 		}
+		if physical == "" || strings.HasPrefix(physical, "//") {
+			continue
+		}
+		if strings.HasPrefix(physical, "/*") {
+			inBlockComment = !strings.Contains(physical, "*/")
+			continue
+		}
+
 		if strings.Contains(line, ";") {
 			save = ""
 		}
