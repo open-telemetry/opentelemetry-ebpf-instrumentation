@@ -16,7 +16,7 @@ OBI recognises this subset of the text protocol:
 
 #### Retrieval
 
-```
+```text
 get <key>[ <key>...]\r\n
 gets <key>[ <key>...]\r\n
 gat <exptime> <key>[ <key>...]\r\n
@@ -25,7 +25,7 @@ gats <exptime> <key>[ <key>...]\r\n
 
 #### Storage
 
-```
+```text
 set     <key> <flags> <exptime> <bytes> [noreply]\r\n<data>\r\n
 add     <key> <flags> <exptime> <bytes> [noreply]\r\n<data>\r\n
 replace <key> <flags> <exptime> <bytes> [noreply]\r\n<data>\r\n
@@ -36,7 +36,7 @@ cas     <key> <flags> <exptime> <bytes> <cas-unique> [noreply]\r\n<data>\r\n
 
 #### Delete, Arithmetic, Touch
 
-```
+```text
 delete   <key> [noreply]\r\n
 incr     <key> <value> [noreply]\r\n
 decr     <key> <value> [noreply]\r\n
@@ -46,7 +46,7 @@ flush_all [exptime] [noreply]\r\n
 
 #### Admin
 
-```
+```text
 stats [args]\r\n
 version\r\n
 ```
@@ -56,7 +56,7 @@ without a response and is too generic to classify safely with OBI's heuristic pa
 
 ### Response Tokens
 
-```
+```text
 Storage:    STORED, NOT_STORED, EXISTS
 Retrieval:  VALUE <key> <flags> <bytes>\r\n<data>\r\nEND
 Delete:     DELETED, NOT_FOUND

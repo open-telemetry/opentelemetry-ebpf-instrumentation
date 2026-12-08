@@ -26,7 +26,7 @@ The `Attrs` field contains various attributes that can be added to the flow reco
 
 In [pkg/export/attributes/attr_defs.go](../pkg/export/attributes/attr_defs.go), `networkAttributes` and `networkKubeAttributes` are defined. These are `AttrReportGroup` structures that define groups of attributes allowed by a given metric, whether we're in a k8s environment or not. Note that not all attributes are set to true by default and if you want to enable them, you can do so during configuration using the `attributes` field, which allows you to configure the decoration of some extra attributes that will be added to each metric. Example:
 
-```
+```yaml
 attributes:
   select:
     obi_network_flow_bytes:
@@ -152,7 +152,7 @@ The kernel keeps a running transmit and receive total per socket in the `tcp_io_
 
 Moving a TCP socket to `TCP_CLOSE` releases its local port: `tcp_set_state()` calls `inet_put_port()`, which zeroes `skc_num`. This happens for every socket that was not explicitly bound to a port, accepted server sockets included, whether the application closed it or a reset did.
 
-```
+```text
 tcp_set_state(sk, TCP_CLOSE)
   └── inet_put_port()             <-- zeroes skc_num (the source port)
   └── inet_sk_state_store()

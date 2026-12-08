@@ -61,6 +61,30 @@ func TestMonotonicAddsUpWhatACounterReportedBeforeItStartedOver(t *testing.T) {
 	assert.InDelta(t, 5, valuesOf(readings)["GPU-aaaa hw.power"], 0)
 }
 
+// The helper counts the Xid errors from zero after it restarts, so its first
+// count can equal or exceed the last one before, while the driver keeps
+// counting the energy.
+func TestMonotonicAddsUpACounterThatStartsOver(t *testing.T) {
+	for _, tc := range []struct {
+		afterRestart, total float64
+	}{
+		{afterRestart: 1, total: 2},
+		{afterRestart: 2, total: 3},
+	} {
+		device := &Device{ID: "GPU-aaaa"}
+		m := NewMonotonic()
+		m.Apply(monotonicReadings(device, 100, 1))
+
+		m.StartOver(attributes.HWGPUXidErrors.Section)
+		assert.Equal(t, map[string]float64{
+			"GPU-aaaa hw.energy": 100, "GPU-aaaa hw.gpu.xid.errors 79": 1,
+		}, valuesOf(m.Apply(nil)))
+		assert.Equal(t, map[string]float64{
+			"GPU-aaaa hw.energy": 110, "GPU-aaaa hw.gpu.xid.errors 79": tc.total, "GPU-aaaa hw.power": 70,
+		}, valuesOf(m.Apply(monotonicReadings(device, 110, tc.afterRestart))))
+	}
+}
+
 func TestMonotonicKeepsTheCountersOfEachGPUApart(t *testing.T) {
 	first, second := &Device{ID: "GPU-aaaa"}, &Device{ID: "GPU-bbbb"}
 	m := NewMonotonic()

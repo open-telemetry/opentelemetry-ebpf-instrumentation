@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"time"
 	"unsafe"
@@ -99,7 +100,11 @@ type collector struct {
 	lib           *library
 	driverVersion string
 	devices       []device
-	eventSet      uintptr
+	// missing holds the indexes of the GPUs that NVML lists but that could not
+	// be opened or identified, and deviceErrors why. Each sample tries them again.
+	missing      []uint32
+	deviceErrors []string
+	eventSet     uintptr
 	// NVML reports Xid errors as events, so the helper counts them.
 	xidErrors map[xidKey]uint64
 
@@ -131,43 +136,75 @@ func newCollector(lib *library) (*collector, error) {
 		now:                time.Now,
 	}
 	for index := range count {
-		var handle uintptr
-		if err := lib.check("opening device", lib.DeviceHandle(index, &handle)); err != nil {
-			return nil, err
-		}
-
-		dev := device{
-			handle: handle,
-			uuid:   readString(identityBufferSize, func(b *byte, n uint32) int32 { return lib.DeviceUUID(handle, b, n) }),
-			name:   readString(identityBufferSize, func(b *byte, n uint32) int32 { return lib.DeviceName(handle, b, n) }),
-		}
-		if dev.uuid == "" {
-			return nil, fmt.Errorf("reading the UUID of GPU %d", index)
-		}
-		c.devices = append(c.devices, dev)
+		c.missing = append(c.missing, index)
 	}
 
 	// Without a subscription, no Xid error is counted.
-	if lib.EventSetCreate(&c.eventSet) == nvmlSuccess {
-		for _, dev := range c.devices {
-			lib.RegisterEvents(dev.handle, eventTypeXidCriticalError, c.eventSet)
-		}
+	if lib.EventSetCreate(&c.eventSet) != nvmlSuccess {
+		c.eventSet = 0
 	}
+	c.openMissing()
 
 	return c, nil
+}
+
+// openMissing opens the GPUs that could not be opened yet. A GPU that fails,
+// such as one that fell off the bus, does not keep the others from being read.
+func (c *collector) openMissing() {
+	c.deviceErrors = c.deviceErrors[:0]
+	missing := c.missing[:0]
+	for _, index := range c.missing {
+		dev, err := c.openDevice(index)
+		if err != nil {
+			missing = append(missing, index)
+			c.deviceErrors = append(c.deviceErrors, err.Error())
+			continue
+		}
+
+		if c.eventSet != 0 {
+			c.lib.RegisterEvents(dev.handle, eventTypeXidCriticalError, c.eventSet)
+		}
+		c.devices = append(c.devices, dev)
+	}
+	c.missing = missing
+}
+
+func (c *collector) openDevice(index uint32) (device, error) {
+	lib := c.lib
+
+	var handle uintptr
+	if err := lib.check("opening the device", lib.DeviceHandle(index, &handle)); err != nil {
+		return device{}, fmt.Errorf("GPU %d: %w", index, err)
+	}
+
+	dev := device{
+		handle: handle,
+		uuid:   readString(identityBufferSize, func(b *byte, n uint32) int32 { return lib.DeviceUUID(handle, b, n) }),
+		name:   readString(identityBufferSize, func(b *byte, n uint32) int32 { return lib.DeviceName(handle, b, n) }),
+	}
+	if dev.uuid == "" {
+		return device{}, fmt.Errorf("GPU %d: reading its UUID failed", index)
+	}
+
+	return dev, nil
 }
 
 func (c *collector) sample() sample.Sample {
 	c.pollUtilization()
 	c.countXidErrors()
 
-	out := sample.Sample{DriverVersion: c.driverVersion}
+	out := sample.Sample{DriverVersion: c.driverVersion, DeviceErrors: slices.Clone(c.deviceErrors)}
 	for _, dev := range c.devices {
 		out.Devices = append(out.Devices, c.sampleDevice(dev))
 	}
 
 	clear(c.usage)
 	c.usageStart = c.usageEnd
+
+	// After the sample, so that the first one of a GPU covers a whole interval of utilization polls.
+	if len(c.missing) > 0 {
+		c.openMissing()
+	}
 
 	return out
 }
@@ -200,12 +237,14 @@ func (c *collector) sampleDevice(dev device) sample.Device {
 		add("hw.gpu.memory.utilization", "", new(*used / *total))
 	}
 
-	add("hw.power", "", scaled(lib.PowerUsage(h, &power), &power, fromMilli))
+	powerCode := lib.PowerUsage(h, &power)
+	add("hw.power", "", scaled(powerCode, &power, fromMilli))
 	add("hw.power.limit", "max", scaled(lib.EnforcedPowerLimit(h, &powerLimit), &powerLimit, fromMilli))
 	add("hw.energy", "", scaled(lib.TotalEnergy(h, &energy), &energy, fromMilli))
 	// NVML reports the fan speed as a fraction of its maximum, not in revolutions per minute.
 	add("hw.fan.speed_ratio", "", scaled(lib.FanSpeed(h, &fan), &fan, fromPercent))
-	add("hw.temperature", "die", scaled(lib.Temperature(h, temperatureSensorGPU, &temperature), &temperature, unchanged))
+	temperatureCode := lib.Temperature(h, temperatureSensorGPU, &temperature)
+	add("hw.temperature", "die", scaled(temperatureCode, &temperature, unchanged))
 	add("hw.temperature", "mem", c.memoryTemperature(h))
 	add("hw.temperature.limit", "high.degraded", scaled(lib.TemperatureThreshold(h, temperatureThresholdSlowdown, &slowdown), &slowdown, unchanged))
 	add("hw.temperature.limit", "high.critical", scaled(lib.TemperatureThreshold(h, temperatureThresholdShutdown, &shutdown), &shutdown, unchanged))
@@ -223,6 +262,10 @@ func (c *collector) sampleDevice(dev device) sample.Device {
 	add("hw.errors", "uncorrected", scaled(lib.ECCErrors(h, memoryErrorUncorrected, eccCounterAggregate, &uncorr), &uncorr, unchanged))
 	add("hw.errors", "pcie_replay", scaled(lib.PCIeReplays(h, &replays), &replays, unchanged))
 
+	// Unlike limits and totals, which the driver may still hold for a GPU that
+	// is gone, these are read from the GPU.
+	answered := rates == nvmlSuccess || powerCode == nvmlSuccess || temperatureCode == nvmlSuccess
+
 	var rowsCorrected, rowsUncorrected, pending, failed uint32
 	rows := lib.RemappedRows(h, &rowsCorrected, &rowsUncorrected, &pending, &failed)
 	add("hw.gpu.memory.remapped_rows", "corrected", scaled(rows, &rowsCorrected, unchanged))
@@ -230,8 +273,10 @@ func (c *collector) sampleDevice(dev device) sample.Device {
 
 	// A GPU that does not remap rows has no known memory fault, so it is
 	// reported as healthy. One that failed to answer reports no health at all,
-	// rather than a healthy state that nothing confirms.
-	if rows == nvmlSuccess || rows == nvmlNotSupported {
+	// rather than a healthy state that nothing confirms. NVML reports that a
+	// GPU does not remap rows without asking it, on GPUs older than Ampere and
+	// with drivers that lack the call, so only one that answered is healthy.
+	if rows == nvmlSuccess || (rows == nvmlNotSupported && answered) {
 		add("hw.status", "failed", state(failed != 0))
 		add("hw.status", "predicted_failure", state(pending != 0 && failed == 0))
 		add("hw.status", "ok", state(pending == 0 && failed == 0))

@@ -188,10 +188,13 @@ static __always_inline u8 http2_emit_hpack_event(grpc_frames_ctx_t *g_ctx,
     }
 
     const void *buf = (const unsigned char *)g_ctx->args.u_buf + g_ctx->pos;
+    u32 captured = event->len;
     if (event_type == k_event_type_k_http2_request_headers) {
-        bpf_probe_read(event->data, sizeof(event->data), buf);
+        bpf_clamp_umax(captured, sizeof(event->data));
+        bpf_probe_read(event->data, captured, buf);
     } else {
-        bpf_probe_read(event->ret_data, sizeof(event->ret_data), buf);
+        bpf_clamp_umax(captured, sizeof(event->ret_data));
+        bpf_probe_read(event->ret_data, captured, buf);
     }
     bpf_ringbuf_submit(event, get_flags());
     return 1;

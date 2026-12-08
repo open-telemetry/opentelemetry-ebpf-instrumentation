@@ -1937,13 +1937,13 @@
     },
     "RustRuntime": {
       "type": "object",
-      "description": "Rust runtime controls: Tokio task tracking, the probes that carry a request's trace context from task to task in Tokio binaries.",
+      "description": "Experimental Rust runtime controls: Tokio task tracking and Rustls plaintext capture.",
       "additionalProperties": false,
       "properties": {
         "enabled": {
           "type": "boolean",
           "default": false,
-          "description": "Enable Tokio task tracking.\nIf omitted, false is used.\n"
+          "description": "Enable experimental Tokio task tracking and Rustls plaintext capture.\nIf omitted, false is used.\n"
         },
         "filter": {
           "$ref": "#/$defs/FilterMap",
@@ -2047,7 +2047,7 @@
         },
         "rust": {
           "$ref": "#/$defs/RustRuntime",
-          "description": "Rust runtime instrumentation controls: Tokio task tracking, the probes that carry a request's trace context from task to task in Tokio binaries.\nIf omitted, Rust injection defaults are used.\n",
+          "description": "Experimental Rust runtime instrumentation controls: Tokio task tracking and Rustls plaintext capture.\nIf omitted, both features are disabled.\n",
           "default": {
             "enabled": false,
             "filter": {}

@@ -12,6 +12,8 @@ const ExitNoLibrary = 2
 type Sample struct {
 	DriverVersion string   `json:"driver_version,omitempty"`
 	Devices       []Device `json:"devices"`
+	// DeviceErrors tells why the GPUs that NVML lists but the helper cannot read are missing from Devices.
+	DeviceErrors []string `json:"device_errors,omitempty"`
 }
 
 // Device holds the metric values of one GPU and of the processes that use it.

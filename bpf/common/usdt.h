@@ -9,7 +9,7 @@
 #include <common/barrier.h>
 #include <common/pin_internal.h>
 #include <common/usdt_types.h>
-#include <pid/pid.h>
+#include <pid/valid_pid.h>
 
 #include <common/maps/obi_usdt_ip_to_spec_id.h>
 #include <common/maps/obi_usdt_specs.h>

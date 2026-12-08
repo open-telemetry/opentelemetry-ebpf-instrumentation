@@ -17,7 +17,7 @@ based on the magic byte (classic vs flexible framing format).
 
 #### Classic Format (magic 0x80, 0x81, 0x82, 0x83)
 
-```
+```text
 Header (24 bytes):
   magic         => UINT8   (byte 0)
   opcode        => UINT8   (byte 1)
@@ -35,7 +35,7 @@ Header (24 bytes):
 Flexible framing (also called "Alt Format") allows additional framing extras to be included
 in the packet. The header interpretation of bytes 2-3 changes:
 
-```
+```text
 Header (24 bytes):
   magic              => UINT8   (byte 0)
   opcode             => UINT8   (byte 1)
@@ -260,7 +260,7 @@ SQL++ requests can be sent in two formats:
 
 **Form-encoded:**
 
-```
+```text
 statement=SELECT+*+FROM+users&query_context=default:`mybucket`.`myscope`
 ```
 

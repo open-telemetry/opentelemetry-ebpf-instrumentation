@@ -84,17 +84,6 @@ static __always_inline u8 copy_python_task_state(u64 pid_tgid,
     return 1;
 }
 
-static __always_inline u64 allocate_python_task_generation(void) {
-    const u32 key = 0;
-    u64 *counter = (u64 *)bpf_map_lookup_elem(&python_task_generation, &key);
-    if (!counter) {
-        return 0;
-    }
-
-    __sync_fetch_and_add(counter, 1);
-    return *counter;
-}
-
 typedef enum python_task_resolution {
     PYTHON_TASK_NOT_FOUND = 0,
     PYTHON_TASK_RESOLVED,

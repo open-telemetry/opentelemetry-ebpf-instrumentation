@@ -3,6 +3,16 @@ name: Rustls offset canary
 on:
   pull_request:
     branches: [main, release-*]
+    paths:
+      - ".github/workflows/rust-offset-canary.yml"
+      - "go.mod"
+      - "go.sum"
+      - "configs/offsets/rust/**"
+      - "configs/offsets/rust_*.json"
+      - "internal/dwarfutil/**"
+      - "internal/rustabi/**"
+      - "pkg/internal/ebpf/generictracer/rust_offsets.json"
+      - "scripts/rust-offsets/**"
   push:
     branches: [main, release-*]
 

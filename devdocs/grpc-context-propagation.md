@@ -14,7 +14,7 @@ Cross-process propagation is network-only.
 
 ### sk_msg Injection Chain
 
-```
+```text
 obi_packet_extender
   └─ detect_h2           — find HEADERS frame, extract stream_id
        └─ find_existing   — check if traceparent already exists in HPACK

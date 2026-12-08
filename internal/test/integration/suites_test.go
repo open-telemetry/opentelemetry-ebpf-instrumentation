@@ -7,7 +7,9 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	osexec "os/exec"
 	"path"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -23,6 +25,7 @@ import (
 // left the integration suite vulnerable to a compromise of the OBI ghcr
 // publish workflow swapping in a malicious image.
 const (
+	obiTestImgCurl       = "curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93"
 	obiTestImgJavaNative = "ghcr.io/open-telemetry/obi-testimg:java-native-0.1.5@sha256:0cbc4280dcf187a5d33a39dc1f2e8fc3d7cc6ad17533f859f9898292d9fb26c0"
 	obiTestImgJavaJar    = "ghcr.io/open-telemetry/obi-testimg:java-jar-0.1.5@sha256:7918fd747a6a1bd34f1fc1402a30fd6066e5e405296ad2b62070cf1488262cc4"
 	obiTestImgRust       = "ghcr.io/open-telemetry/obi-testimg:rust-0.1.5@sha256:bbfe374eae5ac96ef08fda0a8e28401775c7311f3b0d4fe510dec62852c3a58f"
@@ -241,6 +244,67 @@ func TestSuite_StaticCompilation(t *testing.T) {
 	require.NoError(t, err)
 
 	compose.Env = append(compose.Env, `TESTSERVER_DOCKERFILE_SUFFIX=_static`)
+	require.NoError(t, compose.Up())
+
+	config := ti.DefaultOBIConfig()
+
+	t.Run("RED metrics", testREDMetricsHTTP)
+	t.Run("HTTP traces", testHTTPTraces)
+	t.Run("GRPC traces", testGRPCTraces)
+	t.Run("GRPC RED metrics", testREDMetricsGRPC)
+	t.Run("Internal Prometheus metrics", func(t *testing.T) { ti.InternalPrometheusExport(t, config) })
+
+	runWeaverValidation(t)
+
+	require.NoError(t, compose.Close())
+}
+
+// x86-64-v3 CPU flags, as named in /proc/cpuinfo.
+var amd64v3CPUFlags = []string{"avx", "avx2", "bmi1", "bmi2", "f16c", "fma", "abm", "movbe", "xsave"}
+
+// dockerHostSupportsAMD64v3 inspects the CPU flags seen from inside a
+// container, since the Docker host may differ from the machine running the tests.
+func dockerHostSupportsAMD64v3(t *testing.T) bool {
+	t.Helper()
+
+	out, err := osexec.CommandContext(t.Context(), "docker", "run", "--rm", "--entrypoint", "cat",
+		obiTestImgCurl, "/proc/cpuinfo").Output()
+	require.NoError(t, err, "cannot read CPU flags from the Docker host")
+
+	flags := map[string]struct{}{}
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if !strings.HasPrefix(line, "flags") {
+			continue
+		}
+		for flag := range strings.FieldsSeq(line) {
+			flags[flag] = struct{}{}
+		}
+		break
+	}
+	for _, required := range amd64v3CPUFlags {
+		if _, ok := flags[required]; !ok {
+			t.Logf("Docker host CPU is missing flag %q", required)
+			return false
+		}
+	}
+
+	return true
+}
+
+// Same as Test suite, but the test image is built with GOAMD64=v3, so the Go
+// compiler emits VEX-encoded (AVX2/BMI2) instructions in the instrumented code.
+func TestSuite_GOAMD64v3(t *testing.T) {
+	if runtime.GOARCH != "amd64" {
+		t.Skip("GOAMD64 only affects amd64 builds")
+	}
+	if !dockerHostSupportsAMD64v3(t) {
+		t.Skip("Docker execution host lacks the x86-64-v3 CPU feature level")
+	}
+
+	compose, err := docker.ComposeSuite("docker-compose.yml", path.Join(pathOutput, "test-suite-goamd64v3.log"))
+	require.NoError(t, err)
+
+	compose.Env = append(compose.Env, `TESTSERVER_DOCKERFILE_SUFFIX=_goamd64v3`)
 	require.NoError(t, compose.Up())
 
 	config := ti.DefaultOBIConfig()

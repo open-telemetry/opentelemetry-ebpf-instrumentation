@@ -15,7 +15,7 @@ request that thread is serving.
 
 ## Enabling
 
-Tokio task tracking is off by default. Enable it in Config v2:
+Tokio task tracking and Rustls plaintext capture are off by default. Enable them in Config v2:
 
 ```yaml
 file_format: "1.0"
@@ -31,7 +31,7 @@ extensions:
 The switch exists only in Config v2, and Config v2 does not read `OTEL_EBPF_*`
 environment variables, so a Config v1 deployment has to migrate first: see the
 [Config v1 to v2 migration guide](config/version-2.0/migration.md). When the
-switch is off, OBI attaches no Tokio probe, shrinks the Rust maps to one entry
+switch is off, OBI attaches no Rust probe, shrinks the Rust maps to one entry
 at load, and traces a Rust service like any other native binary.
 
 ## Tasks that outlive their request
@@ -113,6 +113,32 @@ with the same context. OBI looks up the context when the write occurs, so a
 logger that queues records for a dedicated writer thread loses the originating
 task’s context.
 See [trace-log correlation](trace-log-correlation.md#rust-tokio-task-polls).
+
+## Rustls plaintext capture
+
+Rustls probes expose accepted plaintext writes and consumed plaintext reads to
+the generic protocol decoders. The probes bind Rustls cipher
+objects to sockets during encrypted I/O and refresh those bindings after packet
+processing. On Rustls 0.22.1+, the deframer's initialized buffer can also identify
+the socket that supplied encrypted input. Older versions rely on handshake writes.
+
+Capture requires identifiable Rustls versions, matching recorded offsets across
+feature variants, and retained symbols for binding.
+
+The focused live test covers both TLS directions, both HTTP versions, current-
+and multi-thread Tokio runtimes, keep-alive reuse, concurrent requests and
+application headers with the socket injector enabled:
+
+```sh
+cargo build --locked --manifest-path internal/test/integration/components/rustls/Cargo.toml
+go test -c -tags privileged_tests -o /tmp/obi-rustls.test ./pkg/internal/ebpf/generictracer
+sudo env OBI_RUSTLS_TEST_BINARY="$PWD/internal/test/integration/components/rustls/target/debug/obi-rustls-test" \
+  /tmp/obi-rustls.test -test.v -test.run '^TestRustlsPlaintextCapture$'
+```
+
+Use `cargo build --release` and `target/release/obi-rustls-test` to check optimized
+symbol retention. The fixture's pinned dependency graph is independent of the
+offset generator's fixtures.
 
 ## Rustls offset generation
 

@@ -1,6 +1,6 @@
 # OBI TCP based Protocols
 
-This directory contains documentation for the supported protocol parsers that OBI provides based on raw TCP packets.
+This directory contains documentation for the OBI protocol parsers based on raw TCP packets.
 
 ## Table Of Contents
 

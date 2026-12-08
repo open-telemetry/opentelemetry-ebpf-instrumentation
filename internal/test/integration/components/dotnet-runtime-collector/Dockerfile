@@ -2,9 +2,9 @@ ARG DOTNET_RUNTIME_IMAGE=mcr.microsoft.com/dotnet/runtime:8.0-bookworm-slim@sha2
 FROM mcr.microsoft.com/dotnet/sdk:9.0@sha256:f190d2dd9eef2899c91ac323caa0bd2b39334a5400ba93013e5199da39dad940 AS build
 
 WORKDIR /src
-COPY internal/test/integration/components/dotnet-runtime-metrics/*.csproj workload/
-COPY internal/test/integration/components/dotnet-runtime-collector/*.csproj collector/
-RUN dotnet restore workload && dotnet restore collector
+COPY internal/test/integration/components/dotnet-runtime-metrics/*.csproj internal/test/integration/components/dotnet-runtime-metrics/packages.lock.json workload/
+COPY internal/test/integration/components/dotnet-runtime-collector/*.csproj internal/test/integration/components/dotnet-runtime-collector/packages.lock.json collector/
+RUN dotnet restore workload --locked-mode && dotnet restore collector --locked-mode
 COPY internal/test/integration/components/dotnet-runtime-metrics/*.cs workload/
 COPY internal/test/integration/components/dotnet-runtime-collector/*.cs collector/
 RUN dotnet publish workload --no-restore -o /app/workload && \

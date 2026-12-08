@@ -130,7 +130,7 @@ jobs:
         with:
           name: oats-obi-image-${{ matrix.platform.arch }}-${{ github.run_id }}
           path: /tmp/hatest-obi.tar
-          retention-days: 1
+          retention-days: 4
           overwrite: true
 
   test:

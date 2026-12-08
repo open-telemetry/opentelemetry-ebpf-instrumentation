@@ -487,9 +487,9 @@ extensions:
             bytecode_instrumentation: false
           # Timeout for Java agent attachment.
           attach_timeout: 10s
-        # Rust Tokio task tracking: probes that carry a request's trace context from task
-        # to task in Tokio binaries. Off, a Rust service is traced like any other native
-        # binary and the Rust maps are shrunk at load.
+        # Experimental Tokio task tracking and Rustls plaintext capture.
+        # Carries trace context across Tokio tasks and exposes Rustls plaintext to
+        # generic protocol decoders.
         rust:
           enabled: false
           # Reserved; keep empty.

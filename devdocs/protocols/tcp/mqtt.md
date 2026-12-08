@@ -10,7 +10,7 @@ MQTT (Message Queuing Telemetry Transport) is a lightweight publish/subscribe me
 
 All MQTT packets start with a fixed header:
 
-```
+```text
 Fixed Header:
   packet_type   => 4 bits (high nibble of byte 0)
   flags         => 4 bits (low nibble of byte 0)
@@ -33,7 +33,7 @@ Control packets (CONNECT, CONNACK, PINGREQ, etc.) are parsed but ignored for spa
 
 ### PUBLISH Packet Format
 
-```
+```text
 Variable Header:
   topic_length  => UINT16 (big-endian)
   topic_name    => UTF-8 string
@@ -47,7 +47,7 @@ QoS level is extracted from the fixed header flags (bits 1-2).
 
 ### SUBSCRIBE Packet Format
 
-```
+```text
 Variable Header:
   packet_id     => UINT16
 

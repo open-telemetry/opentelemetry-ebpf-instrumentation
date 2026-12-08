@@ -8,7 +8,7 @@ PostgreSQL uses the [frontend/backend protocol (version 3)](https://www.postgres
 After the startup handshake, every message exchanged over the connection has the
 same shape:
 
-```
+```text
 [ 1 byte: message type ] [ 4 bytes: length ] [ ...body... ]
        e.g. 'Q'             big-endian Int32      payload
 ```

@@ -17,7 +17,7 @@
 #include <maps/active_ssl_read_args.h>
 #include <maps/active_ssl_write_args.h>
 
-#include <pid/pid.h>
+#include <pid/valid_pid.h>
 
 static __always_inline int ssl_size_to_int(size_t size) {
     return (int)min((size_t)__INT_MAX__, size);

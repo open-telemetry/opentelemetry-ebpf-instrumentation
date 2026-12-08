@@ -1,0 +1,31 @@
+[package]
+name = "obi-rustls-test"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+default = ["rustls_023"]
+rustls_020 = ["dep:tokio-rustls-020", "dep:rustls-020"]
+rustls_021 = ["dep:tokio-rustls-021", "dep:rustls-021"]
+rustls_022 = ["dep:tokio-rustls-022", "dep:rustls-022"]
+rustls_023 = ["dep:tokio-rustls-023", "dep:rustls-023"]
+
+[dependencies]
+tokio = { version = "=1.54.1", features = ["full"] }
+tokio-rustls-020 = { package = "tokio-rustls", version = "=0.23.4", optional = true }
+tokio-rustls-021 = { package = "tokio-rustls", version = "=0.24.1", optional = true }
+tokio-rustls-022 = { package = "tokio-rustls", version = "=0.25.0", optional = true }
+tokio-rustls-023 = { package = "tokio-rustls", version = "=0.26.6", optional = true }
+rustls-020 = { package = "rustls", version = "=0.20.9", optional = true }
+rustls-021 = { package = "rustls", version = "=0.21.12", optional = true }
+rustls-022 = { package = "rustls", version = "=0.22.4", optional = true }
+rustls-023 = { package = "rustls", version = "=0.23.48", optional = true }
+hyper = { version = "=1.12.0", features = ["client", "server", "http1", "http2"] }
+hyper-util = { version = "=0.1.21", features = ["tokio"] }
+http-body-util = "=0.1.5"
+bytes = "1"
+
+[profile.release]
+debug = 1
+strip = false
