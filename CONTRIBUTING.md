@@ -55,6 +55,12 @@ In addition, use the latest versions of the following components:
 Compiling OBI is a two-tier process: first, we need to build the eBPF code (written in C) and generate the Go bindings. There are two `Makefile` targets for that, `generate` and `docker-generate`. The difference between them is that `generate` will attempt to use the local clang/LLVM toolchain, whereas `docker-generate` pulls a Docker image containing all of the tooling required - this is also the target used by OBI's GitHub CI.
 Once the eBPF files have been generated, we can use the `compile` `Makefile` target to build the main binary.
 
+The embedded Java agent is committed as a text placeholder. `make compile` (also
+used by `make build`), `make dev`, and `make debug` build it from source with Docker when it
+is missing or still a placeholder. To use local Gradle instead, run
+`make java-build` first. After changing Java or JNI sources, rerun
+`make java-build` or `make java-docker-build` before compiling OBI.
+
 ```sh
 make docker-generate # or make generate
 make compile
@@ -67,6 +73,31 @@ A convenience `Makefile` target called `dev` which invokes both the generation a
 ```sh
 make dev
 ```
+
+#### Consuming OBI as a Go module
+
+OBI needs generated eBPF bindings and an embedded Java agent in addition to its
+Go sources. Go module downloads do not run the generation steps. The eBPF
+bindings are not committed to Git, so a module download alone is insufficient
+for a Linux build of OBI's instrumentation.
+
+Use the `obi-v<version>-source-generated.tar.gz` archive from the matching
+release, which includes both the eBPF artifacts and the source-built Java agent.
+Extract it and point the consuming module at that directory:
+
+```sh
+go mod edit -replace=go.opentelemetry.io/obi=/absolute/path/to/obi-source
+```
+
+When consuming a Git checkout instead, check out the desired revision and run
+`make docker-generate java-docker-build` in it before adding the replacement.
+With local eBPF and Java build tools installed, use `make generate java-build`.
+Rebuild the artifacts after their sources change. Do not build a distribution
+with the Java placeholder: Go compilation succeeds once BPF is generated, but
+agent-backed Java instrumentation will be unavailable.
+
+The [Collector Builder example](examples/otel-collector/README.md) uses local
+replacements for both OBI modules and follows the same preparation steps.
 
 #### Installing `clang-format` hooks
 
@@ -136,9 +167,13 @@ its test resources before and after the run. Its preparation step also deletes
 existing files under `testoutput/`, so save logs there elsewhere before running
 it. On a fresh checkout, run `make prereqs` first; it creates the test output
 directory and fetches the local Weaver schema registry required by these tests.
-Then run one test directly while iterating, for example:
+Build the embedded Java agent before running tests directly; the shared test
+image consumes the JAR exported by the canonical `javaagent.Dockerfile`.
+The `make integration-test` and `make integration-test-k8s` targets do this
+automatically. Then run one test directly while iterating, for example:
 
 ```sh
+make java-ensure-built
 go test -v -count=1 -run '^TestMultiProcess$' -timeout 60m ./internal/test/integration
 go test -v -count=1 -run '^TestSuite_ConfigV2Standalone$' -timeout 60m ./internal/test/integration
 ```
