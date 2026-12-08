@@ -187,6 +187,13 @@ section empty once drained.
   `count`. This changes the span names and `db.operation.name` on `db.client.operation.duration`,
   and `span.name` on the span metrics. Commands that don't go through a probed `Collection`
   method, such as `BulkWrite`, are now reported as well, which adds spans and metric series.
+- `server.address` and `server.port` are now opt-in on `http.server.request.duration`,
+  `http.server.request.body.size`, and `http.server.response.body.size`. By default, OTLP
+  aggregates these histograms across server addresses and ports, and Prometheus omits the
+  `server_address` and `server_port` labels. To restore the previous dimensions in both
+  exporters, add `server.address` and `server.port` to the `include` list for
+  `"http.server.*"` under `attributes.select` (`extensions.obi.capture.attributes.select` in
+  Config v2).
 - HTTP server spans and metrics now derive `server.address` from the captured HTTP request
   host, without its port, instead of the resolved service name. When the request host is
   unavailable, the OTLP attribute is omitted and the Prometheus label is empty.
