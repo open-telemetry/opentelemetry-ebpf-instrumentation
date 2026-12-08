@@ -1,0 +1,108 @@
+# Copyright The OpenTelemetry Authors
+# SPDX-License-Identifier: Apache-2.0
+
+import itertools
+import os
+import socket
+import struct
+import time
+from urllib.parse import urlparse
+
+from bson import BSON, decode_all
+
+
+class LegacyMongo:
+    def __init__(self):
+        uri = urlparse(os.environ.get("MONGO_URI", "mongodb://mongo:27017/"))
+        self.sock = socket.create_connection((uri.hostname, uri.port or 27017), timeout=5)
+        self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self.ids = itertools.count(10)
+
+    def send(self, opcode, body, split=False):
+        request_id = next(self.ids)
+        wire = struct.pack("<iiii", len(body) + 16, request_id, 0, opcode) + body
+        if split:
+            for chunk in (wire[:8], wire[8:16], wire[16:]):
+                self.sock.sendall(chunk)
+                time.sleep(0.02)
+        else:
+            self.sock.sendall(wire)
+        return request_id
+
+    def read(self, size):
+        data = bytearray()
+        while len(data) < size:
+            chunk = self.sock.recv(min(size - len(data), 1024))
+            if not chunk:
+                raise RuntimeError("MongoDB closed the legacy connection")
+            data.extend(chunk)
+        return bytes(data)
+
+    def reply(self, request_id):
+        size, _, response_to, opcode = struct.unpack("<iiii", self.read(16))
+        if opcode != 1 or response_to != request_id or not 36 <= size <= 48 * 1024 * 1024:
+            raise RuntimeError("Invalid legacy MongoDB reply header")
+        body = self.read(size - 16)
+        flags, cursor, _, count = struct.unpack("<iqii", body[:20])
+        docs = decode_all(body[20:])
+        if len(docs) != count or flags & 3:
+            raise RuntimeError(f"Legacy MongoDB query failed: {docs}")
+        return cursor, docs
+
+    def query(self, namespace, query, batch_size=2, split=False):
+        body = struct.pack("<i", 0) + namespace.encode() + b"\0"
+        body += struct.pack("<ii", 0, batch_size) + BSON.encode(query)
+        return self.reply(self.send(2004, body, split))
+
+    def command(self, command):
+        _, docs = self.query("legacydb.$cmd", command, batch_size=-1)
+        if len(docs) != 1 or docs[0].get("ok") != 1 or docs[0].get("err"):
+            raise RuntimeError(f"Legacy MongoDB command failed: {docs}")
+        return docs[0]
+
+    def exercise(self):
+        # An 81-byte MongoDB request with ID ten resembles a PostgreSQL Q frame.
+        probe = {"ping": 1, "comment": ""}
+        overhead = 16 + 4 + len(b"legacydb.$cmd\0") + 8 + len(BSON.encode(probe))
+        probe["comment"] = "x" * (81 - overhead)
+        self.command(probe)
+        namespace = b"legacydb.legacyitems\0"
+        self.send(2006, struct.pack("<i", 0) + namespace + struct.pack("<i", 0) + BSON.encode({}))
+        self.command({"getLastError": 1})
+        documents = b"".join(BSON.encode({"_id": i, "value": "x" * 2048}) for i in range(3))
+        self.send(2002, struct.pack("<i", 0) + namespace + documents, split=True)
+        self.command({"getLastError": 1})
+        self.send(2001, struct.pack("<i", 0) + namespace + struct.pack("<i", 0)
+                  + BSON.encode({"_id": 0}) + BSON.encode({"$set": {"updated": True}}))
+        self.command({"getLastError": 1})
+
+        cursor, docs = self.query("legacydb.legacyitems", {}, split=True)
+        if len(docs) != 2 or cursor == 0:
+            raise RuntimeError("Expected a legacy cursor after the first batch")
+        get_more = struct.pack("<i", 0) + namespace + struct.pack("<iq", 1, cursor)
+        _, docs = self.reply(self.send(2005, get_more))
+        if len(docs) != 1:
+            raise RuntimeError("Expected the remaining legacy cursor document")
+
+        self.command({"count": "legacyitems"})
+        cursor, _ = self.query("legacydb.legacyitems", {})
+        if cursor == 0:
+            raise RuntimeError("Expected a cursor to kill")
+        self.send(2007, struct.pack("<iiq", 0, 1, cursor))
+        # Keep the socket open: killCursors telemetry must not depend on close.
+        return {"legacy_opcodes": [2001, 2002, 2004, 2005, 2006, 2007]}
+
+
+client = None
+
+
+def exercise_legacy():
+    global client
+    if client is None:
+        client = LegacyMongo()
+    try:
+        return client.exercise()
+    except Exception:
+        client.sock.close()
+        client = None
+        raise

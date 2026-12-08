@@ -187,6 +187,10 @@ section empty once drained.
   `count`. This changes the span names and `db.operation.name` on `db.client.operation.duration`,
   and `span.name` on the span metrics. Commands that don't go through a probed `Collection`
   method, such as `BulkWrite`, are now reported as well, which adds spans and metric series.
+- MongoDB legacy wire operations now add client spans and `db.client.operation.duration`
+  series, including `getMore` and `killCursors`. Replyless legacy writes and cursor kills
+  report captured send duration with span status unset; they do not confirm server success.
+  A subsequent `getLastError` is reported separately. See [MongoDB](protocols/tcp/mongodb.md).
 - HTTP server spans and metrics now derive `server.address` from the captured HTTP request
   host, without its port, instead of the resolved service name. When the request host is
   unavailable, the OTLP attribute is omitted and the Prometheus label is empty.

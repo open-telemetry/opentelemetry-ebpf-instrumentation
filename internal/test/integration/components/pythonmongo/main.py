@@ -2,10 +2,15 @@ from fastapi import FastAPI
 import os
 import uvicorn
 from pymongo import MongoClient
+from legacy import exercise_legacy
 
 app = FastAPI()
 
 client = None
+
+@app.get("/mongo-legacy")
+async def legacy_query():
+    return exercise_legacy()
 
 @app.get("/mongo")
 async def query():

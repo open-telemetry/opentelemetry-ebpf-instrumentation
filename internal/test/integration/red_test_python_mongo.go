@@ -149,6 +149,33 @@ func testREDMetricsPythonMongoOnly(t *testing.T) {
 	}
 }
 
+func testREDMetricsPythonMongoLegacy(t *testing.T) {
+	testCase := TestCase{
+		Route: "http://localhost:8381", Subpath: "mongo-legacy", Comm: "main", Namespace: "integration-test",
+	}
+	for _, op := range []string{"insert", "update", "delete", "find", "getMore", "count", "killCursors"} {
+		span := TestCaseSpan{
+			Name: op + " legacyitems",
+			Attributes: []attribute.KeyValue{
+				attribute.String("db.system.name", "mongodb"),
+				attribute.String("db.operation.name", op),
+				attribute.String("span.kind", "client"),
+				attribute.Int("server.port", 27017),
+			},
+		}
+		if op == "killCursors" {
+			span.Name = "killCursors"
+		} else {
+			span.Attributes = append(span.Attributes,
+				attribute.String("db.namespace", "legacydb"),
+				attribute.String("db.collection.name", "legacyitems"))
+		}
+		testCase.Spans = append(testCase.Spans, span)
+	}
+	waitForMongoTestComponents(t, testCase.Route, "/"+testCase.Subpath)
+	testREDMetricsForPythonMongoLibrary(t, testCase)
+}
+
 func waitForMongoTestComponents(t *testing.T, url string, subpath string) {
 	pq := promtest.Client{HostPort: prometheusHostPort}
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {

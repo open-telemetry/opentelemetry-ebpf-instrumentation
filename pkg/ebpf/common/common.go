@@ -441,7 +441,7 @@ func isASCIIDecimal(field []byte) bool {
 func (ctx *EBPFEventContext) NewParseContext(cfg *config.EBPFTracer, spansChan *msg.Queue[[]request.Span], filter ServiceFilter) *EBPFParseContext {
 	parseCtx := NewEBPFParseContext(cfg, spansChan, filter)
 	if ctx.Instrumentations.ISO8583Enabled() {
-		parseCtx.tcpMultiplex.protocols = []tcpMultiplexProtocol{iso8583Protocol}
+		parseCtx.tcpMultiplex.protocols = append(parseCtx.tcpMultiplex.protocols, iso8583Protocol)
 	}
 	return parseCtx
 }
@@ -547,6 +547,7 @@ func NewEBPFParseContext(cfg *config.EBPFTracer, spansChan *msg.Queue[[]request.
 	}
 
 	parseCtx := &EBPFParseContext{
+		tcpMultiplex:               tcpMultiplex{protocols: []tcpMultiplexProtocol{mongoLegacyProtocol}},
 		protocolDebug:              protocolDebug,
 		h2c:                        h2c,
 		redisDBCache:               redisDBCache,
