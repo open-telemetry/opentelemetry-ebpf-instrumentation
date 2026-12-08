@@ -74,6 +74,16 @@ static __always_inline void read_request_buf(http_info_t *info, const call_proto
     bpf_probe_read(info->buf, info_buf_len, (void *)args->u_buf);
 }
 
+// The tcp_sendmsg and unix_stream_sendmsg kretprobes count plain sends exactly, so a
+// response buffer adds to the response length here only when it is not one of those.
+static __always_inline u32 http_response_buf_len(const call_protocol_args_t *args) {
+    if (args->direction == TCP_SEND && args->ssl == NO_SSL) {
+        return 0;
+    }
+
+    return args->user_buf ? args->user_len : (u32)args->bytes_len;
+}
+
 // Here we keep information on the packets passing through the socket filter
 typedef struct protocol_info {
     u32 hdr_len;

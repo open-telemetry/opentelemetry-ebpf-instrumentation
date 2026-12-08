@@ -214,7 +214,7 @@ static __always_inline void force_finish_http(http_info_t *info,
 
 static __always_inline void update_http_sent_len(pid_connection_info_t *pid_conn, int sent_len) {
     http_info_t *info = bpf_map_lookup_elem(&ongoing_http, pid_conn);
-    if (info) {
+    if (info && http_response_direction(info, TCP_SEND)) {
         info->resp_len += sent_len;
     }
 }
@@ -370,8 +370,9 @@ static __always_inline void process_http_request(http_info_t *info,
     info->task_tid = self_key.tid;
 }
 
-static __always_inline void process_http_response(http_info_t *info, const unsigned char *buf) {
-    info->resp_len = 0;
+static __always_inline void
+process_http_response(http_info_t *info, const unsigned char *buf, u32 response_len) {
+    info->resp_len = response_len;
     info->end_monotime_ns = bpf_ktime_get_ns();
     // An earlier buffer on this connection may have been marked as the response arriving
     // unparsed. This one parsed, so the record carries a status after all.
@@ -395,8 +396,9 @@ static __always_inline void handle_http_response(unsigned char *small_buf,
                                                  pid_connection_info_t *pid_conn,
                                                  http_info_t *info,
                                                  int orig_len,
+                                                 u32 response_len,
                                                  lw_thread_t lw_thread) {
-    process_http_response(info, small_buf);
+    process_http_response(info, small_buf, response_len);
     if (info->type == k_event_type_http_request) {
         // 100 and 103 leave the status unset: the request is still running.
         if (info->status) {
@@ -1225,8 +1227,12 @@ static __always_inline int __obi_protocol_http(struct pt_regs *ctx) {
 
         return 0;
     } else if ((args->packet_type == PACKET_TYPE_RESPONSE) && (info->status == 0)) {
-        handle_http_response(
-            args->small_buf, &args->pid_conn, info, args->bytes_len, args->lw_thread);
+        handle_http_response(args->small_buf,
+                             &args->pid_conn,
+                             info,
+                             args->bytes_len,
+                             http_response_buf_len(args),
+                             args->lw_thread);
         http_send_large_buffer(ctx,
                                info,
                                &args->pid_conn,
@@ -1248,7 +1254,7 @@ static __always_inline int __obi_protocol_http(struct pt_regs *ctx) {
                                k_large_buf_action_append);
     } else if (still_responding(info)) {
         info->end_monotime_ns = bpf_ktime_get_ns();
-        info->resp_len += args->bytes_len;
+        info->resp_len += http_response_buf_len(args);
         http_send_large_buffer(ctx,
                                info,
                                &args->pid_conn,

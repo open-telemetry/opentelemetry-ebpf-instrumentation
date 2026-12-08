@@ -199,7 +199,7 @@ static __always_inline int handle_buf_with_args(void *ctx, bool use_bpf_loop) {
 
                 if (unparsed_response) {
                     note_unread_response(info, bpf_ktime_get_ns());
-                    info->resp_len += args->bytes_len;
+                    info->resp_len += http_response_buf_len(args);
                     if (info->type == k_event_type_http_request) {
                         rust_end_server_span(&info->tp);
                         mark_http_server_thread_trace_response_sent(info);
@@ -209,7 +209,7 @@ static __always_inline int handle_buf_with_args(void *ctx, bool use_bpf_loop) {
                 } else if (responding) {
                     info->end_monotime_ns = bpf_ktime_get_ns();
                     bpf_d_printk("bytes_len=%d, new_bytes=%d", info->resp_len, args->bytes_len);
-                    info->resp_len += args->bytes_len;
+                    info->resp_len += http_response_buf_len(args);
                 }
 
                 http_send_large_buffer(ctx,
