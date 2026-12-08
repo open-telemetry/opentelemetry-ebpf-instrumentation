@@ -270,9 +270,15 @@ func compareAPIProjection(oldAPI, candidateAPI *apiSnapshot, version, platform s
 		}
 		reason := ""
 		var contextType types.Type
-		if uncertainTypeIdentity(beforeObj, afterObj, readable) {
-			reason = "Naming an anonymous struct with private fields requires source compatibility review."
+		if oldStruct := replacedAnonymousStruct(beforeMember, afterMember); oldStruct != nil {
+			// The diagnostic names the replacement type but omits its fields.
 			contextType = afterMember.Type()
+			for field := range oldStruct.Fields() {
+				if !field.Exported() {
+					reason = "Naming an anonymous struct with private fields requires source compatibility review."
+					break
+				}
+			}
 		}
 		// "<constant>: value changed from <old> to <new>" identifies a value
 		// change, but cannot tell us whether its documented meaning is preserved.
@@ -349,40 +355,19 @@ func describeAPIObject(obj types.Object) string {
 	return text
 }
 
-// Consumers cannot spell an anonymous struct containing another package's
-// private fields. apidiff's nominal-type warning alone cannot establish whether
-// naming that struct breaks source compatibility, so leave it unclassified.
-func uncertainTypeIdentity(before, after types.Object, identifier string) bool {
+func replacedAnonymousStruct(before, after types.Object) *types.Struct {
 	if before == nil || after == nil {
-		return false
+		return nil
 	}
-	_, members, found := strings.Cut(identifier, ".")
-	if !found {
-		return false
-	}
-	oldType, newType := before.Type(), after.Type()
-	for member := range strings.SplitSeq(members, ".") {
-		oldField, _, _ := types.LookupFieldOrMethod(oldType, true, before.Pkg(), member)
-		newField, _, _ := types.LookupFieldOrMethod(newType, true, after.Pkg(), member)
-		if oldField == nil || newField == nil {
-			return false
-		}
-		oldType, newType = types.Unalias(oldField.Type()), types.Unalias(newField.Type())
-	}
-	oldStruct, anonymous := oldType.(*types.Struct)
-	newNamed, named := newType.(*types.Named)
+	oldStruct, anonymous := types.Unalias(before.Type()).(*types.Struct)
+	newNamed, named := types.Unalias(after.Type()).(*types.Named)
 	if !anonymous || !named {
-		return false
+		return nil
 	}
 	if _, ok := newNamed.Underlying().(*types.Struct); !ok {
-		return false
+		return nil
 	}
-	for field := range oldStruct.Fields() {
-		if !field.Exported() {
-			return true
-		}
-	}
-	return false
+	return oldStruct
 }
 
 func objectParams(obj types.Object) *types.TypeParamList {

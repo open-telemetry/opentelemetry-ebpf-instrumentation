@@ -221,11 +221,32 @@ func TestCoreModulePaths(t *testing.T) {
 	}
 }
 
-func TestAttributionOfMethodsAndPackageNames(t *testing.T) {
+func TestAttributionOfAPIChanges(t *testing.T) {
 	for _, tc := range []struct {
 		name, released, target, candidate, consumer string
 		introduced, existing                        int
 	}{
+		{
+			name:      "changed named replacement field",
+			released:  "package public;type Event struct{Pid struct{ID int}}",
+			target:    "package public;type PID struct{ID int};type Event struct{Pid PID}",
+			candidate: "package public;type PID struct{ID string};type Event struct{Pid PID}",
+			consumer:  "var e public.Event;var id int = e.Pid.ID;_=id", introduced: 1, existing: 1,
+		},
+		{
+			name:      "inherited named replacement",
+			released:  "package public;type Event struct{Pid struct{ID int}}",
+			target:    "package public;type PID struct{ID int};type Event struct{Pid PID}",
+			candidate: "package public;type PID struct{ID int};type Event struct{Pid PID}",
+			consumer:  "var e public.Event;var id int = e.Pid.ID;_=id", existing: 2,
+		},
+		{
+			name:      "changed private named replacement field",
+			released:  "package public;type Event struct{Pid struct{ID int}}",
+			target:    "package public;type pid struct{ID int};type Event struct{Pid pid}",
+			candidate: "package public;type pid struct{ID string};type Event struct{Pid pid}",
+			consumer:  "var e public.Event;var id int = e.Pid.ID;_=id", introduced: 1,
+		},
 		{
 			name:      "changed added method signature",
 			released:  "package public;type I interface{A()}",
