@@ -32,7 +32,7 @@ jobs:
       # Pin authenticated code independently of the PR checkout; update when changing the fetcher.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ce935251c5dd940b56a89c65973a4a0faa4990d8
+          ref: 6b5b2ae0ff6aedc4972ca7a3781f70f1b003dc1b
           path: compatibility-tools
           sparse-checkout: scripts/compatibility-release-metadata.py
           sparse-checkout-cone-mode: false
