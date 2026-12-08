@@ -4,9 +4,13 @@
 package harvest
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -225,6 +229,50 @@ module.exports = router
 			},
 			routes: []string{"/book/:id"},
 		},
+		{
+			name: "router exported through an alias of its route chain",
+			files: map[string]string{
+				"index.js": `
+import book from './book'
+app.use('/book', book)
+`,
+				"book.js": `
+const router = Router()
+const routes = router.get('/:id', handler)
+export default routes
+`,
+			},
+			routes: []string{"/book/:id"},
+		},
+		{
+			name: "router in an array of callbacks",
+			files: map[string]string{
+				"index.js": `
+const book = require('./book')
+app.use('/book', [auth, book])
+`,
+				"book.js": `
+const router = Router()
+router.get('/:id', handler)
+module.exports = router
+`,
+			},
+			routes: []string{"/book/:id"},
+		},
+		{
+			// Hono shares the routes of a router with its basePath aliases
+			name: "base path alias mounted on another router",
+			files: map[string]string{
+				"index.ts": `
+const app = new Hono()
+const base = new Hono()
+const v1 = base.basePath('/v1')
+v1.get('/book/:id', handler)
+app.route('/api', v1)
+`,
+			},
+			routes: []string{"/api/v1/book/:id"},
+		},
 	}
 
 	for _, tt := range tests {
@@ -312,4 +360,41 @@ app.get('/health', handler)
 	})
 
 	assert.ElementsMatch(t, []string{"/health", "/:id"}, routes)
+}
+
+// A walk that meets a mount cycle is not memoized, but must still visit each
+// router once rather than every path to it
+func TestMountCycleThroughDiamond(t *testing.T) {
+	var source strings.Builder
+	for i := range 25 {
+		fmt.Fprintf(&source, "r%d.route('/a', r%d)\nr%d.route('/b', r%d)\n", i, i+1, i, i+1)
+	}
+	source.WriteString("r25.get('/leaf', h)\nr25.route('/back', r0)\napp.get('/health', h)\n")
+
+	extractor := NewRouteExtractor()
+	require.NoError(t, extractor.ScanDirectory(t.Context(), writeJSApp(t, oneFile("index.ts", source.String()))))
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	routes, err := extractor.GetHarvestedRoutes(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/health"}, routes)
+}
+
+func TestMountPrefixBytesAreBounded(t *testing.T) {
+	prefix := "/" + strings.Repeat("x", 1024)
+	var source strings.Builder
+	for i := range 256 {
+		fmt.Fprintf(&source, "r%d.route('%s', r%d)\n", i, prefix, i+1)
+	}
+	source.WriteString("r256.get('/leaf', h)\n")
+
+	extractor := NewRouteExtractor()
+	require.NoError(t, extractor.ScanDirectory(t.Context(), writeJSApp(t, oneFile("index.ts", source.String()))))
+
+	g := extractor.newMountGraph()
+	for _, r := range extractor.routes {
+		g.mountedRoutes(t.Context(), r, r.Path)
+	}
+	assert.LessOrEqual(t, g.bytes, maxMountPrefixBytes)
 }

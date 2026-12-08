@@ -21,8 +21,10 @@ const (
 	// ends import cycles
 	maxModuleHops = 32
 
-	// prefix joins the expansion of all the mounts may spend
+	// routers walked and prefixes joined by the expansion of all the mounts
 	maxMountPrefixWork = 1 << 16
+	// bytes of the prefixes the expansion of all the mounts may build
+	maxMountPrefixBytes = 1 << 20
 )
 
 // extensions of the sources the scan reads, in module resolution order
@@ -36,7 +38,6 @@ var (
 	// router, require('./router'), router.member, require('./routes').member
 	mountChildPattern = regexp.MustCompile(`^(?:require\(\s*['"]([^'"]+)['"]\s*\)|([\w$]+))(?:\.([\w$]+))?$`)
 
-	jsIdentifierPattern = regexp.MustCompile(`^[\w$]+$`)
 	// one entry of an import/export/destructuring list: name, name as alias, name: alias
 	bindingNamePattern = regexp.MustCompile(`^([\w$]+)(?:\s*(?:as|:)\s*([\w$]+))?$`)
 
@@ -148,6 +149,10 @@ type mountScan struct {
 	// own prefix of a router declared as new Hono().basePath(p), empty when
 	// basePath is called later in its chain
 	basePaths map[moduleNode]string
+	// router a basePath alias is made from: const v1 = base.basePath(p)
+	basePathAliases map[moduleNode]string
+	// router a variable holds as is: const routes = router.get(...)
+	routerAliases map[moduleNode]string
 	// names bound more than once in a file (declared or imported): they may
 	// hold several routers, which cannot be told apart
 	ambiguous map[moduleNode]bool
@@ -167,10 +172,12 @@ type mountScan struct {
 
 func newMountScan() *mountScan {
 	return &mountScan{
-		modules:   map[string]*jsModule{},
-		basePaths: map[moduleNode]string{},
-		ambiguous: map[moduleNode]bool{},
-		bound:     map[string]struct{}{},
+		modules:         map[string]*jsModule{},
+		basePaths:       map[moduleNode]string{},
+		basePathAliases: map[moduleNode]string{},
+		routerAliases:   map[moduleNode]string{},
+		ambiguous:       map[moduleNode]bool{},
+		bound:           map[string]struct{}{},
 	}
 }
 
@@ -224,9 +231,16 @@ func (s *mountScan) collect(line string, fresh int) string {
 func (s *mountScan) followLink(frame int, link string) {
 	f := &s.chain[frame]
 	if f.declares != "" && !receiverLinkPattern.MatchString(link) {
-		f.name = f.declares
+		s.chainOnDeclared(f)
 	}
 	f.unchained = false
+}
+
+// chainOnDeclared makes the rest of a chain apply to the router the statement
+// declares, which then holds another router than its alias
+func (s *mountScan) chainOnDeclared(f *chainFrame) {
+	f.name = f.declares
+	delete(s.routerAliases, moduleNode{s.file, f.declares})
 }
 
 // chainOwner tracks method chains by indentation: formatters indent the links
@@ -259,6 +273,7 @@ func (s *mountScan) chainOwner(indent int, trimmed string) int {
 			// route methods return their receiver, so the chain of
 			// const route = app declares app's routes
 			frame.name = alias
+			s.routerAliases[moduleNode{s.file, name}] = alias
 		}
 	}
 	s.chain = append(s.chain, frame)
@@ -277,12 +292,54 @@ func cutJSLineComment(line string) string {
 	return line
 }
 
+// jsReceiverChain returns Y when expr is Y followed by links that all return
+// their receiver: router.get('/', h).post('/', h)
+func jsReceiverChain(expr string) string {
+	name, rest := jsIdentifierPrefix(expr)
+	if name == "" || rest == "" {
+		return ""
+	}
+
+	for rest != "" && rest != ";" {
+		if !receiverLinkPattern.MatchString(rest) {
+			return ""
+		}
+		end := endOfJSCall(rest, strings.IndexByte(rest, '('))
+		if end < 0 {
+			return ""
+		}
+		rest = strings.TrimLeft(rest[end+1:], " \t")
+	}
+	return name
+}
+
+// endOfJSCall returns the offset of the parenthesis that closes the one at
+// open, outside strings, or -1
+func endOfJSCall(s string, open int) int {
+	depth := 0
+	for i := open; i < len(s); i++ {
+		switch s[i] {
+		case '\'', '"', '`':
+			i = endOfJSString(s, i)
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
 func isJSChainLink(trimmed string) bool {
 	return strings.HasPrefix(trimmed, ".") && !strings.HasPrefix(trimmed, "...")
 }
 
 // jsChainHead classifies the initializer of a declaration: a lone identifier
-// (const X = Y) is an alias of Y, a constructor call (new Hono()) creates a
+// (const X = Y) is an alias of Y, and so is Y with links that return their
+// receiver (const X = Y.get(...)); a constructor call (new Hono()) creates a
 // router, and anything else already has links chained on it.
 func jsChainHead(statement string) (alias string, unchained bool) {
 	init := jsInitializer(statement)
@@ -291,6 +348,9 @@ func jsChainHead(statement string) (alias string, unchained bool) {
 	}
 	if name := strings.TrimSuffix(init, ";"); isJSIdentifier(name) {
 		return name, true
+	}
+	if name := jsReceiverChain(init); name != "" {
+		return name, false
 	}
 	if !strings.HasPrefix(init, "new") && !strings.Contains(init, "createApp") {
 		return "", false
@@ -451,22 +511,6 @@ func forEachDeclaredName(code, keyword string, fn func(string)) {
 	}
 }
 
-// jsParenDepth returns depth after the parentheses of a line outside strings,
-// for a line that holds no mount call and continues none
-func jsParenDepth(line string, depth int) int {
-	for i := 0; i < len(line); i++ {
-		switch line[i] {
-		case '\'', '"', '`':
-			i = endOfJSString(line, i)
-		case '(':
-			depth++
-		case ')':
-			depth = max(depth-1, 0)
-		}
-	}
-	return depth
-}
-
 // keepOpenCalls keeps the text of the calls still open for the next line, up
 // to maxJSStatementBytes
 func (s *mountScan) keepOpenCalls() {
@@ -545,9 +589,9 @@ func (s *mountScan) openMountCall(physical string, m []int, frame, chainEnd int,
 	return openMountCall{returns: parent, record: func(args []string) { s.addUse(file, parent, args) }}
 }
 
-// openBasePath handles Hono's basePath(prefix) in a declaration. On a new
-// router (const X = new Hono().basePath(p)) it sets X's own prefix; on an
-// existing router (const X = Y.basePath(p)) it mounts X on Y. Later in a
+// openBasePath handles Hono's basePath(prefix) in a declaration. It sets X's
+// own prefix, which on an existing router (const X = Y.basePath(p)) adds to
+// Y's, as X shares the routes and mounts of Y. Later in a
 // chain, the prefix applies only to the links after it, while Hono shares the
 // router across basePath: X's routes cannot be split, so they are dropped.
 // Outside a declaration, the links after it are made on a router nothing names.
@@ -566,7 +610,7 @@ func (s *mountScan) openBasePath(head string, frame int) func([]string) {
 		if f.name != f.declares {
 			alias = f.name
 		}
-		f.name = declares
+		s.chainOnDeclared(f)
 	}
 	if declares == "" {
 		return nil
@@ -579,13 +623,14 @@ func (s *mountScan) openBasePath(head string, frame int) func([]string) {
 		return nil
 	}
 	return func(args []string) {
-		switch {
-		case len(args) != 1:
+		if len(args) != 1 {
 			s.basePaths[node] = ""
-		case alias == "":
-			s.basePaths[node] = args[0]
-		default:
-			s.mounts = append(s.mounts, routeMount{file: file, parent: alias, child: mountChild{local: declares}, prefix: args[0]})
+			return
+		}
+
+		s.basePaths[node] = args[0]
+		if alias != "" {
+			s.basePathAliases[node] = alias
 		}
 	}
 }
@@ -601,23 +646,42 @@ func (s *mountScan) addRoute(file, parent string, args []string) {
 	}
 }
 
-// addUse records Express's parent.use([path], callbacks...). Whether a
-// callback is a router or a middleware is only known after the scan. Without
-// a path, the first argument is kept as the prefix: it mounts at the root
-// only when it is a router.
+// addUse records Express's parent.use([path], callbacks...), where an array
+// of callbacks stands for its elements. Whether a callback is a router or a
+// middleware is only known after the scan. Without a path, the first argument
+// is kept as the prefix: it mounts at the root only when it is a router.
 func (s *mountScan) addUse(file, parent string, args []string) {
 	prefix := args[0]
 	if prefix == "" {
 		return
 	}
-	if isJSQuote(prefix[0]) || prefix[0] == '[' || prefix[0] == '/' {
+	if isJSQuote(prefix[0]) || prefix[0] == '/' || isJSPathArray(prefix) {
 		args = args[1:]
 	}
 	for _, arg := range args {
-		if child, ok := parseMountChild(arg); ok {
-			s.mounts = append(s.mounts, routeMount{file: file, parent: parent, child: child, prefix: prefix})
+		for _, callback := range jsArrayElements(arg) {
+			if child, ok := parseMountChild(callback); ok {
+				s.mounts = append(s.mounts, routeMount{file: file, parent: parent, child: child, prefix: prefix})
+			}
 		}
 	}
+}
+
+// isJSPathArray reports whether an array argument lists paths rather than
+// callbacks, by its first element
+func isJSPathArray(arg string) bool {
+	if !strings.HasPrefix(arg, "[") {
+		return false
+	}
+	first := jsArrayElements(arg)[0]
+	return first != "" && isJSQuote(first[0])
+}
+
+func jsArrayElements(arg string) []string {
+	if strings.HasPrefix(arg, "[") && strings.HasSuffix(arg, "]") {
+		return splitJSArguments(arg[1 : len(arg)-1])
+	}
+	return []string{arg}
 }
 
 func parseMountChild(arg string) (mountChild, bool) {
@@ -737,7 +801,7 @@ func (s *mountScan) addImportClause(m *jsModule, clause, spec string) {
 		clause = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(namespace), "as"))
 	}
 
-	if jsIdentifierPattern.MatchString(clause) {
+	if isJSIdentifier(clause) {
 		m.addImport(clause, importRef{spec: spec, name: defaultExport})
 		s.bind(clause)
 	}
@@ -873,11 +937,20 @@ type mountGraph struct {
 	// files mounted through an export that cannot be resolved, so none of
 	// their routes can be placed under a prefix
 	unresolvedFiles map[string]struct{}
-	// prefixes of the routers whose expansion met no mount cycle
-	memo map[moduleNode][]string
-	work int
+	basedOn         map[moduleNode]moduleNode
+	// prefixes of the routers whose walk met no mount cycle
+	memo  map[moduleNode][]string
+	work  int
+	bytes int
 	// every route and mount naming an import takes the same walk
 	followed map[followedImport]followResult
+}
+
+// prefixWalk is the state of the walk of the prefixes of one router
+type prefixWalk struct {
+	visiting map[moduleNode]struct{}
+	// prefixes of the routers whose walk was cut
+	cut map[moduleNode][]string
 }
 
 type followedImport struct {
@@ -897,6 +970,7 @@ func (e *RouteExtractor) newMountGraph() *mountGraph {
 		routers:         map[moduleNode]bool{},
 		incoming:        map[moduleNode][]mountEdge{},
 		unresolvedFiles: map[string]struct{}{},
+		basedOn:         map[moduleNode]moduleNode{},
 		memo:            map[moduleNode][]string{},
 		followed:        map[followedImport]followResult{},
 	}
@@ -912,6 +986,12 @@ func (e *RouteExtractor) newMountGraph() *mountGraph {
 	}
 	for node := range g.basePaths {
 		g.routers[node] = true
+	}
+	for node, alias := range g.basePathAliases {
+		if base, _, ok := g.resolve(node.file, "", alias, ""); ok {
+			g.basedOn[node] = base
+			g.routers[base] = true
+		}
 	}
 	for _, m := range g.mounts {
 		if parent, _, ok := g.resolve(m.file, "", m.parent, ""); ok {
@@ -941,7 +1021,8 @@ func (g *mountGraph) addMount(m routeMount) {
 	parent, _, parentFound := g.resolve(m.file, "", m.parent, "")
 	prefixes, prefixKnown := g.mountPrefixes(m.file, m.prefix)
 
-	g.incoming[child] = append(g.incoming[child], mountEdge{
+	base, _, _ := g.baseRouter(child)
+	g.incoming[base] = append(g.incoming[base], mountEdge{
 		parent:   parent,
 		prefixes: prefixes,
 		known:    parentFound && prefixKnown && !g.ambiguous[child],
@@ -960,12 +1041,13 @@ func (g *mountGraph) resolve(file, spec, ident, member string) (node moduleNode,
 			return moduleNode{}, "", false
 		}
 
-		imported, ok := g.modules[file].importOf(ident)
-		if !ok || g.ambiguous[moduleNode{file, ident}] {
+		local := g.unalias(moduleNode{file, ident})
+		imported, ok := g.modules[file].importOf(local.name)
+		if !ok || g.ambiguous[local] {
 			if member != "" {
 				return moduleNode{}, "", false
 			}
-			return moduleNode{file: file, name: ident}, file, true
+			return local, file, true
 		}
 
 		spec = imported.spec
@@ -1004,6 +1086,7 @@ func (g *mountGraph) walkImport(file string, ref importRef) (moduleNode, string,
 		if !found {
 			return moduleNode{}, target, false
 		}
+		node = g.unalias(node)
 
 		next, imported := g.modules[target].importOf(node.name)
 		if !imported || g.ambiguous[node] {
@@ -1013,6 +1096,18 @@ func (g *mountGraph) walkImport(file string, ref importRef) (moduleNode, string,
 	}
 
 	return moduleNode{}, "", false
+}
+
+// unalias returns the variable that holds the router an alias holds
+func (g *mountGraph) unalias(node moduleNode) moduleNode {
+	for range maxModuleHops {
+		name, ok := g.routerAliases[node]
+		if !ok || g.ambiguous[node] {
+			return node
+		}
+		node.name = name
+	}
+	return node
 }
 
 func (g *mountGraph) exportedNode(file, name string) (moduleNode, bool) {
@@ -1088,11 +1183,7 @@ func (g *mountGraph) mountPrefixes(file, arg string) ([]string, bool) {
 }
 
 func literalMountPrefixes(arg string) ([]string, bool) {
-	elements := []string{arg}
-	if strings.HasPrefix(arg, "[") && strings.HasSuffix(arg, "]") {
-		elements = splitJSArguments(arg[1 : len(arg)-1])
-	}
-
+	elements := jsArrayElements(arg)
 	prefixes := make([]string, 0, len(elements))
 	for _, element := range elements {
 		path := jsStringLiteral(element)
@@ -1121,26 +1212,62 @@ func (g *mountGraph) basePath(node moduleNode) (string, bool) {
 	return prefixes[0], true
 }
 
+// baseRouter returns the router that a basePath alias (const v1 =
+// base.basePath('/v1')) is made from, and the base path of the alias joined to
+// the one of that router. Hono shares the routes of a router with its aliases,
+// so mounting any of them mounts them all.
+func (g *mountGraph) baseRouter(node moduleNode) (moduleNode, string, bool) {
+	own, ok := g.basePath(node)
+	for range maxModuleHops {
+		base, aliased := g.basedOn[node]
+		if !ok || !aliased {
+			return node, own, ok
+		}
+
+		var prefix string
+		prefix, ok = g.basePath(base)
+		own = joinNestPaths(prefix, own)
+		node = base
+	}
+
+	return node, "", false
+}
+
 // prefixes returns the prefixes a router is served under, following the
 // mounts up to the router that is not mounted anywhere. A router that is
 // mounted, but not under any prefix that can be resolved, has none: its routes
 // are better left unmatched than reported under a wrong template. A mount
 // cycle ends the walk. complete is false when the walk was cut, by a cycle or
-// the work budget, so that the result is not memoized.
-func (g *mountGraph) prefixes(ctx context.Context, node moduleNode, visiting map[moduleNode]struct{}) (prefixes []string, complete bool) {
+// the work budget: the result then depends on where the walk started, so it is
+// kept for this walk only, which still visits each router once.
+func (g *mountGraph) prefixes(ctx context.Context, node moduleNode, walk *prefixWalk) (prefixes []string, complete bool) {
 	if memo, ok := g.memo[node]; ok {
 		return memo, true
 	}
-	if _, ok := visiting[node]; ok || g.work >= maxMountPrefixWork || ctx.Err() != nil {
+	if cut, ok := walk.cut[node]; ok {
+		return cut, false
+	}
+	if _, ok := walk.visiting[node]; ok || g.exhausted(ctx) {
 		return nil, false
 	}
+	g.work++
 
-	own, ok := g.basePath(node)
+	prefixes, complete = g.walkPrefixes(ctx, node, walk)
+	if complete {
+		g.memo[node] = prefixes
+	} else {
+		walk.cut[node] = prefixes
+	}
+	return prefixes, complete
+}
+
+func (g *mountGraph) walkPrefixes(ctx context.Context, node moduleNode, walk *prefixWalk) (prefixes []string, complete bool) {
+	base, own, ok := g.baseRouter(node)
 	if !ok {
 		return nil, true
 	}
 
-	edges := g.incoming[node]
+	edges := g.incoming[base]
 	if len(edges) == 0 {
 		if _, unresolved := g.unresolvedFiles[node.file]; unresolved {
 			return nil, true
@@ -1148,8 +1275,8 @@ func (g *mountGraph) prefixes(ctx context.Context, node moduleNode, visiting map
 		return []string{own}, true
 	}
 
-	visiting[node] = struct{}{}
-	defer delete(visiting, node)
+	walk.visiting[node] = struct{}{}
+	defer delete(walk.visiting, node)
 
 	complete = true
 	for _, edge := range edges {
@@ -1157,13 +1284,9 @@ func (g *mountGraph) prefixes(ctx context.Context, node moduleNode, visiting map
 			continue
 		}
 
-		parents, parentsComplete := g.prefixes(ctx, edge.parent, visiting)
+		parents, parentsComplete := g.prefixes(ctx, edge.parent, walk)
 		complete = complete && parentsComplete
 		prefixes = g.appendJoined(prefixes, parents, edge.prefixes, own)
-	}
-
-	if complete {
-		g.memo[node] = prefixes
 	}
 	return prefixes, complete
 }
@@ -1174,11 +1297,20 @@ func (g *mountGraph) appendJoined(prefixes, parents, mounts []string, own string
 			if len(prefixes) >= maxMountPrefixVariants {
 				return prefixes
 			}
+			size := len(parent) + len(mount) + len(own) + len("//")
+			if g.work >= maxMountPrefixWork || g.bytes+size > maxMountPrefixBytes {
+				return prefixes
+			}
 			g.work++
+			g.bytes += size
 			prefixes = append(prefixes, joinNestPaths(joinNestPaths(parent, mount), own))
 		}
 	}
 	return prefixes
+}
+
+func (g *mountGraph) exhausted(ctx context.Context) bool {
+	return g.work >= maxMountPrefixWork || g.bytes >= maxMountPrefixBytes || ctx.Err() != nil
 }
 
 // mountedRoutes returns the full paths of a route once the prefixes of the
@@ -1193,7 +1325,7 @@ func (g *mountGraph) mountedRoutes(ctx context.Context, r RoutePattern, route st
 		node = moduleNode{file: r.File, name: r.Receiver}
 	}
 
-	prefixes, _ := g.prefixes(ctx, node, map[moduleNode]struct{}{})
+	prefixes, _ := g.prefixes(ctx, node, &prefixWalk{visiting: map[moduleNode]struct{}{}, cut: map[moduleNode][]string{}})
 	routes := make([]string, 0, len(prefixes))
 	for _, prefix := range prefixes {
 		routes = append(routes, joinNestPaths(prefix, route))

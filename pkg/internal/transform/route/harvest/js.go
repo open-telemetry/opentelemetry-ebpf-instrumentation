@@ -174,10 +174,10 @@ type nextRoutesManifest struct {
 func newFrameworkPatterns() *FrameworkPatterns {
 	return &FrameworkPatterns{
 		// Matches: app.get('/users/:id', ...), router.post("/items", ...)
-		Typical: regexp.MustCompile(`(?:([\w$]+)\s*)?\.(get|post|put|patch|delete|head|options|all)\s*\(\s*['"\x60]([^'"\x60]+)['"\x60]`),
+		Typical: regexp.MustCompile(`\.(get|post|put|patch|delete|head|options|all)\s*\(\s*['"\x60]([^'"\x60]+)['"\x60]`),
 
 		// Matches: .route('/path')
-		ExpressRoute: regexp.MustCompile(`(?:([\w$]+)\s*)?\.route\s*\(\s*['"\x60]([^'"\x60]+)['"\x60]\s*\)`),
+		ExpressRoute: regexp.MustCompile(`\.route\s*\(\s*['"\x60]([^'"\x60]+)['"\x60]\s*\)`),
 
 		// Matches: fastify.route({ method: 'GET', url: '/path' })
 		FastifyRoute: regexp.MustCompile(`\.route\s*\(\s*\{[^}]*method:\s*['"\x60](\w+)['"\x60][^}]*url:\s*['"\x60]([^'"\x60]+)['"\x60]`),
@@ -336,13 +336,13 @@ func NewCompiledRouteExtractor() *RouteExtractor {
 }
 
 func (e *RouteExtractor) expressPendingRoute(filePath, line string, lineNum int) bool {
-	if matches := e.patterns.ExpressRoute.FindStringSubmatch(line); len(matches) > 2 {
+	if m := e.patterns.ExpressRoute.FindStringSubmatchIndex(line); m != nil {
 		e.routes = append(e.routes, RoutePattern{
 			Method:   "ALL",
-			Path:     matches[2],
+			Path:     line[m[2]:m[3]],
 			File:     filePath,
 			Line:     lineNum,
-			Receiver: matches[1],
+			Receiver: routeReceiver(line, m[0]),
 		})
 		return true
 	}
@@ -350,17 +350,24 @@ func (e *RouteExtractor) expressPendingRoute(filePath, line string, lineNum int)
 }
 
 func (e *RouteExtractor) handleTypicalRoute(filePath, line string, lineNum int) bool {
-	if matches := e.patterns.Typical.FindStringSubmatch(line); len(matches) > 3 {
+	if m := e.patterns.Typical.FindStringSubmatchIndex(line); m != nil {
 		e.routes = append(e.routes, RoutePattern{
-			Method:   strings.ToUpper(matches[2]),
-			Path:     matches[3],
+			Method:   strings.ToUpper(line[m[2]:m[3]]),
+			Path:     line[m[4]:m[5]],
 			File:     filePath,
 			Line:     lineNum,
-			Receiver: matches[1],
+			Receiver: routeReceiver(line, m[0]),
 		})
 		return true
 	}
 	return false
+}
+
+// routeReceiver returns the variable a route call whose dot starts at offset
+// dot is made on. The patterns start with the dot rather than capture it, so
+// that the regexp engine can skip to the dots of a long buffered statement.
+func routeReceiver(line string, dot int) string {
+	return jsReceiverBefore(line, len(strings.TrimRight(line[:dot], " \t\n\f\r")))
 }
 
 func (e *RouteExtractor) handleFastifyRoute(filePath, line string, lineNum int) bool {
@@ -1495,7 +1502,12 @@ func (e *RouteExtractor) scanFile(ctx context.Context, filePath string) error {
 }
 
 func hasUnclosedJSCall(line string) bool {
-	depth := 0
+	return jsParenDepth(line, 0) > 0
+}
+
+// jsParenDepth returns the parenthesis depth after line, outside strings,
+// starting from depth
+func jsParenDepth(line string, depth int) int {
 	for i := 0; i < len(line); i++ {
 		switch line[i] {
 		case '\'', '"', '`':
@@ -1503,12 +1515,10 @@ func hasUnclosedJSCall(line string) bool {
 		case '(':
 			depth++
 		case ')':
-			if depth > 0 {
-				depth--
-			}
+			depth = max(depth-1, 0)
 		}
 	}
-	return depth > 0
+	return depth
 }
 
 func (e *RouteExtractor) ScanDirectory(ctx context.Context, root string) error {
