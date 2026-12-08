@@ -2777,3 +2777,15 @@ func TestRedisPubSubReceiveConventions(t *testing.T) {
 		assert.False(t, ok, key)
 	}
 }
+
+func TestRedisPubSubCallbackKind(t *testing.T) {
+	span := &request.Span{Type: request.EventTypeRedisPubSub, Method: request.MessagingProcess, Path: "orders.eu"}
+	assert.Equal(t, trace2.SpanKindConsumer, spanKind(span))
+	assert.Equal(t, "process orders.eu", span.TraceName())
+	assert.Equal(t, "SPAN_KIND_CONSUMER", span.ServiceGraphKind())
+	assert.False(t, span.IsClientSpan())
+	attrs := AttrsToMap(TraceAttributesSelector(span, map[attr.Name]struct{}{}))
+	op, ok := attrs.Get("messaging.operation.type")
+	require.True(t, ok)
+	assert.Equal(t, "process", op.Str())
+}

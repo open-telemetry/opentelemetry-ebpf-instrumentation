@@ -26,19 +26,20 @@ import (
 // (pkg/internal/nodejs/spanbridge.js) and smuggled to BPF through a sentinel
 // uv_fs_access path (bpf/generictracer/nodejs.c).
 type nodeSpanRecord struct {
-	V         int            `json:"v"`
-	Name      string         `json:"name"`
-	TraceID   string         `json:"tid"`
-	SpanID    string         `json:"sid"`
-	ParentID  string         `json:"psid"`
-	ExtParent bool           `json:"extParent"`
-	Kind      int            `json:"kind"`
-	StartNs   string         `json:"startNs"`
-	DurNs     string         `json:"durNs"`
-	EndWallNs string         `json:"endWallNs"`
-	Status    int            `json:"status"`
-	StatusMsg string         `json:"statusMsg"`
-	Attrs     map[string]any `json:"attrs"`
+	Redis     *nodeRedisPubSubRecord `json:"redis,omitempty"`
+	V         int                    `json:"v"`
+	Name      string                 `json:"name"`
+	TraceID   string                 `json:"tid"`
+	SpanID    string                 `json:"sid"`
+	ParentID  string                 `json:"psid"`
+	ExtParent bool                   `json:"extParent"`
+	Kind      int                    `json:"kind"`
+	StartNs   string                 `json:"startNs"`
+	DurNs     string                 `json:"durNs"`
+	EndWallNs string                 `json:"endWallNs"`
+	Status    int                    `json:"status"`
+	StatusMsg string                 `json:"statusMsg"`
+	Attrs     map[string]any         `json:"attrs"`
 }
 
 // nodeSpanAttr mirrors tracesgen.SpanAttr (itself the Go mirror of the BPF
@@ -108,6 +109,10 @@ func ReadNodeSpanEventIntoSpan(record *ringbuf.Record) (request.Span, bool, erro
 				end = monoEnd
 			}
 		}
+	}
+
+	if rec.Redis != nil {
+		return readNodeRedisPubSub(&rec, event, spanID, start, end)
 	}
 
 	var traceID trace.TraceID

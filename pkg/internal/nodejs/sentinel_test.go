@@ -28,8 +28,9 @@ var (
 
 func TestAgentScriptsUseNonThrowingSentinel(t *testing.T) {
 	for name, code := range map[string]string{
-		"fdextractor.js": _extractorCode,
-		"spanbridge.js":  _spanBridgeCode,
+		"fdextractor.js":  _extractorCode,
+		"spanbridge.js":   _spanBridgeCode,
+		"redis_pubsub.js": _redisPubSubCode,
 	} {
 		emits := sentinelEmit.FindAllStringSubmatch(code, -1)
 		require.NotEmpty(t, emits, "%s: no sentinel emit found at all", name)

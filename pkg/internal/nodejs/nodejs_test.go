@@ -38,3 +38,12 @@ func TestAcceptsSkipsDeno(t *testing.T) {
 	require.False(t, injector.Accepts(&ebpf.Instrumentable{Type: svc.InstrumentableDeno}))
 	require.True(t, injector.Accepts(&ebpf.Instrumentable{Type: svc.InstrumentableNodejs}))
 }
+
+func TestRedisPubSubInjectionRequiresRedisTraces(t *testing.T) {
+	cfg := obi.DefaultConfig
+	cfg.TracePrinter = debug.TracePrinterText
+	cfg.NodeJS.ManualSpans = false
+	require.Contains(t, (&NodeInjector{cfg: &cfg}).agentCode(), _redisPubSubCode)
+	cfg.Traces.Instrumentations = nil
+	require.NotContains(t, (&NodeInjector{cfg: &cfg}).agentCode(), _redisPubSubCode)
+}
