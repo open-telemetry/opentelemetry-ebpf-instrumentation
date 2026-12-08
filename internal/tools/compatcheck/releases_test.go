@@ -14,9 +14,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"golang.org/x/mod/semver"
 )
 
 func TestApplicableRelease(t *testing.T) {
@@ -242,5 +245,66 @@ func TestPrefetchedReleaseMetadata(t *testing.T) {
 	}
 	if _, err := c.releases(t.Context(), "v1.0.0"); err == nil {
 		t.Fatal("missing metadata file must fail without a live API fallback")
+	}
+}
+
+func TestReleaseMetadataFetcherTags(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("release metadata fetcher requires Python 3")
+	}
+	script, err := filepath.Abs("../../../scripts/compatibility-release-metadata.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var releases []release
+	for _, tag := range []string{
+		"v1.0.0", "v1.0.1+build.1", "v2.3.4+linux-amd64.01", "v10.0.0+0.AZ-az",
+		"v0.15.2", "collector/v1.0.0", "v1.0.1-rc.1", "v1.0.1-rc.1+build.1",
+		"v01.0.0", "v1.01.0", "v1.0.01", "v1.0", "v1.0.1+", "v1.0.1+a..b",
+	} {
+		releases = append(releases, release{Tag: tag, Immutable: true, Assets: []releaseAsset{}})
+	}
+	releases = append(releases,
+		release{Tag: "v1.0.2", Draft: true, Assets: []releaseAsset{}},
+		release{Tag: "v1.0.3", Pre: true, Assets: []releaseAsset{}},
+	)
+	data, err := json.Marshal(releases)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const harness = `
+import io, json, runpy, sys
+from unittest.mock import patch
+
+releases = json.loads(sys.argv[2])
+def respond(request, timeout):
+    if "/releases?" in request.full_url:
+        response = releases
+    elif "/git/ref/tags/" in request.full_url:
+        response = {"object": {"type": "commit", "sha": "a" * 40}}
+    else:
+        raise AssertionError(request.full_url)
+    return io.BytesIO(json.dumps(response).encode())
+
+with patch("urllib.request.urlopen", respond):
+    runpy.run_path(sys.argv[1], run_name="__main__")
+`
+	cmd := exec.CommandContext(t.Context(), python, "-I", "-c", harness, script, string(data))
+	cmd.Dir = t.TempDir()
+	cmd.Env = append(os.Environ(), "GH_TOKEN=test-token")
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("fetch release metadata: %v\n%s", err, output)
+	}
+	client := newReleaseClient()
+	client.metadataPath = filepath.Join(cmd.Dir, "release-metadata.json")
+	for _, r := range releases {
+		t.Run(r.Tag, func(t *testing.T) {
+			want := applicableRelease(r, semver.MajorMinor(r.Tag)+".0")
+			commit, err := client.tagCommit(t.Context(), r.Tag)
+			if (err == nil) != want || (want && commit != strings.Repeat("a", 40)) {
+				t.Fatalf("tagCommit = %q, %v; applicable release = %t", commit, err, want)
+			}
+		})
 	}
 }

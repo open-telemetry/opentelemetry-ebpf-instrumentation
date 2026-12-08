@@ -39,7 +39,11 @@ while True:
         tag = release["tag_name"]
         if release["draft"] or release["prerelease"]:
             continue
-        if not re.fullmatch(r"v[1-9][0-9]*\.[0-9]+\.[0-9]+", tag):
+        if not re.fullmatch(
+            r"v[1-9][0-9]*\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
+            r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?",
+            tag,
+        ):
             continue
         path = f"/repos/{repository}/git/ref/tags/{tag}"
         for _ in range(8):
