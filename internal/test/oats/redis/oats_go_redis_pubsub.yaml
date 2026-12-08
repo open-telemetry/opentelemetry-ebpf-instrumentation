@@ -1,4 +1,4 @@
-name: go redis subscription capture
+name: go redis Pub/Sub application receives
 fixture:
   compose:
     files:
@@ -77,3 +77,43 @@ expected:
     - traceql: '{ .db.operation.name = "publish" && .db.system.name = "redis" }'
       match_spans:
         - name: publish
+    - traceql: '{ .messaging.system = "redis" && .messaging.operation.type = "receive" && .messaging.destination.name = "obi-pubsub-2-false" }'
+      match_spans:
+        - name: receive obi-pubsub-2-false
+          attributes:
+            - key: messaging.operation.name
+              value: receive
+            - key: messaging.operation.type
+              value: receive
+            - key: messaging.message.body.size
+              value: "9"
+    - traceql: '{ .messaging.system = "redis" && .messaging.operation.type = "receive" && .messaging.destination.name = "obi-pubsub-2-true" }'
+      match_spans:
+        - name: receive obi-pubsub-2-true
+          attributes:
+            - key: messaging.operation.name
+              value: receive
+            - key: messaging.operation.type
+              value: receive
+            - key: messaging.message.body.size
+              value: "9"
+    - traceql: '{ .messaging.system = "redis" && .messaging.operation.type = "receive" && .messaging.destination.name = "obi-pubsub-3-false" }'
+      match_spans:
+        - name: receive obi-pubsub-3-false
+          attributes:
+            - key: messaging.operation.name
+              value: receive
+            - key: messaging.operation.type
+              value: receive
+            - key: messaging.message.body.size
+              value: "9"
+    - traceql: '{ .messaging.system = "redis" && .messaging.operation.type = "receive" && .messaging.destination.name = "obi-pubsub-3-true" }'
+      match_spans:
+        - name: receive obi-pubsub-3-true
+          attributes:
+            - key: messaging.operation.name
+              value: receive
+            - key: messaging.operation.type
+              value: receive
+            - key: messaging.message.body.size
+              value: "9"

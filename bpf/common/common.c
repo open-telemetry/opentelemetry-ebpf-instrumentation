@@ -56,3 +56,4 @@ const python_exception_payload_t *unused_28 __attribute__((unused));
 const tcp_io_range_t *unused_29 __attribute__((unused));
 const tcp_multiplex_cont_t *unused_30 __attribute__((unused));
 const tcp_multiplex_header_t *unused_31 __attribute__((unused));
+const redis_pubsub_req_t *unused_32 __attribute__((unused));

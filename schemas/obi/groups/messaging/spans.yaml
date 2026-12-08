@@ -270,3 +270,31 @@ spans:
     brief: OBI AMQP span for a process operation.
     attributes:
       - ref_group: attributes.obi.messaging.common
+
+  - type: obi.messaging.redis.receive
+    annotations:
+      obi:
+        upstream: messaging.attributes
+        upstream_omits:
+          messaging.destination.template: only the application knows the channel template
+          messaging.destination.subscription.name: Redis subscriptions do not have names
+          messaging.destination.temporary: Redis channels have no temporary flag
+          messaging.destination.anonymous: Redis channels are named
+          messaging.consumer.group.name: Redis Pub/Sub has no consumer groups
+          messaging.client.id: the receive return does not identify the client ID
+          messaging.batch.message_count: each receive returns a single message
+          error.type: only successful message returns are captured
+    kind: client
+    name:
+      templates:
+        - "{messaging.operation.name} {messaging.destination.name}"
+        - "{messaging.operation.name}"
+    stability: development
+    requirement_level: recommended
+    brief: OBI Redis Pub/Sub span for an application receive operation.
+    attributes:
+      - ref_group: attributes.obi.messaging.common
+      - ref: messaging.destination.name
+        requirement_level: required
+      - ref: messaging.message.body.size
+        requirement_level: recommended

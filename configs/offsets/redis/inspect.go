@@ -36,6 +36,16 @@ func HTTPHandler(log *slog.Logger, echoPort int) http.HandlerFunc {
 			panic(err)
 		}
 
+		if req.URL.Path == "/pubsub" {
+			pubsub := client.Subscribe(ctx, "obi")
+			defer pubsub.Close()
+			message, err := pubsub.ReceiveMessage(ctx)
+			if err != nil {
+				panic(err)
+			}
+			val = message.Channel + message.Payload
+		}
+
 		status := 200
 		for k, v := range req.URL.Query() {
 			if len(v) == 0 {
