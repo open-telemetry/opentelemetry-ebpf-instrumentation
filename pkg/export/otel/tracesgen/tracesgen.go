@@ -1717,6 +1717,18 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 			attrs = append(attrs, attributes.DBResponseErrorAttr(optionalAttrs, span.SQLErrorDescription())...)
 		}
 		attrs = appendIfSet(attrs, request.DBNamespace, span.DBNamespace)
+	case request.EventTypeRedisPubSub:
+		attrs = []attribute.KeyValue{
+			semconv.MessagingSystemKey.String("redis"),
+			semconv.MessagingDestinationName(span.Path),
+			request.MessagingOperationName(span.Method),
+			request.MessagingOperationType(request.MessagingOperationTypeOf(span.Method)),
+			semconv.MessagingMessageBodySize(int(span.ContentLength)),
+		}
+		attrs = appendIfSet(attrs, request.ServerAddr, request.HostAsServer(span))
+		if span.HostPort != 0 {
+			attrs = append(attrs, request.ServerPort(span.HostPort))
+		}
 	case request.EventTypeRedisServer, request.EventTypeRedisClient:
 		attrs = []attribute.KeyValue{
 			request.ServerPort(span.HostPort),
@@ -1990,7 +2002,7 @@ func networkPeerAttributes(span *request.Span, optionalAttrs map[attr.Name]struc
 		request.EventTypeKafkaServer, request.EventTypeMQTTServer,
 		request.EventTypeNATSServer, request.EventTypeISO8583Server:
 		addr, port = span.Peer, span.PeerPort
-	case request.EventTypeHTTPClient, request.EventTypeGRPCClient,
+	case request.EventTypeRedisPubSub, request.EventTypeHTTPClient, request.EventTypeGRPCClient,
 		request.EventTypeSQLClient, request.EventTypeRedisClient,
 		request.EventTypeMongoClient, request.EventTypeCouchbaseClient,
 		request.EventTypeMemcachedClient, request.EventTypeAerospikeClient,
@@ -2106,7 +2118,7 @@ func spanKind(span *request.Span) trace2.SpanKind {
 	case request.EventTypeKafkaClient, request.EventTypeKafkaServer,
 		request.EventTypeMQTTClient, request.EventTypeMQTTServer,
 		request.EventTypeNATSClient, request.EventTypeNATSServer,
-		request.EventTypeAMQPClient:
+		request.EventTypeAMQPClient, request.EventTypeRedisPubSub:
 		if kind, ok := request.MessagingSpanKind(span.Method); ok {
 			return kind
 		}

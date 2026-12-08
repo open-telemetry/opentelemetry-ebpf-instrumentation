@@ -71,11 +71,15 @@ attributes:
           value: 'nats'
           brief: 'NATS'
           stability: development
+        - id: redis
+          value: 'redis'
+          brief: 'Redis Pub/Sub'
+          stability: development
     stability: development
 
 attribute_groups:
   # Overrides `messaging.system`: extends the upstream enum with `amqp`,
-  # `mqtt` and `nats` — messaging protocols OBI detects that upstream semconv
+  # `mqtt`, `nats`, and `redis` — messaging protocols OBI detects that upstream semconv
   # has no member for. OBI identifies the protocol on the wire, not the broker
   # product behind it, so `amqp` is reported as-is rather than assuming
   # `rabbitmq`. Emitters: pkg/appolly/app/request/span_getters.go

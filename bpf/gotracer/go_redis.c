@@ -204,3 +204,67 @@ int GUARDED_PROG(obi_uprobe_redis_with_reader_ret, struct pt_regs *, ctx) {
     }
     return 0;
 }
+
+SCRATCH_MEM_TYPED(redis_receive, redis_pubsub_req_t);
+
+// ReceiveMessage returns only application messages. The Channel prefetch worker
+// calls Receive instead, so it must not produce a span at this boundary.
+SEC("uprobe/redis_receive_message")
+int GUARDED_PROG(obi_uprobe_redis_receive_message, struct pt_regs *, ctx) {
+    redis_pubsub_req_t *req = redis_receive_mem();
+    if (!req) {
+        return 0;
+    }
+    bpf_memset(req, 0, sizeof(*req));
+    req->type = k_event_type_go_redis_pubsub;
+    req->start_monotime_ns = bpf_ktime_get_ns();
+    client_trace_parent(GOROUTINE_PTR(ctx), &req->tp);
+
+    go_addr_key_t key = {};
+    go_addr_key_from_id(&key, GOROUTINE_PTR(ctx));
+    bpf_map_update_elem(&ongoing_redis_receives, &key, req, BPF_ANY);
+    return 0;
+}
+
+SEC("uprobe/redis_receive_message_return")
+int GUARDED_PROG(obi_uprobe_redis_receive_message_ret, struct pt_regs *, ctx) {
+    go_addr_key_t key = {};
+    go_addr_key_from_id(&key, GOROUTINE_PTR(ctx));
+    redis_pubsub_req_t *req = bpf_map_lookup_elem(&ongoing_redis_receives, &key);
+    if (!req) {
+        return 0;
+    }
+
+    const void *message = GO_PARAM1(ctx);
+    off_table_t *ot = get_offsets_table();
+    const u64 channel_pos = go_offset_of(ot, (go_offset){.v = _redis_message_channel_pos});
+    const u64 payload_pos = go_offset_of(ot, (go_offset){.v = _redis_message_payload_pos});
+    if (!message || GO_PARAM2(ctx) || channel_pos == (u64)-1 || payload_pos == (u64)-1) {
+        goto done;
+    }
+
+    struct {
+        const unsigned char *ptr;
+        u64 len;
+    } channel = {};
+    if (bpf_probe_read_user(&channel, sizeof(channel), message + channel_pos) ||
+        channel.len > sizeof(req->channel)) {
+        goto done;
+    }
+    req->channel_len = channel.len;
+    if (channel.len && bpf_probe_read_user(req->channel, channel.len, channel.ptr)) {
+        goto done;
+    }
+    if (bpf_probe_read_user(&req->body_size,
+                            sizeof(req->body_size),
+                            message + payload_pos + k_go_string_len_offset)) {
+        goto done;
+    }
+    req->end_monotime_ns = bpf_ktime_get_ns();
+    task_pid(&req->pid);
+    events_ringbuf_output(req, sizeof(*req));
+
+done:
+    bpf_map_delete_elem(&ongoing_redis_receives, &key);
+    return 0;
+}

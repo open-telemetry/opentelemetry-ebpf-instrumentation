@@ -17,7 +17,7 @@ func TestEventTypeInstrumentation(t *testing.T) {
 		instrumentations.InstrumentationHTTP:      {EventTypeHTTP, EventTypeHTTPClient},
 		instrumentations.InstrumentationGRPC:      {EventTypeGRPC, EventTypeGRPCClient},
 		instrumentations.InstrumentationSQL:       {EventTypeSQLClient, EventTypeSQLServer},
-		instrumentations.InstrumentationRedis:     {EventTypeRedisClient, EventTypeRedisServer},
+		instrumentations.InstrumentationRedis:     {EventTypeRedisClient, EventTypeRedisServer, EventTypeRedisPubSub},
 		instrumentations.InstrumentationKafka:     {EventTypeKafkaClient, EventTypeKafkaServer},
 		instrumentations.InstrumentationMQTT:      {EventTypeMQTTClient, EventTypeMQTTServer},
 		instrumentations.InstrumentationNATS:      {EventTypeNATSClient, EventTypeNATSServer},

@@ -276,6 +276,8 @@ const (
 	GrpcSyscallConnTypeAddress
 	TLSConnTypeAddress
 	TCPConnTypeAddress
+	RedisMessageChannelPos
+	RedisMessagePayloadPos
 )
 
 //go:embed offsets.json
@@ -605,6 +607,13 @@ var structMembers = map[string]structInfo{
 		lib: "github.com/IBM/sarama",
 		fields: map[string]GoOffset{
 			"Conn": SaramaBufconnConnPos,
+		},
+	},
+	"github.com/redis/go-redis/v9.Message": {
+		lib: "github.com/redis/go-redis/v9",
+		fields: map[string]GoOffset{
+			"Channel": RedisMessageChannelPos,
+			"Payload": RedisMessagePayloadPos,
 		},
 	},
 	"github.com/redis/go-redis/v9/internal/pool.Conn": {

@@ -2749,3 +2749,31 @@ func TestHTTPServerAddressFromRequestHost(t *testing.T) {
 		})
 	}
 }
+
+func TestRedisPubSubReceiveConventions(t *testing.T) {
+	span := &request.Span{Type: request.EventTypeRedisPubSub, Method: request.MessagingReceive, Path: "orders.eu", ContentLength: 7}
+	assert.Equal(t, trace2.SpanKindClient, spanKind(span))
+	assert.Equal(t, "receive orders.eu", span.TraceName())
+	assert.Equal(t, "SPAN_KIND_CLIENT", span.ServiceGraphKind())
+	assert.Equal(t, "messaging_system", span.ServiceGraphConnectionType())
+	assert.True(t, span.IsClientSpan())
+	assert.False(t, span.IsDBSpan())
+	attrs := AttrsToMap(TraceAttributesSelector(span, map[attr.Name]struct{}{}))
+	for key, want := range map[string]string{
+		"messaging.system":           "redis",
+		"messaging.operation.name":   "receive",
+		"messaging.operation.type":   "receive",
+		"messaging.destination.name": "orders.eu",
+	} {
+		value, ok := attrs.Get(key)
+		require.True(t, ok, key)
+		assert.Equal(t, want, value.Str(), key)
+	}
+	size, ok := attrs.Get("messaging.message.body.size")
+	require.True(t, ok)
+	assert.Equal(t, int64(7), size.Int())
+	for _, key := range []string{"db.system.name", "db.operation.name", "db.query.text", "server.address", "server.port"} {
+		_, ok := attrs.Get(key)
+		assert.False(t, ok, key)
+	}
+}
