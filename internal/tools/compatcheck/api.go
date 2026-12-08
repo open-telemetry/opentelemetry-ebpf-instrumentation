@@ -510,23 +510,32 @@ func (s *apiSurface) constraint(t types.Type) (*types.Interface, error) {
 	}
 	var embedded []types.Type
 	for e := range iface.EmbeddedTypes() {
-		var projected types.Type
-		if _, ok := e.Underlying().(*types.Interface); ok {
-			constraint, err := s.constraint(e)
-			if err != nil {
-				return nil, err
-			}
-			projected = constraint
-		} else {
-			var err error
-			projected, err = s.typ(e)
-			if err != nil {
-				return nil, err
-			}
+		projected, err := s.constraintType(e)
+		if err != nil {
+			return nil, err
 		}
 		embedded = append(embedded, projected)
 	}
 	return types.NewInterfaceType(methods, embedded).Complete(), nil
+}
+
+func (s *apiSurface) constraintType(t types.Type) (types.Type, error) {
+	switch underlying := t.Underlying().(type) {
+	case *types.Interface:
+		return s.constraint(t)
+	case *types.Union:
+		var terms []*types.Term
+		for term := range underlying.Terms() {
+			projected, err := s.constraintType(term.Type())
+			if err != nil {
+				return nil, err
+			}
+			terms = append(terms, types.NewTerm(term.Tilde(), projected))
+		}
+		return types.NewUnion(terms), nil
+	default:
+		return s.typ(t)
+	}
 }
 
 // Diagnostics can omit method signatures or changes inside named types.

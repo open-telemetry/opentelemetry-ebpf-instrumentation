@@ -188,6 +188,27 @@ type Config struct { Options options.Options }
 			consumer:    "public.F(1)", want: releaseMinor,
 		},
 		{
+			name:         "narrowed internal union constraint",
+			publicBefore: `package public;import "go.opentelemetry.io/obi/pkg/internal/options";func F[T interface{options.Number | ~float64}](v T){}`,
+			before:       "type Number interface{~int | ~string}",
+			after:        "type Number interface{~int}",
+			consumer:     `public.F("value")`, want: releaseMajor,
+		},
+		{
+			name:         "narrowed nested internal union constraint",
+			publicBefore: `package public;import "go.opentelemetry.io/obi/pkg/internal/options";func F[T interface{options.Number | ~float64}](v T){}`,
+			before:       "type Inner interface{~int | ~string};type Number interface{Inner | ~bool}",
+			after:        "type Inner interface{~int};type Number interface{Inner | ~bool}",
+			consumer:     `public.F("value")`, want: releaseMajor,
+		},
+		{
+			name:         "relaxed internal union constraint",
+			publicBefore: `package public;import "go.opentelemetry.io/obi/pkg/internal/options";func F[T interface{options.Number | ~float64}](v T){}`,
+			before:       "type Number interface{~int}",
+			after:        "type Number interface{~int | ~string}",
+			consumer:     "public.F(1)", newConsumer: `public.F("value")`, want: releaseMinor,
+		},
+		{
 			name: "narrowed named comparable constraint", publicBefore: "package public; type C interface{}; func F[T C](v T) {}",
 			publicAfter: "package public; type C interface{comparable}; func F[T C](v T) {}",
 			consumer:    "public.F([]int{1})", want: releaseMajor,
