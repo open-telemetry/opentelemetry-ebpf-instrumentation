@@ -269,10 +269,7 @@ func compareAPIProjection(oldAPI, candidateAPI *apiSnapshot, version, platform s
 			module = candidateAPI.Modules[afterMember.Pkg().Path()]
 		}
 		reason := ""
-		var contextType types.Type
 		if oldStruct := replacedAnonymousStruct(beforeMember, afterMember); oldStruct != nil {
-			// The diagnostic names the replacement type but omits its fields.
-			contextType = afterMember.Type()
 			for field := range oldStruct.Fields() {
 				if !field.Exported() {
 					reason = "Naming an anonymous struct with private fields requires source compatibility review."
@@ -290,14 +287,14 @@ func compareAPIProjection(oldAPI, candidateAPI *apiSnapshot, version, platform s
 		if !change.Compatible && strings.HasSuffix(change.Message, ": added") && beforeObj != nil {
 			if _, ok := beforeObj.Type().Underlying().(*types.Interface); ok {
 				detail = " added method to an existing interface"
-				// The diagnostic omits the signature; compare its type during attribution.
-				contextType = afterMember.Type()
 			}
 		}
 		var typeContext *apiSnapshot
-		if contextType != nil {
+		// Matching diagnostics can hide changes inside named types in any
+		// declaration, including function parameters and results.
+		if afterMember != nil && (!change.Compatible || reason != "") {
 			pkg := types.NewPackage(coreModule+"/compatcontext", "compatcontext")
-			pkg.Scope().Insert(types.NewVar(token.NoPos, pkg, "Value", contextType))
+			pkg.Scope().Insert(types.NewVar(token.NoPos, pkg, "Value", afterMember.Type()))
 			typeContext = &apiSnapshot{Packages: map[string]*types.Package{pkg.Path(): pkg}, BPFGenerated: candidateAPI.BPFGenerated}
 		}
 		changes = append(changes, apiChange{
@@ -539,8 +536,9 @@ func (s *apiSurface) constraintType(t types.Type) (types.Type, error) {
 }
 
 // Diagnostics can omit method signatures or changes inside named types.
-// Compare these types before attributing a change to the target.
-func changedTypeContext(before, after *apiSnapshot) string {
+// Compare these types before attributing a change to the target. Unclassified
+// changes need another review even when their context only gains compatible APIs.
+func changedTypeContext(before, after *apiSnapshot, includeCompatible bool) string {
 	if before == nil {
 		return "the prior type context is unavailable"
 	}
@@ -549,8 +547,10 @@ func changedTypeContext(before, after *apiSnapshot) string {
 		return err.Error()
 	}
 	sortAPIChanges(changes)
-	if len(changes) > 0 {
-		return changes[0].Message
+	for _, change := range changes {
+		if includeCompatible || !change.Compatible || change.Unsupported {
+			return change.Message
+		}
 	}
 	return ""
 }

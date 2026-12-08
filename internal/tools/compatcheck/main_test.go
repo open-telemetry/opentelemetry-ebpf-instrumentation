@@ -227,6 +227,55 @@ func TestAttributionOfAPIChanges(t *testing.T) {
 		introduced, existing                        int
 	}{
 		{
+			name:      "changed named parameter type",
+			released:  "package public;func F(int){}",
+			target:    "package public;type Count int;func F(Count){}",
+			candidate: "package public;type Count string;func F(Count){}",
+			consumer:  "public.F(1)", introduced: 1, existing: 1,
+		},
+		{
+			name:      "inherited named parameter type",
+			released:  "package public;func F(int){}",
+			target:    "package public;type Count int;func F(x Count){}",
+			candidate: "package public;type Count int;func F(y Count){}",
+			consumer:  "public.F(1)", existing: 2,
+		},
+		{
+			name:      "inherited named parameter with added method",
+			released:  "package public;func F(int){}",
+			target:    "package public;type Count int;func F(Count){}",
+			candidate: "package public;type Count int;func F(Count){};func(Count) Added(){}",
+			consumer:  "public.F(1)", existing: 2,
+		},
+		{
+			name:      "changed generic named parameter type",
+			released:  "package public;func F[T any](T,int){}",
+			target:    "package public;type Count int;func F[T any](T,Count){}",
+			candidate: "package public;type Count string;func F[T any](T,Count){}",
+			consumer:  "public.F(0,1)", introduced: 1, existing: 1,
+		},
+		{
+			name:      "changed named result type",
+			released:  "package public;func F()int{return 0}",
+			target:    "package public;type Count int;func F()Count{return 0}",
+			candidate: `package public;type Count string;func F()Count{return ""}`,
+			consumer:  "_=public.F()+1", introduced: 1, existing: 1,
+		},
+		{
+			name:      "changed named method parameter type",
+			released:  "package public;type S struct{};func(S) F(int){}",
+			target:    "package public;type S struct{};type Count int;func(S) F(Count){}",
+			candidate: "package public;type S struct{};type Count string;func(S) F(Count){}",
+			consumer:  "public.S{}.F(1)", introduced: 1, existing: 1,
+		},
+		{
+			name:      "changed nested named function parameter type",
+			released:  "package public;func F([]int){}",
+			target:    "package public;type Count int;func F([]Count){}",
+			candidate: "package public;type Count string;func F([]Count){}",
+			consumer:  "public.F([]public.Count{1})", introduced: 1, existing: 1,
+		},
+		{
 			name:      "changed named replacement field",
 			released:  "package public;type Event struct{Pid struct{ID int}}",
 			target:    "package public;type PID struct{ID int};type Event struct{Pid PID}",

@@ -542,7 +542,7 @@ func attributeChanges(head, base []apiChange) ([]apiChange, []apiChange) {
 	for _, f := range head {
 		previous, inherited := keys[changeKey(f)]
 		if inherited && f.TypeContext != nil {
-			if detail := changedTypeContext(previous.TypeContext, f.TypeContext); detail != "" {
+			if detail := changedTypeContext(previous.TypeContext, f.TypeContext, f.Unsupported); detail != "" {
 				inherited = false
 				f.Reason = strings.TrimSpace(f.Reason + " Type context relative to the target: " + detail)
 			}
