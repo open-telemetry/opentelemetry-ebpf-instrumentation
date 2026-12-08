@@ -22,6 +22,7 @@ type Config struct { Options options.Options }
 		before       string
 		after        string
 		consumer     string
+		newConsumer  string
 		want         releaseClass
 	}{
 		{
@@ -187,6 +188,36 @@ type Config struct { Options options.Options }
 			consumer:    "public.F(1)", want: releaseMinor,
 		},
 		{
+			name: "narrowed named comparable constraint", publicBefore: "package public; type C interface{}; func F[T C](v T) {}",
+			publicAfter: "package public; type C interface{comparable}; func F[T C](v T) {}",
+			consumer:    "public.F([]int{1})", want: releaseMajor,
+		},
+		{
+			name: "relaxed named comparable constraint", publicBefore: "package public; type C interface{comparable}; func F[T C](v T) {}",
+			publicAfter: "package public; type C interface{}; func F[T C](v T) {}",
+			consumer:    "public.F(1)", newConsumer: "public.F([]int{1})", want: releaseMinor,
+		},
+		{
+			name: "nested comparable constraint", publicBefore: "package public; type C interface{}; type D interface{C}; func F[T D](v T) {}",
+			publicAfter: "package public; type C interface{comparable}; type D interface{C}; func F[T D](v T) {}",
+			consumer:    "public.F([]int{1})", want: releaseMajor,
+		},
+		{
+			name: "narrowed direct comparable constraint", publicBefore: "package public; func F[T any](v T) {}",
+			publicAfter: "package public; func F[T comparable](v T) {}",
+			consumer:    "public.F([]int{1})", want: releaseMajor,
+		},
+		{
+			name: "relaxed direct comparable constraint", publicBefore: "package public; func F[T comparable](v T) {}",
+			publicAfter: "package public; func F[T any](v T) {}",
+			consumer:    "public.F(1)", newConsumer: "public.F([]int{1})", want: releaseMinor,
+		},
+		{
+			name: "unchanged comparable constraint", publicBefore: "package public; type C interface{comparable}; func F[T C](v T) {}",
+			publicAfter: "package public; type C interface{comparable}; func F[U C](v U) {}",
+			consumer:    "public.F(1)", want: releasePatch,
+		},
+		{
 			name: "generic parameter rename", publicBefore: "package public; func F[T any](v T) {}",
 			publicAfter: "package public; func F[U any](v U) {}",
 			consumer:    "public.F(1)", want: releasePatch,
@@ -241,6 +272,10 @@ type Config struct { Options options.Options }
 			}
 			compileConsumer(t, beforeRoot, tc.consumer, true)
 			compileConsumer(t, afterRoot, tc.consumer, tc.want != releaseMajor)
+			if tc.newConsumer != "" {
+				compileConsumer(t, beforeRoot, tc.newConsumer, false)
+				compileConsumer(t, afterRoot, tc.newConsumer, true)
+			}
 		})
 	}
 }

@@ -505,6 +505,10 @@ func constraintRelation(old, current *types.Interface) (compatible, changed bool
 // to itself and conceal a narrowed type set.
 func (s *apiSurface) constraint(t types.Type) (*types.Interface, error) {
 	iface := t.Underlying().(*types.Interface)
+	// comparable has an intrinsic type set with no methods or embedded types.
+	if iface == types.Universe.Lookup("comparable").Type().Underlying() {
+		return iface, nil
+	}
 	var methods []*types.Func
 	for method := range iface.ExplicitMethods() {
 		projected, err := s.method(method, s.pkg)
