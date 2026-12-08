@@ -18,6 +18,7 @@ const traceProjection = "TraceId=*Activity.TraceId;SpanId=*Activity.SpanId;Paren
 
 func encodeTraceSessionStart() ([]byte, error) {
 	filters := strings.Join([]string{
+		"Microsoft.AspNetCore/Microsoft.AspNetCore.Hosting.HttpRequestIn:-",
 		"Microsoft.AspNetCore/Microsoft.AspNetCore.Hosting.HttpRequestIn.Start@Activity1Start:-" + traceProjection + ";Method=Request.Method;Path=Request.Path;Protocol=Request.Protocol;LocalIp=Connection.LocalIpAddress;LocalPort=Connection.LocalPort;RemoteIp=Connection.RemoteIpAddress;RemotePort=Connection.RemotePort",
 		"Microsoft.AspNetCore/Microsoft.AspNetCore.Hosting.HttpRequestIn.Stop@Activity1Stop:-" + traceProjection + ";Status=Response.StatusCode",
 		// .NET 6 checks the base activity name before creating HttpClient activities.
@@ -27,7 +28,7 @@ func encodeTraceSessionStart() ([]byte, error) {
 		"[AS]Grpc.Net.Client/-Propagate:-TraceId;SpanId;ParentSpanId;Id;DisplayName",
 	}, "\n")
 	return encodeCollectTracing2(
-		eventPipeProvider{name: "Microsoft-Diagnostics-DiagnosticSource", keywords: 0x3, level: 5, arguments: "FilterAndPayloadSpecs=" + filters},
+		eventPipeProvider{name: "Microsoft-Diagnostics-DiagnosticSource", keywords: 0x3, level: 5, arguments: "FilterAndPayloadSpecs=\"" + filters + "\""},
 		// TasksFlowActivityIds enables CLR AsyncLocal -> native Activity ID updates.
 		eventPipeProvider{name: "System.Threading.Tasks.TplEventSource", keywords: 0x80, level: eventLevelInformational},
 	)
