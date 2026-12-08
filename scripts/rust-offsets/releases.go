@@ -28,6 +28,8 @@ type releaseConfig struct {
 	Toolchains []string `json:"toolchains"`
 	Targets    []string `json:"targets"`
 	Rustls     []string `json:"rustls"`
+	Hyper      []string `json:"hyper"`
+	Tokio      []string `json:"tokio"`
 }
 
 type fixtureCase struct {
@@ -40,6 +42,8 @@ type fixtureCase struct {
 func (v releaseConfig) validate() error {
 	versions := slices.Clone(v.Toolchains)
 	versions = append(versions, v.Rustls...)
+	versions = append(versions, v.Hyper...)
+	versions = append(versions, v.Tokio...)
 	for _, version := range versions {
 		if !stableRelease.MatchString(version) {
 			return fmt.Errorf("invalid configured release %q", version)
@@ -179,4 +183,17 @@ func selectCases(cases []fixtureCase, names []string) ([]fixtureCase, error) {
 		selected = append(selected, cases[index])
 	}
 	return selected, nil
+}
+
+func (v releaseConfig) cases() []fixtureCase {
+	cases := rustlsCases(v.Rustls)
+	for _, library := range []struct {
+		name     string
+		versions []string
+	}{{"hyper", v.Hyper}, {"tokio", v.Tokio}} {
+		for _, version := range library.versions {
+			cases = append(cases, fixtureCase{Name: library.name + "-" + version + "-default", Library: library.name, Version: version, Variant: "default"})
+		}
+	}
+	return cases
 }

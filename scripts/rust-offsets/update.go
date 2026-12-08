@@ -24,9 +24,14 @@ func (b *cargoBuilder) update(ctx context.Context, versions releaseConfig, opts 
 	}
 
 	if !b.offline {
-		versions.Rustls, err = discoverLibrary(ctx, "rustls")
-		if err != nil {
-			return err
+		for _, library := range []struct {
+			name     string
+			versions *[]string
+		}{{"rustls", &versions.Rustls}, {"hyper", &versions.Hyper}, {"tokio", &versions.Tokio}} {
+			*library.versions, err = discoverLibrary(ctx, library.name)
+			if err != nil {
+				return err
+			}
 		}
 	}
 
@@ -35,7 +40,7 @@ func (b *cargoBuilder) update(ctx context.Context, versions releaseConfig, opts 
 		targets = versions.Targets
 	}
 
-	cases, err := selectCases(rustlsCases(versions.Rustls), opts.cases)
+	cases, err := selectCases(versions.cases(), opts.cases)
 	if err != nil {
 		return err
 	}
@@ -134,12 +139,9 @@ func (b *cargoBuilder) measureAll(ctx context.Context, compilers, targets []stri
 }
 
 func hasMeasurement(database rustabi.Database, target string, c fixtureCase) bool {
-	if c.Library != "rustls" {
-		return false
-	}
 	for _, profile := range database.Profiles {
 		if targetForArch(profile.Arch) == target {
-			return database.HasRustlsOffsets(profile.Arch, c.Version, c.Variant)
+			return database.HasLibraryOffsets(profile.Arch, c.Library, c.Version, c.Variant)
 		}
 	}
 	return false
@@ -165,7 +167,7 @@ func (b *cargoBuilder) measureCase(ctx context.Context, c fixtureCase, compiler 
 	for _, target := range pending {
 		fmt.Fprintln(b.log, "Generating "+measurementKey(target, c.Name))
 	}
-	binaries, buildErr := b.build(ctx, fixtureBuild{compiler: compiler, manifest: manifest, targets: pending})
+	binaries, buildErr := b.build(ctx, fixtureBuild{compiler: compiler, manifest: manifest, library: c.Library, targets: pending})
 	failures := []error{buildErr}
 	for _, target := range pending {
 		binary := binaries[target]
@@ -175,7 +177,7 @@ func (b *cargoBuilder) measureCase(ctx context.Context, c fixtureCase, compiler 
 		key := measurementKey(target, c.Name)
 		// Only the run's first measurement replaces, so later compilers are checked against it.
 		replace := opts.force && !measured[key]
-		if err := b.measure(ctx, binary, c.Variant, opts.output, database, key, replace); err != nil {
+		if err := b.measure(ctx, binary, c, opts.output, database, key, replace); err != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", key, err))
 			continue
 		}
@@ -234,12 +236,16 @@ func (b *cargoBuilder) recordCompiler(ctx context.Context, compiler string, targ
 	return nil
 }
 
-func (b *cargoBuilder) measure(ctx context.Context, binary, variant, output string, database *rustabi.Database, key string, replace bool) error {
+func (b *cargoBuilder) measure(ctx context.Context, binary string, c fixtureCase, output string, database *rustabi.Database, key string, replace bool) error {
 	measured, err := rustabi.Inspect(binary)
 	if err != nil {
 		return err
 	}
-	measured.Variant = variant
+	measured.Variant = c.Variant
+	measured.Types = slices.DeleteFunc(measured.Types, func(t rustabi.TypeOffsets) bool { return t.Library != c.Library })
+	if len(measured.Types) == 0 {
+		return fmt.Errorf("fixture has no %s measurements", c.Library)
+	}
 	saved, err := saveMeasurement(ctx, output, measured, replace)
 	if err != nil {
 		return err
@@ -261,6 +267,11 @@ func (b *cargoBuilder) prune(ctx context.Context, output string, active map[stri
 		}
 		var retained []rustabi.LibraryOffsets
 		for _, entry := range database.Libraries {
+			// A Rustls-only update must leave Hyper and Tokio measurements intact.
+			if !slices.ContainsFunc(cases, func(c fixtureCase) bool { return c.Library == entry.Library }) {
+				retained = append(retained, entry)
+				continue
+			}
 			for _, version := range entry.Versions {
 				var builds []int
 				for _, index := range entry.Builds {

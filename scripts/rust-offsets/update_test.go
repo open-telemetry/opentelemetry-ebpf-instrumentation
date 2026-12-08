@@ -105,6 +105,23 @@ func TestBuildLockWaitObservesCancellation(t *testing.T) {
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
+func TestPrunePreservesOtherLibraries(t *testing.T) {
+	builder := cargoBuilder{root: t.TempDir()}
+	path := filepath.Join(builder.root, "offsets.json")
+	measured, err := rustabi.Inspect("../../internal/rustabi/testdata/hyper/hyper.elf")
+	require.NoError(t, err)
+	measured.Variant = "default"
+	var database rustabi.Database
+	require.NoError(t, database.Add(measured))
+	require.NoError(t, database.Write(path))
+	require.NoError(t, rustabi.WriteJSON(filepath.Join(builder.root, dependenciesPath), map[string]dependencySnapshot{}))
+	cases := []fixtureCase{{Name: "rustls-0.23.48-minimal", Library: "rustls", Version: "0.23.48", Variant: "minimal"}}
+	require.NoError(t, builder.prune(t.Context(), path, nil, cases))
+	retained, err := rustabi.Load(path)
+	require.NoError(t, err)
+	require.Equal(t, database, retained, "a Rustls update must preserve Hyper and Tokio measurements")
+}
+
 func TestPruneRemovesObsoleteTypeRecords(t *testing.T) {
 	builder := cargoBuilder{root: t.TempDir()}
 	path := filepath.Join(builder.root, "offsets.json")

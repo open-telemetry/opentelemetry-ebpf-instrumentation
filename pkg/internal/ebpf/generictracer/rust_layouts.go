@@ -9,7 +9,6 @@ import (
 	"debug/elf"
 	_ "embed"
 	"encoding/json"
-	"errors"
 	"sync"
 
 	"go.opentelemetry.io/obi/internal/rustabi"
@@ -25,11 +24,25 @@ var rustOffsetDatabase = sync.OnceValues(func() (rustabi.Database, error) {
 	return database, err
 })
 
-func resolveRustlsConfig(f *elf.File, build rustabi.Build, database rustabi.Database) (BpfRustlsConfigT, error) {
-	crates, crateErr := rustabi.ReadCrates(f)
+func (e *rustExecutable) resolveLayouts(f *elf.File, build rustabi.Build, database rustabi.Database) {
+	crates, err := rustabi.ReadCrates(f)
+	if err != nil {
+		// Private-layout probes need trustworthy crate metadata; Tokio task probes do not.
+		e.tlsErr, e.hyperErr = err, err
+		return
+	}
+
 	build.Crates = crates
-	layouts, layoutErr := rustabi.SelectRustlsLayouts(build, database)
-	if err := errors.Join(crateErr, layoutErr); err != nil {
+	e.tls, e.tlsErr = resolveRustlsConfig(build, database)
+
+	if e.probes.hasHyper {
+		e.hyper, e.hyperErr = resolveHyperConfig(build, database)
+	}
+}
+
+func resolveRustlsConfig(build rustabi.Build, database rustabi.Database) (BpfRustlsConfigT, error) {
+	layouts, err := rustabi.SelectRustlsLayouts(build, database)
+	if err != nil {
 		return BpfRustlsConfigT{}, err
 	}
 	return BpfRustlsConfigT{
@@ -37,5 +50,18 @@ func resolveRustlsConfig(f *elf.File, build rustabi.Build, database rustabi.Data
 		TlsDeframerPointer: layouts.TLSDeframerPointer, TlsDeframerUsed: layouts.TLSDeframerUsed,
 		TlsPlaintext: layouts.TLSPlaintext, TlsDecrypter: layouts.TLSDecrypter, TlsEncrypter: layouts.TLSEncrypter,
 		TlsSendable: layouts.TLSSendable, Enabled: layouts.RustlsEnabled, TlsExternalDeframer: layouts.TLSExternalDeframer,
+	}, nil
+}
+
+func resolveHyperConfig(build rustabi.Build, database rustabi.Database) (*BpfRustHyperOffsetsT, error) {
+	layouts, err := rustabi.SelectHyperLayouts(build, database)
+	if err != nil {
+		return nil, err
+	}
+	return &BpfRustHyperOffsetsT{
+		SenderPointer: layouts.SenderPointer, ReceiverPointer: layouts.ReceiverPointer,
+		SendPosition: layouts.SendPosition, ReceivePosition: layouts.ReceivePosition,
+		UnboundedReceiverPointer: layouts.UnboundedReceiverPointer, ChannelReceiverPointer: layouts.ChannelReceiverPointer,
+		ListSender: layouts.ListSender, ListReceivePosition: layouts.ListReceivePosition,
 	}, nil
 }
