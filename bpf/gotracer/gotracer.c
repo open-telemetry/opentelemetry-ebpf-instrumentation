@@ -32,7 +32,7 @@ enum { k_max_go_executable_identity_requests = 64 };
 struct {
     __uint(type, BPF_MAP_TYPE_HASH);
     __type(key, u32);
-    __type(value, go_executable_key_t);
+    __type(value, executable_key_t);
     __uint(max_entries, k_max_go_executable_identity_requests);
     __uint(map_flags, BPF_F_NO_PREALLOC);
     __uint(pinning, OBI_PIN_INTERNAL);
@@ -41,13 +41,13 @@ struct {
 SEC("kprobe/uprobe_register")
 int GUARDED_PROG(obi_capture_go_executable_identity, struct pt_regs *, ctx) {
     const u32 tid = (u32)bpf_get_current_pid_tgid();
-    go_executable_key_t *identity = bpf_map_lookup_elem(&go_executable_identity_requests, &tid);
+    executable_key_t *identity = bpf_map_lookup_elem(&go_executable_identity_requests, &tid);
     if (!identity) {
         return 0;
     }
 
     struct inode *inode = (struct inode *)PT_REGS_PARM1_CORE(ctx);
-    go_executable_key(inode, identity);
+    executable_key_from_inode(inode, identity);
     return 0;
 }
 
