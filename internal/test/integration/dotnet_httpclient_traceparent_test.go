@@ -35,15 +35,27 @@ type dotnetDownstreamObservation struct {
 // OBI must report that outgoing span as its client span, parented by the server
 // span of the same request, whichever thread the call resumed on.
 func TestDotNetHTTPClientTraceparent(t *testing.T) {
+	for _, runtime := range dotnetApplicationImages {
+		t.Run(runtime.version, func(t *testing.T) {
+			testDotNetHTTPClientTraceparent(t, runtime)
+		})
+	}
+}
+
+func testDotNetHTTPClientTraceparent(t *testing.T, runtime dotnetApplicationImage) {
 	// headers: tpinjector reads the application's header; disabled: the kprobe parser does
 	for _, mode := range []string{"headers", "disabled"} {
 		t.Run(mode, func(t *testing.T) {
 			compose, err := docker.ComposeSuite("docker-compose-dotnet-httpclient-traceparent.yml",
-				path.Join(pathOutput, "test-suite-dotnet-httpclient-traceparent-"+mode+".log"))
+				path.Join(pathOutput, "test-suite-dotnet-httpclient-traceparent-"+runtime.version+"-"+mode+".log"))
 			require.NoError(t, err)
-			compose.Env = append(compose.Env, "DOTNET_HTTPCLIENT_PROPAGATION="+mode)
+			compose.Env = append(compose.Env, "DOTNET_HTTPCLIENT_PROPAGATION="+mode,
+				"DOTNET_VERSION="+runtime.version, "DOTNET_SDK_IMAGE="+runtime.sdk, "DOTNET_ASPNET_IMAGE="+runtime.aspnet)
 			t.Cleanup(func() { assert.NoError(t, compose.Close()) })
 			require.NoError(t, compose.Up())
+			runtimes, err := compose.ExecOutput("testserver", "dotnet", "--list-runtimes")
+			require.NoError(t, err)
+			require.Contains(t, runtimes, "Microsoft.AspNetCore.App "+runtime.version+".")
 
 			waitForDotNetHTTPClientInstrumentation(t)
 

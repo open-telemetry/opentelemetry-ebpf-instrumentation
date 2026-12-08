@@ -649,28 +649,42 @@ func TestSuite_RailsTLS(t *testing.T) {
 }
 
 func TestSuite_DotNet(t *testing.T) {
-	compose, err := docker.ComposeSuite("docker-compose-dotnet.yml", path.Join(pathOutput, "test-suite-dotnet.log"))
-	require.NoError(t, err)
-
-	compose.Env = append(compose.Env, `OTEL_EBPF_OPEN_PORT=5266`, `OTEL_EBPF_EXECUTABLE_PATH=`)
-	require.NoError(t, compose.Up())
-	t.Run("DotNet RED metrics", testREDMetricsDotNetHTTP)
-	runWeaverValidation(t)
-	require.NoError(t, compose.Close())
+	for _, runtime := range dotnetApplicationImages {
+		t.Run(runtime.version, func(t *testing.T) {
+			testDotNetREDMetrics(t, runtime, false)
+		})
+	}
 }
 
-// Disabled for now as we randomly fail to register 3 events, but only get 2
-// Issue: https://github.com/grafana/beyla/issues/208
 func TestSuite_DotNetTLS(t *testing.T) {
-	compose, err := docker.ComposeSuite("docker-compose-dotnet.yml", path.Join(pathOutput, "test-suite-dotnet-tls.log"))
-	require.NoError(t, err)
+	for _, runtime := range dotnetApplicationImages {
+		t.Run(runtime.version, func(t *testing.T) {
+			testDotNetREDMetrics(t, runtime, true)
+		})
+	}
+}
 
-	compose.Env = append(compose.Env, `OTEL_EBPF_OPEN_PORT=7033`, `OTEL_EBPF_EXECUTABLE_PATH=`)
-	// Add these above if you want to get the trace_pipe output in the test logs: `INSTRUMENT_DOCKERFILE_SUFFIX=_dbg`, `INSTRUMENT_COMMAND_SUFFIX=_wrapper.sh`
+func testDotNetREDMetrics(t *testing.T, runtime dotnetApplicationImage, tls bool) {
+	port, protocol := "5266", "http"
+	if tls {
+		port, protocol = "7033", "https"
+	}
+	compose, err := docker.ComposeSuite("docker-compose-dotnet.yml",
+		path.Join(pathOutput, "test-suite-dotnet-"+runtime.version+"-"+protocol+".log"))
+	require.NoError(t, err)
+	compose.Env = append(compose.Env, "OTEL_EBPF_OPEN_PORT="+port, "OTEL_EBPF_EXECUTABLE_PATH=",
+		"DOTNET_VERSION="+runtime.version, "DOTNET_SDK_IMAGE="+runtime.sdk, "DOTNET_ASPNET_IMAGE="+runtime.aspnet)
+	t.Cleanup(func() { require.NoError(t, compose.Close()) })
+	t.Cleanup(func() { runWeaverValidation(t) })
 	require.NoError(t, compose.Up())
-	t.Run("DotNet SSL RED metrics", testREDMetricsDotNetHTTPS)
-	runWeaverValidation(t)
-	require.NoError(t, compose.Close())
+	if tls {
+		testREDMetricsDotNetHTTPS(t)
+	} else {
+		testREDMetricsDotNetHTTP(t)
+	}
+	runtimes, err := compose.ExecOutput("testserver", "dotnet", "--list-runtimes")
+	require.NoError(t, err)
+	require.Contains(t, runtimes, "Microsoft.AspNetCore.App "+runtime.version+".")
 }
 
 func TestSuite_Python(t *testing.T) {
