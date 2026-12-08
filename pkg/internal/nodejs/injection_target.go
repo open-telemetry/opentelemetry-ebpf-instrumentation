@@ -6,6 +6,7 @@ package nodejs // import "go.opentelemetry.io/obi/pkg/internal/nodejs"
 import (
 	"fmt"
 
+	"go.opentelemetry.io/obi/internal/config/dynamicspan"
 	"go.opentelemetry.io/obi/pkg/appolly/app"
 	"go.opentelemetry.io/obi/pkg/ebpf"
 	"go.opentelemetry.io/obi/pkg/internal/procs"
@@ -19,21 +20,29 @@ var openProcessHandle = procs.OpenProcessHandle
 // alone would let a recycled one be identified, signaled and injected in the
 // original's place.
 type InjectionTarget struct {
-	Pid     app.PID
-	Process *procs.ProcessHandle
+	Pid          app.PID
+	Process      *procs.ProcessHandle
+	DynamicSpans []dynamicspan.Span
+	// DynamicSpanUpdate marks this injection as an authoritative replacement,
+	// including when DynamicSpans is empty.
+	DynamicSpanUpdate bool
 }
 
 // InjectionTargetFrom pins the process inspected by discovery. The caller owns
 // the returned target and must close it if it is not handed to the injection
 // queue.
-func InjectionTargetFrom(ie *ebpf.Instrumentable) (InjectionTarget, error) {
+func InjectionTargetFrom(ie *ebpf.Instrumentable, spans []dynamicspan.Span) (InjectionTarget, error) {
 	pid := ie.FileInfo.Pid()
 	process, err := openProcessHandle(pid, ie.FileInfo.StartTime())
 	if err != nil {
 		return InjectionTarget{}, fmt.Errorf("capturing stable identity for process %d: %w", pid, err)
 	}
 
-	return InjectionTarget{Pid: pid, Process: process}, nil
+	return InjectionTarget{
+		Pid:          pid,
+		Process:      process,
+		DynamicSpans: spans,
+	}, nil
 }
 
 func (t InjectionTarget) PID() app.PID {

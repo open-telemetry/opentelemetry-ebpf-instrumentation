@@ -7,6 +7,7 @@ import (
 	"context"
 	"debug/elf"
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net"
@@ -16,6 +17,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"go.opentelemetry.io/obi/internal/config/dynamicspan"
+	nodejsconfig "go.opentelemetry.io/obi/internal/config/nodejs"
 	"go.opentelemetry.io/obi/pkg/appolly/app/svc"
 	"go.opentelemetry.io/obi/pkg/ebpf"
 	"go.opentelemetry.io/obi/pkg/internal/netns"
@@ -53,9 +56,12 @@ func (i *NodeInjector) Enabled() bool {
 
 // injectionTrigger names what turned the injection on, so the logs explain a
 // metrics-only injection.
-func (i *NodeInjector) injectionTrigger() string {
+func (i *NodeInjector) injectionTrigger(target InjectionTarget) string {
 	if i.cfg.Traces.Enabled() || i.cfg.TracePrinter.Enabled() {
 		return "traces"
+	}
+	if target.DynamicSpanUpdate || len(target.DynamicSpans) > 0 {
+		return "dynamic spans"
 	}
 	return "runtime metrics"
 }
@@ -63,8 +69,8 @@ func (i *NodeInjector) injectionTrigger() string {
 // Accepts reports whether this instrumentable is a Node.js process the
 // injector is configured to handle. Callers that defer the injection check it
 // before taking a queue slot.
-func (i *NodeInjector) Accepts(ie *ebpf.Instrumentable) bool {
-	if !i.Enabled() {
+func (i *NodeInjector) Accepts(ie *ebpf.Instrumentable, spans []dynamicspan.Span) bool {
+	if !i.cfg.NodeJS.Enabled {
 		i.log.Debug("Node Injector is disabled")
 		return false
 	}
@@ -73,12 +79,30 @@ func (i *NodeInjector) Accepts(ie *ebpf.Instrumentable) bool {
 		i.log.Debug("not a NodeJS executable")
 		return false
 	}
+	if !i.cfg.Traces.Enabled() && !i.cfg.TracePrinter.Enabled() && !i.cfg.AppRuntimeMetricsEnabled() && len(spans) == 0 {
+		i.log.Debug("Node.js process has no matching dynamic spans")
+		return false
+	}
 
 	return true
 }
 
+// AcceptsDynamicSpanUpdate permits an authoritative update even when its
+// desired list is empty, while retaining the runtime and global opt-out gates.
+func (i *NodeInjector) AcceptsDynamicSpanUpdate(ie *ebpf.Instrumentable) bool {
+	return i.cfg.NodeJS.Enabled && ie.Type == svc.InstrumentableNodejs
+}
+
 const skippingInjection = "skipping Node.js agent injection. Trace-context propagation and " +
 	"Node.js runtime metrics will not work"
+
+func (i *NodeInjector) logSkipping(target InjectionTarget, reason string) {
+	if target.DynamicSpanUpdate {
+		i.log.Warn("skipping Node.js dynamic span update", "pid", target.Pid, "reason", reason)
+		return
+	}
+	i.log.Warn(skippingInjection, "pid", target.Pid, "reason", reason)
+}
 
 // Inject injects into an accepted target.
 //
@@ -91,7 +115,7 @@ const skippingInjection = "skipping Node.js agent injection. Trace-context propa
 // signal — the one injected.
 func (i *NodeInjector) Inject(ctx context.Context, target InjectionTarget) {
 	pid := target.Pid
-	i.log.Debug("loading NodeJS instrumentation", "pid", pid, "trigger", i.injectionTrigger())
+	i.log.Debug("loading NodeJS instrumentation", "pid", pid, "trigger", i.injectionTrigger(target))
 
 	if err := target.Process.Alive(); err != nil {
 		i.log.Debug("NodeJS process is gone, skipping injection", "pid", pid, "error", err)
@@ -113,13 +137,17 @@ func (i *NodeInjector) Inject(ctx context.Context, target InjectionTarget) {
 	defer elfFile.Close()
 
 	if reason := i.runtimeRefusal(target, elfFile); reason != "" {
-		i.log.Warn(skippingInjection, "pid", pid, "reason", reason)
+		i.logSkipping(target, reason)
 		return
 	}
 
 	if err := i.attachAgent(ctx, target, elfFile); err != nil {
 		i.log.Error("couldn't attach NodeJS injector", "pid", pid, "error", err)
-		i.log.Error("trace-context propagation and nodejs runtime metrics will not work for NodeJS services!")
+		if target.DynamicSpanUpdate {
+			i.log.Error("Node.js dynamic spans will not be updated", "pid", pid)
+		} else {
+			i.log.Error("trace-context propagation and nodejs runtime metrics will not work for NodeJS services!")
+		}
 	}
 }
 
@@ -133,7 +161,7 @@ func (i *NodeInjector) Inject(ctx context.Context, target InjectionTarget) {
 func (i *NodeInjector) attachAgent(ctx context.Context, target InjectionTarget, elfFile *elf.File) error {
 	pid := int(target.Pid)
 
-	injected, err := i.injectViaOpenInspector(pid)
+	injected, err := i.injectViaOpenInspector(pid, target.DynamicSpans, target.DynamicSpanUpdate)
 	if injected || err != nil {
 		return err
 	}
@@ -147,7 +175,7 @@ func (i *NodeInjector) attachAgent(ctx context.Context, target InjectionTarget, 
 	}
 
 	if reason != "" {
-		i.log.Warn(skippingInjection, "pid", pid, "reason", reason)
+		i.logSkipping(target, reason)
 		return nil
 	}
 
@@ -162,7 +190,7 @@ func (i *NodeInjector) attachAgent(ctx context.Context, target InjectionTarget, 
 		}
 
 		// SIGUSR1 opened this port, so this injection closes it again.
-		return i.injectViaConn(conn, true)
+		return i.injectViaConn(conn, true, target.DynamicSpans, target.DynamicSpanUpdate)
 	})
 }
 
@@ -171,7 +199,7 @@ func (i *NodeInjector) attachAgent(ctx context.Context, target InjectionTarget, 
 // value reports whether the injection was carried out.
 //
 // The port was the application's before OBI connected, so it is left open.
-func (i *NodeInjector) injectViaOpenInspector(pid int) (bool, error) {
+func (i *NodeInjector) injectViaOpenInspector(pid int, dynamicSpans []dynamicspan.Span, update bool) (bool, error) {
 	injected := false
 
 	err := netns.WithNetNS(pid, func() error {
@@ -189,7 +217,7 @@ func (i *NodeInjector) injectViaOpenInspector(pid int) (bool, error) {
 
 		i.log.Debug("Node.js inspector already open, injecting directly", "pid", pid)
 		injected = true
-		return i.injectViaConn(conn, false)
+		return i.injectViaConn(conn, false, dynamicSpans, update)
 	})
 
 	return injected, err
@@ -204,7 +232,7 @@ const (
 	// Refusing the whole injection rather than dropping the bridge alone: the
 	// two scripts are evaluated as one expression, and manual spans are opt-in,
 	// so silently not delivering them would be worse than saying so.
-	refusalManualSpansTooOld = "nodejs.manual_spans needs Node.js %s or newer for the span " +
+	refusalManualSpansTooOld = "Node.js custom spans need Node.js %s or newer for the span " +
 		"bridge to parse, and this process runs %s"
 
 	refusalSignalIsFatal           = "SIGUSR1 is neither caught nor ignored, so it would terminate the process"
@@ -231,7 +259,7 @@ func (i *NodeInjector) runtimeRefusal(target InjectionTarget, elfFile *elf.File)
 			node13Backport.Original(), minInjectableVersion.Original())
 	}
 
-	if i.cfg.NodeJS.ManualSpans && !supportsManualSpans(nodeVersion) {
+	if (i.cfg.NodeJS.ManualSpans || len(target.DynamicSpans) > 0 || target.DynamicSpanUpdate) && !supportsManualSpans(nodeVersion) {
 		return fmt.Sprintf(refusalManualSpansTooOld,
 			minManualSpansVersion.Original(), nodeVersion.Original())
 	}
@@ -296,6 +324,9 @@ var _extractorCode string
 //go:embed spanbridge.js
 var _spanBridgeCode string
 
+//go:embed dynamic_spans.js
+var _dynamicSpansCode string
+
 // Substituted at injection time so each injection installs only the
 // machinery its configuration asks for (see the OBI_RT_ENABLED and
 // OBI_TRACES_ENABLED comments in fdextractor.js).
@@ -305,17 +336,21 @@ const (
 	tracesEnabledPlaceholder = "= false; /*OBI_TRACES_ENABLED*/"
 	tracesEnabledOn          = "= true; /*OBI_TRACES_ENABLED*/"
 
-	ctxHookEnabledPlaceholder = "= false; /*OBI_CTX_HOOK_ENABLED*/"
-	ctxHookEnabledOn          = "= true; /*OBI_CTX_HOOK_ENABLED*/"
+	ctxHookEnabledPlaceholder     = "= false; /*OBI_CTX_HOOK_ENABLED*/"
+	ctxHookEnabledOn              = "= true; /*OBI_CTX_HOOK_ENABLED*/"
+	manualSpansEnabledPlaceholder = "/*OBI_MANUAL_SPANS_ENABLED*/ true"
+	manualSpansDisabled           = "/*OBI_MANUAL_SPANS_ENABLED*/ false"
 )
 
-// agentCode returns the extractor script with the RT gate substituted from
-// the same predicate that sets the nodejs_runtime_metrics_enabled BPF
-// constant, so the agent and the eBPF side cannot disagree. When manual
-// spans are enabled the span bridge is appended as a second script: both are
-// self-contained IIFEs, joined with an explicit ';' so the bridge's leading
-// '(' is not parsed as a call of the extractor IIFE's return value.
+// agentCode returns the extractor script with its feature gates substituted
+// from the same predicates that configure the eBPF side. The span bridge is
+// appended when manual spans or dynamic spans are enabled; its API wiring is
+// independently gated by ManualSpans.
 func (i *NodeInjector) agentCode() string {
+	return i.agentCodeForSpans(nil)
+}
+
+func (i *NodeInjector) agentCodeForSpans(dynamicSpans []dynamicspan.Span) string {
 	code := _extractorCode
 	if i.cfg.AppRuntimeMetricsEnabled() {
 		code = strings.Replace(code, rtEnabledPlaceholder, rtEnabledOn, 1)
@@ -326,8 +361,68 @@ func (i *NodeInjector) agentCode() string {
 	if i.cfg.PopulateTraceContext() {
 		code = strings.Replace(code, ctxHookEnabledPlaceholder, ctxHookEnabledOn, 1)
 	}
-	if i.cfg.NodeJS.ManualSpans {
-		code += ";\n" + _spanBridgeCode
+	bridgeCode := ""
+	if i.cfg.NodeJS.ManualSpans || len(dynamicSpans) > 0 {
+		bridgeCode = _spanBridgeCode
+		if !i.cfg.NodeJS.ManualSpans {
+			bridgeCode = strings.Replace(bridgeCode, manualSpansEnabledPlaceholder, manualSpansDisabled, 1)
+		}
+	}
+
+	dynamicCode := ""
+	if len(dynamicSpans) > 0 {
+		dynamicCode = i.dynamicSpanCode(dynamicSpans)
+	}
+	if bridgeCode == "" && dynamicCode == "" {
+		return code
+	}
+	if bridgeCode != "" {
+		code += ";\n" + bridgeCode
+	}
+	if dynamicCode != "" {
+		code += ";\n" + dynamicCode
 	}
 	return code
+}
+
+func (i *NodeInjector) dynamicSpanCode(dynamicSpans []dynamicspan.Span) string {
+	type rule struct {
+		Name      string `json:"name"`
+		Reference string `json:"reference"`
+	}
+	rules := make([]rule, 0, len(dynamicSpans))
+	for _, span := range dynamicSpans {
+		if err := nodejsconfig.ValidateFunctionReference(span.FunctionReference); err != nil {
+			i.log.Error("cannot parse Node.js dynamic span target", "name", span.Name, "error", err)
+			continue
+		}
+		rules = append(rules, rule{
+			Name:      span.Name,
+			Reference: span.FunctionReference,
+		})
+	}
+	encoded, err := json.Marshal(rules)
+	if err != nil {
+		i.log.Error("cannot encode Node.js dynamic spans", "error", err)
+		return ""
+	}
+	return strings.Replace(_dynamicSpansCode, "__OBI_DYNAMIC_SPAN_RULES__", string(encoded), 1)
+}
+
+// dynamicSpanUpdateCode applies an authoritative replacement to an existing
+// dynamic-span runtime. If this is the process's first attach, install the
+// regular bootstrap instead so the bridge and module hook exist as well.
+func (i *NodeInjector) dynamicSpanUpdateCode(dynamicSpans []dynamicspan.Span, bootstrap string) string {
+	stateKey := "Symbol.for('obi.dynamicSpanState')"
+	update := i.dynamicSpanCode(dynamicSpans)
+	if update == "" {
+		update = strings.Replace(_dynamicSpansCode, "__OBI_DYNAMIC_SPAN_RULES__", "[]", 1)
+	}
+	if len(dynamicSpans) == 0 {
+		// An empty update with no runtime state has nothing to clear, and must
+		// not install the bridge or module hook as a side effect.
+		return "(() => { const state = globalThis[" + stateKey + "]; if (state) { " + update + "; } })()"
+	}
+	return "(() => { const state = globalThis[" + stateKey + "]; if (state) { " + update +
+		"; } else { " + bootstrap + "; } })()"
 }

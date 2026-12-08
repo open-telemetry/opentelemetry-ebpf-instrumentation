@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.opentelemetry.io/obi/internal/config/dynamicspan"
 	"go.opentelemetry.io/obi/pkg/appolly/app"
 	"go.opentelemetry.io/obi/pkg/appolly/app/svc"
 	execdiscover "go.opentelemetry.io/obi/pkg/appolly/discover/exec"
@@ -40,11 +41,26 @@ func TestInjectionTargetFromUsesInspectionIdentity(t *testing.T) {
 		return nil, nil
 	})
 
-	target, err := InjectionTargetFrom(nodeInstrumentable(1000, 4242))
+	target, err := InjectionTargetFrom(nodeInstrumentable(1000, 4242), nil)
 
 	require.NoError(t, err)
 	assert.Equal(t, app.PID(1000), target.Pid)
 	assert.Equal(t, app.PID(1000), target.PID())
+}
+
+func TestInjectionTargetFromCopiesDynamicSpans(t *testing.T) {
+	spans := []dynamicspan.Span{{Name: "checkout.place_order", FunctionReference: "**/checkout.js:exports.placeOrder"}}
+	inst := nodeInstrumentable(1000, 4242)
+	inst.FileInfo = execdiscover.New(execdiscover.Init{
+		Pid:       1000,
+		StartTime: 4242,
+	})
+	stubOpenProcessHandle(t, func(app.PID, uint64) (*procs.ProcessHandle, error) { return nil, nil })
+
+	target, err := InjectionTargetFrom(inst, spans)
+
+	require.NoError(t, err)
+	assert.Equal(t, spans, target.DynamicSpans)
 }
 
 // A target is only worth a queue slot if the incarnation discovery saw can be
@@ -56,7 +72,7 @@ func TestInjectionTargetFromRefusesUnpinnableProcess(t *testing.T) {
 		return nil, want
 	})
 
-	_, err := InjectionTargetFrom(nodeInstrumentable(1000, 0))
+	_, err := InjectionTargetFrom(nodeInstrumentable(1000, 0), nil)
 
 	require.Error(t, err)
 	require.ErrorIs(t, err, want)

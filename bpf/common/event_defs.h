@@ -44,3 +44,7 @@ enum event_type : u8 {
     k_event_type_tcp_multiplex_cont = 35,
     k_event_type_tcp_multiplex = 36,
 };
+
+// Keep this private transport ID outside event_type so it is not exposed as a
+// public Go event constant.
+enum private_custom_span_event_type : u8 { k_event_type_custom_span = 240 };

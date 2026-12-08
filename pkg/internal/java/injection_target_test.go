@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.opentelemetry.io/obi/internal/config/dynamicspan"
 	"go.opentelemetry.io/obi/pkg/appolly/app"
 	"go.opentelemetry.io/obi/pkg/appolly/app/svc"
 	execdiscover "go.opentelemetry.io/obi/pkg/appolly/discover/exec"
@@ -39,25 +40,27 @@ func TestInjectionTargetFromUsesInspectionIdentity(t *testing.T) {
 		return nil, nil
 	})
 
-	target, err := InjectionTargetFrom(&ebpf.Instrumentable{
-		FileInfo: execdiscover.New(execdiscover.Init{
-			Pid:       1000,
-			StartTime: 4242,
-			Service: svc.Attrs{
-				Features: export.FeatureApplicationRuntime,
-				EnvVars: map[string]string{
-					"TMPDIR": "/custom/tmp",
-				},
+	fileInfo := execdiscover.New(execdiscover.Init{
+		Pid:       1000,
+		StartTime: 4242,
+		Service: svc.Attrs{
+			Features: export.FeatureApplicationRuntime,
+			EnvVars: map[string]string{
+				"TMPDIR": "/custom/tmp",
 			},
-		}),
-		Type: svc.InstrumentableJava,
+		},
 	})
+	target, err := InjectionTargetFrom(&ebpf.Instrumentable{
+		FileInfo: fileInfo,
+		Type:     svc.InstrumentableJava,
+	}, []dynamicspan.Span{{Name: "selected.span", FunctionReference: "com.example.Selected#run()"}})
 
 	require.NoError(t, err)
 	assert.Equal(t, app.PID(1000), target.Pid)
 	assert.Equal(t, uint64(4242), target.StartTime)
 	assert.Equal(t, "/custom/tmp", target.TempDirEnv)
 	assert.True(t, target.RuntimeMetricsEnabled)
+	assert.Equal(t, []dynamicspan.Span{{Name: "selected.span", FunctionReference: "com.example.Selected#run()"}}, target.DynamicSpans)
 }
 
 func TestInjectionTargetFromFailsWhenStableIdentityCannotBeOpened(t *testing.T) {
@@ -68,7 +71,7 @@ func TestInjectionTargetFromFailsWhenStableIdentityCannotBeOpened(t *testing.T) 
 	target, err := InjectionTargetFrom(&ebpf.Instrumentable{
 		FileInfo: execdiscover.New(execdiscover.Init{Pid: 1000, StartTime: 4242}),
 		Type:     svc.InstrumentableJava,
-	})
+	}, nil)
 
 	require.Error(t, err)
 	assert.Zero(t, target)
@@ -116,7 +119,7 @@ func TestInjectionTargetFromRejectsReusedPID(t *testing.T) {
 			StartTime: startTime + 1,
 		}),
 		Type: svc.InstrumentableJava,
-	})
+	}, nil)
 
 	require.Error(t, err)
 	assert.Zero(t, target)
@@ -138,7 +141,7 @@ func TestInjectionTargetFromRefusesUnidentifiedProcess(t *testing.T) {
 	target, err := InjectionTargetFrom(&ebpf.Instrumentable{
 		FileInfo: execdiscover.New(execdiscover.Init{Pid: pid}),
 		Type:     svc.InstrumentableJava,
-	})
+	}, nil)
 
 	require.Error(t, err)
 	assert.Zero(t, target)

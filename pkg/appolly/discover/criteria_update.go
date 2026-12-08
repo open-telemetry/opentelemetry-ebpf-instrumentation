@@ -14,6 +14,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"go.opentelemetry.io/obi/internal/config/dynamicspan"
 	"go.opentelemetry.io/obi/pkg/appolly/app"
 	"go.opentelemetry.io/obi/pkg/appolly/services"
 	"go.opentelemetry.io/obi/pkg/export"
@@ -235,6 +236,7 @@ func (m *Matcher) refresh(ctx context.Context, update services.CriteriaUpdate) e
 	next.observed = maps.Clone(m.observed)
 	next.Criteria = update.Include
 	next.ExcludeCriteria = update.Exclude
+	next.dynamicSpans = spansBySelector(update.Include, dynamicspan.RulePlanFromContext(update.Context), next.targetPIDs)
 	if update.SamplerConfig != nil {
 		next.samplerConfig = update.SamplerConfig
 	}
@@ -250,6 +252,8 @@ func (m *Matcher) refresh(ctx context.Context, update services.CriteriaUpdate) e
 	}
 
 	var events []Event[ProcessMatch]
+	spanUpdatePIDs := map[app.PID]bool{}
+	samplerUpdatePIDs := map[app.PID]bool{}
 	var conflictingPID app.PID
 	var hasConflict bool
 	for pid, previous := range m.ProcessHistory {
@@ -263,13 +267,18 @@ func (m *Matcher) refresh(ctx context.Context, update services.CriteriaUpdate) e
 				}
 				hasConflict = true
 			}
-			if !reflect.DeepEqual(samplingConfig(previous), samplingConfig(replacement)) {
+			samplerChanged := !reflect.DeepEqual(samplingConfig(previous), samplingConfig(replacement))
+			spansChanged := !slices.Equal(m.dynamicSpansFor(previous.Criteria), next.dynamicSpansFor(replacement.Criteria))
+			if samplerChanged || spansChanged {
 				events = append(events, Event[ProcessMatch]{Type: EventUpdated, Obj: replacement})
+				spanUpdatePIDs[pid] = spansChanged
+				samplerUpdatePIDs[pid] = samplerChanged
 			}
 			continue
 		}
 
 		events = append(events, Event[ProcessMatch]{Type: EventDeleted, Obj: previous})
+		spanUpdatePIDs[pid] = len(m.dynamicSpansFor(previous.Criteria)) > 0
 	}
 	if hasConflict {
 		// A stable PID keeps retries of the same rejection from bypassing log deduplication.
@@ -308,10 +317,29 @@ func (m *Matcher) refresh(ctx context.Context, update services.CriteriaUpdate) e
 	m.observed = next.observed
 	m.Criteria = next.Criteria
 	m.ExcludeCriteria = next.ExcludeCriteria
+	m.dynamicSpans = next.dynamicSpans
 	m.samplerConfig = next.samplerConfig
 	m.ProcessHistory = next.ProcessHistory
 
 	if len(events) > 0 {
+		if m.spanHandoff != nil {
+			for i := range events {
+				event := &events[i]
+				switch event.Type {
+				case EventCreated:
+					m.spanHandoff.putMatch(&event.Obj, next.dynamicSpansFor(event.Obj.Criteria), false, false)
+				case EventUpdated:
+					if spanUpdatePIDs[event.Obj.Process.Pid] {
+						m.spanHandoff.putMatch(&event.Obj, next.dynamicSpansFor(event.Obj.Criteria), true,
+							samplerUpdatePIDs[event.Obj.Process.Pid])
+					}
+				case EventDeleted:
+					if spanUpdatePIDs[event.Obj.Process.Pid] {
+						m.spanHandoff.putMatch(&event.Obj, nil, true, false)
+					}
+				}
+			}
+		}
 		m.Output.SendCtx(ctx, events)
 	}
 

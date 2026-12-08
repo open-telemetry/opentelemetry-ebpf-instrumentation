@@ -22,13 +22,17 @@ import java.io.File;
 import java.io.InputStream;
 import java.lang.instrument.Instrumentation;
 import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.*;
+import java.util.regex.Pattern;
 import net.bytebuddy.agent.ByteBuddyAgent;
 import net.bytebuddy.agent.builder.AgentBuilder;
 import net.bytebuddy.description.type.TypeDescription;
 import net.bytebuddy.dynamic.ClassFileLocator;
 import net.bytebuddy.dynamic.loading.ClassInjector;
+import net.bytebuddy.matcher.ElementMatcher;
+import net.bytebuddy.pool.TypePool;
 import net.bytebuddy.utility.JavaModule;
 
 public class Agent {
@@ -85,7 +89,7 @@ public class Agent {
     }
   }
 
-  private static Map<String, String> parseArgs(String agentArgs) {
+  static Map<String, String> parseArgs(String agentArgs) {
     Map<String, String> opts = new HashMap<>();
     if (agentArgs != null && !agentArgs.isEmpty()) {
       String[] options = agentArgs.split(",");
@@ -100,7 +104,7 @@ public class Agent {
     return opts;
   }
 
-  private static boolean optEnabled(Map<String, String> opts, String opt) {
+  static boolean optEnabled(Map<String, String> opts, String opt) {
     String optVal = opts.getOrDefault(opt, "");
     return optVal.toLowerCase(Locale.getDefault()).equals("true");
   }
@@ -128,13 +132,16 @@ public class Agent {
       // Check if agent is already loaded
       if (agentLoaded) {
         System.err.println("OpenTelemetry eBPF Java Agent already loaded, skipping initialization");
+        return;
       }
       agentLoaded = true;
     }
 
     publishVersion();
+    Pattern.compile("").matcher("").matches();
 
     Map<String, String> opts = parseArgs(agentArgs);
+    List<DynamicSpanDefinition> dynamicSpans = Collections.emptyList();
 
     if (optEnabled(opts, "debug")) {
       Agent.debugOn = true;
@@ -143,6 +150,10 @@ public class Agent {
     try {
       initClassesThatNeedToBeBootstrapped();
       injectBootstrapClasses(inst);
+      dynamicSpans = parseDynamicSpans(opts.get("dynamicSpans"));
+      if (!dynamicSpans.isEmpty()) {
+        configureDynamicSpans(dynamicSpans, inst);
+      }
       if (Agent.debugOn) {
         setupInstrumentationsDebugging();
       }
@@ -152,34 +163,44 @@ public class Agent {
       return;
     }
 
-    builder(opts, inst)
-        .type(ClassLoaderInst.type())
-        .transform(ClassLoaderInst.transformer())
-        .type(SSLSocketInst.type())
-        .transform(SSLSocketInst.transformer())
-        .type(SSLSocketStreamInst.inputStreamType())
-        .transform(SSLSocketStreamInst.inputStreamTransformer())
-        .type(SSLSocketStreamInst.outputStreamType())
-        .transform(SSLSocketStreamInst.outputStreamTransformer())
-        .type(SSLEngineInst.type())
-        .transform(SSLEngineInst.transformer())
-        .type(SocketChannelInst.type())
-        .transform(SocketChannelInst.transformer())
-        .type(NettySSLHandlerInst.type())
-        .transform(NettySSLHandlerInst.transformer())
-        .type(JavaExecutorInst.type())
-        .transform(JavaExecutorInst.transformer())
-        .type(JdkHttpClientInst.type())
-        .transform(JdkHttpClientInst.transformer(optEnabled(opts, "httpHeaders")))
-        .type(CallableInst.type())
-        .transform(CallableInst.transformer())
-        .type(RunnableInst.type())
-        .transform(RunnableInst.transformer())
-        .type(JavaForkJoinTaskInst.type())
-        .transform(JavaForkJoinTaskInst.transformer())
-        .type(VirtualThreadInst.type())
-        .transform(VirtualThreadInst.transformer())
-        .installOn(inst);
+    AgentBuilder agentBuilder =
+        builder(opts, inst)
+            .type(ClassLoaderInst.type())
+            .transform(ClassLoaderInst.transformer())
+            .type(SSLSocketInst.type())
+            .transform(SSLSocketInst.transformer())
+            .type(SSLSocketStreamInst.inputStreamType())
+            .transform(SSLSocketStreamInst.inputStreamTransformer())
+            .type(SSLSocketStreamInst.outputStreamType())
+            .transform(SSLSocketStreamInst.outputStreamTransformer())
+            .type(SSLEngineInst.type())
+            .transform(SSLEngineInst.transformer())
+            .type(SocketChannelInst.type())
+            .transform(SocketChannelInst.transformer())
+            .type(NettySSLHandlerInst.type())
+            .transform(NettySSLHandlerInst.transformer())
+            .type(JavaExecutorInst.type())
+            .transform(JavaExecutorInst.transformer())
+            .type(JdkHttpClientInst.type())
+            .transform(JdkHttpClientInst.transformer(optEnabled(opts, "httpHeaders")))
+            .type(CallableInst.type())
+            .transform(CallableInst.transformer())
+            .type(RunnableInst.type())
+            .transform(RunnableInst.transformer())
+            .type(JavaForkJoinTaskInst.type())
+            .transform(JavaForkJoinTaskInst.transformer())
+            .type(VirtualThreadInst.type())
+            .transform(VirtualThreadInst.transformer());
+
+    agentBuilder =
+        agentBuilder
+            .type(dynamicSpanType())
+            .transform(
+                (builder, type, classLoader, module, protectionDomain) ->
+                    DynamicSpanInst.transformer(dynamicSpanDefinitions())
+                        .transform(builder, type, classLoader, module, protectionDomain));
+    agentBuilder.installOn(inst);
+    System.setProperty("otel.obi.java.agent.dynamicspan.update", "true");
 
     if (optEnabled(opts, "runtimeMetrics")) {
       try {
@@ -197,8 +218,63 @@ public class Agent {
 
   // Needed for Dynamic Agent Injection
   public static void agentmain(String args, Instrumentation inst) {
+    Map<String, String> opts = parseArgs(args);
+    if (optEnabled(opts, "updateDynamicSpans")) {
+      updateDynamicSpans(opts, inst);
+      return;
+    }
     premain(args, inst);
     retransformLoadedClasses(inst);
+  }
+
+  private static ElementMatcher<? super TypeDescription> dynamicSpanType() {
+    return new ElementMatcher.Junction.AbstractBase<TypeDescription>() {
+      @Override
+      public boolean matches(TypeDescription type) {
+        return DynamicSpanInst.type(dynamicSpanDefinitions()).matches(type);
+      }
+    };
+  }
+
+  private static void updateDynamicSpans(Map<String, String> opts, Instrumentation inst) {
+    if (!"true".equals(System.getProperty("otel.obi.java.agent.dynamicspan.update"))) {
+      throw new IllegalStateException(
+          "Cannot update dynamic Java spans: OBI agent is not initialized");
+    }
+    try {
+      List<DynamicSpanDefinition> configured = parseDynamicSpans(opts.get("dynamicSpans"));
+      List<DynamicSpanDefinition> previous = dynamicSpanDefinitions();
+      try {
+        configureDynamicSpans(configured, inst);
+      } catch (Throwable error) {
+        configureDynamicSpans(previous, inst);
+        throw error;
+      }
+    } catch (Throwable error) {
+      throw new IllegalStateException("Failed to update dynamic Java spans", error);
+    }
+  }
+
+  @SuppressWarnings("unchecked")
+  private static List<DynamicSpanDefinition> dynamicSpanDefinitions() {
+    try {
+      Class<?> runtime = Class.forName("io.opentelemetry.obi.java.DynamicSpanRuntime", true, null);
+      return (List<DynamicSpanDefinition>) runtime.getMethod("definitions").invoke(null);
+    } catch (Exception error) {
+      if (debugOn) {
+        System.err.println("Failed to read dynamic Java span definitions: " + error);
+      }
+      return Collections.emptyList();
+    }
+  }
+
+  private static void configureDynamicSpans(
+      List<DynamicSpanDefinition> configured, Instrumentation inst) throws Exception {
+    Class<?> bootstrapDynamicSpanRuntime =
+        Class.forName("io.opentelemetry.obi.java.DynamicSpanRuntime", true, null);
+    bootstrapDynamicSpanRuntime
+        .getMethod("configure", List.class, Instrumentation.class)
+        .invoke(null, configured, inst);
   }
 
   // Package-private for testing. Retransforms already-loaded classes that match the agent's
@@ -262,6 +338,7 @@ public class Agent {
     Class.forName(NativeMemory.class.getName());
     Class.forName(NativeLib.class.getName());
     Class.forName(CappedConcurrentHashMap.class.getName());
+    Class.forName(io.opentelemetry.obi.java.ebpf.CustomSpanPacket.class.getName());
 
     loadNativeLibraryFromJar();
   }
@@ -289,6 +366,18 @@ public class Agent {
         } catch (Throwable ignored) {
         }
       }
+    }
+
+    for (String name :
+        new String[] {
+          "io.opentelemetry.obi.java.DynamicSpanRuntime",
+          "io.opentelemetry.obi.java.DynamicSpanRuntime$SpanState",
+          "io.opentelemetry.obi.java.DynamicSpanDefinition",
+          "io.opentelemetry.obi.java.instrumentations.JavaMethodReference",
+          "io.opentelemetry.obi.java.instrumentations.JavaMethodReference$Style",
+        }) {
+      TypeDescription type = TypePool.Default.of(locator).describe(name).resolve();
+      typeMap.put(type, locator.locate(name).resolve());
     }
 
     ClassInjector injector =
@@ -321,6 +410,7 @@ public class Agent {
             io.opentelemetry.obi.java.ebpf.IOCTLPacket.class.getName(),
             io.opentelemetry.obi.java.ebpf.OperationType.class.getName(),
             io.opentelemetry.obi.java.ebpf.NativeMemory.class.getName(),
+            "io.opentelemetry.obi.java.DynamicSpanRuntime",
           }) {
         Class.forName(name, true, null);
       }
@@ -345,6 +435,35 @@ public class Agent {
       }
       throw e;
     }
+  }
+
+  static List<DynamicSpanDefinition> parseDynamicSpans(String encoded) {
+    if (encoded == null || encoded.isEmpty()) {
+      return Collections.emptyList();
+    }
+    List<DynamicSpanDefinition> result = new ArrayList<>();
+    for (String item : encoded.split("~", -1)) {
+      String name;
+      String functionReference;
+      try {
+        String[] fields = item.split("\\.", -1);
+        if (fields.length != 2) {
+          throw new IllegalArgumentException("invalid encoded dynamic Java span");
+        }
+        name = new String(Base64.getUrlDecoder().decode(fields[0]), StandardCharsets.UTF_8);
+        functionReference =
+            new String(Base64.getUrlDecoder().decode(fields[1]), StandardCharsets.UTF_8);
+      } catch (Exception error) {
+        System.err.println("Invalid dynamic Java span encoding: " + error.getMessage());
+        break;
+      }
+      try {
+        result.add(new DynamicSpanDefinition(name, functionReference));
+      } catch (Exception error) {
+        System.err.println("Skipping invalid dynamic Java span declaration: " + error.getMessage());
+      }
+    }
+    return Collections.unmodifiableList(result);
   }
 
   // Picks the correct native library based on the

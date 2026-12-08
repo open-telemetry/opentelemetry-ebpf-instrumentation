@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.opentelemetry.io/obi/internal/config/dynamicspan"
 	"go.opentelemetry.io/obi/pkg/appolly/app"
 	"go.opentelemetry.io/obi/pkg/appolly/app/svc"
 	"go.opentelemetry.io/obi/pkg/appolly/discover/exec"
@@ -166,6 +167,21 @@ func TestMakeServiceAttrs(t *testing.T) {
 	assert.Same(t, sampler, attrs2.SamplerConfig)
 	assert.NotNil(t, attrs2.CustomInRouteMatcher)
 	assert.NotNil(t, attrs2.CustomOutRouteMatcher)
+}
+
+func TestMatchedSelectorsCarryDynamicSpansToProcessState(t *testing.T) {
+	t.Parallel()
+
+	spans := []dynamicspan.Span{{Name: "checkout.place_order", FunctionReference: "**/checkout.js:exports.placeOrder"}}
+	handoff := newDynamicSpanHandoff()
+	match := &ProcessMatch{}
+	handoff.putMatch(match, spans, false, false)
+	got, ok := handoff.takeMatch(match)
+	require.True(t, ok)
+	assert.Equal(t, spans, got.spans)
+	assert.False(t, got.update)
+	_, ok = handoff.takeMatch(match)
+	assert.False(t, ok)
 }
 
 func TestMakeServiceAttrsUsesGlobalServiceIdentityWithDiscoveryRules(t *testing.T) {

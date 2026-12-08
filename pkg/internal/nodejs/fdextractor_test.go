@@ -4,11 +4,14 @@
 package nodejs
 
 import (
+	"fmt"
+	"os/exec"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"go.opentelemetry.io/obi/internal/config/dynamicspan"
 	"go.opentelemetry.io/obi/pkg/config"
 	"go.opentelemetry.io/obi/pkg/export"
 	"go.opentelemetry.io/obi/pkg/export/otel/perapp"
@@ -83,6 +86,79 @@ func TestAgentCodeGatesRuntimeMetrics(t *testing.T) {
 		"traces-only injection must not enable runtime sampling")
 	require.Contains(t, tracesOnly.agentCode(), ctxHookEnabledPlaceholder,
 		"tracing alone must not install the per-callback context hook")
+}
+
+func TestAgentCodeCarriesOnlySelectedDynamicSpans(t *testing.T) {
+	require.Equal(t, 1, strings.Count(_spanBridgeCode, manualSpansEnabledPlaceholder),
+		"manual-span capture placeholder missing or duplicated in spanbridge.js")
+	injector := &NodeInjector{cfg: &obi.Config{TracePrinter: "text"}}
+	selected := []dynamicspan.Span{{
+		Name:              "checkout.place_order",
+		FunctionReference: "**/checkout.js:exports.placeOrder",
+	}}
+
+	selectedCode := injector.agentCodeForSpans(selected)
+	require.Contains(t, selectedCode, "__obiSpanBridge")
+	require.Contains(t, selectedCode, manualSpansDisabled,
+		"dynamic spans must not enable application API capture")
+	require.NotContains(t, selectedCode, manualSpansEnabledPlaceholder,
+		"manual-span placeholder must be substituted")
+	require.Contains(t, selectedCode, `"name":"checkout.place_order"`)
+	require.Contains(t, selectedCode, `"reference":"**/checkout.js:exports.placeOrder"`)
+
+	unselectedCode := injector.agentCodeForSpans(nil)
+	require.NotContains(t, unselectedCode, "dynamic_spans.js")
+	require.NotContains(t, unselectedCode, "checkout.place_order")
+	emptyUpdate := injector.dynamicSpanUpdateCode(nil, "bootstrap")
+	require.Contains(t, emptyUpdate, "obi.dynamicSpanState")
+	require.NotContains(t, emptyUpdate, "bootstrap", "empty update must not install an agent on a fresh process")
+
+	manualSpansCode := (&NodeInjector{cfg: &obi.Config{
+		NodeJS: obi.NodeJSConfig{ManualSpans: true},
+	}}).agentCode()
+	require.Contains(t, manualSpansCode, manualSpansEnabledPlaceholder,
+		"manual spans must enable application API capture")
+}
+
+func TestEmptyStartupOptionsClearResidentDynamicSpans(t *testing.T) {
+	injector := NewNodeInjector(&obi.Config{TracePrinter: "text"})
+	spans := []dynamicspan.Span{{
+		Name:              "stale",
+		FunctionReference: "does-not-match",
+	}}
+	first := injector.injectionCode(spans, false)
+	second := injector.injectionCode(nil, false)
+	nodePath, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node.js is required for the injection payload runtime test")
+	}
+	script := fmt.Sprintf(`
+%s
+const freshProcessStayedWithoutDynamicState = !globalThis[Symbol.for('obi.dynamicSpanState')];
+%s
+const state = globalThis[Symbol.for('obi.dynamicSpanState')];
+let cleared = false;
+const replaceRules = state.replaceRules;
+state.replaceRules = (rules) => { if (rules.length === 0) cleared = true; return replaceRules(rules); };
+%s
+process.stdout.write(JSON.stringify({freshProcessStayedWithoutDynamicState, cleared, resident: !!globalThis[Symbol.for('obi.dynamicSpanState')]}));
+`, injector.injectionCode(nil, false), first, second)
+	output, err := exec.CommandContext(t.Context(), nodePath, "-e", script).CombinedOutput()
+	require.NoError(t, err, string(output))
+	require.JSONEq(t, `{"freshProcessStayedWithoutDynamicState":true,"cleared":true,"resident":true}`, string(output))
+}
+
+func TestAgentCodeSkipsInvalidDynamicSpanAndKeepsValidSibling(t *testing.T) {
+	injector := NewNodeInjector(&obi.Config{TracePrinter: "text"})
+	spans := []dynamicspan.Span{
+		{Name: "invalid", FunctionReference: " \t"},
+		{Name: "valid", FunctionReference: "**:exports.placeOrder"},
+	}
+
+	code := injector.agentCodeForSpans(spans)
+	require.NotContains(t, code, `"name":"invalid"`)
+	require.Contains(t, code, `"name":"valid"`)
+	require.Contains(t, code, `"reference":"**:exports.placeOrder"`)
 }
 
 // TestAgentCodeGatesCtxHook pins the before hook to the same predicate that

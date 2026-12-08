@@ -112,6 +112,10 @@ const (
 	EventTypeProcessExec           = uint8(BpfEventTypeK_eventTypeProcessExec)   // A forked process ran exec
 )
 
+// eventTypeCustomSpan is private transport plumbing, not a public event type.
+// Keep its high wire value in sync with k_event_type_custom_span in event_defs.h.
+const eventTypeCustomSpan uint8 = 240
+
 // Kernel-side classification. These alias the bpf2go-generated constants
 // derived from enum protocol_type in bpf/common/connection_info.h, so kernel
 // and userspace values cannot drift.
@@ -724,6 +728,9 @@ func ReadBPFTraceAsSpan(parseCtx *EBPFParseContext, cfg *config.EBPFTracer, reco
 		return finalizeParsedSpan(parseCtx, span, ignore, err)
 	case EventTypeGoAutoSpan:
 		span, ignore, err := ReadGoAutoSpanEventIntoSpan(record)
+		return finalizeParsedSpan(parseCtx, span, ignore, err)
+	case eventTypeCustomSpan:
+		span, ignore, err := readCustomSpanEventIntoSpan(record)
 		return finalizeParsedSpan(parseCtx, span, ignore, err)
 	case EventNodeSpan:
 		span, ignore, err := ReadNodeSpanEventIntoSpan(record)

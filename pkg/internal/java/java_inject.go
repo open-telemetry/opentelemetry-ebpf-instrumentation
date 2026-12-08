@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -22,6 +23,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"go.opentelemetry.io/obi/internal/config/dynamicspan"
 	"go.opentelemetry.io/obi/pkg/appolly/app"
 	"go.opentelemetry.io/obi/pkg/appolly/app/svc"
 	ebpfcommon "go.opentelemetry.io/obi/pkg/ebpf/common"
@@ -219,7 +221,7 @@ func (i *JavaInjector) NewExecutable(ctx context.Context, target InjectionTarget
 		return err
 	}
 
-	agentOpts := i.attachOpts(target.RuntimeMetricsEnabled)
+	agentOpts := i.attachOpts(target.RuntimeMetricsEnabled, target.DynamicSpans)
 	attachID := i.nextAttachID()
 
 	ctx, cancel := context.WithTimeout(ctx, i.cfg.Java.Timeout)
@@ -280,12 +282,44 @@ func (i *JavaInjector) NewExecutable(ctx context.Context, target InjectionTarget
 		if loaded {
 			// java.net.http.HttpClient was introduced after Java 8.
 			checkPropagation := !jdk8 && i.cfg.EBPF.ContextPropagation.HasHeaders() && supportsHeaderPropagation(i.log)
-			if err := i.verifyLoadedAgent(ctx, attacher, target.Process, target.Pid, checkPropagation); err != nil {
+			requireDynamicSpanUpdate := target.DynamicSpanUpdate || len(target.DynamicSpans) > 0
+			supportsDynamicSpanUpdate, err := i.verifyLoadedAgentCapabilities(
+				ctx, attacher, target.Process, target.Pid, checkPropagation, requireDynamicSpanUpdate,
+			)
+			if err != nil {
 				resultChan <- result{err: err}
 				return
 			}
+			if supportsDynamicSpanUpdate {
+				i.log.Info("updating dynamic Java spans for attached process", "pid", target.Pid)
+				if err := verifyTargetIdentity(target); err != nil {
+					resultChan <- result{err: err}
+					return
+				}
+				root, err := target.Process.Open("root", unix.O_PATH|unix.O_DIRECTORY)
+				if err != nil {
+					resultChan <- result{err: fmt.Errorf("opening root of process %d: %w", target.Pid, err)}
+					return
+				}
+				agentPath, copyErr := i.copyAgent(fmt.Sprintf("/proc/self/fd/%d", root.Fd()), target.Pid, target.TempDirEnv)
+				closeErr := root.Close()
+				if copyErr != nil {
+					resultChan <- result{err: copyErr}
+					return
+				}
+				if closeErr != nil {
+					resultChan <- result{err: fmt.Errorf("closing root of process %d: %w", target.Pid, closeErr)}
+					return
+				}
+				if err := i.attachJDKAgent(ctx, attacher, target.Process, target.Pid, agentPath, i.dynamicSpanUpdateOpts(target.DynamicSpans)); err != nil {
+					resultChan <- result{err: err}
+					return
+				}
+			}
 
-			i.log.Info("OpenTelemetry eBPF Java Agent already loaded, not reloading")
+			if !supportsDynamicSpanUpdate {
+				i.log.Info("OpenTelemetry eBPF Java Agent already loaded, not reloading")
+			}
 			resultChan <- result{attached: false}
 			return
 		}
@@ -457,7 +491,7 @@ func returnCodeLine(line string) (bool, error) {
 
 var supportsHeaderPropagation = ebpfcommon.SupportsJavaHTTP1Propagation
 
-func (i *JavaInjector) attachOpts(runtimeMetricsEnabled bool) string {
+func (i *JavaInjector) attachOpts(runtimeMetricsEnabled bool, dynamicSpans []dynamicspan.Span) string {
 	var opts []string
 	if i.cfg.Java.Debug {
 		opts = append(opts, "debug=true")
@@ -480,12 +514,36 @@ func (i *JavaInjector) attachOpts(runtimeMetricsEnabled bool) string {
 		opts = append(opts, fmt.Sprintf("runtimeMetricsIntervalNanos=%d",
 			i.cfg.JVMRuntimeMetrics.SamplingInterval.Nanoseconds()))
 	}
+	if encoded := encodeDynamicSpans(dynamicSpans); encoded != "" {
+		opts = append(opts, "dynamicSpans="+encoded)
+	}
 
 	if len(opts) == 0 {
 		return ""
 	}
 
 	return "=" + strings.Join(opts, ",")
+}
+
+func (i *JavaInjector) dynamicSpanUpdateOpts(dynamicSpans []dynamicspan.Span) string {
+	encoded := encodeDynamicSpans(dynamicSpans)
+	if encoded == "" {
+		return "=updateDynamicSpans=true"
+	}
+	return "=dynamicSpans=" + encoded + ",updateDynamicSpans=true"
+}
+
+func encodeDynamicSpans(dynamicSpans []dynamicspan.Span) string {
+	if len(dynamicSpans) == 0 {
+		return ""
+	}
+	records := make([]string, 0, len(dynamicSpans))
+	for _, span := range dynamicSpans {
+		name := base64.RawURLEncoding.EncodeToString([]byte(span.Name))
+		reference := base64.RawURLEncoding.EncodeToString([]byte(span.FunctionReference))
+		records = append(records, name+"."+reference)
+	}
+	return strings.Join(records, "~")
 }
 
 func (i *JavaInjector) attachJDKAgent(
@@ -630,27 +688,25 @@ func (i *JavaInjector) jdkAgentAlreadyLoadedHotspot8(
 	return false, nil
 }
 
-// verifyLoadedAgent checks the version and optional HttpClient capability in one
-// JVM properties response. A loaded agent cannot be upgraded without a restart.
-func (i *JavaInjector) verifyLoadedAgent(
+// verifyLoadedAgentCapabilities checks the version, optional HttpClient capability,
+// and dynamic-span update support in one JVM properties response.
+func (i *JavaInjector) verifyLoadedAgentCapabilities(
 	ctx context.Context,
 	attacher jvmAttacher,
 	process *procs.ProcessHandle,
 	pid app.PID,
 	checkPropagation bool,
-) error {
+	checkDynamicSpanUpdate bool,
+) (bool, error) {
 	agentVersion := i.embeddedAgentVersion()
-	if agentVersion == "" && !checkPropagation {
-		return nil
-	}
 
-	version, capability, asyncCapability, err := i.loadedAgentProperties(ctx, attacher, process, pid)
+	version, capability, asyncCapability, dynamicSpanUpdate, err := i.loadedAgentProperties(ctx, attacher, process, pid)
 	if agentVersion != "" {
 		if err != nil {
-			return err
+			return false, err
 		}
 		if err := i.verifyAgentVersion(pid, version); err != nil {
-			return err
+			return false, err
 		}
 	}
 	if checkPropagation && (err != nil || capability != "true") {
@@ -666,7 +722,10 @@ func (i *JavaInjector) verifyLoadedAgent(
 				"pid", pid, "configured_header_propagation", true, "effective", "available", "protocol", "HTTP/1.1")
 		}
 	}
-	return nil
+	if checkDynamicSpanUpdate && (err != nil || dynamicSpanUpdate != "true") {
+		return false, &JavaInjectError{Message: "the loaded OpenTelemetry eBPF Java Agent does not support live dynamic-span updates; restart the JVM with a compatible agent"}
+	}
+	return err == nil && dynamicSpanUpdate == "true", nil
 }
 
 func (i *JavaInjector) verifyAgentVersion(pid app.PID, loadedVersion string) error {
@@ -693,7 +752,7 @@ func (i *JavaInjector) loadedAgentProperties(
 	attacher jvmAttacher,
 	process *procs.ProcessHandle,
 	pid app.PID,
-) (string, string, string, error) {
+) (string, string, string, string, error) {
 	attacher.Init()
 
 	defer func() {
@@ -705,28 +764,32 @@ func (i *JavaInjector) loadedAgentProperties(
 	out, err := attacher.Attach(ctx, process, []string{"jcmd", "VM.system_properties"}, true)
 	if err != nil {
 		i.log.Error("error executing command for the JVM", "pid", pid, "error", err)
-		return "", "", "", err
+		return "", "", "", "", err
 	}
 
 	if out == nil {
-		return "", "", "", nil
+		return "", "", "", "", nil
 	}
 	defer out.Close()
 
 	properties, err := io.ReadAll(out)
 	if err != nil {
-		return "", "", "", err
+		return "", "", "", "", err
 	}
 	version, err := javaProperty(bytes.NewReader(properties), agentVersionProperty)
 	if err != nil {
-		return "", "", "", err
+		return "", "", "", "", err
 	}
 	capability, err := javaProperty(bytes.NewReader(properties), httpClientPropagationProperty)
 	if err != nil {
-		return version, "", "", err
+		return version, "", "", "", err
 	}
 	asyncCapability, err := javaProperty(bytes.NewReader(properties), httpClientAsyncPropagationProperty)
-	return version, capability, asyncCapability, err
+	if err != nil {
+		return version, capability, "", "", err
+	}
+	dynamicSpanUpdate, err := javaProperty(bytes.NewReader(properties), dynamicSpanUpdateProperty)
+	return version, capability, asyncCapability, dynamicSpanUpdate, err
 }
 
 func (i *JavaInjector) verifyJVMVersion(
