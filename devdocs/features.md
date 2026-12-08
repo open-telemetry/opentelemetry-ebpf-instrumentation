@@ -3,6 +3,9 @@
 This section describes language-agnostic protocol instrumentation. Some context propagation support is only available
 through language-specific library instrumentation documented later in this file.
 
+For supported .NET runtime versions and feature-specific requirements, see
+[.NET instrumentation](../SUPPORT_MATRIX.md#net-instrumentation).
+
 | Protocol      | Languages |    Versions | Methods                                                                                  | Secure | Propagates Context |                                                                                                                     Limitations
 |:--------------|:---------:|------------:|------------------------------------------------------------------------------------------|:------:|-------------------:|--------------------------------------------------------------------------------------------------------------------------------:
 | HTTP          |    All    |     1.0/1.1 | All                                                                                      |  Yes   |                Yes | Without a runtime-specific injector, generic TLS inject uses TCP option kind 25 only between OBI instances. L7 proxies may drop it. Header inject works for plaintext. Java 11+ `HttpClient.send()` and `sendAsync()` support HTTPS HTTP/1.1 header injection through the OBI Java agent on compatible JDKs. See [Java HttpClient propagation](java-httpclient-propagation.md).
