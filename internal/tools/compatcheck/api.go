@@ -282,10 +282,14 @@ func compareAPIProjection(oldAPI, candidateAPI *apiSnapshot, version, platform s
 		if strings.Contains(change.Message, ": value changed from ") {
 			reason = "A constant value changed; the checker cannot determine whether its documented contract changed incompatibly."
 		}
-		// "<interface>.<method>: added" with Compatible=false identifies an
-		// additional method requirement for implementers of an existing interface.
-		if !change.Compatible && strings.HasSuffix(change.Message, ": added") && beforeObj != nil {
+		if beforeObj != nil && (strings.HasSuffix(change.Message, ": added") || strings.HasSuffix(change.Message, ": added unexported method")) {
 			if _, ok := beforeObj.Type().Underlying().(*types.Interface); ok {
+				// Public named interfaces are checked by method set below, including
+				// private and embedded methods that apidiff can omit or misattribute.
+				if _, named := beforeObj.(*types.TypeName); named && beforeObj.Exported() && old[path] != nil {
+					continue
+				}
+				change.Compatible = false
 				detail = " added method to an existing interface"
 			}
 		}
@@ -293,9 +297,7 @@ func compareAPIProjection(oldAPI, candidateAPI *apiSnapshot, version, platform s
 		// Matching diagnostics can hide changes inside named types in any
 		// declaration, including function parameters and results.
 		if afterMember != nil && (!change.Compatible || reason != "") {
-			pkg := types.NewPackage(coreModule+"/compatcontext", "compatcontext")
-			pkg.Scope().Insert(types.NewVar(token.NoPos, pkg, "Value", afterMember.Type()))
-			typeContext = &apiSnapshot{Packages: map[string]*types.Package{pkg.Path(): pkg}, BPFGenerated: candidateAPI.BPFGenerated}
+			typeContext = candidateAPI.typeContext(afterMember.Type())
 		}
 		changes = append(changes, apiChange{
 			Module: module, Baseline: version, Platform: platform, Package: path, Identifier: readable,
@@ -304,6 +306,7 @@ func compareAPIProjection(oldAPI, candidateAPI *apiSnapshot, version, platform s
 			Unsupported: reason != "", Reason: reason, TypeContext: typeContext, Location: location,
 		})
 	}
+	changes = append(changes, compareInterfaceMethods(oldAPI, candidateAPI, version, platform)...)
 	constraints, err := compareConstraints(beforeSurface, afterSurface, version, platform)
 	if err != nil {
 		return nil, fmt.Errorf("API constraints: %w", err)
@@ -320,6 +323,52 @@ func compareAPIProjection(oldAPI, candidateAPI *apiSnapshot, version, platform s
 		changes[i].Module = module
 	}
 	return changes, nil
+}
+
+// OBI forbids adding methods to exported interfaces, including sealed ones.
+// Compare complete method sets: apidiff allows sealed-interface additions and
+// can attribute embedded methods to their declaring type instead of the owner.
+func compareInterfaceMethods(before, after *apiSnapshot, version, platform string) []apiChange {
+	var changes []apiChange
+	for path, pkg := range before.Packages {
+		current := after.Packages[path]
+		if current == nil {
+			continue
+		}
+		for _, name := range pkg.Scope().Names() {
+			old, isType := pkg.Scope().Lookup(name).(*types.TypeName)
+			if !isType || !old.Exported() || before.BPFGenerated[old] {
+				continue
+			}
+			newType, isType := current.Scope().Lookup(name).(*types.TypeName)
+			if !isType || after.BPFGenerated[newType] {
+				continue
+			}
+			oldIface, oldIsIface := old.Type().Underlying().(*types.Interface)
+			newIface, newIsIface := newType.Type().Underlying().(*types.Interface)
+			if !oldIsIface || !newIsIface || !oldIface.IsMethodSet() || !newIface.IsMethodSet() {
+				continue
+			}
+			for method := range newIface.Methods() {
+				if previous, _, _ := types.LookupFieldOrMethod(oldIface, false, method.Pkg(), method.Name()); previous != nil {
+					continue
+				}
+				identifier := name + "." + method.Name()
+				changes = append(changes, apiChange{
+					Module: after.Modules[path], Baseline: version, Platform: platform, Package: path, Identifier: identifier,
+					After: describeAPIObject(method), Message: identifier + ": added method to an existing interface",
+					Location: after.location(method), TypeContext: after.typeContext(method.Type()),
+				})
+			}
+		}
+	}
+	return changes
+}
+
+func (a *apiSnapshot) typeContext(t types.Type) *apiSnapshot {
+	pkg := types.NewPackage(coreModule+"/compatcontext", "compatcontext")
+	pkg.Scope().Insert(types.NewVar(token.NoPos, pkg, "Value", t))
+	return &apiSnapshot{Packages: map[string]*types.Package{pkg.Path(): pkg}, BPFGenerated: a.BPFGenerated}
 }
 
 func apiMember(obj types.Object, identifier string) types.Object {
