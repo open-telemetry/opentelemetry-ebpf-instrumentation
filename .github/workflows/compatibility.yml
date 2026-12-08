@@ -51,7 +51,7 @@ jobs:
           retention-days: 1
 
   generate-bpf:
-    name: Generate candidate and target BPF
+    name: Generate candidate BPF
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     outputs:
@@ -74,10 +74,16 @@ jobs:
         with:
           artifact-name: bpf-generated-${{ github.run_id }}
 
-      - name: Check out target
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+  generate-target-bpf:
+    name: Generate target BPF
+    needs: generate-bpf
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      # Separate jobs keep each post-job cache save on the revision it generated.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ steps.target.outputs.sha }}
+          ref: ${{ needs.generate-bpf.outputs.target_sha }}
           persist-credentials: false
 
       - uses: $/.github/actions/generate-bpf
@@ -86,7 +92,7 @@ jobs:
 
   go-api:
     name: Go API (${{ matrix.arch }}, advisory)
-    needs: [generate-bpf, release-metadata]
+    needs: [generate-bpf, generate-target-bpf, release-metadata]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 45
