@@ -194,7 +194,9 @@ module.exports = router
 			routes: []string{"/api/:id"},
 		},
 		{
-			name: "middleware call before the router mounts at the root",
+			// the first argument is not a path, and not a router that would
+			// mount at the root
+			name: "middleware call before the router drops it",
 			files: map[string]string{
 				"index.js": `
 app.use(express.json(), require('./book'))
@@ -205,7 +207,23 @@ router.get('/:id', handler)
 module.exports = router
 `,
 			},
-			routes: []string{"/:id"},
+			routes: []string{},
+		},
+		{
+			name: "app created by calling the required package",
+			files: map[string]string{
+				"index.js": `
+const app = require('express')()
+const book = require('./book')
+app.use('/book', book)
+`,
+				"book.js": `
+const router = Router()
+router.get('/:id', handler)
+module.exports = router
+`,
+			},
+			routes: []string{"/book/:id"},
 		},
 	}
 

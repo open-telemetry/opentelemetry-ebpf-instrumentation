@@ -267,8 +267,7 @@ type RouteExtractor struct {
 	log      *slog.Logger
 	patterns *FrameworkPatterns
 	routes   []RoutePattern
-	mounts   []routeMount
-	modules  map[string]*jsModule
+	mounts   *mountScan
 
 	// nestPrefixes holds the path prefix(es) of the NestJS @Controller()
 	// decorator most recently seen in the file being scanned (plural for the
@@ -300,9 +299,6 @@ type RouteExtractor struct {
 	// urlPatternCall buffers the arguments of the URLPattern call currently
 	// being scanned, nil when no call is open
 	urlPatternCall *urlPatternCall
-	// pendingBinding buffers an import/export/destructuring list that opened
-	// on a previous line, until the line that closes it
-	pendingBinding string
 
 	// application-level NestJS settings, harvested from any scanned file
 	// (typically main.ts) and applied to Nest routes after the scan
@@ -325,6 +321,7 @@ func NewRouteExtractor() *RouteExtractor {
 	return &RouteExtractor{
 		patterns: newFrameworkPatterns(),
 		routes:   []RoutePattern{},
+		mounts:   newMountScan(),
 		log:      slog.With("component", "route.harvester.js"),
 	}
 }
@@ -1338,8 +1335,7 @@ func (e *RouteExtractor) scanFile(ctx context.Context, filePath string) error {
 	e.nestRouteVariants = 0
 	e.inEnableVersioning = false
 	e.urlPatternCall = nil
-	e.pendingBinding = ""
-	e.module(filePath)
+	e.mounts.beginFile(filePath)
 
 	for scanner.Scan() {
 		if err := ctx.Err(); err != nil {
@@ -1367,7 +1363,9 @@ func (e *RouteExtractor) scanFile(ctx context.Context, filePath string) error {
 		if strings.Contains(line, ";") {
 			save = ""
 		}
+		fresh := 0
 		if save != "" && len(save)+1+len(line) <= maxJSStatementBytes {
+			fresh = len(save) + 1
 			line = save + "\n" + line
 		}
 		save = ""
@@ -1384,19 +1382,23 @@ func (e *RouteExtractor) scanFile(ctx context.Context, filePath string) error {
 			e.flushNestMethod()
 		}
 
-		// Sub-apps mounted under a prefix, and the module bindings that tell
-		// where they come from. The line still goes through the handlers
-		// below, as before.
-		e.recordMounts(filePath, line)
-		e.recordModuleBindings(filePath, trimmed)
+		// Routers mounted under a prefix, the module bindings that tell where
+		// they come from, and the router the chained calls of the line apply
+		// to. The line still goes through the handlers below, as before.
+		var owner string
+		if !e.compiled {
+			owner = e.mounts.collect(line, fresh)
+		}
 
 		// Check for .route() pattern for chained handlers
 		if e.expressPendingRoute(filePath, line, lineNum) {
+			e.tagRouteOwner(owner)
 			continue
 		}
 
 		// Express/Router, Koa, Fastify Short patterns
 		if e.handleTypicalRoute(filePath, line, lineNum) {
+			e.tagRouteOwner(owner)
 			continue
 		}
 
@@ -1639,7 +1641,7 @@ func (e *RouteExtractor) GetHarvestedRoutes(ctx context.Context) ([]string, erro
 				route = joinNestPaths(e.globalPrefix, route)
 			}
 		}
-		for _, mounted := range mounts.mountedRoutes(r, route) {
+		for _, mounted := range mounts.mountedRoutes(ctx, r, route) {
 			if mounted != "/" {
 				dedup[mounted] = struct{}{}
 			}
