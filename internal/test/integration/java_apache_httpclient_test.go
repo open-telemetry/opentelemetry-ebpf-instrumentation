@@ -348,6 +348,10 @@ func testJavaApacheScenario(t *testing.T, id, traceID, scenario, mode string) {
 		paths = append(paths, id+"-nested")
 	}
 	injected := mode == "headers" && owned == "" && scenario != "empty-owned" && scenario != "oversized" && scenario != "split" && scenario != "capacity" && !strings.HasPrefix(scenario, "expect-")
+	flags := "01"
+	if scenario == "unsampled" {
+		flags = "00"
+	}
 	ids := map[string]bool{}
 	for _, record := range records {
 		require.Equal(t, 1, record.Protocol)
@@ -360,7 +364,7 @@ func testJavaApacheScenario(t *testing.T, id, traceID, scenario, mode string) {
 			require.Equal(t, wantHeaders, record.Headers)
 		case injected:
 			require.Len(t, record.Headers, 1)
-			require.Regexp(t, `^00-`+traceID+`-[0-9a-f]{16}-01$`, record.Headers[0])
+			require.Regexp(t, `^00-`+traceID+`-[0-9a-f]{16}-`+flags+`$`, record.Headers[0])
 			spanID := strings.Split(record.Headers[0], "-")[2]
 			require.False(t, ids[spanID], "every execution/attempt needs a fresh client identity")
 			ids[spanID] = true
@@ -371,6 +375,23 @@ func testJavaApacheScenario(t *testing.T, id, traceID, scenario, mode string) {
 	if strings.HasPrefix(scenario, "expect-") || scenario == "oversized" || scenario == "split" {
 		return
 	}
+	if scenario == "unsampled" {
+		// Wait for sampled spans to reach Jaeger before checking for absent spans.
+		testJavaApacheTraceparent(t, id+"-sampled", traceID, "", mode)
+		server, err := apacheHTTPClientTrace("java-apache-httpclient", "POST /call/"+id)
+		require.NoError(t, err)
+		require.Empty(t, server.TraceID, "unsampled server must not be exported")
+		client, err := apacheHTTPClientTrace("java-apache-httpclient", "POST /"+id)
+		require.NoError(t, err)
+		require.Empty(t, client.TraceID, "unsampled client must not be exported")
+		if injected {
+			downstream, err := apacheHTTPClientTrace("apache-downstream", "POST /"+id)
+			require.NoError(t, err)
+			require.Empty(t, downstream.TraceID, "downstream must honor the unsampled header")
+		}
+		return
+	}
+
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
 		source, err := apacheHTTPClientTrace("java-apache-httpclient", "POST /call/"+id)
 		require.NoError(ct, err)
