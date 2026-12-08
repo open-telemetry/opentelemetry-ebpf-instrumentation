@@ -58,7 +58,7 @@ type runtimeMetricTargetKey struct {
 	ns  uint32
 }
 
-type executableIdentity = BpfGoExecutableKeyT
+type executableIdentity = BpfExecutableKeyT
 
 // Linux's internal dev_t reserves its lower 20 bits for the minor number.
 const linuxMinorDeviceBits = 20
