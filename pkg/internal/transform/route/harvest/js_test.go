@@ -2443,6 +2443,27 @@ a.get('/:id', handler)
 `,
 			routes: []string{},
 		},
+		{
+			name: "router created by a member of the required package",
+			source: `
+const book = require('express').Router()
+book.get('/:id', handler)
+const app = express()
+app.use('/book', book)
+`,
+			routes: []string{"/book/:id"},
+		},
+		{
+			name: "route chaining split from its receiver",
+			source: `
+const book = express.Router()
+book
+  .route('/:id')
+  .get(handler)
+app.use('/book', book)
+`,
+			routes: []string{"/book/:id"},
+		},
 	}
 
 	for _, tt := range tests {
