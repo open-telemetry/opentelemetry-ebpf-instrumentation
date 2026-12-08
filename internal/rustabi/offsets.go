@@ -92,7 +92,7 @@ const (
 )
 
 var (
-	rustTrackedCrates = []string{"rustls"}
+	rustTrackedCrates = []string{"rustls", "hyper", "tokio"}
 	// Cargo registry and vendor directories follow a separator, Bazel rules_rust
 	// repositories are named <hub>__<crate>-<version>
 	rustCrateVersion = regexp.MustCompile(
@@ -140,13 +140,15 @@ func ReadCompiler(f *elf.File) (Build, error) {
 			b.CompilerCommit = string(commit[1])
 		}
 	}
+
 	if b.Rustc == "" && b.CompilerCommit == "" {
 		return b, readErr
 	}
+
 	return b, nil
 }
 
-// ReadCrates identifies Rustls versions using cargo-auditable metadata when present,
+// ReadCrates identifies library versions using cargo-auditable metadata when present,
 // falling back to source paths. Unsupported runtime sources return no versions:
 // returning a registry subset would hide other copies with unknown layouts.
 // Paths cannot establish a dependency's source or kind.
@@ -167,6 +169,7 @@ func ReadCrates(f *elf.File) (map[string][]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("reading %s: %w", section.Name, err)
 		}
+
 		if section.Name == rustAuditableSection {
 			if err := addAuditableCrateVersions(crates, data); err != nil {
 				return nil, fmt.Errorf("reading %s: %w", section.Name, err)
@@ -175,6 +178,7 @@ func ReadCrates(f *elf.File) (map[string][]string, error) {
 			addPathCrateVersions(crates, data)
 		}
 	}
+
 	return crates, nil
 }
 

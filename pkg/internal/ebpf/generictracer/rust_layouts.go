@@ -28,7 +28,7 @@ var rustOffsetDatabase = sync.OnceValues(func() (rustabi.Database, error) {
 func resolveRustlsConfig(f *elf.File, build rustabi.Build, database rustabi.Database) (BpfRustlsConfigT, error) {
 	crates, crateErr := rustabi.ReadCrates(f)
 	build.Crates = crates
-	layouts, layoutErr := rustabi.SelectLayouts(build, database)
+	layouts, layoutErr := rustabi.SelectRustlsLayouts(build, database)
 	if err := errors.Join(crateErr, layoutErr); err != nil {
 		return BpfRustlsConfigT{}, err
 	}

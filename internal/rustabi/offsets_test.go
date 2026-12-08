@@ -57,9 +57,9 @@ func TestAddPathCrateVersions(t *testing.T) {
 			want: map[string][]string{},
 		},
 		{
-			name: "unrelated libraries",
+			name: "tracked libraries only",
 			data: "/tokio-1.48.0/src /reqwest-0.12.24/src /hyper-1.7.0/src /h2-0.4.12/src /http-1.4.0/src /bytes-1.10.1/src",
-			want: map[string][]string{},
+			want: map[string][]string{"hyper": {"1.7.0"}, "tokio": {"1.48.0"}},
 		},
 		{
 			name: "untracked and incomplete paths",
@@ -95,7 +95,7 @@ func TestAddAuditableCrateVersions(t *testing.T) {
 			want: map[string][]string{"rustls": {"0.23.47", "0.22.4", "0.21.12"}},
 		},
 		{
-			name: "unrelated libraries",
+			name: "tracked libraries only",
 			packages: []rustAuditablePackage{
 				{Name: "tokio", Version: "1.48.0", Source: jsonString("crates.io"), Kind: "runtime"},
 				{Name: "reqwest", Version: "0.12.24", Source: jsonString("crates.io"), Kind: "runtime"},
@@ -104,7 +104,7 @@ func TestAddAuditableCrateVersions(t *testing.T) {
 				{Name: "http", Version: "1.4.0", Source: jsonString("crates.io"), Kind: "runtime"},
 				{Name: "bytes", Version: "1.10.1", Source: jsonString("crates.io"), Kind: "runtime"},
 			},
-			want: map[string][]string{},
+			want: map[string][]string{"hyper": {"1.7.0"}, "tokio": {"1.48.0"}},
 		},
 		{
 			name:    "non registry runtime packages",
@@ -430,7 +430,7 @@ func TestMixedRustlsSourcesCannotSelectRegistryOffsets(t *testing.T) {
 					require.NoError(t, err)
 				}
 				build.Crates = crates
-				config, err := SelectLayouts(build, database)
+				config, err := SelectRustlsLayouts(build, database)
 				require.NoError(t, err)
 				require.NotNil(t, config, "unsupported Rustls sources must preserve Tokio tracking")
 				if tc.reject {

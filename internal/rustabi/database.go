@@ -43,7 +43,9 @@ func Inspect(path string) (Measurement, error) {
 	}
 
 	result := Measurement{Compiler: Profile{Arch: build.Arch, Rustc: build.Rustc, CompilerCommit: build.CompilerCommit}}
-	if len(crates["rustls"]) == 0 {
+	specs := measurementTypes(crates)
+
+	if len(specs) == 0 {
 		return result, nil
 	}
 
@@ -52,7 +54,7 @@ func Inspect(path string) (Measurement, error) {
 		return Measurement{}, err
 	}
 
-	for _, spec := range rustlsTypes(crates["rustls"]) {
+	for _, spec := range specs {
 		if len(reader.entries(spec)) == 0 {
 			return Measurement{}, fmt.Errorf("rust DWARF type %s is missing", spec.name)
 		}
@@ -76,6 +78,23 @@ func Inspect(path string) (Measurement, error) {
 	return result, nil
 }
 
+func measurementTypes(crates map[string][]string) []typeMeasurement {
+	var specs []typeMeasurement
+	if len(crates["rustls"]) > 0 {
+		specs = append(specs, rustlsTypes(crates["rustls"])...)
+	}
+
+	if len(crates["hyper"]) > 0 {
+		specs = append(specs, hyperTypes...)
+	}
+
+	if len(crates["tokio"]) > 0 {
+		specs = append(specs, tokioQueueTypes...)
+	}
+
+	return specs
+}
+
 func Load(path string) (Database, error) {
 	var database Database
 	data, err := os.ReadFile(path)
@@ -93,10 +112,10 @@ func Load(path string) (Database, error) {
 	return database, database.validateReferences()
 }
 
-// HasRustlsOffsets checks for a recorded measurement; selection validates the fields before use.
-func (d Database) HasRustlsOffsets(arch, version, variant string) bool {
+// HasRustlsOffsets checks for a recorded measurement
+func (d Database) HasLibraryOffsets(arch, library, version, variant string) bool {
 	for _, entry := range d.Libraries {
-		if entry.Library != "rustls" || entry.Variant != variant || !slices.Contains(entry.Versions, version) {
+		if entry.Library != library || entry.Variant != variant || !slices.Contains(entry.Versions, version) {
 			continue
 		}
 		for _, build := range entry.Builds {
