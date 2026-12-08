@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"go.opentelemetry.io/otel/attribute"
-	semconv "go.opentelemetry.io/otel/semconv/v1.41.0"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 
 	"go.opentelemetry.io/obi/pkg/buildinfo"
 )
@@ -27,7 +27,7 @@ func (an Name) Prom() string {
 	return strings.ReplaceAll(string(an), ".", "_")
 }
 
-// OpenTelemetry 1.41.0 semantic convention
+// OpenTelemetry v1.45.0 semantic conventions
 const (
 	HTTPRequestMethod      = Name(semconv.HTTPRequestMethodKey)
 	HTTPResponseStatusCode = Name(semconv.HTTPResponseStatusCodeKey)
@@ -61,7 +61,7 @@ const (
 	MessagingOpName        = Name(semconv.MessagingOperationNameKey)
 	MessagingOpType        = Name(semconv.MessagingOperationTypeKey)
 	MessagingMessageID     = Name(semconv.MessagingMessageIDKey)
-	MessagingSystem        = Name(semconv.MessagingSystemKey)
+	MessagingSystem        = Name("messaging.system")
 	MessagingDestination   = Name(semconv.MessagingDestinationNameKey)
 	MessagingConsumerGroup = Name(semconv.MessagingConsumerGroupNameKey)
 	MessagingSubscription  = Name(semconv.MessagingDestinationSubscriptionNameKey)
@@ -102,8 +102,8 @@ const (
 	// HTTP enrichment attribute prefixes and keys
 	HTTPRequestHeaderPrefix  = "http.request.header."
 	HTTPResponseHeaderPrefix = "http.response.header."
-	HTTPRequestBodyContent   = Name("http.request.body.content")
-	HTTPResponseBodyContent  = Name("http.response.body.content")
+	HTTPRequestBodyContent   = Name(semconv.HTTPRequestBodyContentKey)
+	HTTPResponseBodyContent  = Name(semconv.HTTPResponseBodyContentKey)
 )
 
 // HTTPRequestHeaderKey returns the attribute key for a request header (lowercased).
@@ -217,10 +217,10 @@ const (
 	ServiceName      = Name(semconv.ServiceNameKey)
 	ServiceNamespace = Name(semconv.ServiceNamespaceKey)
 
-	// TODO: replace with {server|client}.service.{name|namespace}
-	// if this is issue is approved https://github.com/open-telemetry/semantic-conventions/issues/3472
-	ServicePeerName      = Name(semconv.ServicePeerNameKey)
-	ServicePeerNamespace = Name(semconv.ServicePeerNamespaceKey)
+	// OBI v1 retains these peer-service keys. Upstream now recommends
+	// server.service.* on client spans and client.service.* on server spans.
+	ServicePeerName      = Name("service.peer.name")
+	ServicePeerNamespace = Name("service.peer.namespace")
 
 	HostID      = Name(semconv.HostIDKey)
 	HostImageID = Name(semconv.HostImageIDKey)
@@ -310,7 +310,7 @@ const (
 
 	// Messaging
 	MessagingPartition   = Name(semconv.MessagingDestinationPartitionIDKey)
-	MessagingKafkaOffset = Name(semconv.MessagingKafkaOffsetKey)
+	MessagingKafkaOffset = Name("messaging.kafka.offset")
 
 	// Elasticsearch
 	ElasticsearchNodeName = Name(semconv.ElasticsearchNodeNameKey)
@@ -327,19 +327,19 @@ const (
 	// Cloud
 	CloudRegion = Name(semconv.CloudRegionKey)
 
-	// GenAI
-	// NOTE: semconv v1.42.0 drops gen_ai.* (moved to a separate repo with no Go bindings yet); revisit these on the next semconv bump.
-	GenAIInput             = Name(semconv.GenAIInputMessagesKey)
-	GenAIInstructions      = Name(semconv.GenAISystemInstructionsKey)
-	GenAIOutput            = Name(semconv.GenAIOutputMessagesKey)
+	// GenAI moved to semantic-conventions-genai. The core Go semconv package
+	// no longer supplies these keys.
+	GenAIInput             = Name("gen_ai.input.messages")
+	GenAIInstructions      = Name("gen_ai.system_instructions")
+	GenAIOutput            = Name("gen_ai.output.messages")
 	GenAIMetadata          = Name("gen_ai.metadata")
-	GenAITools             = Name(semconv.GenAIToolDefinitionsKey)
-	GenAIToolName          = Name(semconv.GenAIToolNameKey)
-	GenAIToolType          = Name(semconv.GenAIToolTypeKey)
-	GenAIToolCallID        = Name(semconv.GenAIToolCallIDKey)
-	GenAIToolCallArguments = Name(semconv.GenAIToolCallArgumentsKey)
-	GenAIToolCallResult    = Name(semconv.GenAIToolCallResultKey)
-	GenAIPromptName        = Name(semconv.GenAIPromptNameKey)
+	GenAITools             = Name("gen_ai.tool.definitions")
+	GenAIToolName          = Name("gen_ai.tool.name")
+	GenAIToolType          = Name("gen_ai.tool.type")
+	GenAIToolCallID        = Name("gen_ai.tool.call.id")
+	GenAIToolCallArguments = Name("gen_ai.tool.call.arguments")
+	GenAIToolCallResult    = Name("gen_ai.tool.call.result")
+	GenAIPromptName        = Name("gen_ai.prompt.name")
 	GenAIResponseError     = Name("gen_ai.response.error")
 	OpenAIRequestQuestions = Name("openai.request.questions")
 )
@@ -377,7 +377,7 @@ const (
 const (
 	JSONRPCProtocolVersion = Name(semconv.JSONRPCProtocolVersionKey)
 	JSONRPCRequestID       = Name(semconv.JSONRPCRequestIDKey)
-	RPCResponseStatusCode  = Name(semconv.RPCResponseStatusCodeKey)
+	RPCResponseStatusCode  = Name("rpc.response.status_code")
 )
 
 // ONC RPC (Sun RPC) span attributes — semconv v1.38.0+ (development stability).
@@ -390,13 +390,12 @@ const (
 	OncRPCAuthFlavor = Name("onc_rpc.auth.flavor")
 )
 
-// MCP (Model Context Protocol) attributes
-// NOTE: semconv v1.42.0 drops mcp.* too, same caveat as the GenAI block above.
+// MCP (Model Context Protocol) attributes moved to the same registry as GenAI.
 const (
-	MCPMethodName      = Name(semconv.McpMethodNameKey)
-	MCPSessionID       = Name(semconv.McpSessionIDKey)
-	MCPProtocolVersion = Name(semconv.McpProtocolVersionKey)
-	MCPResourceURI     = Name(semconv.McpResourceURIKey)
+	MCPMethodName      = Name("mcp.method.name")
+	MCPSessionID       = Name("mcp.session.id")
+	MCPProtocolVersion = Name("mcp.protocol.version")
+	MCPResourceURI     = Name("mcp.resource.uri")
 )
 
 // DNS events
@@ -407,17 +406,15 @@ const (
 // GenAI events
 
 const (
-	GenAIOperationName = Name(semconv.GenAIOperationNameKey)
-	GenAIProviderName  = Name(semconv.GenAIProviderNameKey)
+	GenAIOperationName = Name("gen_ai.operation.name")
+	GenAIProviderName  = Name("gen_ai.provider.name")
 	QwenProviderName   = "qwen"
-	// With GenAI events, it's the first time we have a single event produce two separate metrics: input->tokens, output->tokens.
-	// All of our current metrics have one set of attributes and a value for that. These two attributes are internal and they
-	// map to semconv.GenAITokenTypeKey when they are generated in metrics. The span_getter.go code will generate
-	// semconv.GenAITokenTypeKey with "input" string and semconv.GenAITokenTypeKey with "output" string.
-	GenAITokenTypeInput  = Name(semconv.GenAITokenTypeKey)
+	// One GenAI event can record both input and output tokens. OBI needs two
+	// selectors, but both data points carry gen_ai.token.type with values "input" and "output".
+	GenAITokenTypeInput  = Name("gen_ai.token.type")
 	GenAITokenTypeOutput = Name("gen_ai.token.type_output")
-	GenAIRequestModel    = Name(semconv.GenAIRequestModelKey)
-	GenAIResponseModel   = Name(semconv.GenAIResponseModelKey)
+	GenAIRequestModel    = Name("gen_ai.request.model")
+	GenAIResponseModel   = Name("gen_ai.response.model")
 )
 
 // Stat metrics

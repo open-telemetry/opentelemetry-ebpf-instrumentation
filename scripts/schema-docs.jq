@@ -38,7 +38,7 @@ def values:
 def deprecation:
   if (.deprecated // null) == null then ""
   else
-    (.deprecated.reason // "deprecated") as $reason
+    (.deprecated.reason // "deprecated" | if . == "uncategorized" then "deprecated" else . end) as $reason
     | if (.deprecated.renamed_to // "") != "" then "**\($reason)** — use `\(.deprecated.renamed_to)` instead"
       else "**\($reason)**" + (if (.deprecated.note // "") != "" then " — \(.deprecated.note)" else "" end)
       end
@@ -52,7 +52,7 @@ def spans: [.registry.spans[] | select(is_obi)] | sort_by(.type);
 
 def description:
   ((deprecation | cell) as $dep
-   | if $dep == "" then (.brief | cell) else "\($dep). \(.brief | cell)" end);
+   | if $dep == "" then (.brief | cell) else "\($dep | rtrimstr(".")). \(.brief | cell)" end);
 
 def attr_rows:
   [.attributes[]? | "| `\(.key)` | \(attr_type) | \(.stability | cell) | \(description) | \(values | cell) |"]

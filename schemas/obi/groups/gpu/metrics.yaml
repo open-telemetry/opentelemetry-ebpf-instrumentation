@@ -446,3 +446,16 @@ metrics:
       - {ref: k8s.owner.name, requirement_level: recommended}
       - {ref: k8s.kind, requirement_level: recommended}
       - {ref: hw.gpu.task, requirement_level: recommended}
+
+  - name: hw.status
+    brief: 'Operational status of the GPU for each possible state.'
+    instrument: updowncounter
+    unit: "1"
+    stability: development
+    requirement_level: recommended
+    attributes:
+      - {ref: hw.id, requirement_level: required}
+      - {ref: hw.name, requirement_level: recommended}
+      - {ref: hw.parent, requirement_level: recommended}
+      - {ref: hw.state, requirement_level: required}
+      - {ref: hw.type, requirement_level: required}
