@@ -447,3 +447,12 @@ when = '''
   && "messaging.operation.type" in attributes && attributes["messaging.operation.type"] == "receive"
 '''
 signal = "obi.messaging.redis.receive"
+
+[[live-check.matchers]]
+id = "match.span.messaging.redis.process"
+sample_type = "span"
+when = '''
+"messaging.system" in attributes && attributes["messaging.system"] == "redis"
+  && "messaging.operation.type" in attributes && attributes["messaging.operation.type"] == "process"
+'''
+signal = "obi.messaging.redis.process"

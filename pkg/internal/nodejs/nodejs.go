@@ -18,6 +18,7 @@ import (
 
 	"go.opentelemetry.io/obi/pkg/appolly/app/svc"
 	"go.opentelemetry.io/obi/pkg/ebpf"
+	"go.opentelemetry.io/obi/pkg/export/instrumentations"
 	"go.opentelemetry.io/obi/pkg/internal/netns"
 	"go.opentelemetry.io/obi/pkg/internal/procs"
 	"go.opentelemetry.io/obi/pkg/obi"
@@ -293,6 +294,9 @@ func (i *NodeInjector) isNodeInspector(conn net.Conn) bool {
 //go:embed fdextractor.js
 var _extractorCode string
 
+//go:embed redis_pubsub.js
+var _redisPubSubCode string
+
 //go:embed spanbridge.js
 var _spanBridgeCode string
 
@@ -309,12 +313,9 @@ const (
 	ctxHookEnabledOn          = "= true; /*OBI_CTX_HOOK_ENABLED*/"
 )
 
-// agentCode returns the extractor script with the RT gate substituted from
-// the same predicate that sets the nodejs_runtime_metrics_enabled BPF
-// constant, so the agent and the eBPF side cannot disagree. When manual
-// spans are enabled the span bridge is appended as a second script: both are
-// self-contained IIFEs, joined with an explicit ';' so the bridge's leading
-// '(' is not parsed as a call of the extractor IIFE's return value.
+// agentCode enables the configured runtime and trace hooks. Optional Redis
+// callback and manual-span scripts are independent IIFEs; the separator keeps
+// their leading '(' from calling the preceding IIFE's return value.
 func (i *NodeInjector) agentCode() string {
 	code := _extractorCode
 	if i.cfg.AppRuntimeMetricsEnabled() {
@@ -325,6 +326,10 @@ func (i *NodeInjector) agentCode() string {
 	}
 	if i.cfg.PopulateTraceContext() {
 		code = strings.Replace(code, ctxHookEnabledPlaceholder, ctxHookEnabledOn, 1)
+	}
+	if (i.cfg.Traces.Enabled() || i.cfg.TracePrinter.Enabled()) &&
+		instrumentations.NewInstrumentationSelection(i.cfg.Traces.Instrumentations).RedisEnabled() {
+		code += ";\n" + _redisPubSubCode
 	}
 	if i.cfg.NodeJS.ManualSpans {
 		code += ";\n" + _spanBridgeCode

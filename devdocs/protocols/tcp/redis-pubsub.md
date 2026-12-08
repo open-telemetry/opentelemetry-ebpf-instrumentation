@@ -33,4 +33,32 @@ supplied the message.
 - Empty channel names and payloads are supported. Channel names longer than
   256 bytes or containing invalid UTF-8 are not exported.
 
+## Node.js callbacks
+
+OBI's Node.js injection observes callback dispatch in ioredis and node-redis:
+
+- ioredis: `DataHandler.handleSubscriberReply`, used by RESP2 replies and RESP3
+  pushes. A span is emitted only when an ordinary or pattern message has
+  registered string or Buffer listeners.
+- node-redis: `PubSub.handleMessageReply`, with registered ordinary or pattern
+  listeners. Buffer and string callbacks for the same message share one span.
+
+These emit `CONSUMER` spans with `messaging.operation.name=process` and
+`messaging.operation.type=process`. The span covers the dispatch call, including
+synchronous application callbacks. Work continuing after a callback returns is
+outside that duration. Channel and body-size attributes match Go receives;
+payloads are not recorded. Exceptions retain their original behavior and mark
+the dispatch span as failed.
+
+Dispatch spans start new traces. The subscription socket can retain an old HTTP
+context, which is not a parent of later messages. OBI does not infer publisher
+context or make these spans parents of asynchronous callback work.
+
+Injection finds the clients' CommonJS dispatch modules already in `require.cache`
+and patches copies loaded later. Bundled clients that do not expose those
+modules are not covered. This uses the existing Node.js injection and tracing
+settings; enabling manual spans is not required. The tests exercise ioredis
+5.8.2 and node-redis's client 5.10.0; live RESP2/RESP3 coverage also uses ioredis
+6.1.0.
+
 [messaging]: https://github.com/open-telemetry/semantic-conventions/blob/v1.41.0/docs/messaging/messaging-spans.md#consumer-spans
