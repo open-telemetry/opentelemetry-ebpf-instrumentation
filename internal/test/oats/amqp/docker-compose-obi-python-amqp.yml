@@ -69,9 +69,10 @@ services:
       weaver:
         condition: service_healthy
 
-  # Weaver semantic-convention live-check (host networking). lgtm owns 4317, so
-  # weaver's OTLP listener is moved to 4327; the admin API stays on 4320. The OATS
-  # harness stops it after the checks and fails the test on any actionable advisory.
+  # Weaver semantic-convention live-check (host networking). lgtm owns
+  # 4317/4318, so weaver's OTLP listeners are moved to 4327/4328; the admin API
+  # stays on 4320. The OATS harness stops it after the checks and fails the test
+  # on any actionable advisory.
   weaver:
     image: otel/weaver:v0.29.0@sha256:b54cbea7eab65797a68523244dfe91b075dcdca5da08138725c4380450b1f9ee
     network_mode: host
@@ -84,6 +85,8 @@ services:
       - /obi-registry
       - --otlp-grpc-port
       - "4327"
+      - --otlp-http-port
+      - "4328"
       - --admin-port
       - "4320"
       - --format

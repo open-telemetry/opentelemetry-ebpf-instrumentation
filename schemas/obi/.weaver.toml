@@ -22,7 +22,7 @@ search_all_attributes = true
 # registry alone for a definition/2 registry, so upstream keys would fail
 # `invalid_format` and `extends_namespace`. `.live_check_policies` carries the
 # default policies and a preprocessor that adds the dependency's attributes.
-advice_policies = ".live_check_policies"
+advice_policies = [".live_check_policies"]
 advice_preprocessor = ".live_check_policies/advice.jq"
 
 # Promote findings to `violation` so live-check fails on them:
