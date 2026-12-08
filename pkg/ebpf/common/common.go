@@ -345,6 +345,8 @@ type EBPFParseContext struct {
 	couchbaseBucketCache        *simplelru.LRU[BpfConnectionInfoT, CouchbaseBucketInfo]
 	largeBuffers                *expirable.LRU[largeBufferKey, *largebuf.LargeBuffer]
 	mongoRequestCache           PendingMongoDBRequests
+	pendingMongoResponses       *expirable.LRU[largeBufferKey, *pendingMongoResponse]
+	mongoResponseCaptureLimit   uint32
 	mysqlPreparedStatements     *simplelru.LRU[mysqlPreparedStatementsKey, string]
 	mysqlConns                  *simplelru.LRU[BpfConnectionInfoT, mysqlConnInfo]
 	postgresPreparedStatements  *simplelru.LRU[postgresPreparedStatementsKey, postgresPreparedStatement]
@@ -577,6 +579,10 @@ func NewEBPFParseContext(cfg *config.EBPFTracer, spansChan *msg.Queue[[]request.
 			cfg.GoHTTPClientBufferTimeout,
 		)
 	}
+	if cfg != nil && cfg.BufferSizes.TCP > 0 {
+		parseCtx.mongoResponseCaptureLimit = cfg.BufferSizes.TCP
+		parseCtx.pendingMongoResponses = expirable.NewLRU[largeBufferKey, *pendingMongoResponse](maxPendingMongoResponses, nil, 5*time.Minute)
+	}
 
 	return parseCtx
 }
@@ -595,6 +601,9 @@ func (ctx *EBPFParseContext) Close() {
 	}
 	if ctx.pendingGoHTTPClientRequests != nil {
 		ctx.pendingGoHTTPClientRequests.Purge()
+	}
+	if ctx.pendingMongoResponses != nil {
+		ctx.pendingMongoResponses.Purge()
 	}
 }
 
@@ -718,7 +727,8 @@ func ReadBPFTraceAsSpan(parseCtx *EBPFParseContext, cfg *config.EBPFTracer, reco
 		span, ignore, err := ReadGoKafkaGoRequestIntoSpan(record)
 		return finalizeParsedSpan(parseCtx, span, ignore, err)
 	case EventTypeTCPLargeBuffer:
-		return appendTCPLargeBuffer(parseCtx, record)
+		span, ignore, err := appendTCPLargeBuffer(parseCtx, record)
+		return finalizeParsedSpan(parseCtx, span, ignore, err)
 	case EventOTelSDKGo:
 		span, ignore, err := ReadGoOTelEventIntoSpan(record)
 		return finalizeParsedSpan(parseCtx, span, ignore, err)

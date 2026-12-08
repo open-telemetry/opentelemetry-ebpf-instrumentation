@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/hashicorp/golang-lru/v2/expirable"
+	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/wiremessage"
 )
 
 // These fixtures are literal MongoDB wire messages. Keeping them independent
@@ -63,6 +64,10 @@ func snapshotMongoValue(value *MongoRequestValue) mongoValueSnapshot {
 }
 
 func runMongoParser(payload []byte, withPending bool) (mongoParserOutcome, mongoValueSnapshot) {
+	return runMongoParserMode(payload, withPending, false)
+}
+
+func runMongoParserMode(payload []byte, withPending, metadataOnly bool) (mongoParserOutcome, mongoValueSnapshot) {
 	cache := expirable.NewLRU[MongoRequestKey, *MongoRequestValue](4, nil, 0)
 	conn := getConnInfo()
 	pending := &MongoRequestValue{
@@ -76,7 +81,7 @@ func runMongoParser(payload []byte, withPending bool) (mongoParserOutcome, mongo
 		cache.Add(key, pending)
 	}
 
-	result, moreToCome, err := ProcessMongoEvent(payload, 100, 200, conn, cache)
+	result, moreToCome, err := processMongoEvent(payload, 100, 200, conn, cache, metadataOnly)
 	outcome := mongoParserOutcome{
 		moreToCome: moreToCome,
 		returned:   result != nil,
@@ -96,8 +101,15 @@ func runMongoParser(payload []byte, withPending bool) (mongoParserOutcome, mongo
 
 func checkMongoParser(t *testing.T, payload []byte, withPending bool) {
 	t.Helper()
-	first, initial := runMongoParser(payload, withPending)
-	second, _ := runMongoParser(payload, withPending)
+	for _, metadataOnly := range []bool{false, true} {
+		checkMongoParserMode(t, payload, withPending, metadataOnly)
+	}
+}
+
+func checkMongoParserMode(t *testing.T, payload []byte, withPending, metadataOnly bool) {
+	t.Helper()
+	first, initial := runMongoParserMode(payload, withPending, metadataOnly)
+	second, _ := runMongoParserMode(payload, withPending, metadataOnly)
 	if first != second {
 		t.Fatalf("non-deterministic classification: first=%+v second=%+v", first, second)
 	}
@@ -106,7 +118,11 @@ func checkMongoParser(t *testing.T, payload []byte, withPending bool) {
 	}
 	if first.error == "" {
 		assertAcceptedMongoHeader(t, payload)
-		if first.result.requestSections+first.result.responseSections > len(payload) {
+		maxSections := len(payload)
+		if len(payload) >= msgHeaderSize && binary.LittleEndian.Uint32(payload[12:16]) == opCompressed {
+			maxSections = maxMongoDecompressedBytes
+		}
+		if first.result.requestSections+first.result.responseSections > maxSections {
 			t.Fatalf("section count exceeds payload length: %+v", first)
 		}
 	}
@@ -121,7 +137,18 @@ func assertAcceptedMongoHeader(t *testing.T, payload []byte) {
 	requestID := int32(binary.LittleEndian.Uint32(payload[4:8]))
 	responseTo := int32(binary.LittleEndian.Uint32(payload[8:12]))
 	opcode := int32(binary.LittleEndian.Uint32(payload[12:16]))
-	if messageLength < minOpMsgSize || requestID < 0 || responseTo < 0 || opcode != 2013 {
+	if opcode == opCompressed {
+		if int(messageLength) > len(payload) || messageLength < mongoCompressedHeaderSize {
+			t.Fatal("accepted incomplete compressed message")
+		}
+		message, err := decompressMongoMessage(payload[:messageLength], false)
+		if err != nil {
+			t.Fatalf("accepted invalid compressed message: %v", err)
+		}
+		assertAcceptedMongoHeader(t, message)
+		return
+	}
+	if messageLength < minOpMsgSize || opcode != 2013 {
 		t.Fatalf("accepted invalid MongoDB header: length=%d request=%d response=%d opcode=%d",
 			messageLength, requestID, responseTo, opcode)
 	}
@@ -136,7 +163,11 @@ func assertAcceptedMongoHeader(t *testing.T, payload []byte) {
 	if uint16(flags)&^uint16(3) != 0 {
 		t.Fatalf("accepted invalid required flags %#x", flags)
 	}
-	assertAcceptedMongoSections(t, payload[20:parsedLength], int(messageLength) <= len(payload))
+	complete := int(messageLength) <= len(payload)
+	if flags&flagCheckSumPreset != 0 && complete {
+		parsedLength -= int32Size
+	}
+	assertAcceptedMongoSections(t, payload[20:parsedLength], complete)
 }
 
 func assertAcceptedMongoSections(t *testing.T, sections []byte, completeMessage bool) {
@@ -308,6 +339,10 @@ func TestMongoParserWireMutationSweep(t *testing.T) {
 }
 
 func FuzzMongoParser(f *testing.F) {
+	for _, compressor := range []wiremessage.CompressorID{wiremessage.CompressorNoOp, wiremessage.CompressorSnappy, wiremessage.CompressorZLib, wiremessage.CompressorZstd} {
+		f.Add(compressedMongoPayload(f, mongoWireRequest, compressor), false)
+		f.Add(compressedMongoPayload(f, mongoResponseForRequestID(7), compressor), true)
+	}
 	for fixtureIndex, fixture := range [][]byte{mongoWireRequest, mongoWireResponse, mongoWireDocumentSequence} {
 		f.Add(fixture, false)
 		f.Add(fixture, true)

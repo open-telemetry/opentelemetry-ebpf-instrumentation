@@ -1074,6 +1074,24 @@ func TestSuite_PythonMongo(t *testing.T) {
 	require.NoError(t, compose.Close())
 }
 
+func TestSuite_PythonMongoCompressed(t *testing.T) {
+	for _, compressor := range []string{"snappy", "zlib", "zstd"} {
+		t.Run(compressor, func(t *testing.T) {
+			compose, err := docker.ComposeSuite("docker-compose-python-mongo.yml", path.Join(pathOutput, "test-suite-python-mongo-"+compressor+".log"))
+			require.NoError(t, err)
+			compose.Env = append(compose.Env,
+				`OTEL_EBPF_OPEN_PORT=8080`, `OTEL_EBPF_EXECUTABLE_PATH=`, `TEST_SERVICE_PORTS=8381:8080`,
+				"MONGO_COMPRESSOR="+compressor, "MONGO_BLOB_BYTES=1500", "MONGO_CAPTURE_BYTES=4096",
+			)
+			require.NoError(t, compose.Up())
+			t.Cleanup(func() { require.NoError(t, compose.Close()) })
+			waitForPythonMongoInstrumentation(t)
+			testREDMetricsPythonMongoOnly(t)
+			runWeaverValidation(t)
+		})
+	}
+}
+
 // mongo shares the client's network namespace, so the client sees a local
 // listener on the server port
 func TestSuite_PythonMongoSameNetNS(t *testing.T) {
