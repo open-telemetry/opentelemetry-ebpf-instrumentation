@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"debug/elf"
 	"encoding/binary"
+	"errors"
 	"os"
 	"testing"
 
@@ -43,8 +44,8 @@ func TestResolveTraceProbesRejectsUnsupportedLayout(t *testing.T) {
 		{"missing relocations", func(f *elf.File) { f.Sections[2].Type = elf.SHT_NULL }},
 		{"relocation size", func(f *elf.File) { f.Sections[2].Size-- }},
 		{"relocation entry size", func(f *elf.File) { f.Sections[2].Entsize = 8 }},
-		{"relocation size limit", func(f *elf.File) { f.Sections[2].Size = maximumCLRSectionSize + 1 }},
-		{"data size limit", func(f *elf.File) { f.Sections[1].Size = maximumCLRSectionSize + 1 }},
+		{"relocation size limit", func(f *elf.File) { f.Sections[2].Size = maximumCLRResolverBytes + 1 }},
+		{"data size limit", func(f *elf.File) { f.Sections[1].Size = maximumCLRResolverBytes + 1 }},
 		{"non executable", func(f *elf.File) { f.Progs[1].Flags = elf.PF_R }},
 		{"unbacked target", func(f *elf.File) { f.Progs[1].Filesz = 8 }},
 		{"ambiguous segment", func(f *elf.File) { f.Progs = append(f.Progs, f.Progs[1]) }},
@@ -134,4 +135,79 @@ func clrProbeFixture(t *testing.T, legacy, ambiguous bool) *elf.File {
 	file, err := elf.NewFile(bytes.NewReader(data))
 	require.NoError(t, err)
 	return file
+}
+
+func TestCLRResolverBudget(t *testing.T) {
+	t.Run("aggregate input", func(t *testing.T) {
+		file := clrProbeFixture(t, false, false)
+		reader := &clrUnexpectedRead{}
+		for range 3 {
+			section := *file.Sections[1]
+			section.Size = maximumCLRResolverBytes / 2
+			section.ReaderAt = reader
+			file.Sections = append(file.Sections, &section)
+		}
+		_, err := ResolveTraceProbes(file)
+		require.ErrorContains(t, err, "input exceeds byte budget")
+		require.Zero(t, reader.calls)
+	})
+	t.Run("index storage", func(t *testing.T) {
+		file := clrProbeFixture(t, false, false)
+		reader := &clrUnexpectedRead{}
+		file.Sections[2].Size = 36 << 20
+		file.Sections[2].ReaderAt = reader
+		_, err := ResolveTraceProbes(file)
+		require.ErrorContains(t, err, "scratch exceeds byte budget")
+		require.Zero(t, reader.calls)
+	})
+	t.Run("overlapping sections", func(t *testing.T) {
+		file := clrProbeFixture(t, false, false)
+		file.Sections = append(file.Sections, file.Sections[1])
+		_, err := ResolveTraceProbes(file)
+		require.ErrorContains(t, err, "overlapping CoreCLR allocated sections")
+	})
+	t.Run("section address overflow", func(t *testing.T) {
+		file := clrProbeFixture(t, false, false)
+		file.Sections[1].Addr = ^uint64(0)
+		_, err := ResolveTraceProbes(file)
+		require.ErrorContains(t, err, "section address overflow")
+	})
+	t.Run("exact input limit", func(t *testing.T) {
+		file := clrProbeFixture(t, false, false)
+		file.Sections[2].Size = 50 * clrRelaSize
+		file.Sections[1].Size = maximumCLRResolverBytes - file.Sections[2].Size
+		count, scratch, err := clrResolverBudget(file)
+		require.NoError(t, err)
+		require.Equal(t, 50, count)
+		require.EqualValues(t, file.Sections[1].Size, scratch)
+	})
+	t.Run("compressed allocation", func(t *testing.T) {
+		file := clrProbeFixture(t, false, false)
+		file.Sections[1].Flags |= elf.SHF_COMPRESSED
+		_, err := ResolveTraceProbes(file)
+		require.ErrorContains(t, err, "unsupported CoreCLR allocated section")
+	})
+	t.Run("missing reader", func(t *testing.T) {
+		file := clrProbeFixture(t, false, false)
+		file.Sections[1].ReaderAt = nil
+		_, err := ResolveTraceProbes(file)
+		require.ErrorContains(t, err, "unsupported CoreCLR allocated section")
+	})
+}
+
+func TestCLRDuplicateRelativeRelocations(t *testing.T) {
+	file := clrProbeFixture(t, false, false)
+	data, err := file.Sections[2].Data()
+	require.NoError(t, err)
+	copy(data[clrRelaSize:clrRelaSize+8], data[:8])
+	file.Sections[2].ReaderAt = bytes.NewReader(data)
+	_, err = ResolveTraceProbes(file)
+	require.ErrorContains(t, err, "duplicate CoreCLR relative relocation")
+}
+
+type clrUnexpectedRead struct{ calls int }
+
+func (r *clrUnexpectedRead) ReadAt([]byte, int64) (int, error) {
+	r.calls++
+	return 0, errors.New("unexpected section read")
 }
