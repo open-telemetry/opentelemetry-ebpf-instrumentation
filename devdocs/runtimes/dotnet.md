@@ -176,7 +176,7 @@ have unit coverage, while live coverage uses Linux amd64.
 ## Async request tracing
 
 Config v2 can enable experimental async request tracing for ASP.NET Core/Kestrel
-on Linux amd64 and arm64 with .NET 6, 7, and 8:
+on Linux amd64 and arm64 with .NET 6–10:
 
 ```yaml
 extensions:
@@ -188,9 +188,9 @@ extensions:
           enabled: true
 ```
 
-The [native integration suite](https://github.com/open-telemetry/opentelemetry-ebpf-instrumentation/actions/runs/48202889200) passed on Linux amd64 and arm64
-with .NET 6, 7, and 8. Each architecture loaded the native context probes and
-passed 630 cases checking runtime, wire, and exported span identities across
+The [native integration suite](https://github.com/open-telemetry/opentelemetry-ebpf-instrumentation/actions/runs/48409297835) passed on Linux amd64 and arm64
+with .NET 6, 7, 8, 9, and 10. Each architecture loaded the native context probes and
+passed 1,050 cases checking runtime, wire, and exported span identities across
 HTTP/1.1, HTTP/2, TLS, gRPC, and Redis after `await` and `Task.Run`. Coverage includes
 missing headers, outgoing propagation opt-out, concurrent identical incoming
 context. Tests also verify that suppression and detached workers do not inherit
