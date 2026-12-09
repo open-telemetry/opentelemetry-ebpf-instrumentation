@@ -77,7 +77,7 @@ func CloudMetadataRefreshersWithConfig(
 		}
 	}
 	if enabled.Has(ResolverECS) && (nodeMeta.Features.Has(metadata.ClusterECS) ||
-		cfg.UseV2CloudSources && (cloudCfg.ClusterName != "" || cloudCfg.Region != "")) {
+		cfg.UseV2CloudSources && cloudCfg.ClusterName != "") {
 		scope := nodeMeta
 		if !nodeMeta.Features.Has(metadata.ClusterECS) {
 			scope = &metadata.NodeMeta{}
