@@ -155,6 +155,33 @@ func TestV2CloudSourcesReportMissingScope(t *testing.T) {
 	}
 }
 
+func TestV2CloudRegionDoesNotActivateECS(t *testing.T) {
+	doc, _, err := schema.ParseStandaloneYAML([]byte(`
+file_format: "1.0"
+resource:
+  detection/development: {}
+extensions:
+  obi:
+    version: "2.0"
+    enrich:
+      enrichers:
+        cloud:
+          region: europe-west1
+`))
+	require.NoError(t, err)
+	cfg, err := convert.DocumentToRuntime(doc)
+	require.NoError(t, err)
+	require.Contains(t, cfg.NameResolver.Sources, transform.SourceECS)
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	node := &metadata.NodeMeta{Features: metadata.ClusterGCP, Region: "europe-west1"}
+	refreshers := transform.CloudMetadataRefreshersWithConfig(t.Context(), node, cfg.NameResolver, cfg.CloudMetadata)
+	require.Empty(t, refreshers)
+	require.NotContains(t, logs.String(), "source=ecs")
+}
+
 func TestCloudAPIsWithoutCloudMetadata(t *testing.T) {
 	refreshers := transform.CloudMetadataRefreshers(t.Context(), &metadata.NodeMeta{}, []transform.Source(nil), transform.CloudMetadataConfig{})
 	require.Empty(t, refreshers)
