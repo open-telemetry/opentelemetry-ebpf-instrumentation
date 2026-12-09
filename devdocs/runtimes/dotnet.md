@@ -188,12 +188,13 @@ extensions:
           enabled: true
 ```
 
-Runtime propagation has passed on amd64. ARM64 implementation is enabled, but
-runtime qualification is pending a native arm64 integration run. ELF resolution
-or cross-compilation alone does not qualify propagation. The `.NET async context`
-workflow runs the same .NET 6–8 suite on native amd64 and arm64 runners, checking
-runtime, wire, and exported span identities across HTTP/1.1, HTTP/2, TLS, gRPC,
-and Redis after `await` and `Task.Run`.
+The [native integration suite](https://github.com/open-telemetry/opentelemetry-ebpf-instrumentation/actions/runs/48202889200) passed on Linux amd64 and arm64
+with .NET 6, 7, and 8. Each architecture loaded the native context probes and
+passed 630 cases checking runtime, wire, and exported span identities across
+HTTP/1.1, HTTP/2, TLS, gRPC, and Redis after `await` and `Task.Run`. Coverage includes
+missing headers, outgoing propagation opt-out, concurrent identical incoming
+context. Tests also verify that suppression and detached workers do not inherit
+stale request context.
 
 The switch is off by default. It does not require runtime metrics or application
 changes. OBI opens a separate diagnostic session for selected processes and
