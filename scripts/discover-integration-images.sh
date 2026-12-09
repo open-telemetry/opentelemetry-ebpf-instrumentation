@@ -88,9 +88,30 @@ case "${MODE}" in
     { compose_build_targets; go_auto_sdk_build_targets; } | sort
     ;;
 --base-images)
-    find "${SEARCH_DIR}" -type f -name 'Dockerfile*' -print0 \
-        | xargs -0 grep -hE "^FROM[[:space:]]+(${PREPULL_REGISTRY_RE})/" \
-        | awk '{print $2}' \
+    # Matrix overrides live in Go tests; Dockerfile ARG defaults cover direct builds.
+    # shellcheck disable=SC2016 # xargs passes the literal program to awk.
+    find "${SEARCH_DIR}" -type f \( -name 'Dockerfile*' -o -name '*_test.go' \) -print0 \
+        | PREPULL_REGISTRY_RE="${PREPULL_REGISTRY_RE}" xargs -0 awk '
+            BEGIN { registry_re="^(" ENVIRON["PREPULL_REGISTRY_RE"] ")/" }
+            function emit(image) {
+                if (image ~ registry_re && image !~ /\$/) print image
+            }
+            FILENAME ~ /(^|\/)Dockerfile[^/]*$/ {
+                if ($1 == "FROM") {
+                    emit($2)
+                } else if ($1 == "ARG" && $2 ~ /=/) {
+                    image=$2
+                    sub(/^[^=]*=/, "", image)
+                    gsub(/["\047]/, "", image)
+                    emit(image)
+                }
+                next
+            }
+            {
+                count=split($0, values, /"/)
+                for (i=2; i<=count; i+=2) emit(values[i])
+            }
+        ' \
         | sort -u
     ;;
 --prebuild-compose-files)
