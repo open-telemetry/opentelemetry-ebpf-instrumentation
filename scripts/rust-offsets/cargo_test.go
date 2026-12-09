@@ -183,10 +183,12 @@ func TestHandoffFixturesUseIndependentSnapshots(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	var versions releaseConfig
 	require.NoError(t, readJSON(filepath.Join(builder.root, versionsPath), &versions))
+	libraries := map[string]bool{}
 	for _, c := range versions.cases() {
 		if c.Library == "rustls" {
 			continue
 		}
+		libraries[c.Library] = true
 		t.Run(c.Name, func(t *testing.T) {
 			manifest, err := builder.prepare(t.Context(), c, "1.100.1", prepareOptions{})
 			require.NoError(t, err)
@@ -198,4 +200,6 @@ func TestHandoffFixturesUseIndependentSnapshots(t *testing.T) {
 			require.NotContains(t, string(data), "rustls")
 		})
 	}
+	require.Contains(t, libraries, "hyper", "Hyper snapshot cases must not be empty")
+	require.Contains(t, libraries, "tokio", "Tokio snapshot cases must not be empty")
 }
