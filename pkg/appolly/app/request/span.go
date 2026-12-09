@@ -1792,7 +1792,7 @@ func spanAttributes(s *Span) SpanAttributes {
 			"errorDescription": s.SQLErrorDescription(),
 		}
 	case EventTypeRedisPubSub:
-		return SpanAttributes{"serverAddr": SpanHost(s), "serverPort": strconv.Itoa(s.HostPort), "operation": s.Method, "channel": s.Path}
+		return SpanAttributes{"operation": s.Method, "channel": s.Path}
 	case EventTypeRedisServer, EventTypeRedisClient:
 		return SpanAttributes{
 			"serverAddr": SpanHost(s),
