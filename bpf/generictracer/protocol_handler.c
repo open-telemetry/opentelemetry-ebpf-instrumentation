@@ -60,16 +60,10 @@ static __always_inline int handle_buf_with_args(void *ctx, bool use_bpf_loop) {
 
     job_fetch_see_buffer(&args->pid_conn, args->lw_thread);
 
-    if (args->protocols.tcp && args->protocol_type == k_protocol_type_unknown) {
-        // A later read can start inside BSON, where payload bytes are not a protocol prefix.
-        tcp_req_t *mongo = bpf_map_lookup_elem(&ongoing_tcp_req, &args->pid_conn);
-        const bool continuing =
-            mongo && mongo->mongo_legacy && mongo->ssl == args->ssl &&
-            mongo_request_opcode(args->small_buf, args->bytes_len) != k_mongo_op_msg;
-        if (continuing || mongo_legacy_request(args->small_buf, args->bytes_len)) {
-            preempt_guarded_tail_call_static(ctx, &jump_table, k_tail_protocol_tcp);
-            return 0;
-        }
+    if (args->protocols.tcp && args->protocol_type == k_protocol_type_unknown &&
+        tcp_should_capture_mongo_legacy(args)) {
+        preempt_guarded_tail_call_static(ctx, &jump_table, k_tail_protocol_tcp);
+        return 0;
     }
 
     if (args->protocols.http && is_http(args->small_buf, MIN_HTTP_SIZE, &args->packet_type)) {

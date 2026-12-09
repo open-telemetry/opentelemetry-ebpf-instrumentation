@@ -32,6 +32,15 @@
 
 #include <logger/bpf_dbg.h>
 
+static __always_inline bool tcp_should_capture_mongo_legacy(const call_protocol_args_t *args) {
+    // A continuation may begin inside a frame, so preserve its TCP capture path.
+    const tcp_req_t *mongo = bpf_map_lookup_elem(&ongoing_tcp_req, &args->pid_conn);
+    const bool continuing =
+        mongo && mongo->mongo_legacy && mongo->ssl == args->ssl &&
+        mongo_request_opcode(args->small_buf, args->bytes_len) != k_mongo_op_msg;
+    return continuing || mongo_legacy_request(args->small_buf, args->bytes_len);
+}
+
 static __always_inline void set_tcp_trace_info(u32 type,
                                                connection_info_t *conn,
                                                lw_thread_t lw_thread,
