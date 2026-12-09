@@ -68,6 +68,7 @@ static __always_inline call_protocol_args_t *make_protocol_args(const pid_connec
     args->u_buf = (u64)u_buf;
     args->user_buf = 0;
     args->user_len = 0;
+    args->send_counted_by_kretprobe = 0;
     args->lw_thread = lw_thread;
     args->protocols = protocols;
     args->protocol_type = protocol_type_for_conn_info(info);
@@ -123,6 +124,32 @@ static __always_inline void handle_buf_with_connection(void *ctx,
                                                        struct sock *sk) {
     handle_user_buf_with_connection(
         ctx, pid_conn, u_buf, bytes_len, NULL, 0, ssl, direction, orig_dport, sk);
+}
+
+// Hands over a send whose kretprobe adds the sent length to the response, so the
+// protocol handler doesn't count it again.
+static __always_inline void handle_send_buf_counted_by_kretprobe(void *ctx,
+                                                                 pid_connection_info_t *pid_conn,
+                                                                 void *u_buf,
+                                                                 int bytes_len,
+                                                                 u16 orig_dport,
+                                                                 struct sock *sk) {
+    call_protocol_args_t *args = make_protocol_args(pid_conn,
+                                                    k_lw_thread_none,
+                                                    k_protocol_selector_all,
+                                                    u_buf,
+                                                    bytes_len,
+                                                    NO_SSL,
+                                                    TCP_SEND,
+                                                    orig_dport,
+                                                    sk);
+    if (!args) {
+        return;
+    }
+
+    args->send_counted_by_kretprobe = 1;
+
+    preempt_guarded_tail_call(ctx, &jump_table, k_tail_handle_buf_with_args);
 }
 
 static __always_inline void handle_light_weight_thread_buf(void *ctx,

@@ -51,7 +51,7 @@ typedef struct call_protocol_args {
     unsigned char small_buf[MIN_HTTP2_SIZE];
     protocol_selector_t protocols;
     u8 skip_tp_parsing;
-    u8 _pad1;
+    u8 send_counted_by_kretprobe;
     u8 wire_tp_found;
     int bytes_len;
     u16 orig_dport;
@@ -74,10 +74,8 @@ static __always_inline void read_request_buf(http_info_t *info, const call_proto
     bpf_probe_read(info->buf, info_buf_len, (void *)args->u_buf);
 }
 
-// The tcp_sendmsg and unix_stream_sendmsg kretprobes count plain sends exactly, so a
-// response buffer adds to the response length here only when it is not one of those.
 static __always_inline u32 http_response_buf_len(const call_protocol_args_t *args) {
-    if (args->direction == TCP_SEND && args->ssl == NO_SSL) {
+    if (args->send_counted_by_kretprobe) {
         return 0;
     }
 

@@ -34,12 +34,10 @@ static __always_inline void flush_backup_send_buffer(void *ctx, u64 id, send_arg
     // need it.
 
     // Logically last, doesn't return it tail calls
-    handle_buf_with_connection(ctx,
-                               &s_args->p_conn,
-                               backup->buf,
-                               s_args->size,
-                               NO_SSL,
-                               TCP_SEND,
-                               s_args->orig_dport,
-                               (struct sock *)s_args->sock_ptr);
+    handle_send_buf_counted_by_kretprobe(ctx,
+                                         &s_args->p_conn,
+                                         backup->buf,
+                                         s_args->size,
+                                         s_args->orig_dport,
+                                         (struct sock *)s_args->sock_ptr);
 }

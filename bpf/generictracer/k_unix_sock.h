@@ -275,7 +275,7 @@ int BPF_KPROBE_GUARDED(obi_kprobe_unix_stream_sendmsg,
                 bpf_map_update_elem(&active_send_sock_args, &sock_p, &s_args, BPF_ANY);
             }
 
-            handle_buf_with_connection(ctx, &s_args.p_conn, buf, size, NO_SSL, TCP_SEND, 0, 0);
+            handle_send_buf_counted_by_kretprobe(ctx, &s_args.p_conn, buf, size, 0, 0);
         } else {
             bpf_dbg_printk("can't find iovec ptr in msghdr, not tracking sendmsg");
         }

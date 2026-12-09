@@ -37,6 +37,7 @@ u8 test_last_ssl;
 u8 test_last_direction;
 u16 test_last_orig_dport;
 void *test_last_sock;
+u8 test_last_send_counted_by_kretprobe;
 
 static backup_buffer_t test_backup;
 static int test_backup_present;
@@ -76,6 +77,7 @@ static void reset(void) {
     // the stub never having been called.
     test_last_sock = (void *)0xdeadbeef;
     test_parser_call_count = 0;
+    test_last_send_counted_by_kretprobe = 0;
 }
 
 // The kretprobe has no socket of its own, so the one recorded by the entry kprobe is
@@ -99,6 +101,18 @@ static void test_recorded_socket_reaches_the_parser(void) {
     assert_true(test_last_sock == (void *)recorded,
                 "the parser gets the socket the kprobe recorded");
     assert_true(test_send_args_deleted == 1, "the send args are consumed");
+}
+
+// The kretprobe has already added the sent length to the response.
+static void test_flushed_send_is_not_counted_twice(void) {
+    reset();
+
+    send_args_t s_args = {.size = 64, .buffer_read = 0, .sock_ptr = 0x1234};
+
+    flush_backup_send_buffer(NULL, 42, &s_args);
+
+    assert_true(test_last_send_counted_by_kretprobe,
+                "the parser is told the kretprobe counted this send");
 }
 
 // A send whose buffer was already read inline needs no flush, and must not consume the
@@ -129,6 +143,7 @@ static void test_absent_backup_is_not_flushed(void) {
 
 int main(void) {
     test_recorded_socket_reaches_the_parser();
+    test_flushed_send_is_not_counted_twice();
     test_buffer_already_read_is_not_flushed();
     test_absent_backup_is_not_flushed();
 

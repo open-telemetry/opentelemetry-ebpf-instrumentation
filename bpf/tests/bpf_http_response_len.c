@@ -23,10 +23,20 @@ static call_protocol_args_t response_buf(u8 direction, u8 ssl, int bytes_len) {
     return args;
 }
 
-static void test_plain_send_is_left_to_the_send_kretprobe(void) {
+static void test_send_counted_by_kretprobe_is_not_counted_again(void) {
+    call_protocol_args_t args = response_buf(TCP_SEND, NO_SSL, 1000);
+    args.send_counted_by_kretprobe = 1;
+
+    assert_uint_eq(
+        0, http_response_buf_len(&args), "a send the kretprobe counts is not counted twice");
+}
+
+static void test_send_without_kretprobe_is_counted(void) {
     call_protocol_args_t args = response_buf(TCP_SEND, NO_SSL, 1000);
 
-    assert_uint_eq(0, http_response_buf_len(&args), "a plain send is not counted twice");
+    assert_uint_eq(1000,
+                   http_response_buf_len(&args),
+                   "a send from the sk_msg fallback or a Go write is counted here");
 }
 
 static void test_tls_send_is_counted(void) {
@@ -51,7 +61,8 @@ static void test_truncated_receive_counts_every_byte(void) {
 }
 
 int main(void) {
-    test_plain_send_is_left_to_the_send_kretprobe();
+    test_send_counted_by_kretprobe_is_not_counted_again();
+    test_send_without_kretprobe_is_counted();
     test_tls_send_is_counted();
     test_receive_is_counted();
     test_truncated_receive_counts_every_byte();
