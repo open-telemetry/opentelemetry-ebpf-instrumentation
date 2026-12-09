@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"unicode/utf16"
 
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
@@ -34,15 +33,8 @@ func TestResolveDiagnosticSocket(t *testing.T) {
 		{"invalid major", 42, "x.0.0", "unsupported CLR version"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			payload := processInfo2Fixture(t)
+			payload := processInfo2VersionFixture(t, tc.version)
 			binary.LittleEndian.PutUint64(payload, tc.pid)
-			oldVersion := utf16.Encode([]rune("8.0.30\x00"))
-			payload = payload[:len(payload)-4-2*len(oldVersion)]
-			version := utf16.Encode([]rune(tc.version + "\x00"))
-			payload = binary.LittleEndian.AppendUint32(payload, uint32(len(version)))
-			for _, unit := range version {
-				payload = binary.LittleEndian.AppendUint16(payload, unit)
-			}
 			response, err := encodeIPCMessage(ipcCommandSetServer, ipcResponseOK, payload)
 			require.NoError(t, err)
 			path, done := serveDiagnosticIPC(t, func(conn net.Conn) error {

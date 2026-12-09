@@ -6,11 +6,11 @@ package dotnet
 import (
 	"bytes"
 	"encoding/binary"
-	"fmt"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -64,9 +64,9 @@ func TestTraceSessionProviders(t *testing.T) {
 }
 
 func TestTraceSessionRuntimeVersions(t *testing.T) {
-	for _, version := range []byte{'5', '6', '7', '8', '9'} {
-		t.Run(fmt.Sprintf("net%c", version), func(t *testing.T) {
-			payload := bytes.Replace(processInfo2Fixture(t), []byte{'8', 0, '.', 0}, []byte{version, 0, '.', 0}, 1)
+	for _, version := range []int{5, 6, 7, 8, 9, 10, 11} {
+		t.Run("net"+strconv.Itoa(version), func(t *testing.T) {
+			payload := processInfo2VersionFixture(t, strconv.Itoa(version)+".0.30")
 			response, err := encodeIPCMessage(ipcCommandSetServer, ipcResponseOK, payload)
 			require.NoError(t, err)
 			path, done := serveDiagnosticIPC(t, func(conn net.Conn) error {
@@ -78,10 +78,10 @@ func TestTraceSessionRuntimeVersions(t *testing.T) {
 			})
 			directory := filepath.Dir(path)
 			require.NoError(t, os.Rename(path, filepath.Join(directory, "dotnet-diagnostic-42-1-socket")))
-			_, info, err := resolveDiagnosticSocketVersions(t.Context(), directory, 42, 1, 6, 8)
-			if version >= '6' && version <= '8' {
+			_, info, err := resolveDiagnosticSocketVersions(t.Context(), directory, 42, 1, 6, 10)
+			if version >= 6 && version <= 10 {
 				require.NoError(t, err)
-				require.Equal(t, string(version)+".0.30", info.CLRVersion)
+				require.Equal(t, strconv.Itoa(version)+".0.30", info.CLRVersion)
 			} else {
 				require.ErrorIs(t, err, errUnsupportedRuntime)
 			}
