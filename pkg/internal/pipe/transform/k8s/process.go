@@ -83,9 +83,10 @@ func containerIDCacheTTL(byCgroup bool) time.Duration {
 }
 
 // socketStartNs is when the tracer recorded pid: a process that started after it only reused the pid.
-func (p *processPods) pod(cgroupID uint64, pid uint32, socketStartNs uint64) *ikube.CachedObjMeta {
+// The second value is the name of the process's container.
+func (p *processPods) pod(cgroupID uint64, pid uint32, socketStartNs uint64) (*ikube.CachedObjMeta, string) {
 	if !p.pidNamespaceKnown {
-		return nil
+		return nil, ""
 	}
 
 	key := uint64(pid)
@@ -101,20 +102,20 @@ func (p *processPods) pod(cgroupID uint64, pid uint32, socketStartNs uint64) *ik
 	if !ok {
 		cached, ok = p.lookupContainer(pid, socketStartNs)
 		if !ok {
-			return nil
+			return nil, ""
 		}
 		p.containerIDs.Add(key, cached)
 	}
 	// a pid key's entry can come from a process that took the pid after this socket's process
 	if !p.byCgroup && !startedBefore(cached.startTicks, socketStartNs) {
-		return nil
+		return nil, ""
 	}
 	if cached.id == "" {
-		return nil
+		return nil, ""
 	}
 
 	// not cached: the pod can reach the store after its first socket
-	return p.store.PodByContainerID(cached.id)
+	return p.store.PodContainerByContainerID(cached.id)
 }
 
 // lookupContainer returns false when the answer can't be cached: the process is gone or

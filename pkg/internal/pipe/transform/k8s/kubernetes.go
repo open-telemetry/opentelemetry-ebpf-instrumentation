@@ -124,31 +124,31 @@ func (n *decorator) transform(a *pipe.CommonAttrs) bool {
 func (n *decorator) decorateSrc(a *pipe.CommonAttrs) bool {
 	ip := a.SrcAddr.IP().String()
 	byIP := n.store.ObjectMetaByIP(ip)
-	if pod := n.hostNetworkPod(a, byIP); pod != nil {
-		serviceName, serviceNamespace := n.store.ServiceNameNamespaceForMetadata(pod.Meta, "")
+	if pod, containerName := n.hostNetworkPod(a, byIP); pod != nil {
+		serviceName, serviceNamespace := n.store.ServiceNameNamespaceForMetadata(pod.Meta, containerName)
 		n.apply(a, attrPrefixSrc, pod.Meta, serviceName, serviceNamespace)
 		return true
 	}
 	return n.decorateObject(a, attrPrefixSrc, ip, byIP)
 }
 
-// hostNetworkPod returns the pod of the socket's process when it is a hostNetwork pod and the
+// hostNetworkPod returns the pod and container name of the socket's process when it is a hostNetwork pod and the
 // socket has a host address: its Node's, or one the informer doesn't know, such as the CNI
 // gateway address the kernel picks to reach a pod on the same node. Another pod's process can
 // be recorded on a host socket, as in softirq, so that socket keeps what its IP gives.
-func (n *decorator) hostNetworkPod(a *pipe.CommonAttrs, byIP *ikube.CachedObjMeta) *ikube.CachedObjMeta {
+func (n *decorator) hostNetworkPod(a *pipe.CommonAttrs, byIP *ikube.CachedObjMeta) (*ikube.CachedObjMeta, string) {
 	if a.SrcCgroupID == 0 && a.SrcPID == 0 {
-		return nil
+		return nil, ""
 	}
 	if byIP != nil && byIP.Meta.Kind != "Node" {
-		return nil
+		return nil, ""
 	}
 
-	pod := n.processLookup().pod(a.SrcCgroupID, a.SrcPID, a.SrcStartNs)
+	pod, containerName := n.processLookup().pod(a.SrcCgroupID, a.SrcPID, a.SrcStartNs)
 	if pod == nil || !pod.Meta.GetPod().GetHostNetwork() {
-		return nil
+		return nil, ""
 	}
-	return pod
+	return pod, containerName
 }
 
 // processLookup is created on the first item that carries a process: network flows never do.

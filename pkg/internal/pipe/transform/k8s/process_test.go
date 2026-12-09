@@ -16,6 +16,7 @@ import (
 	ebpfcommon "go.opentelemetry.io/obi/pkg/ebpf/common"
 	"go.opentelemetry.io/obi/pkg/export/imetrics"
 	"go.opentelemetry.io/obi/pkg/internal/helpers/container"
+	ikube "go.opentelemetry.io/obi/pkg/internal/kube"
 	"go.opentelemetry.io/obi/pkg/kube"
 	"go.opentelemetry.io/obi/pkg/kube/kubecache/informer"
 )
@@ -101,6 +102,11 @@ func newTestProcessPods(store *kube.Store, byCgroup bool, procs *fakeProcesses) 
 	}
 }
 
+// podOf drops the container name, which TestTransform_HostNetworkSrcNamesItsContainer checks.
+func podOf(pod *ikube.CachedObjMeta, _ string) *ikube.CachedObjMeta {
+	return pod
+}
+
 func newTestStore() *kube.Store {
 	return kube.NewStore(&fakeNotifier{}, kube.ResourceLabels{}, nil, imetrics.NoopReporter{})
 }
@@ -145,9 +151,9 @@ func TestProcessPodsReadsEachCgroupOnce(t *testing.T) {
 	procs := inTestContainer(testPID)
 	pods := newTestProcessPods(store, true, procs)
 
-	first := pods.pod(testCgroupID, testPID, testSocketStartNs)
+	first := podOf(pods.pod(testCgroupID, testPID, testSocketStartNs))
 	// another process of the same container, already gone: the cgroup still answers
-	second := pods.pod(testCgroupID, testOtherPID, testSocketStartNs)
+	second := podOf(pods.pod(testCgroupID, testOtherPID, testSocketStartNs))
 
 	require.NotNil(t, first)
 	assert.Equal(t, testHostNetPod, first.Meta.Name)
@@ -162,9 +168,9 @@ func TestProcessPodsWithoutCgroupV2KeysByPID(t *testing.T) {
 	procs.errs[testHostPID] = container.ErrContainerNotFound
 	pods := newTestProcessPods(store, false, procs)
 
-	assert.NotNil(t, pods.pod(testRootCgroupID, testPID, testSocketStartNs))
-	assert.Nil(t, pods.pod(testRootCgroupID, testHostPID, testSocketStartNs))
-	assert.NotNil(t, pods.pod(testRootCgroupID, testPID, testSocketStartNs))
+	assert.NotNil(t, podOf(pods.pod(testRootCgroupID, testPID, testSocketStartNs)))
+	assert.Nil(t, podOf(pods.pod(testRootCgroupID, testHostPID, testSocketStartNs)))
+	assert.NotNil(t, podOf(pods.pod(testRootCgroupID, testPID, testSocketStartNs)))
 	assert.Equal(t, 2, procs.calls)
 }
 
@@ -173,8 +179,8 @@ func TestProcessPodsRemembersAProcessOutsideContainers(t *testing.T) {
 	procs.errs[testHostPID] = container.ErrUnknownKubeletCgroup
 	pods := newTestProcessPods(newTestStore(), true, procs)
 
-	assert.Nil(t, pods.pod(testCgroupID, testHostPID, testSocketStartNs))
-	assert.Nil(t, pods.pod(testCgroupID, testHostPID, testSocketStartNs))
+	assert.Nil(t, podOf(pods.pod(testCgroupID, testHostPID, testSocketStartNs)))
+	assert.Nil(t, podOf(pods.pod(testCgroupID, testHostPID, testSocketStartNs)))
 	assert.Equal(t, 1, procs.calls)
 }
 
@@ -184,8 +190,8 @@ func TestProcessPodsRetriesAfterAGoneProcess(t *testing.T) {
 	procs := inTestContainer(testPID)
 	pods := newTestProcessPods(store, true, procs)
 
-	assert.Nil(t, pods.pod(testCgroupID, testOtherPID, testSocketStartNs))
-	assert.NotNil(t, pods.pod(testCgroupID, testPID, testSocketStartNs))
+	assert.Nil(t, podOf(pods.pod(testCgroupID, testOtherPID, testSocketStartNs)))
+	assert.NotNil(t, podOf(pods.pod(testCgroupID, testPID, testSocketStartNs)))
 	assert.Equal(t, 2, procs.calls)
 }
 
@@ -194,9 +200,9 @@ func TestProcessPodsFindsAPodThatReachesTheStoreLater(t *testing.T) {
 	procs := inTestContainer(testPID)
 	pods := newTestProcessPods(store, true, procs)
 
-	assert.Nil(t, pods.pod(testCgroupID, testPID, testSocketStartNs))
+	assert.Nil(t, podOf(pods.pod(testCgroupID, testPID, testSocketStartNs)))
 	addHostNetworkPod(store)
-	assert.NotNil(t, pods.pod(testCgroupID, testPID, testSocketStartNs))
+	assert.NotNil(t, podOf(pods.pod(testCgroupID, testPID, testSocketStartNs)))
 	assert.Equal(t, 1, procs.calls)
 }
 
@@ -204,7 +210,7 @@ func TestProcessPodsWithoutPIDReadsNothing(t *testing.T) {
 	procs := inTestContainer()
 	pods := newTestProcessPods(newTestStore(), true, procs)
 
-	assert.Nil(t, pods.pod(testCgroupID, 0, testSocketStartNs))
+	assert.Nil(t, podOf(pods.pod(testCgroupID, 0, testSocketStartNs)))
 	assert.Equal(t, 0, procs.calls)
 }
 
@@ -220,8 +226,8 @@ func TestProcessPodsChecksTheStartAfterTheCgroup(t *testing.T) {
 	pods := newTestProcessPods(store, true, procs)
 
 	// read the other way round, the later process's cgroup would pass and be cached
-	assert.Nil(t, pods.pod(testCgroupID, testPID, testSocketStartNs))
-	assert.Nil(t, pods.pod(testCgroupID, testPID, testSocketStartNs))
+	assert.Nil(t, podOf(pods.pod(testCgroupID, testPID, testSocketStartNs)))
+	assert.Nil(t, podOf(pods.pod(testCgroupID, testPID, testSocketStartNs)))
 	assert.Equal(t, 2, procs.calls)
 }
 
@@ -232,8 +238,8 @@ func TestProcessPodsSkipsAProcessGoneBeforeItsStartIsRead(t *testing.T) {
 	procs.startErrs[testPID] = errProcessGone
 	pods := newTestProcessPods(store, true, procs)
 
-	assert.Nil(t, pods.pod(testCgroupID, testPID, testSocketStartNs))
-	assert.Nil(t, pods.pod(testCgroupID, testPID, testSocketStartNs))
+	assert.Nil(t, podOf(pods.pod(testCgroupID, testPID, testSocketStartNs)))
+	assert.Nil(t, podOf(pods.pod(testCgroupID, testPID, testSocketStartNs)))
 	assert.Equal(t, 2, procs.calls)
 }
 
@@ -244,7 +250,7 @@ func TestProcessPodsAcceptsAProcessStartedInTheSocketsTick(t *testing.T) {
 	procs.startTicks[testPID] = testSocketStartNs / uint64(time.Second/clockTicksPerSecond)
 	pods := newTestProcessPods(store, true, procs)
 
-	assert.NotNil(t, pods.pod(testCgroupID, testPID, testSocketStartNs))
+	assert.NotNil(t, podOf(pods.pod(testCgroupID, testPID, testSocketStartNs)))
 }
 
 func TestProcessPodsAcceptsAProcessStartedAfterASuspend(t *testing.T) {
@@ -261,7 +267,7 @@ func TestProcessPodsAcceptsAProcessStartedAfterASuspend(t *testing.T) {
 	procs.startTicks[testPID] = uint64(started / (time.Second / clockTicksPerSecond))
 	pods := newTestProcessPods(store, true, procs)
 
-	assert.NotNil(t, pods.pod(testCgroupID, testPID, testSocketStartNs))
+	assert.NotNil(t, podOf(pods.pod(testCgroupID, testPID, testSocketStartNs)))
 }
 
 func TestProcessPodsCachesACgroupWithoutExpiry(t *testing.T) {
@@ -276,9 +282,9 @@ func TestProcessPodsSkipsAProcessThatReusedThePid(t *testing.T) {
 	procs.startTicks[testOtherPID] = testLaterStartTicks
 	pods := newTestProcessPods(store, true, procs)
 
-	assert.Nil(t, pods.pod(testCgroupID, testOtherPID, testSocketStartNs))
+	assert.Nil(t, podOf(pods.pod(testCgroupID, testOtherPID, testSocketStartNs)))
 	// not cached: the next process of the cgroup still answers
-	assert.NotNil(t, pods.pod(testCgroupID, testPID, testSocketStartNs))
+	assert.NotNil(t, podOf(pods.pod(testCgroupID, testPID, testSocketStartNs)))
 	assert.Equal(t, 2, procs.calls)
 }
 
@@ -288,8 +294,8 @@ func TestProcessPodsSkipsAHostProcessThatReusedThePid(t *testing.T) {
 	procs.startTicks[testHostPID] = testLaterStartTicks
 	pods := newTestProcessPods(newTestStore(), false, procs)
 
-	assert.Nil(t, pods.pod(testRootCgroupID, testHostPID, testSocketStartNs))
-	assert.Nil(t, pods.pod(testRootCgroupID, testHostPID, testSocketStartNs))
+	assert.Nil(t, podOf(pods.pod(testRootCgroupID, testHostPID, testSocketStartNs)))
+	assert.Nil(t, podOf(pods.pod(testRootCgroupID, testHostPID, testSocketStartNs)))
 	assert.Equal(t, 2, procs.calls, "the answer of a later process is not cached")
 }
 
@@ -299,7 +305,7 @@ func TestProcessPodsRereadsAPidThatAnotherProcessTook(t *testing.T) {
 	procs := inTestContainer(testPID)
 	pods := newTestProcessPods(store, false, procs)
 
-	require.NotNil(t, pods.pod(testRootCgroupID, testPID, testSocketStartNs))
+	require.NotNil(t, podOf(pods.pod(testRootCgroupID, testPID, testSocketStartNs)))
 
 	// the process exits and a host process takes its pid, then opens a socket
 	delete(procs.byPID, testPID)
@@ -307,7 +313,7 @@ func TestProcessPodsRereadsAPidThatAnotherProcessTook(t *testing.T) {
 	procs.startTicks[testPID] = testLaterStartTicks
 	laterSocketStartNs := uint64(30 * time.Second)
 
-	assert.Nil(t, pods.pod(testRootCgroupID, testPID, laterSocketStartNs))
+	assert.Nil(t, podOf(pods.pod(testRootCgroupID, testPID, laterSocketStartNs)))
 	assert.Equal(t, 2, procs.calls)
 }
 
@@ -318,9 +324,9 @@ func TestProcessPodsSkipsASocketOfTheProcessBeforeThePidsOwner(t *testing.T) {
 	procs.startTicks[testPID] = testLaterStartTicks
 	pods := newTestProcessPods(store, false, procs)
 
-	require.NotNil(t, pods.pod(testRootCgroupID, testPID, uint64(30*time.Second)))
+	require.NotNil(t, podOf(pods.pod(testRootCgroupID, testPID, uint64(30*time.Second))))
 	// recorded by the process that had the pid before
-	assert.Nil(t, pods.pod(testRootCgroupID, testPID, testSocketStartNs))
+	assert.Nil(t, podOf(pods.pod(testRootCgroupID, testPID, testSocketStartNs)))
 	assert.Equal(t, 1, procs.calls)
 }
 
@@ -331,7 +337,7 @@ func TestProcessPodsWithoutPIDNamespaceReadsNothing(t *testing.T) {
 	pods := newTestProcessPods(store, true, procs)
 	pods.pidNamespaceKnown = false
 
-	assert.Nil(t, pods.pod(testCgroupID, testPID, testSocketStartNs))
+	assert.Nil(t, podOf(pods.pod(testCgroupID, testPID, testSocketStartNs)))
 	assert.Equal(t, 0, procs.calls)
 }
 

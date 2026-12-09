@@ -272,6 +272,39 @@ func TestTransform_HostNetworkSrcIsItsPodNotTheNode(t *testing.T) {
 	assert.Equal(t, "backend", a.Metadata[attr.ServicePeerName])
 }
 
+func TestTransform_HostNetworkSrcNamesItsContainer(t *testing.T) {
+	store := newTestStore()
+	addPod(store, "backend", "10.0.0.20")
+	_ = store.On(&informer.Event{Type: informer.EventType_CREATED, Resource: &informer.ObjectMeta{
+		Name: "worker-node",
+		Ips:  []string{testHostNodeIP},
+		Kind: "Node",
+	}})
+	_ = store.On(&informer.Event{Type: informer.EventType_CREATED, Resource: &informer.ObjectMeta{
+		Name:      testHostNetPod,
+		Namespace: testHostNetPodNs,
+		Kind:      "Pod",
+		Pod: &informer.PodInfo{
+			HostIp:      testHostNodeIP,
+			HostNetwork: true,
+			Owners:      []*informer.Owner{{Kind: "DaemonSet", Name: testHostNetPodApp}},
+			Containers: []*informer.ContainerInfo{
+				{Id: testContainerID, Name: "main", Env: map[string]string{"OTEL_SERVICE_NAME": "agent-main"}},
+				{Id: testOtherContainerID, Name: "sidecar", Env: map[string]string{"OTEL_SERVICE_NAME": "agent-sidecar"}},
+			},
+		},
+	}})
+	dec := newTestDecorator(t, store)
+	procs := inTestContainer()
+	procs.byPID[testPID] = container.Info{ContainerID: testOtherContainerID}
+	dec.processes = newTestProcessPods(store, true, procs)
+	a := hostNetworkSocket()
+
+	require.True(t, dec.transform(a))
+	assert.Equal(t, testHostNetPod, a.Metadata["k8s.src.name"])
+	assert.Equal(t, "agent-sidecar", a.Metadata[attr.ServiceName])
+}
+
 func TestTransform_HostNetworkSrcWithAGatewayAddressIsItsPod(t *testing.T) {
 	store := newTestStore()
 	addHostNetworkPod(store)
