@@ -359,6 +359,7 @@ type EBPFParseContext struct {
 	sqlppPreparedStatements     *ebpfhttp.SQLPPPreparedStatements
 	dnsEvents                   *expirable.LRU[dnsparser.DNSId, *request.Span]
 	pendingSpanLinks            *pendingSpanLinks
+	amqp091                     *amqp091Timing
 	pendingGoHTTPClientRequests *expirable.LRU[pendingGoHTTPClientKey, *pendingGoHTTPClientRequest]
 	goHTTPClientMaxPendingTime  time.Duration
 	discardPendingGoHTTPClients atomic.Bool
@@ -566,6 +567,7 @@ func NewEBPFParseContext(cfg *config.EBPFTracer, spansChan *msg.Queue[[]request.
 		httpEnricher:               httpEnricher,
 		sqlppPreparedStatements:    sqlppPreparedStatements,
 		dnsEvents:                  dnsEvents,
+		amqp091:                    newAMQP091Timing(),
 		emitSpans:                  emitSpans,
 		stopEmitting:               stopEmitting,
 	}
@@ -737,6 +739,9 @@ func ReadBPFTraceAsSpan(parseCtx *EBPFParseContext, cfg *config.EBPFTracer, reco
 		return finalizeParsedSpan(parseCtx, span, ignore, err)
 	case EventTypeGoChannelLink:
 		return readGoChannelLinkEvent(parseCtx, record)
+	case EventTypeAMQPMessage:
+		span, ignore, err := ReadAMQP091MessageIntoSpan(parseCtx, record, filter)
+		return finalizeParsedSpan(parseCtx, span, ignore, err)
 	}
 
 	event, err := ReinterpretCast[HTTPRequestTrace](record.RawSample)

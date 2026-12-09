@@ -1101,6 +1101,9 @@ func (p *Tracer) lookForTimeouts(ctx context.Context, parseCtx *ebpfcommon.EBPFP
 		case <-ctx.Done():
 			return
 		case t := <-ticker.C:
+			if spans := parseCtx.ExpireAMQP091Deliveries(timing.MonoTimeNow()); len(spans) > 0 {
+				eventsChan.SendCtx(ctx, p.pidsFilter.Filter(spans))
+			}
 			if p.bpfObjects.OngoingHttp != nil {
 				i := p.bpfObjects.OngoingHttp.Iterate()
 				var k BpfPidConnectionInfoT
