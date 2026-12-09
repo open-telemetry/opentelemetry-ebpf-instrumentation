@@ -1239,7 +1239,8 @@ func (g *mountGraph) baseRouter(node moduleNode) (moduleNode, string, bool) {
 // are better left unmatched than reported under a wrong template. A mount
 // cycle ends the walk. complete is false when the walk was cut, by a cycle or
 // the work budget: the result then depends on where the walk started, so it is
-// kept for this walk only, which still visits each router once.
+// kept for this walk only, which still visits each router once. A router that
+// is not mounted spends no budget, so that mounts elsewhere cannot drop it.
 func (g *mountGraph) prefixes(ctx context.Context, node moduleNode, walk *prefixWalk) (prefixes []string, complete bool) {
 	if memo, ok := g.memo[node]; ok {
 		return memo, true
@@ -1247,12 +1248,22 @@ func (g *mountGraph) prefixes(ctx context.Context, node moduleNode, walk *prefix
 	if cut, ok := walk.cut[node]; ok {
 		return cut, false
 	}
+
+	base, own, ok := g.baseRouter(node)
+	if !ok {
+		return nil, true
+	}
+	edges := g.incoming[base]
+	if len(edges) == 0 {
+		return g.unmountedPrefixes(node, own), true
+	}
+
 	if _, ok := walk.visiting[node]; ok || g.exhausted(ctx) {
 		return nil, false
 	}
 	g.work++
 
-	prefixes, complete = g.walkPrefixes(ctx, node, walk)
+	prefixes, complete = g.walkPrefixes(ctx, node, own, edges, walk)
 	if complete {
 		g.memo[node] = prefixes
 	} else {
@@ -1261,20 +1272,14 @@ func (g *mountGraph) prefixes(ctx context.Context, node moduleNode, walk *prefix
 	return prefixes, complete
 }
 
-func (g *mountGraph) walkPrefixes(ctx context.Context, node moduleNode, walk *prefixWalk) (prefixes []string, complete bool) {
-	base, own, ok := g.baseRouter(node)
-	if !ok {
-		return nil, true
+func (g *mountGraph) unmountedPrefixes(node moduleNode, own string) []string {
+	if _, unresolved := g.unresolvedFiles[node.file]; unresolved {
+		return nil
 	}
+	return []string{own}
+}
 
-	edges := g.incoming[base]
-	if len(edges) == 0 {
-		if _, unresolved := g.unresolvedFiles[node.file]; unresolved {
-			return nil, true
-		}
-		return []string{own}, true
-	}
-
+func (g *mountGraph) walkPrefixes(ctx context.Context, node moduleNode, own string, edges []mountEdge, walk *prefixWalk) (prefixes []string, complete bool) {
 	walk.visiting[node] = struct{}{}
 	defer delete(walk.visiting, node)
 

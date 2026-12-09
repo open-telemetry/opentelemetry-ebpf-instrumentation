@@ -381,6 +381,22 @@ func TestMountCycleThroughDiamond(t *testing.T) {
 	assert.Equal(t, []string{"/health"}, routes)
 }
 
+// Mounts that spend the whole work budget must not drop the routes of a
+// router that is not mounted, in a file scanned after them
+func TestUnmountedRouterOutlivesTheWorkBudget(t *testing.T) {
+	var ring strings.Builder
+	ring.WriteString("r0.route('/a', r1)\nr1.route('/b', r0)\n")
+	for i := range maxMountPrefixWork {
+		fmt.Fprintf(&ring, "r1.get('/k%d', h)\n", i)
+	}
+
+	routes := harvestJSApp(t, map[string]string{
+		"a_ring.ts": ring.String(),
+		"z_app.ts":  "app.get('/health', h)\n",
+	})
+	assert.Equal(t, []string{"/health"}, routes)
+}
+
 func TestMountPrefixBytesAreBounded(t *testing.T) {
 	prefix := "/" + strings.Repeat("x", 1024)
 	var source strings.Builder
