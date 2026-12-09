@@ -10,6 +10,7 @@
 #include <bpfcore/utils.h>
 
 #include <common/event_defs.h>
+#include <common/preempt_guard.h>
 #include <common/scratch_mem.h>
 #include <common/trace_helpers.h>
 
@@ -50,7 +51,7 @@ static __always_inline bool dotnet_decode_hex(unsigned char *out, const u16 *in,
 }
 
 SEC("uprobe/dotnet_activity_control")
-int obi_uprobe_dotnet_activity_control(struct pt_regs *ctx) {
+int GUARDED_PROG(obi_uprobe_dotnet_activity_control, struct pt_regs *, ctx) {
     const u64 id = bpf_get_current_pid_tgid();
     const u32 pid = valid_pid(id);
     const u64 *generation = bpf_map_lookup_elem(&dotnet_processes, &pid);
@@ -68,7 +69,7 @@ int obi_uprobe_dotnet_activity_control(struct pt_regs *ctx) {
 }
 
 SEC("uprobe/dotnet_write_event")
-int obi_uprobe_dotnet_write_event(struct pt_regs *ctx) {
+int GUARDED_PROG(obi_uprobe_dotnet_write_event, struct pt_regs *, ctx) {
     const u64 id = bpf_get_current_pid_tgid();
     const u32 pid = valid_pid(id);
     const u64 *generation = bpf_map_lookup_elem(&dotnet_processes, &pid);
