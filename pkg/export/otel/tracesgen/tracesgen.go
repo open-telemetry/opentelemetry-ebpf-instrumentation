@@ -1725,10 +1725,6 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 			request.MessagingOperationType(request.MessagingOperationTypeOf(span.Method)),
 			semconv.MessagingMessageBodySize(int(span.ContentLength)),
 		}
-		attrs = appendIfSet(attrs, request.ServerAddr, request.HostAsServer(span))
-		if span.HostPort != 0 {
-			attrs = append(attrs, request.ServerPort(span.HostPort))
-		}
 	case request.EventTypeRedisServer, request.EventTypeRedisClient:
 		attrs = []attribute.KeyValue{
 			request.ServerPort(span.HostPort),
@@ -2002,7 +1998,7 @@ func networkPeerAttributes(span *request.Span, optionalAttrs map[attr.Name]struc
 		request.EventTypeKafkaServer, request.EventTypeMQTTServer,
 		request.EventTypeNATSServer, request.EventTypeISO8583Server:
 		addr, port = span.Peer, span.PeerPort
-	case request.EventTypeRedisPubSub, request.EventTypeHTTPClient, request.EventTypeGRPCClient,
+	case request.EventTypeHTTPClient, request.EventTypeGRPCClient,
 		request.EventTypeSQLClient, request.EventTypeRedisClient,
 		request.EventTypeMongoClient, request.EventTypeCouchbaseClient,
 		request.EventTypeMemcachedClient, request.EventTypeAerospikeClient,
