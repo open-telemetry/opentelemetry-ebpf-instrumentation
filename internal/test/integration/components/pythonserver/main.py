@@ -55,6 +55,15 @@ def customer(customer_id):
 def files(files):
     return {"files": files}
 
+@app.route("/chunks")
+def chunks():
+    return Response(b"x" * 1000 for _ in range(5))
+
+@app.route("/fetch_chunks")
+def fetch_chunks():
+    response = requests.get("http://localhost:8380/chunks", timeout=5)
+    return str(len(response.content))
+
 @app.route("/tracemetoo")
 def traceme():
     response = requests.get("https://utestserverssl:3043/users", verify=False)
