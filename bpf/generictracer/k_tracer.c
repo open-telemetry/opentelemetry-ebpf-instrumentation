@@ -33,6 +33,8 @@
 #include <generictracer/msghdr_buf.h>
 #include <generictracer/maps/active_accept_args.h>
 #include <generictracer/maps/active_connect_args.h>
+#include <generictracer/maps/amqp_sockets.h>
+#include <generictracer/maps/amqp_streams.h>
 #include <generictracer/maps/java_http1_requests.h>
 #include <generictracer/maps/listening_ports.h>
 #include <generictracer/maps/sock_filter_buffers.h>
@@ -875,6 +877,7 @@ static __always_inline void finish_tcp_close(struct sock *sk) {
         terminate_http_request_if_needed(&info, &current_key);
         tcp_req_t *req = bpf_map_lookup_elem(&ongoing_tcp_req, &info);
         finish_ongoing_tcp_req(&info, req);
+        amqp_streams_forget(&info);
         bpf_map_delete_elem(&ongoing_http2_connections, &info);
         bpf_map_delete_elem(&connection_tracker, &info.conn);
         rustls_forget_connection(&info);
@@ -888,6 +891,7 @@ static __always_inline void finish_tcp_close(struct sock *sk) {
 
     bpf_map_delete_elem(&active_send_args, &id);
     bpf_map_delete_elem(&active_send_sock_args, &sock_p);
+    amqp_socket_forget(sock_p);
 }
 
 SEC("kprobe/failed_connect")
@@ -1216,8 +1220,9 @@ static __always_inline int return_recvmsg(void *ctx, struct sock *in_sock, u64 i
 
     // We want the full response (or most of it) to be able to parse HTTP headers/body.
     // Avoid processing 0 or 1 byte packets (eg. AWS api's response to PUT requests) as
-    // they would end the request tracking prematurely.
-    if (copied_len <= 1) {
+    // they would end the request tracking prematurely. A one-byte read can be part
+    // of an AMQP frame, so those connections keep theirs.
+    if (copied_len == 1 && (!args || !amqp_socket_tracked((u64)sock_ptr))) {
         return 0;
     }
 
@@ -1249,6 +1254,14 @@ static __always_inline int return_recvmsg(void *ctx, struct sock *in_sock, u64 i
         d_print_http_connection_info(&info.conn);
         sort_connection_info(&info.conn);
         info.pid = pid_from_pid_tgid(id);
+
+        // a closed AMQP socket's address can belong to another socket now
+        if (received_len == 1) {
+            const enum protocol_type *protocol = bpf_map_lookup_elem(&protocol_cache, &info.conn);
+            if (!protocol || *protocol != k_protocol_type_amqp) {
+                goto done;
+            }
+        }
 
         if (!buf) {
             // We couldn't find any buffer to do the work for the recvmsg.

@@ -29,6 +29,10 @@
     /* TCP */                                                                                      \
     entry(k_tail_protocol_tcp, obi_protocol_tcp, void *)                                           \
     entry(k_tail_continue_protocol_tcp, obi_continue_protocol_tcp, void *)                         \
+    /* AMQP 0-9-1 */                                                                               \
+    entry(k_tail_protocol_amqp, obi_protocol_amqp, void *)                                         \
+    entry(k_tail_protocol_amqp_continue, obi_protocol_amqp_continue, void *)                       \
+    entry(k_tail_protocol_amqp_emit, obi_protocol_amqp_emit, void *)                               \
     /* Generic */                                                                                  \
     entry(k_tail_handle_buf_with_args, obi_handle_buf_with_args, void *)                           \
     /* HTTP/2 + gRPC */                                                                            \
@@ -68,7 +72,8 @@ OBI_JUMP_TABLE_ENTRIES(OBI_JUMP_TABLE_DECL)
 #undef OBI_JUMP_TABLE_DECL
 
 #define OBI_JUMP_TABLE_VALUE(slot, prog, ctx_type) [slot] = (void *)&prog,
-#define OBI_JUMP_TABLE_VALUES {OBI_JUMP_TABLE_ENTRIES(OBI_JUMP_TABLE_VALUE)}
+#define OBI_JUMP_TABLE_VALUES                                                                      \
+    { OBI_JUMP_TABLE_ENTRIES(OBI_JUMP_TABLE_VALUE) }
 
 struct {
     __uint(type, BPF_MAP_TYPE_PROG_ARRAY);
