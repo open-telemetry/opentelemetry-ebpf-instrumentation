@@ -1289,6 +1289,8 @@ OBI supports these detector names with empty options: `aws.ec2`, `aws.ecs`,
 `aws.eks`, `aws.elasticbeanstalk`, `azure.vm`, `gcp`, `hetzner`, `ibmcloud.vpc`,
 `vultr`, `k8sapi`, `kubeadm`, `openshift`, `host`, `host.id`, `os.type`, and
 `os.description`. The built-in `host` detector includes OS detection.
+The `host` and `os.description` detectors report the shared kernel name and
+release. Distribution information from OBI's filesystem is omitted.
 
 The `container`, `process`, and `service` detectors are unsupported because
 they describe the OBI agent rather than the instrumented applications. OBI also

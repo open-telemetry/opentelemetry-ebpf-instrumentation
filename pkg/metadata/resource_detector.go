@@ -7,12 +7,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
+
+	"github.com/shirou/gopsutil/v4/host"
 
 	"go.opentelemetry.io/contrib/detectors/autodetect"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/sdk/resource"
+	semconv "go.opentelemetry.io/otel/semconv/v1.41.0"
 )
 
 // ResourceDetector identifies a shared resource detector by its declarative name.
@@ -84,5 +88,15 @@ func (d sharedResourceDetector) Detect(ctx context.Context) (*resource.Resource,
 type hostResourceDetector struct{}
 
 func (hostResourceDetector) Detect(ctx context.Context) (*resource.Resource, error) {
-	return resource.New(ctx, resource.WithHost(), resource.WithOS())
+	return resource.New(ctx, resource.WithHost(), resource.WithOSType(), resource.WithDetectors(kernelResourceDetector{}))
+}
+
+type kernelResourceDetector struct{}
+
+func (kernelResourceDetector) Detect(ctx context.Context) (*resource.Resource, error) {
+	release, err := host.KernelVersionWithContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return resource.NewWithAttributes(semconv.SchemaURL, semconv.OSDescription(runtime.GOOS+" "+release)), nil
 }
