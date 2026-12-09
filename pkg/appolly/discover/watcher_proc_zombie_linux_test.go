@@ -38,12 +38,12 @@ type zombiePoller struct {
 func newZombiePoller(t *testing.T, pid int, scanPorts bool) *zombiePoller {
 	t.Helper()
 	previous := processPidsFunc
-	processPidsFunc = func() ([]int32, error) {
+	processPidsFunc = func() ([]app.PID, error) {
 		if _, err := os.Stat(fmt.Sprintf("/proc/%d", pid)); err != nil {
 			return nil, nil
 		}
 
-		return []int32{int32(pid)}, nil
+		return []app.PID{app.PID(pid)}, nil
 	}
 	t.Cleanup(func() { processPidsFunc = previous })
 

@@ -111,6 +111,8 @@ Compatible changes:
   candidate: func (*RegexSelector).GetJobTracesConfig() *JobTracesConfig
 - go.opentelemetry.io/obi/pkg/appolly/services: (*go.opentelemetry.io/obi/pkg/appolly/services.SamplerConfig).TraceIDRatio: added
   candidate: func (*SamplerConfig).TraceIDRatio() (ratio float64, parentBased bool)
+- go.opentelemetry.io/obi/pkg/appolly/services: CompileGlob: added
+  candidate: func CompileGlob(pattern string) (GlobAttr, error)
 - go.opentelemetry.io/obi/pkg/appolly/services: CriteriaUpdate: added
   candidate: type CriteriaUpdate struct{Context context.Context; Include []Selector; Exclude []Selector; SamplerConfig *SamplerConfig; result chan error}
 - go.opentelemetry.io/obi/pkg/appolly/services: CriteriaUpdates: added
