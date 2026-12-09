@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"go/token"
@@ -16,6 +17,7 @@ import (
 	"strings"
 
 	"golang.org/x/exp/apidiff"
+	"golang.org/x/exp/typeparams"
 	"golang.org/x/tools/go/packages"
 )
 
@@ -566,8 +568,8 @@ func constraintFinding(old, current types.Object, surface *apiSurface, version, 
 	return apiChange{Baseline: version, Platform: platform, Package: old.Pkg().Path(), Identifier: old.Name(), Before: describeAPIObject(old), After: describeAPIObject(current), Message: fmt.Sprintf("%s: constraints changed from %s to %s", old.Name(), before, after), Compatible: compatible, Location: surface.source.location(current), TypeContext: context}, nil
 }
 
-// apidiff compares interface methods, not concrete types inside constraint terms.
-// Reuse projection to find those declarations and expose them as comparison roots.
+// apidiff compares interface methods, not constraint terms. Expose the terms
+// themselves as roots; promoting every referenced type exposes private members.
 func (a *apiSnapshot) constraintContext(obj types.Object) (*apiSnapshot, error) {
 	var constraints []types.Type
 	if _, isType := obj.(*types.TypeName); isType {
@@ -590,14 +592,24 @@ func (a *apiSnapshot) constraintContext(obj types.Object) (*apiSnapshot, error) 
 	if err != nil {
 		return nil, err
 	}
-	for id, obj := range surface.originals {
-		if _, ok := obj.(*types.TypeName); !ok {
+	for _, constraint := range constraints {
+		terms, err := typeparams.NormalTerms(constraint)
+		if errors.Is(err, typeparams.ErrEmptyTypeSet) {
 			continue
 		}
-		if _, ok := obj.Type().Underlying().(*types.Interface); ok {
-			continue
+		if err != nil {
+			return nil, err
 		}
-		pkg.Scope().Insert(types.NewVar(token.NoPos, pkg, "Term_"+id, obj.Type()))
+		for _, term := range terms {
+			projected, err := surface.typ(term.Type())
+			if err != nil {
+				return nil, err
+			}
+			// Projection normalizes type parameter names; term order must not
+			// affect correspondence between revisions either.
+			digest := sha256.Sum256([]byte(types.TypeString(projected, nil)))
+			pkg.Scope().Insert(types.NewVar(token.NoPos, pkg, fmt.Sprintf("Term_%x", digest[:8]), term.Type()))
+		}
 	}
 	return context, nil
 }

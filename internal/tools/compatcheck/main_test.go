@@ -227,6 +227,13 @@ func TestAttributionOfAPIChanges(t *testing.T) {
 		introduced, existing                                      int
 	}{
 		{
+			name:         "private-only nested constraint type",
+			released:     "package public;type C interface{~int}",
+			target:       "package public;type other struct{Exposed int};type item struct{Value int;hidden other};type C interface{~[]item}",
+			candidate:    "package public;type other struct{};type item struct{Value int;hidden other};type C interface{~[]item}",
+			declarations: "func Read[T public.C](v T){_=v[0].Value;_=v[0]==v[0]}", existing: 1,
+		},
+		{
 			name:         "changed concrete constraint term",
 			released:     "package public;type C interface{~int}",
 			target:       "package public;type Count int;type C interface{~[]Count}",
