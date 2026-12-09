@@ -46,7 +46,7 @@ type TraceProbes struct {
 
 // ResolveTraceProbes locates the native tracing entry points in a CoreCLR shared
 // library, including builds without a symbol table. It follows the ECFunc and
-// QCall registrations used by .NET 6–8 on Linux amd64 and arm64.
+// QCall registrations used by .NET 6–10 on Linux amd64 and arm64.
 //
 // On success, both offsets identify executable targets backed by file data.
 // Resolution errors, including missing or ambiguous registrations and exceeded
