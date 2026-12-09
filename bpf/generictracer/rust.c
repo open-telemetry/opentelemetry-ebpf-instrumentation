@@ -88,7 +88,7 @@ int GUARDED_PROG(obi_rust_task_poll, struct pt_regs *, ctx) {
 }
 
 // Leave the polled task and restore the enclosing task's context. At the outermost
-// return, clear the worker spawn state before another task runs.
+// return, clear worker scopes whose return probes may have been skipped by unwinding.
 SEC("uretprobe/rust:tokio_poll")
 int GUARDED_PROG(obi_rust_task_poll_ret, struct pt_regs *, ctx) {
     (void)ctx;
@@ -107,6 +107,16 @@ int GUARDED_PROG(obi_rust_task_poll_ret, struct pt_regs *, ctx) {
 
     if (!thread->depth) {
         thread->spawn_depth = 0;
+        if (thread->hyper_handoff) {
+            if (thread->hyper_write_depth) {
+                bpf_dbg_printk("hyp reset writer depth=%u", thread->hyper_write_depth);
+            }
+            thread->hyper_write_depth = 0;
+            thread->hyper_write_task_depth = 0;
+            thread->hyper_handoff = 0;
+            bpf_map_delete_elem(&rust_hyper_sends, &id);
+            bpf_map_delete_elem(&rust_hyper_receives, &id);
+        }
     }
 
     rust_publish_polled_context(id, thread);

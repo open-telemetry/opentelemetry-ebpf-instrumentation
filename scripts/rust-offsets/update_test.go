@@ -114,12 +114,22 @@ func TestPrunePreservesOtherLibraries(t *testing.T) {
 	var database rustabi.Database
 	require.NoError(t, database.Add(measured))
 	require.NoError(t, database.Write(path))
-	require.NoError(t, rustabi.WriteJSON(filepath.Join(builder.root, dependenciesPath), map[string]dependencySnapshot{}))
+	snapshotPath := filepath.Join(builder.root, dependenciesPath)
+	snapshots := map[string]dependencySnapshot{
+		"hyper-1.9.0-default":    {Manifest: "hyper", Lock: []string{"hyper dependencies"}},
+		"tokio-1.52.1-default":   {Manifest: "tokio", Lock: []string{"tokio dependencies"}},
+		"rustls-0.23.47-minimal": {Manifest: "obsolete", Lock: []string{"obsolete dependencies"}},
+	}
+	require.NoError(t, rustabi.WriteJSON(snapshotPath, snapshots))
 	cases := []fixtureCase{{Name: "rustls-0.23.48-minimal", Library: "rustls", Version: "0.23.48", Variant: "minimal"}}
 	require.NoError(t, builder.prune(t.Context(), path, nil, cases))
 	retained, err := rustabi.Load(path)
 	require.NoError(t, err)
 	require.Equal(t, database, retained, "a Rustls update must preserve Hyper and Tokio measurements")
+	var remainingSnapshots map[string]dependencySnapshot
+	require.NoError(t, readJSON(snapshotPath, &remainingSnapshots))
+	delete(snapshots, "rustls-0.23.47-minimal")
+	require.Equal(t, snapshots, remainingSnapshots, "a Rustls update must preserve Hyper and Tokio dependency snapshots")
 }
 
 func TestPruneRemovesObsoleteTypeRecords(t *testing.T) {

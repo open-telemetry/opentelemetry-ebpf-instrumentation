@@ -260,6 +260,10 @@ func measurementKey(target, fixtureName string) string {
 }
 
 func (b *cargoBuilder) prune(ctx context.Context, output string, active map[string]bool, cases []fixtureCase) error {
+	updated := func(library string) bool {
+		return slices.ContainsFunc(cases, func(c fixtureCase) bool { return c.Library == library })
+	}
+
 	err := withDirectoryLock(ctx, filepath.Dir(output), func() error {
 		database, err := rustabi.Load(output)
 		if err != nil {
@@ -267,8 +271,7 @@ func (b *cargoBuilder) prune(ctx context.Context, output string, active map[stri
 		}
 		var retained []rustabi.LibraryOffsets
 		for _, entry := range database.Libraries {
-			// A Rustls-only update must leave Hyper and Tokio measurements intact.
-			if !slices.ContainsFunc(cases, func(c fixtureCase) bool { return c.Library == entry.Library }) {
+			if !updated(entry.Library) {
 				retained = append(retained, entry)
 				continue
 			}
@@ -301,7 +304,9 @@ func (b *cargoBuilder) prune(ctx context.Context, output string, active map[stri
 			return err
 		}
 		maps.DeleteFunc(snapshots, func(name string, _ dependencySnapshot) bool {
-			return !slices.ContainsFunc(cases, func(c fixtureCase) bool { return c.Name == name })
+			// Snapshots are keyed by case name, which starts with its hyphen-free library name.
+			library, _, _ := strings.Cut(name, "-")
+			return updated(library) && !slices.ContainsFunc(cases, func(c fixtureCase) bool { return c.Name == name })
 		})
 		return rustabi.WriteJSON(path, snapshots)
 	})
