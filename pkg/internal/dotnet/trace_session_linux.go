@@ -44,8 +44,8 @@ func CollectTraces(ctx context.Context, process *procs.ProcessHandle, tempDir st
 		return err
 	}
 	defer target.directory.Close()
-	if target.info.Architecture != "x64" || target.info.OperatingSystem != "Linux" {
-		return errors.New("CoreCLR tracing requires Linux x64")
+	if (target.info.Architecture != "x64" && target.info.Architecture != "arm64") || target.info.OperatingSystem != "Linux" {
+		return errors.New("CoreCLR tracing requires Linux x64 or arm64")
 	}
 	request, err := encodeTraceSessionStart()
 	if err != nil {
