@@ -17,18 +17,23 @@ import (
 func TestResolveTraceProbes(t *testing.T) {
 	for _, machine := range []elf.Machine{elf.EM_X86_64, elf.EM_AARCH64} {
 		t.Run(machine.String(), func(t *testing.T) {
-			for _, legacy := range []bool{false, true} {
-				name := "QCall"
-				if legacy {
-					name = "ECFunc"
-				}
-				t.Run(name, func(t *testing.T) {
-					file := clrProbeFixtureMachine(t, legacy, false, machine)
-					_, err := file.Symbols()
-					require.ErrorIs(t, err, elf.ErrNoSymbols)
-					probes, err := ResolveTraceProbes(file)
-					require.NoError(t, err)
-					require.Equal(t, TraceProbes{ActivityControl: 0x3010, WriteEventData: 0x3020}, probes)
+			for _, byteOrder := range []binary.ByteOrder{binary.LittleEndian, binary.BigEndian} {
+				t.Run(byteOrder.String(), func(t *testing.T) {
+					for _, legacy := range []bool{false, true} {
+						name := "QCall"
+						if legacy {
+							name = "ECFunc"
+						}
+						t.Run(name, func(t *testing.T) {
+							file := clrProbeFixtureMachine(t, legacy, false, machine, byteOrder)
+							require.Equal(t, byteOrder, file.ByteOrder)
+							_, err := file.Symbols()
+							require.ErrorIs(t, err, elf.ErrNoSymbols)
+							probes, err := ResolveTraceProbes(file)
+							require.NoError(t, err)
+							require.Equal(t, TraceProbes{ActivityControl: 0x3010, WriteEventData: 0x3020}, probes)
+						})
+					}
 				})
 			}
 		})
@@ -40,7 +45,7 @@ func TestResolveTraceProbesRejectsForeignRelocations(t *testing.T) {
 		t.Run(machine.String(), func(t *testing.T) {
 			file := clrProbeFixture(t, false)
 			if machine == elf.EM_X86_64 {
-				file = clrProbeFixtureMachine(t, false, false, elf.EM_AARCH64)
+				file = clrProbeFixtureMachine(t, false, false, elf.EM_AARCH64, binary.LittleEndian)
 			}
 			file.Machine = machine
 			probes, err := ResolveTraceProbes(file)
@@ -56,7 +61,6 @@ func TestResolveTraceProbesRejectsUnsupportedLayout(t *testing.T) {
 		change func(*elf.File)
 	}{
 		{"architecture", func(f *elf.File) { f.Machine = elf.EM_RISCV }},
-		{"byte order", func(f *elf.File) { f.Data = elf.ELFDATA2MSB }},
 		{"class", func(f *elf.File) { f.Class = elf.ELFCLASS32 }},
 		{"executable", func(f *elf.File) { f.Type = elf.ET_EXEC }},
 		{"missing names", func(f *elf.File) { f.Sections[1].Type = elf.SHT_NOBITS }},
@@ -99,10 +103,10 @@ func TestResolveTraceProbesRuntimeBinary(t *testing.T) {
 
 func clrProbeFixture(t *testing.T, ambiguous bool) *elf.File {
 	t.Helper()
-	return clrProbeFixtureMachine(t, false, ambiguous, elf.EM_X86_64)
+	return clrProbeFixtureMachine(t, false, ambiguous, elf.EM_X86_64, binary.LittleEndian)
 }
 
-func clrProbeFixtureMachine(t *testing.T, legacy, ambiguous bool, machine elf.Machine) *elf.File {
+func clrProbeFixtureMachine(t *testing.T, legacy, ambiguous bool, machine elf.Machine, byteOrder binary.ByteOrder) *elf.File {
 	t.Helper()
 	relative := uint64(elf.R_X86_64_RELATIVE)
 	if machine == elf.EM_AARCH64 {
@@ -114,15 +118,18 @@ func clrProbeFixtureMachine(t *testing.T, legacy, ambiguous bool, machine elf.Ma
 		Phoff: 64, Shoff: 0x3800, Ehsize: 64, Phentsize: 56, Phnum: 2, Shentsize: 64, Shnum: 3,
 	}
 	copy(header.Ident[:], "\x7fELF\x02\x01\x01")
+	if byteOrder == binary.BigEndian {
+		header.Ident[elf.EI_DATA] = byte(elf.ELFDATA2MSB)
+	}
 	var encoded bytes.Buffer
-	require.NoError(t, binary.Write(&encoded, binary.LittleEndian, header))
+	require.NoError(t, binary.Write(&encoded, byteOrder, header))
 	copy(data, encoded.Bytes())
 	encoded.Reset()
 	for _, program := range []elf.Prog64{
 		{Type: uint32(elf.PT_LOAD), Flags: uint32(elf.PF_R), Off: 0x1000, Vaddr: 0x10000, Filesz: 0x1000, Memsz: 0x1000},
 		{Type: uint32(elf.PT_LOAD), Flags: uint32(elf.PF_R | elf.PF_X), Off: 0x3000, Vaddr: 0x30000, Filesz: 0x100, Memsz: 0x200},
 	} {
-		require.NoError(t, binary.Write(&encoded, binary.LittleEndian, program))
+		require.NoError(t, binary.Write(&encoded, byteOrder, program))
 	}
 	copy(data[header.Phoff:], encoded.Bytes())
 	var relocations []elf.Rela64
@@ -150,7 +157,7 @@ func clrProbeFixtureMachine(t *testing.T, legacy, ambiguous bool, machine elf.Ma
 		position += uint64(len(name) + 1)
 	}
 	encoded.Reset()
-	require.NoError(t, binary.Write(&encoded, binary.LittleEndian, relocations))
+	require.NoError(t, binary.Write(&encoded, byteOrder, relocations))
 	copy(data[0x2000:], encoded.Bytes())
 	sections := []elf.Section64{
 		{},
@@ -158,7 +165,7 @@ func clrProbeFixtureMachine(t *testing.T, legacy, ambiguous bool, machine elf.Ma
 		{Type: uint32(elf.SHT_RELA), Flags: uint64(elf.SHF_ALLOC), Off: 0x2000, Size: uint64(encoded.Len()), Entsize: clrRelaSize},
 	}
 	encoded.Reset()
-	require.NoError(t, binary.Write(&encoded, binary.LittleEndian, sections))
+	require.NoError(t, binary.Write(&encoded, byteOrder, sections))
 	copy(data[header.Shoff:], encoded.Bytes())
 	file, err := elf.NewFile(bytes.NewReader(data))
 	require.NoError(t, err)
