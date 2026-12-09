@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	goruntime "runtime"
 	"strconv"
@@ -40,9 +41,11 @@ type dotnetAsyncDownstream struct {
 }
 
 func TestDotnetAsyncContext(t *testing.T) {
-	if goruntime.GOARCH != "amd64" {
-		t.Skip(".NET execution-context tracing requires amd64")
+	if goruntime.GOARCH != "amd64" && goruntime.GOARCH != "arm64" {
+		t.Skip(".NET execution-context tracing requires amd64 or arm64")
 	}
+	require.NoError(t, os.MkdirAll(pathOutput, 0o755))
+	t.Logf("native platform: %s/%s", goruntime.GOOS, goruntime.GOARCH)
 	for _, runtime := range []struct {
 		version int
 		image   string
