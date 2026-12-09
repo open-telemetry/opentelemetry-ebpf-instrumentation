@@ -10,6 +10,7 @@
 #include <common/rust_abi.h>
 #include <common/rust_task.h>
 
+#include <generictracer/maps/rust_hyper.h>
 #include <generictracer/rust_hyper.h>
 
 #include <pid/valid_pid.h>
