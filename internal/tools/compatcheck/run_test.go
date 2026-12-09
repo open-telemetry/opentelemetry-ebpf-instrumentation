@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -104,6 +105,7 @@ func TestPRAndReleaseResults(t *testing.T) {
 		{name: "changed inherited interface method", releaseAPI: "package public;type I interface{A()}", targetAPI: "package public;type I interface{A();B(int)}", candidateAPI: "package public;type I interface{A();B(string)}", code: exitBreak, prClass: releaseMajor, releaseClass: releaseMajor, introduced: 1},
 		{name: "changed named replacement field", releaseAPI: "package public;type Event struct{Pid struct{ID int}}", targetAPI: "package public;type PID struct{ID int};type Event struct{Pid PID}", candidateAPI: "package public;type PID struct{ID string};type Event struct{Pid PID}", code: exitBreak, prClass: releaseMajor, releaseClass: releaseMajor, introduced: 1},
 		{name: "second package rename", releaseAPI: "package public;func F(){}", targetAPI: "package target;func F(){}", candidateAPI: "package candidate;func F(){}", code: exitBreak, prClass: releaseMajor, releaseClass: releaseMajor, introduced: 1},
+		{name: "changed concrete constraint term", contextChange: "Type context relative to the target: Count: changed from int to string", releaseAPI: "package public;type C interface{~int}", targetAPI: "package public;type Count int;type C interface{~[]Count}", candidateAPI: "package public;type Count string;type C interface{~[]Count}", code: exitBreak, prClass: releaseMajor, releaseClass: releaseMajor, introduced: 1},
 		{name: "widened exported named constraint", releaseAPI: "package public;type Number interface{~int}", targetAPI: "package public;type Number interface{~int}", candidateAPI: "package public;type Number interface{~int | ~string}", code: exitBreak, prClass: releaseMajor, releaseClass: releaseMajor, introduced: 1},
 		{name: "worsened generic constraint", releaseAPI: "package public; func F[T any](v T) {}", targetAPI: "package public; func F[T ~int | ~string](v T) {}", candidateAPI: "package public; func F[T ~int](v T) {}", code: exitBreak, prClass: releaseMajor, releaseClass: releaseMajor, introduced: 1},
 		{name: "rename inherited recursive constraint", releaseAPI: recursiveRelease, targetAPI: recursiveTarget, candidateAPI: recursiveRename, prClass: releasePatch, releaseClass: releaseMajor, existing: 1},
@@ -185,8 +187,11 @@ func TestPRAndReleaseResults(t *testing.T) {
 			if tc.name == "constant value needs contract review" && !strings.Contains(output.String(), "error: source compatibility is unresolved") {
 				t.Fatalf("unresolved comparison presented as a proven incompatibility:\n%s", &output)
 			}
-			if tc.contextChange != "" && !strings.Contains(r.Unclassified[0].Reason, tc.contextChange) {
-				t.Fatalf("changed type context was not identified: %+v", r.Unclassified)
+			if tc.contextChange != "" {
+				findings := slices.Concat(r.Findings, r.Unclassified)
+				if len(findings) != 1 || !strings.Contains(findings[0].Reason, tc.contextChange) {
+					t.Fatalf("changed type context was not identified: %+v", findings)
+				}
 			}
 			if len(r.Findings) == 0 && tc.code != exitError && !strings.Contains(output.String(), "No incompatible public Go API changes introduced by this PR.") {
 				t.Fatalf("allowed API change reported as a finding: %s", &output)

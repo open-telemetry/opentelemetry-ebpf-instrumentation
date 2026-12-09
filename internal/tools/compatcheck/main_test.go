@@ -223,9 +223,58 @@ func TestCoreModulePaths(t *testing.T) {
 
 func TestAttributionOfAPIChanges(t *testing.T) {
 	for _, tc := range []struct {
-		name, released, target, candidate, consumer string
-		introduced, existing                        int
+		name, released, target, candidate, consumer, declarations string
+		introduced, existing                                      int
 	}{
+		{
+			name:         "changed concrete constraint term",
+			released:     "package public;type C interface{~int}",
+			target:       "package public;type Count int;type C interface{~[]Count}",
+			candidate:    "package public;type Count string;type C interface{~[]Count}",
+			declarations: "func Next[T public.C](v T){_=v[0]+1}", introduced: 1, existing: 1,
+		},
+		{
+			name:         "inherited concrete constraint term",
+			released:     "package public;type C interface{~int}",
+			target:       "package public;type Count int;type C interface{~[]Count}",
+			candidate:    "package public;type Count int;type C interface{~[]Count}",
+			declarations: "func Next[T public.C](v T){_=v[0]+1}", existing: 2,
+		},
+		{
+			name:         "concrete constraint term gains method",
+			released:     "package public;type C interface{~int}",
+			target:       "package public;type Count int;type C interface{~[]Count}",
+			candidate:    "package public;type Count int;func(Count) Added(){};type C interface{~[]Count}",
+			declarations: "func Next[T public.C](v T){_=v[0]+1}", existing: 2,
+		},
+		{
+			name:         "changed private concrete constraint term",
+			released:     "package public;type C interface{~int}",
+			target:       "package public;type count int;type C interface{~[]count}",
+			candidate:    "package public;type count string;type C interface{~[]count}",
+			declarations: "func Next[T public.C](v T){_=v[0]+1}", introduced: 1,
+		},
+		{
+			name:         "changed struct within constraint term",
+			released:     "package public;type C interface{~int}",
+			target:       "package public;type Item struct{Value int};type C interface{~[]Item}",
+			candidate:    "package public;type Item struct{Value string};type C interface{~[]Item}",
+			declarations: "func Read[T public.C](v T){var value int=v[0].Value;_=value}", introduced: 1, existing: 1,
+		},
+		{
+			name:      "changed generic interface constraint term",
+			released:  "package public;type C[T~int] interface{}",
+			target:    "package public;type Count int;type C[T~[]Count] interface{}",
+			candidate: "package public;type Count string;type C[T~[]Count] interface{}",
+			consumer:  "var _ public.C[[]public.Count];_= []public.Count{1}", introduced: 1, existing: 1,
+		},
+		{
+			name:      "changed concrete function constraint term",
+			released:  "package public;func F[T ~int](v T){}",
+			target:    "package public;type Count int;func F[T ~[]Count](v T){}",
+			candidate: "package public;type Count string;func F[T ~[]Count](v T){}",
+			consumer:  "public.F([]public.Count{1})", introduced: 1, existing: 1,
+		},
 		{
 			name:      "changed named parameter type",
 			released:  "package public;func F(int){}",
@@ -369,6 +418,9 @@ func TestAttributionOfAPIChanges(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			source := "package main\nimport \"go.opentelemetry.io/obi/pkg/public\"\n" + tc.declarations + "\nfunc main(){" + tc.consumer + "}\n"
+			compileConsumerSource(t, roots[1], source, true)
+			compileConsumerSource(t, roots[2], source, tc.introduced == 0)
 			introduced, existing := attributeChanges(head, base)
 			if len(introduced) != tc.introduced || len(existing) != tc.existing {
 				t.Fatalf("introduced=%+v, existing=%+v; want %d introduced, %d existing", introduced, existing, tc.introduced, tc.existing)
@@ -380,8 +432,6 @@ func TestAttributionOfAPIChanges(t *testing.T) {
 			if got := minimumRelease(introduced, "v1.0.0"); got != want {
 				t.Fatalf("release=%s, want %s", got, want)
 			}
-			compileConsumer(t, roots[1], tc.consumer, true)
-			compileConsumer(t, roots[2], tc.consumer, tc.introduced == 0)
 		})
 	}
 }

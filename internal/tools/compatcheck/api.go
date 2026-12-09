@@ -510,7 +510,42 @@ func constraintFinding(old, current types.Object, surface *apiSurface, version, 
 	if err != nil {
 		return apiChange{}, err
 	}
-	return apiChange{Baseline: version, Platform: platform, Package: old.Pkg().Path(), Identifier: old.Name(), Before: describeAPIObject(old), After: describeAPIObject(current), Message: fmt.Sprintf("%s: constraints changed from %s to %s", old.Name(), before, after), Compatible: compatible, Location: surface.source.location(current)}, nil
+	context, err := surface.source.constraintContext(current)
+	if err != nil {
+		return apiChange{}, err
+	}
+	return apiChange{Baseline: version, Platform: platform, Package: old.Pkg().Path(), Identifier: old.Name(), Before: describeAPIObject(old), After: describeAPIObject(current), Message: fmt.Sprintf("%s: constraints changed from %s to %s", old.Name(), before, after), Compatible: compatible, Location: surface.source.location(current), TypeContext: context}, nil
+}
+
+// apidiff compares interface methods, not concrete types inside constraint terms.
+// Reuse projection to find those declarations and expose them as comparison roots.
+func (a *apiSnapshot) constraintContext(obj types.Object) (*apiSnapshot, error) {
+	var constraints []types.Type
+	if iface, ok := obj.Type().Underlying().(*types.Interface); ok {
+		constraints = append(constraints, iface)
+	}
+	for param := range objectParams(obj).TypeParams() {
+		constraints = append(constraints, param.Constraint())
+	}
+	pkg := types.NewPackage(coreModule+"/compatcontext", "compatcontext")
+	for i, constraint := range constraints {
+		pkg.Scope().Insert(types.NewVar(token.NoPos, pkg, fmt.Sprintf("Constraint%d", i), constraint))
+	}
+	context := &apiSnapshot{Packages: map[string]*types.Package{pkg.Path(): pkg}, BPFGenerated: a.BPFGenerated}
+	surface, err := newAPISurface(context, false)
+	if err != nil {
+		return nil, err
+	}
+	for id, obj := range surface.originals {
+		if _, ok := obj.(*types.TypeName); !ok {
+			continue
+		}
+		if _, ok := obj.Type().Underlying().(*types.Interface); ok {
+			continue
+		}
+		pkg.Scope().Insert(types.NewVar(token.NoPos, pkg, "Term_"+id, obj.Type()))
+	}
+	return context, nil
 }
 
 func describeConstraints(obj types.Object, surface *apiSurface) (string, error) {
