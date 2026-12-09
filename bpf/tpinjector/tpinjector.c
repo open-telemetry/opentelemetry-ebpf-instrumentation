@@ -1,6 +1,10 @@
 // Copyright The OpenTelemetry Authors
 // SPDX-License-Identifier: Apache-2.0
 
+#define OBI_DOTNET_HEADERS 1
+
+#include <common/dotnet_context.h>
+
 #include <bpfcore/vmlinux.h>
 #include <bpfcore/bpf_builtins.h>
 #include <bpfcore/bpf_helpers.h>
@@ -133,7 +137,8 @@ volatile const u32 inject_flags =
     k_inject_http_headers | k_inject_tcp_options; // default: both enabled
 
 static __always_inline bool inject_http_headers() {
-    return (inject_flags & k_inject_http_headers) && !exports_otel_traces();
+    return (inject_flags & k_inject_http_headers) && !exports_otel_traces() &&
+           !dotnet_http_active();
 }
 
 // set when user space can backfill earlier connections; otherwise every client socket is enrolled

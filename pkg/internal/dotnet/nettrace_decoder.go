@@ -45,11 +45,16 @@ type netTraceDecoder struct {
 	metadata         map[uint32]netTraceMetadata
 	sequences        map[uint64]uint32
 	gcOrder          gcEventOrder
+	http             *httpActivityDecoder
 }
 
 // readRuntimeEvents delivers decoded counters, exception counts, and diagnostics in stream order.
 // The caller owns the stream and closes it to interrupt a blocked read.
 func readRuntimeEvents(stream io.Reader, expectedPID uint64, metricsSessionID string, consume func(netTraceRuntimeEvent) error) error {
+	return readNetTraceEvents(stream, expectedPID, &netTraceDecoder{metricsSessionID: metricsSessionID}, consume)
+}
+
+func readNetTraceEvents(stream io.Reader, expectedPID uint64, decoder *netTraceDecoder, consume func(netTraceRuntimeEvent) error) error {
 	reader := newNetTraceReader(stream)
 	info, err := readNetTracePreamble(reader)
 	if err != nil {
@@ -58,7 +63,10 @@ func readRuntimeEvents(stream io.Reader, expectedPID uint64, metricsSessionID st
 	if info.ProcessID <= 0 || uint64(info.ProcessID) != expectedPID {
 		return fmt.Errorf("NetTrace process ID %d does not match expected PID %d", info.ProcessID, expectedPID)
 	}
-	decoder := netTraceDecoder{pointerSize: info.PointerSize, metricsSessionID: metricsSessionID}
+	decoder.pointerSize = info.PointerSize
+	if decoder.http != nil && (info.PointerSize != 8 || info.QPCFrequency != 1_000_000_000) {
+		return errors.New(".NET tracing requires a 64-bit runtime with Linux monotonic timestamps")
+	}
 	for {
 		header, payload, err := readNetTraceBlock(reader)
 		if err != nil {
@@ -148,9 +156,12 @@ func (d *netTraceDecoder) decodeEventBlock(name string, payload []byte) ([]netTr
 			if len(d.metadata) >= maximumMetadataDefinitions {
 				return nil, errors.New("NetTrace metadata exceeds decoder limit")
 			}
-			fields, err := readNetTraceMetadataFields(valuesReader)
-			if err != nil {
-				return nil, err
+			var fields []netTraceField
+			if d.http == nil {
+				fields, err = readNetTraceMetadataFields(valuesReader)
+				if err != nil {
+					return nil, err
+				}
 			}
 			if d.metadata == nil {
 				d.metadata = make(map[uint32]netTraceMetadata)
@@ -164,6 +175,12 @@ func (d *netTraceDecoder) decodeEventBlock(name string, payload []byte) ([]netTr
 		}
 		if err := d.checkSequence(event.CaptureThreadID, event.SequenceNumber, true); err != nil {
 			return nil, err
+		}
+		if d.http != nil {
+			if err := d.http.observe(definition.Header, event, valuesReader); err != nil {
+				return nil, err
+			}
+			continue
 		}
 		// Ignored events can also establish a timestamp watermark for GC events.
 		if event.Sorted {

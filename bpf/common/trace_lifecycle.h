@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <common/dotnet_context.h>
+
 #include "common/lw_thread.h"
 #include <bpfcore/utils.h>
 
@@ -151,6 +153,10 @@ static __always_inline void server_or_client_trace(const u8 type,
                                                    const u16 orig_dport,
                                                    u32 stream_id,
                                                    u64 map_update_flags) {
+
+    if (dotnet_http_active() && tp_p->req_type != k_event_type_tcp_request) {
+        return;
+    }
 
     const u64 id = bpf_get_current_pid_tgid();
     const u32 host_pid = pid_from_pid_tgid(id);

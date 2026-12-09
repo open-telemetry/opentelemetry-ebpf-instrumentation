@@ -1,4 +1,6 @@
-# .NET runtime metrics
+# .NET instrumentation
+
+## Runtime metrics
 
 With `application_runtime` enabled, OBI collects runtime metrics from
 .NET 8+ processes on Linux through their diagnostic Unix sockets.
@@ -170,3 +172,62 @@ to 4,096 heaps per collection. Malformed or ambiguous GC histories, event loss,
 or capacity limits end the session and trigger reconnection. The new session
 waits for fresh GC history. Native payload versions are checked; 32-bit layouts
 have unit coverage, while live coverage uses Linux amd64.
+
+## Async request tracing
+
+Config v2 can enable experimental async request tracing for ASP.NET Core/Kestrel
+on Linux amd64 with .NET 6, 7, and 8:
+
+```yaml
+extensions:
+  obi:
+    version: "2.0"
+    capture:
+      runtimes:
+        dotnet:
+          enabled: true
+```
+
+The switch is off by default. It does not require runtime metrics or application
+changes. OBI opens a separate diagnostic session for selected processes and
+attaches native probes to their `libcoreclr.so` mappings.
+
+HTTP traces use the runtime's Activity IDs, including requests arriving without
+`traceparent` and concurrent requests with identical incoming context. The
+runtime supplies the relationship across `await` and `Task.Run`. HTTP/1.1,
+HTTP/2, TLS, and grpc-dotnet use the same collection path. BPF HTTP observations
+remain available for metrics and are excluded from trace export to avoid
+duplicates. HTTP payload enrichments from those BPF observations are not copied
+to runtime HTTP traces.
+
+Native probes mirror CLR execution-context changes into BPF maps. Other
+outgoing protocol spans can use that inherited context even when their client
+library emits no diagnostic events. An empty inherited context prevents fallback
+to a request previously handled by the same thread.
+
+HttpClient owns transmitted W3C headers for these processes. OBI does not insert
+HTTP headers independently, including when the application disables outgoing
+propagation. Local client parentage still works with outgoing headers disabled;
+the receiving service starts its own trace. OBI's configured export sampler
+continues to apply to the observed spans. Without an application sampler, .NET
+Activities commonly carry an unset sampled flag. OBI's default parent-based
+sampler drops children of those Activities. To export all observed runtime spans,
+configure the standard Config v2 sampler explicitly:
+
+```yaml
+tracer_provider:
+  sampler:
+    always_on:
+```
+
+The diagnostic port must be enabled and accessible. OBI must also be able to
+open the process's mapped CoreCLR library through `/proc`. Unsupported runtime
+layouts and unavailable diagnostic sockets retain generic instrumentation.
+Collection uses a 16 MiB EventPipe buffer per process and bounded shared BPF maps.
+Event loss or more than 8,192 incomplete HTTP activities ends the session and
+triggers reconnection. Incomplete activities and events during reconnect gaps
+are not exported.
+
+Work passed through `System.Threading.Channels` to a consumer without the
+producer's execution context is tracked separately in
+[#4501](https://github.com/open-telemetry/opentelemetry-ebpf-instrumentation/issues/4501).

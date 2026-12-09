@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <common/dotnet_context.h>
+
 #include <bpfcore/vmlinux.h>
 #include <bpfcore/bpf_helpers.h>
 #include <bpfcore/utils.h>
@@ -367,7 +369,15 @@ static __always_inline tp_info_pid_t *find_parent_trace(const pid_connection_inf
                                                         lw_thread_t lw_thread,
                                                         trace_key_t *t_key,
                                                         u16 orig_dport,
-                                                        const tp_info_t *wire_tp) {
+                                                        const tp_info_t *wire_tp,
+                                                        u64 request_ts) {
+#ifdef OBI_DOTNET_CONTEXT
+    if (dotnet_process_active(pid_tgid)) {
+        return dotnet_parent_trace(pid_tgid, wire_tp, request_ts);
+    }
+#else
+    (void)request_ts;
+#endif
     const u32 rust_pid = obi_pid(pid_tgid);
     const rust_capabilities_t *rust = rust_process_capabilities(rust_pid);
     const rust_thread_state_t *rust_thread =
@@ -516,7 +526,7 @@ find_trace_for_client_request_with_t_key(const pid_connection_info_t *p_conn,
                                          lw_thread_t lw_thread,
                                          tp_info_t *tp) {
     tp_info_pid_t *server_tp =
-        find_parent_trace(p_conn, pid_tgid, lw_thread, t_key, orig_dport, NULL);
+        find_parent_trace(p_conn, pid_tgid, lw_thread, t_key, orig_dport, NULL, tp->ts);
 
     if (server_tp && server_tp->valid && valid_trace(server_tp->tp.trace_id)) {
         bpf_dbg_printk("Found existing server tp for client call");
@@ -566,7 +576,7 @@ find_parent_trace_for_client_request_with_t_key(const pid_connection_info_t *p_c
                                                 tp_info_t *tp,
                                                 const tp_info_t *wire_tp) {
     tp_info_pid_t *server_tp =
-        find_parent_trace(p_conn, pid_tgid, lw_thread, t_key, orig_dport, wire_tp);
+        find_parent_trace(p_conn, pid_tgid, lw_thread, t_key, orig_dport, wire_tp, tp->ts);
 
     if (server_tp && server_tp->valid && valid_trace(server_tp->tp.trace_id)) {
         bpf_dbg_printk("Found existing server tp for client call");
@@ -624,7 +634,8 @@ static __always_inline u8 find_trace_for_wire_client_request(const pid_connectio
     trace_key_t key = {};
     trace_key_from_pid_tid(&key);
     const u64 id = bpf_get_current_pid_tgid();
-    tp_info_pid_t *parent = find_parent_trace(p_conn, id, lw_thread, &key, orig_dport, wire_tp);
+    tp_info_pid_t *parent =
+        find_parent_trace(p_conn, id, lw_thread, &key, orig_dport, wire_tp, wire_tp->ts);
 
     if (!parent) {
         return k_parent_status_none;
