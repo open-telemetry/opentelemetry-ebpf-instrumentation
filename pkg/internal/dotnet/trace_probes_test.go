@@ -15,18 +15,37 @@ import (
 )
 
 func TestResolveTraceProbes(t *testing.T) {
-	for _, legacy := range []bool{false, true} {
-		name := "QCall"
-		if legacy {
-			name = "ECFunc"
-		}
-		t.Run(name, func(t *testing.T) {
-			file := clrProbeFixture(t, legacy, false)
-			_, err := file.Symbols()
-			require.ErrorIs(t, err, elf.ErrNoSymbols)
+	for _, machine := range []elf.Machine{elf.EM_X86_64, elf.EM_AARCH64} {
+		t.Run(machine.String(), func(t *testing.T) {
+			for _, legacy := range []bool{false, true} {
+				name := "QCall"
+				if legacy {
+					name = "ECFunc"
+				}
+				t.Run(name, func(t *testing.T) {
+					file := clrProbeFixtureMachine(t, legacy, false, machine)
+					_, err := file.Symbols()
+					require.ErrorIs(t, err, elf.ErrNoSymbols)
+					probes, err := ResolveTraceProbes(file)
+					require.NoError(t, err)
+					require.Equal(t, TraceProbes{ActivityControl: 0x3010, WriteEventData: 0x3020}, probes)
+				})
+			}
+		})
+	}
+}
+
+func TestResolveTraceProbesRejectsForeignRelocations(t *testing.T) {
+	for _, machine := range []elf.Machine{elf.EM_X86_64, elf.EM_AARCH64} {
+		t.Run(machine.String(), func(t *testing.T) {
+			file := clrProbeFixture(t, false)
+			if machine == elf.EM_X86_64 {
+				file = clrProbeFixtureMachine(t, false, false, elf.EM_AARCH64)
+			}
+			file.Machine = machine
 			probes, err := ResolveTraceProbes(file)
-			require.NoError(t, err)
-			require.Equal(t, TraceProbes{ActivityControl: 0x3010, WriteEventData: 0x3020}, probes)
+			require.Error(t, err)
+			require.Zero(t, probes)
 		})
 	}
 }
@@ -36,7 +55,7 @@ func TestResolveTraceProbesRejectsUnsupportedLayout(t *testing.T) {
 		name   string
 		change func(*elf.File)
 	}{
-		{"architecture", func(f *elf.File) { f.Machine = elf.EM_AARCH64 }},
+		{"architecture", func(f *elf.File) { f.Machine = elf.EM_RISCV }},
 		{"byte order", func(f *elf.File) { f.Data = elf.ELFDATA2MSB }},
 		{"class", func(f *elf.File) { f.Class = elf.ELFCLASS32 }},
 		{"executable", func(f *elf.File) { f.Type = elf.ET_EXEC }},
@@ -52,14 +71,14 @@ func TestResolveTraceProbesRejectsUnsupportedLayout(t *testing.T) {
 		{"offset overflow", func(f *elf.File) { f.Progs[1].Off = ^uint64(0) - 1 }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			file := clrProbeFixture(t, false, false)
+			file := clrProbeFixture(t, false)
 			test.change(file)
 			probes, err := ResolveTraceProbes(file)
 			require.Error(t, err)
 			require.Zero(t, probes)
 		})
 	}
-	_, err := ResolveTraceProbes(clrProbeFixture(t, false, true))
+	_, err := ResolveTraceProbes(clrProbeFixture(t, true))
 	require.ErrorContains(t, err, "found 2")
 }
 
@@ -78,11 +97,20 @@ func TestResolveTraceProbesRuntimeBinary(t *testing.T) {
 	t.Logf("ActivityControl=%#x WriteEventData=%#x", probes.ActivityControl, probes.WriteEventData)
 }
 
-func clrProbeFixture(t *testing.T, legacy, ambiguous bool) *elf.File {
+func clrProbeFixture(t *testing.T, ambiguous bool) *elf.File {
 	t.Helper()
+	return clrProbeFixtureMachine(t, false, ambiguous, elf.EM_X86_64)
+}
+
+func clrProbeFixtureMachine(t *testing.T, legacy, ambiguous bool, machine elf.Machine) *elf.File {
+	t.Helper()
+	relative := uint64(elf.R_X86_64_RELATIVE)
+	if machine == elf.EM_AARCH64 {
+		relative = uint64(elf.R_AARCH64_RELATIVE)
+	}
 	data := make([]byte, 0x4000)
 	header := elf.Header64{
-		Type: uint16(elf.ET_DYN), Machine: uint16(elf.EM_X86_64), Version: 1,
+		Type: uint16(elf.ET_DYN), Machine: uint16(machine), Version: 1,
 		Phoff: 64, Shoff: 0x3800, Ehsize: 64, Phentsize: 56, Phnum: 2, Shentsize: 64, Shnum: 3,
 	}
 	copy(header.Ident[:], "\x7fELF\x02\x01\x01")
@@ -110,13 +138,13 @@ func clrProbeFixture(t *testing.T, legacy, ambiguous bool) *elf.File {
 			targetAddress = address - 8
 		}
 		relocations = append(relocations,
-			elf.Rela64{Off: address, Info: uint64(elf.R_X86_64_RELATIVE), Addend: int64(0x10000 + position)},
-			elf.Rela64{Off: targetAddress, Info: uint64(elf.R_X86_64_RELATIVE), Addend: int64(0x30010 + index*0x10)},
+			elf.Rela64{Off: address, Info: relative, Addend: int64(0x10000 + position)},
+			elf.Rela64{Off: targetAddress, Info: relative, Addend: int64(0x30010 + index*0x10)},
 		)
 		if ambiguous {
 			relocations = append(relocations,
-				elf.Rela64{Off: address + 0x100, Info: uint64(elf.R_X86_64_RELATIVE), Addend: int64(0x10000 + position)},
-				elf.Rela64{Off: targetAddress + 0x100, Info: uint64(elf.R_X86_64_RELATIVE), Addend: 0x30030},
+				elf.Rela64{Off: address + 0x100, Info: relative, Addend: int64(0x10000 + position)},
+				elf.Rela64{Off: targetAddress + 0x100, Info: relative, Addend: 0x30030},
 			)
 		}
 		position += uint64(len(name) + 1)
@@ -139,7 +167,7 @@ func clrProbeFixture(t *testing.T, legacy, ambiguous bool) *elf.File {
 
 func TestCLRResolverBudget(t *testing.T) {
 	t.Run("aggregate input", func(t *testing.T) {
-		file := clrProbeFixture(t, false, false)
+		file := clrProbeFixture(t, false)
 		reader := &clrUnexpectedRead{}
 		for range 3 {
 			section := *file.Sections[1]
@@ -152,7 +180,7 @@ func TestCLRResolverBudget(t *testing.T) {
 		require.Zero(t, reader.calls)
 	})
 	t.Run("index storage", func(t *testing.T) {
-		file := clrProbeFixture(t, false, false)
+		file := clrProbeFixture(t, false)
 		reader := &clrUnexpectedRead{}
 		file.Sections[2].Size = 36 << 20
 		file.Sections[2].ReaderAt = reader
@@ -161,19 +189,19 @@ func TestCLRResolverBudget(t *testing.T) {
 		require.Zero(t, reader.calls)
 	})
 	t.Run("overlapping sections", func(t *testing.T) {
-		file := clrProbeFixture(t, false, false)
+		file := clrProbeFixture(t, false)
 		file.Sections = append(file.Sections, file.Sections[1])
 		_, err := ResolveTraceProbes(file)
 		require.ErrorContains(t, err, "overlapping CoreCLR allocated sections")
 	})
 	t.Run("section address overflow", func(t *testing.T) {
-		file := clrProbeFixture(t, false, false)
+		file := clrProbeFixture(t, false)
 		file.Sections[1].Addr = ^uint64(0)
 		_, err := ResolveTraceProbes(file)
 		require.ErrorContains(t, err, "section address overflow")
 	})
 	t.Run("exact input limit", func(t *testing.T) {
-		file := clrProbeFixture(t, false, false)
+		file := clrProbeFixture(t, false)
 		file.Sections[2].Size = 50 * clrRelaSize
 		file.Sections[1].Size = maximumCLRResolverBytes - file.Sections[2].Size
 		count, scratch, err := clrResolverBudget(file)
@@ -182,13 +210,13 @@ func TestCLRResolverBudget(t *testing.T) {
 		require.EqualValues(t, file.Sections[1].Size, scratch)
 	})
 	t.Run("compressed allocation", func(t *testing.T) {
-		file := clrProbeFixture(t, false, false)
+		file := clrProbeFixture(t, false)
 		file.Sections[1].Flags |= elf.SHF_COMPRESSED
 		_, err := ResolveTraceProbes(file)
 		require.ErrorContains(t, err, "unsupported CoreCLR allocated section")
 	})
 	t.Run("missing reader", func(t *testing.T) {
-		file := clrProbeFixture(t, false, false)
+		file := clrProbeFixture(t, false)
 		file.Sections[1].ReaderAt = nil
 		_, err := ResolveTraceProbes(file)
 		require.ErrorContains(t, err, "unsupported CoreCLR allocated section")
@@ -196,7 +224,7 @@ func TestCLRResolverBudget(t *testing.T) {
 }
 
 func TestCLRDuplicateRelativeRelocations(t *testing.T) {
-	file := clrProbeFixture(t, false, false)
+	file := clrProbeFixture(t, false)
 	data, err := file.Sections[2].Data()
 	require.NoError(t, err)
 	copy(data[clrRelaSize:clrRelaSize+8], data[:8])

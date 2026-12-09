@@ -39,11 +39,11 @@ type TraceProbes struct {
 	WriteEventData  uint64
 }
 
-// ResolveTraceProbes accepts the Linux amd64 QCall layouts used by .NET 6–8.
+// ResolveTraceProbes accepts the Linux amd64 and arm64 QCall layouts used by .NET 6–8.
 // Missing, ambiguous, or non-executable targets leave both offsets unset.
 func ResolveTraceProbes(file *elf.File) (TraceProbes, error) {
-	if file.Class != elf.ELFCLASS64 || file.Data != elf.ELFDATA2LSB || file.Machine != elf.EM_X86_64 || file.Type != elf.ET_DYN {
-		return TraceProbes{}, errors.New("CoreCLR tracing requires a Linux amd64 shared library")
+	if file.Class != elf.ELFCLASS64 || file.Data != elf.ELFDATA2LSB || (file.Machine != elf.EM_X86_64 && file.Machine != elf.EM_AARCH64) || file.Type != elf.ET_DYN {
+		return TraceProbes{}, errors.New("CoreCLR tracing requires a Linux amd64 or arm64 shared library")
 	}
 	clrResolverMu.Lock()
 	defer clrResolverMu.Unlock()
@@ -134,6 +134,10 @@ func readCLRSection(section *elf.Section, scratch []byte) ([]byte, error) {
 }
 
 func clrRelocations(file *elf.File, count int, scratch []byte) (clrRelocationIndex, error) {
+	relative := uint64(elf.R_X86_64_RELATIVE)
+	if file.Machine == elf.EM_AARCH64 {
+		relative = uint64(elf.R_AARCH64_RELATIVE)
+	}
 	index := clrRelocationIndex{entries: make([]clrRelocation, 0, count)}
 	for _, section := range file.Sections {
 		if section.Type != elf.SHT_RELA || section.Flags&elf.SHF_ALLOC == 0 {
@@ -147,7 +151,7 @@ func clrRelocations(file *elf.File, count int, scratch []byte) (clrRelocationInd
 			address := binary.LittleEndian.Uint64(data)
 			info := binary.LittleEndian.Uint64(data[8:])
 			value := binary.LittleEndian.Uint64(data[16:])
-			if info == uint64(elf.R_X86_64_RELATIVE) {
+			if info == relative {
 				index.entries = append(index.entries, clrRelocation{address: address, value: value})
 			}
 			data = data[clrRelaSize:]
