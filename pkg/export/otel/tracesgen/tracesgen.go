@@ -1725,6 +1725,7 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 			request.MessagingOperationType(request.MessagingOperationTypeOf(span.Method)),
 			semconv.MessagingMessageBodySize(int(span.ContentLength)),
 		}
+		attrs = appendIfSet(attrs, request.ErrorType, request.SpanErrorType(span))
 	case request.EventTypeRedisServer, request.EventTypeRedisClient:
 		attrs = []attribute.KeyValue{
 			request.ServerPort(span.HostPort),

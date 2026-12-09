@@ -2788,4 +2788,19 @@ func TestRedisPubSubCallbackKind(t *testing.T) {
 	op, ok := attrs.Get("messaging.operation.type")
 	require.True(t, ok)
 	assert.Equal(t, "process", op.Str())
+	_, ok = attrs.Get("error.type")
+	assert.False(t, ok)
+
+	span.Status = 1
+	for _, optional := range []map[attr.Name]struct{}{nil, {attr.ErrorType: {}}} {
+		attrs := TraceAttributesSelector(span, optional)
+		count := 0
+		for _, kv := range attrs {
+			if kv.Key == semconv.ErrorTypeKey {
+				assert.Equal(t, request.ErrorTypeOther, kv.Value.AsString())
+				count++
+			}
+		}
+		assert.Equal(t, 1, count)
+	}
 }

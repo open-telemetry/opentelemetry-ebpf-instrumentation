@@ -870,7 +870,7 @@ Name, from the first template that applies: `{messaging.operation.name} {messagi
 
 | Attribute | Type | Requirement level | Stability | Description | Examples |
 | --- | --- | --- | --- | --- | --- |
-| `error.type` | string | `opt_in` | stable | Describes a class of error the operation ended with. | timeout; java.net.UnknownHostException; server_certificate_invalid; 500 |
+| `error.type` | string | `conditionally_required`: if a listener throws during callback dispatch | stable | Describes a class of error the operation ended with. | timeout; java.net.UnknownHostException; server_certificate_invalid; 500 |
 | `messaging.destination.name` | string | `required` | development | The message destination name | MyQueue; MyTopic |
 | `messaging.message.body.size` | int | `recommended` | development | The size of the message body in bytes. | 1439 |
 | `messaging.operation.name` | string | `required` | development | The system-specific name of the messaging operation. | ack; nack; send |
