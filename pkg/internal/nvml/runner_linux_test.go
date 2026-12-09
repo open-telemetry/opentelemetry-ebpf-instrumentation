@@ -22,6 +22,15 @@ echo "interval $2" >&2
 exit 3
 `
 
+// The stand-in helpers are shell scripts, which the shell runs the way the
+// loader of the host runs the real helper.
+func useTestHelper(t *testing.T, script string) {
+	originalHelper, originalLoader := embeddedHelper, hostLoader
+	embeddedHelper = []byte(script)
+	hostLoader = func() (string, error) { return "/bin/sh", nil }
+	t.Cleanup(func() { embeddedHelper, hostLoader = originalHelper, originalLoader })
+}
+
 // Runs a stand-in for the helper the way OBI runs the real one: from an
 // in-memory file, with the host filesystem as its root.
 func TestRunOnce(t *testing.T) {
@@ -29,9 +38,7 @@ func TestRunOnce(t *testing.T) {
 		t.Skip("changing the root directory of the helper requires root")
 	}
 
-	original := embeddedHelper
-	embeddedHelper = []byte(testHelper)
-	t.Cleanup(func() { embeddedHelper = original })
+	useTestHelper(t, testHelper)
 
 	var samples []sample.Sample
 	err := runOnce(t.Context(), RunnerConfig{Interval: 7 * time.Second, HostRoot: "/"}, func(s sample.Sample) {
@@ -53,9 +60,7 @@ func TestRunOnceReportsMissingLibrary(t *testing.T) {
 		t.Skip("changing the root directory of the helper requires root")
 	}
 
-	original := embeddedHelper
-	embeddedHelper = []byte("#!/bin/sh\nexit 2\n")
-	t.Cleanup(func() { embeddedHelper = original })
+	useTestHelper(t, "#!/bin/sh\nexit 2\n")
 
 	err := runOnce(t.Context(), RunnerConfig{Interval: time.Second, HostRoot: "/"}, func(sample.Sample) {})
 	assert.True(t, noLibrary(err), "error: %v", err)
@@ -68,9 +73,7 @@ func TestRunOnceStopsAHelperThatCannotBeRead(t *testing.T) {
 		t.Skip("changing the root directory of the helper requires root")
 	}
 
-	original := embeddedHelper
-	embeddedHelper = []byte("#!/bin/sh\necho 'not a sample'\nwhile true; do echo \"$(date)\"; done\n")
-	t.Cleanup(func() { embeddedHelper = original })
+	useTestHelper(t, "#!/bin/sh\necho 'not a sample'\nwhile true; do echo \"$(date)\"; done\n")
 
 	done := make(chan error, 1)
 	go func() {
@@ -85,4 +88,10 @@ func TestRunOnceStopsAHelperThatCannotBeRead(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("runOnce did not return, the helper is blocked writing its output")
 	}
+}
+
+func TestInterpreterNamesTheLoaderOfADynamicExecutable(t *testing.T) {
+	loader, err := interpreter("/bin/sh")
+	require.NoError(t, err)
+	assert.FileExists(t, loader)
 }

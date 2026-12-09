@@ -64,6 +64,8 @@ type MetadataProvider struct {
 	store    *Store
 	informer meta.Notifier
 
+	// Separate from mt because Get holds mt while it looks up the node name.
+	namesMu       sync.Mutex
 	localNodeName string
 	clusterName   string
 
@@ -160,6 +162,14 @@ func (mp *MetadataProvider) getInformer(ctx context.Context) (meta.Notifier, err
 }
 
 func (mp *MetadataProvider) CurrentNodeName(ctx context.Context) (string, error) {
+	mp.namesMu.Lock()
+	defer mp.namesMu.Unlock()
+
+	return mp.currentNodeName(ctx)
+}
+
+// currentNodeName requires namesMu.
+func (mp *MetadataProvider) currentNodeName(ctx context.Context) (string, error) {
 	if mp.localNodeName != "" {
 		return mp.localNodeName, nil
 	}
@@ -173,11 +183,14 @@ func (mp *MetadataProvider) CurrentNodeName(ctx context.Context) (string, error)
 }
 
 func (mp *MetadataProvider) ClusterName(ctx context.Context) (string, error) {
+	mp.namesMu.Lock()
+	defer mp.namesMu.Unlock()
+
 	if mp.clusterName != "" {
 		return mp.clusterName, nil
 	}
 	// make sure that node name has been fetched and cached previously
-	if _, err := mp.CurrentNodeName(ctx); err != nil {
+	if _, err := mp.currentNodeName(ctx); err != nil {
 		return "", fmt.Errorf("can't get node name before getting Cluster name: %w", err)
 	}
 	if cn, err := mp.fetchClusterNameFromNodeLabels(ctx); err != nil {

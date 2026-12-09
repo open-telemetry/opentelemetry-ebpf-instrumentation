@@ -277,9 +277,12 @@ the OBI binary:
    logs that the NVIDIA metrics are unavailable when they are enabled.
 2. When device metrics are enabled, OBI copies the helper to an anonymous
    in-memory file and runs it as a child process whose root directory is the
-   root filesystem of the host, `/proc/1/root`. The helper therefore uses the
-   loader, the C library and the NVIDIA library of the host, and nothing is
-   written to the host.
+   root filesystem of the host, `/proc/1/root`. The helper needs a dynamic
+   loader to load NVML, so it cannot be linked statically. OBI runs it with
+   the loader that the init process of the host names, not with the one
+   recorded in the helper, which is the loader of the system that built it,
+   such as musl on Alpine. The helper therefore uses the loader, the C library
+   and the NVIDIA library of the host, and nothing is written to the host.
 3. Every `interval`, the helper prints one JSON line with the metric values of
    each GPU and of each process that uses it, already in the units of the
    metrics. The record is defined in `pkg/internal/nvml/sample`. NVML only
@@ -331,7 +334,7 @@ after OBI starts.
 The AMD and Intel GPUs only need read access to `/sys`. The NVIDIA GPUs need:
 
 - An NVIDIA driver with `libnvidia-ml.so.1` on a host that uses the GNU C
-  library.
+  library, and whose init process is dynamically linked, as systemd is.
 - OBI runs as root, shares the PID namespace of the host (`hostPID: true` in
   Kubernetes), and has the `SYS_CHROOT` and `SYS_PTRACE` capabilities, which
   it needs to use the host filesystem as the root of the helper. A privileged
@@ -444,6 +447,13 @@ optionally `service.instance.id`. In Kubernetes they also carry the same
 Kubernetes attributes as the application metrics, such as the namespace, pod,
 container and owner of the process, which makes it possible to tell how much
 of a shared GPU each pod uses.
+
+The OpenTelemetry resource of the GPU metrics carries `host.id` and, in
+Kubernetes, `k8s.cluster.name` and `k8s.node.name`. The pods of a node share
+its GPUs, so the device metrics carry no namespace, pod or service; the process
+metrics do. The Prometheus exporter adds none of these: the scrape
+configuration labels the series with their target, and with the cluster if it
+sets one.
 
 The attributes of every metric can be changed through
 `capture.attributes.select`. When a selection removes the attribute that tells
