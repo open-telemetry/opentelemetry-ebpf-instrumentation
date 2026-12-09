@@ -356,6 +356,33 @@ func TestMongoLegacyDispatcherRecordChain(t *testing.T) {
 	assert.Equal(t, int64(500), span.End)
 }
 
+func TestMongoLegacyHeaderMessageSizeLimit(t *testing.T) {
+	for _, opcode := range []int32{mongoOpQuery, mongoOpReply, opMsg} {
+		t.Run(strconv.Itoa(int(opcode)), func(t *testing.T) {
+			for _, tc := range []struct {
+				name  string
+				size  int32
+				valid bool
+			}{
+				{"below default", 47_999_999, true},
+				{"at default", 48_000_000, true},
+				{"above default", 48_000_001, false},
+				{"old binary megabyte bound", 50_331_648, false},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					header := legacyMongoInts(tc.size, 1, 0, opcode)
+					_, err := mongoLegacyHeader(header)
+					if tc.valid {
+						require.NoError(t, err)
+					} else {
+						require.ErrorIs(t, err, errMongoLegacyFrame)
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestMongoLegacyMalformedFrames(t *testing.T) {
 	valid := legacyMongoQuery(t, 1, "shop.items", 0, bson.D{})
 	for _, offset := range []int{0, 12, 16, 20} {

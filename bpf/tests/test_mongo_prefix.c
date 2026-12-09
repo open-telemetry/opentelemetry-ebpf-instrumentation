@@ -32,7 +32,12 @@ int main(void) {
     put_le32(header + 8, 1);
     assert(!mongo_legacy_request(header, sizeof(header)));
     put_le32(header + 8, 0);
-    const u32 invalid_sizes[] = {0, 16, k_mongo_max_message_len + 1, (u32)-1};
+    const u32 valid_sizes[] = {47999999, 48000000};
+    for (unsigned int i = 0; i < sizeof(valid_sizes) / sizeof(valid_sizes[0]); ++i) {
+        put_le32(header, valid_sizes[i]);
+        assert(mongo_legacy_request(header, sizeof(header)));
+    }
+    const u32 invalid_sizes[] = {0, 16, 48000001, 50331648, (u32)-1};
     for (unsigned int i = 0; i < sizeof(invalid_sizes) / sizeof(invalid_sizes[0]); ++i) {
         put_le32(header, invalid_sizes[i]);
         assert(!mongo_legacy_request(header, sizeof(header)));

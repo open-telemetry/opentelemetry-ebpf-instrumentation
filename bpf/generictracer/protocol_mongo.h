@@ -8,7 +8,9 @@
 
 enum {
     k_mongo_wire_header_len = 16,
-    k_mongo_max_message_len = 48 * 1024 * 1024,
+    // Use the documented maxMessageSizeBytes default as a fixed framing bound.
+    // https://www.mongodb.com/docs/manual/reference/command/hello/#mongodb-data-hello.maxMessageSizeBytes
+    k_mongo_max_message_len = 48000000,
     k_mongo_op_update = 2001,
     k_mongo_op_insert = 2002,
     k_mongo_op_query = 2004,

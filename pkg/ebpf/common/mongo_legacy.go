@@ -22,7 +22,9 @@ const (
 	mongoOpDelete      = 2006
 	mongoOpKillCursors = 2007
 
-	mongoMaxMessageSize = 48 * 1024 * 1024
+	// Use the documented maxMessageSizeBytes default as a fixed framing bound.
+	// https://www.mongodb.com/docs/manual/reference/command/hello/#mongodb-data-hello.maxMessageSizeBytes
+	mongoMaxMessageSize = 48_000_000
 	mongoReplyBodySize  = 4 + 8 + 4 + 4
 	mongoQueryExhaust   = 1 << 6
 	mongoCursorNotFound = 1

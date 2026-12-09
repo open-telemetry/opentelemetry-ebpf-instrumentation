@@ -33,6 +33,11 @@ own request and reply; its outcome is not assigned to a preceding write.
 
 ## Capture limits
 
+Legacy frame lengths are capped at 48,000,000 bytes, the documented
+[`hello.maxMessageSizeBytes` default](https://www.mongodb.com/docs/manual/reference/command/hello/#mongodb-data-hello.maxMessageSizeBytes).
+This is a fixed framing sanity bound; OBI does not learn per-server limits from
+handshakes.
+
 Legacy decoding reassembles split headers and bodies and walks coalesced frames
 using their declared lengths. It retains at most 4 KiB of each frame's leading
 bytes and 128 outstanding requests per connection. The shared TCP decoder cache

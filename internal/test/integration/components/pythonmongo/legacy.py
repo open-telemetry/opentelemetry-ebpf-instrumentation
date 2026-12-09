@@ -11,6 +11,11 @@ from urllib.parse import urlparse
 from bson import BSON, decode_all
 
 
+# Fixed framing bound from MongoDB's documented maxMessageSizeBytes default.
+# https://www.mongodb.com/docs/manual/reference/command/hello/#mongodb-data-hello.maxMessageSizeBytes
+DEFAULT_MAX_MESSAGE_SIZE = 48_000_000
+
+
 class LegacyMongo:
     def __init__(self):
         uri = urlparse(os.environ.get("MONGO_URI", "mongodb://mongo:27017/"))
@@ -40,7 +45,7 @@ class LegacyMongo:
 
     def reply(self, request_id):
         size, _, response_to, opcode = struct.unpack("<iiii", self.read(16))
-        if opcode != 1 or response_to != request_id or not 36 <= size <= 48 * 1024 * 1024:
+        if opcode != 1 or response_to != request_id or not 36 <= size <= DEFAULT_MAX_MESSAGE_SIZE:
             raise RuntimeError("Invalid legacy MongoDB reply header")
         body = self.read(size - 16)
         flags, cursor, _, count = struct.unpack("<iqii", body[:20])
