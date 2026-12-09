@@ -8,6 +8,6 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Grpc.Net.Client" Version="2.85.0" />
-    <PackageReference Include="Grpc.AspNetCore.Server" Version="2.85.0" Condition="'$(TargetFramework)' == 'net8.0'" />
+    <PackageReference Include="Grpc.AspNetCore.Server" Version="2.85.0" Condition="'$(TargetFramework)' != 'net6.0' and '$(TargetFramework)' != 'net7.0'" />
   </ItemGroup>
 </Project>
