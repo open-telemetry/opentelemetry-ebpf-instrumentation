@@ -3017,6 +3017,40 @@
           }
         ]
       }
+    },
+    "github.com/redis/go-redis/v9.PubSub": {
+      "allCh": {
+        "versions": {
+          "oldest": "9.0.0",
+          "newest": "9.24.1"
+        },
+        "offsets": [
+          {
+            "offset": 112,
+            "since": "9.0.0"
+          },
+          {
+            "offset": 144,
+            "since": "9.24.0"
+          }
+        ]
+      },
+      "msgCh": {
+        "versions": {
+          "oldest": "9.0.0",
+          "newest": "9.24.1"
+        },
+        "offsets": [
+          {
+            "offset": 104,
+            "since": "9.0.0"
+          },
+          {
+            "offset": 136,
+            "since": "9.24.0"
+          }
+        ]
+      }
     }
   }
 }

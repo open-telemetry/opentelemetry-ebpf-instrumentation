@@ -1,0 +1,101 @@
+name: go redis receive APIs
+fixture:
+  compose:
+    files:
+      - docker-compose-obi-go-redis.yml
+      - ../weaver/docker-compose-weaver.yml
+    env:
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4318
+    app_service: testserver
+    app_port: 8080
+  finalize:
+    command: ../finalize-weaver.sh
+    timeout: 3m
+input:
+  - path: /query
+    retry:
+      timeout: 10s
+      interval: 500ms
+      continue_after_success: true
+  - path: /pubsub?protocol=2&pattern=false&api=receive
+  - path: /pubsub?protocol=2&pattern=false&api=timeout
+  - path: /pubsub?protocol=2&pattern=true&api=receive
+  - path: /pubsub?protocol=2&pattern=true&api=timeout
+  - path: /pubsub?protocol=3&pattern=false&api=receive
+  - path: /pubsub?protocol=3&pattern=false&api=timeout
+  - path: /pubsub?protocol=3&pattern=true&api=receive
+  - path: /pubsub?protocol=3&pattern=true&api=timeout
+expected:
+  traces:
+    - traceql: '{ .messaging.destination.name = "obi-pubsub-2-false-receive" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-2-false-receive
+          attributes:
+            - key: messaging.system
+              value: redis
+            - key: messaging.message.body.size
+              value: "9"
+    - traceql: '{ .messaging.destination.name = "obi-pubsub-2-false-timeout" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-2-false-timeout
+          attributes:
+            - key: messaging.system
+              value: redis
+            - key: messaging.message.body.size
+              value: "9"
+    - traceql: '{ .messaging.destination.name = "obi-pubsub-2-true-receive" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-2-true-receive
+          attributes:
+            - key: messaging.system
+              value: redis
+            - key: messaging.message.body.size
+              value: "9"
+    - traceql: '{ .messaging.destination.name = "obi-pubsub-2-true-timeout" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-2-true-timeout
+          attributes:
+            - key: messaging.system
+              value: redis
+            - key: messaging.message.body.size
+              value: "9"
+    - traceql: '{ .messaging.destination.name = "obi-pubsub-3-false-receive" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-3-false-receive
+          attributes:
+            - key: messaging.system
+              value: redis
+            - key: messaging.message.body.size
+              value: "9"
+    - traceql: '{ .messaging.destination.name = "obi-pubsub-3-false-timeout" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-3-false-timeout
+          attributes:
+            - key: messaging.system
+              value: redis
+            - key: messaging.message.body.size
+              value: "9"
+    - traceql: '{ .messaging.destination.name = "obi-pubsub-3-true-receive" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-3-true-receive
+          attributes:
+            - key: messaging.system
+              value: redis
+            - key: messaging.message.body.size
+              value: "9"
+    - traceql: '{ .messaging.destination.name = "obi-pubsub-3-true-timeout" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-3-true-timeout
+          attributes:
+            - key: messaging.system
+              value: redis
+            - key: messaging.message.body.size
+              value: "9"

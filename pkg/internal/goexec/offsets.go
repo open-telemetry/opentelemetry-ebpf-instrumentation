@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"go.opentelemetry.io/obi/pkg/appolly/discover/exec"
 )
@@ -112,6 +113,18 @@ func inspectOffsets(execElf *exec.FileInfo, in *inspection, funcs []string) (*Of
 	structFieldOffsets, err := in.structMemberOffsets()
 	if err != nil {
 		return nil, fmt.Errorf("checking struct members in file %s: %w", execElf.ProExeLinkPath(), err)
+	}
+
+	if receives := found["github.com/redis/go-redis/v9.(*PubSub).ReceiveTimeout"]; len(receives) > 0 {
+		messageType, typeErr := in.findGoPointerType("*" + strings.TrimSuffix(receives[0].Symbol, ".(*PubSub).ReceiveTimeout") + ".Message")
+		table, tableErr := in.goSymbolTable()
+		if typeErr == nil && tableErr == nil && messageType != 0 {
+			if receive := table.LookupFunc(receives[0].Symbol); receive != nil {
+				structFieldOffsets[RedisMessageTypeDelta] = uint64(int64(messageType) - int64(receive.Entry))
+			}
+		} else if typeErr != nil {
+			slog.Debug("Redis message type unavailable", "error", typeErr)
+		}
 	}
 
 	itypes, err := in.findInterfaceImpls()
