@@ -164,6 +164,8 @@ func NewNodeMetaWithDetectors(
 			fetchers = append(fetchers, ecsNodeFetcher)
 		case "host":
 			fetchers = append(fetchers, otelNodeFetcher(0, &hostResourceDetector{}, true))
+		case "os.description":
+			fetchers = append(fetchers, otelNodeFetcher(0, &kernelResourceDetector{}, true))
 		default:
 			if err := ValidateResourceDetector(string(detector)); err != nil {
 				nslog().Warn("ignoring invalid resource detector", "detector", detector, "error", err)

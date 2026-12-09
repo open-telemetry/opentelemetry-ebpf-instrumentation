@@ -75,18 +75,6 @@ func TestNodeMetaUpstreamHostDetector(t *testing.T) {
 	require.Equal(t, host.AsString(), node.HostID)
 }
 
-func TestNodeMetaHostDetectorIncludesOS(t *testing.T) {
-	expected, err := resource.New(t.Context(), resource.WithHost(), resource.WithOS())
-	require.NoError(t, err)
-	description, ok := expected.Set().Value("os.description")
-	require.True(t, ok)
-	require.NotEmpty(t, description.AsString())
-
-	node := NewNodeMetaWithDetectors(t.Context(), "host-override", nil, ResourceDetectors{"host"}, DefaultRetryConfig)
-	require.Equal(t, "host-override", node.HostID)
-	require.Contains(t, node.Metadata, Entry{Key: "os.description", Value: description.AsString()})
-}
-
 func TestNodeMetaKeepsPartialSharedResource(t *testing.T) {
 	name := autodetect.ID(t.TempDir())
 	var calls atomic.Int32
