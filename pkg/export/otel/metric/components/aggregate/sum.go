@@ -41,10 +41,6 @@ func (s *valueMap[N]) measure(ctx context.Context, value N, fltrAttr attribute.S
 	s.Lock()
 	defer s.Unlock()
 
-	s.measureLocked(ctx, value, fltrAttr, droppedAttr)
-}
-
-func (s *valueMap[N]) measureLocked(ctx context.Context, value N, fltrAttr attribute.Set, droppedAttr []attribute.KeyValue) attribute.Distinct {
 	attr := s.limit.Attributes(fltrAttr, s.values)
 	key := attr.Equivalent()
 	v, ok := s.values[key]
@@ -58,7 +54,6 @@ func (s *valueMap[N]) measureLocked(ctx context.Context, value N, fltrAttr attri
 	v.res.Offer(ctx, value, droppedAttr)
 
 	s.values[key] = v
-	return key
 }
 
 func (s *valueMap[N]) remove(_ context.Context, fltrAttr attribute.Set) {
@@ -184,18 +179,6 @@ type precomputedSum[N int64 | float64] struct {
 	reported map[attribute.Distinct]N
 }
 
-func (s *precomputedSum[N]) measure(ctx context.Context, value N, fltrAttr attribute.Set, droppedAttr []attribute.KeyValue) {
-	s.Lock()
-	defer s.Unlock()
-
-	key := s.measureLocked(ctx, value, fltrAttr, droppedAttr)
-	if s.starts != nil {
-		if _, ok := s.starts[key]; !ok {
-			s.starts[key] = now()
-		}
-	}
-}
-
 func (s *precomputedSum[N]) remove(_ context.Context, fltrAttr attribute.Set) {
 	s.Lock()
 	defer s.Unlock()
@@ -264,7 +247,10 @@ func (s *precomputedSum[N]) cumulative(dest *sdkmetricdata.Aggregation) int {
 
 	var i int
 	for key, val := range s.values {
-		start := s.starts[key]
+		start, ok := s.starts[key]
+		if !ok {
+			start = s.start
+		}
 		dPts[i].Attributes = val.attrs
 		dPts[i].StartTime = start
 		dPts[i].Time = t
@@ -278,6 +264,7 @@ func (s *precomputedSum[N]) cumulative(dest *sdkmetricdata.Aggregation) int {
 	// Unused attribute sets do not report.
 	clear(s.values)
 	s.starts = newStarts
+	s.start = t
 
 	sData.DataPoints = dPts
 	*dest = sData
