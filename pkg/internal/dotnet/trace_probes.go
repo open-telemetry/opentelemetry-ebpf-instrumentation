@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"sync"
 	"unsafe"
 )
 
@@ -20,9 +19,6 @@ const (
 	maximumCLRResolverBytes = 64 << 20
 	clrRelaSize             = 24 // Elf64_Rela: offset, info, and addend.
 )
-
-// Keep simultaneous process discovery from multiplying the resolver's scratch budget.
-var clrResolverMu sync.Mutex
 
 type clrRelocation struct{ address, value uint64 }
 
@@ -44,8 +40,6 @@ func ResolveTraceProbes(file *elf.File) (TraceProbes, error) {
 	if file.Class != elf.ELFCLASS64 || (file.Machine != elf.EM_X86_64 && file.Machine != elf.EM_AARCH64) || file.Type != elf.ET_DYN {
 		return TraceProbes{}, errors.New("CoreCLR tracing requires a Linux amd64 or arm64 shared library")
 	}
-	clrResolverMu.Lock()
-	defer clrResolverMu.Unlock()
 	count, scratchSize, err := clrResolverBudget(file)
 	if err != nil {
 		return TraceProbes{}, err
