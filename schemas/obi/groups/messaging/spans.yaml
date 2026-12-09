@@ -308,7 +308,6 @@ spans:
           messaging.destination.temporary: Redis channels have no temporary flag
           messaging.destination.anonymous: Redis channels are named
           messaging.consumer.group.name: Redis Pub/Sub has no consumer groups
-          messaging.client.id: callback dispatch does not identify the client ID
           messaging.batch.message_count: each receive returns a single message
     kind: consumer
     name:
@@ -325,4 +324,5 @@ spans:
       - ref: messaging.message.body.size
         requirement_level: recommended
       - ref: error.type
-        requirement_level: opt_in
+        requirement_level:
+          conditionally_required: if a listener throws during callback dispatch

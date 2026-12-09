@@ -501,6 +501,36 @@ func emittedSpanCases() []emittedSpanCase {
 			},
 		},
 		{
+			name: "redis callback",
+			absent: []string{
+				"server.address", "server.port", "service.peer.name",
+				"network.peer.address", "network.peer.port", "span.metrics.skip", "error.type",
+			},
+			spanType: "obi.messaging.redis.process",
+			span: &request.Span{
+				Type:          request.EventTypeRedisPubSub,
+				Method:        request.MessagingProcess,
+				Path:          "orders.eu",
+				ContentLength: 7,
+				Status:        0,
+			},
+		},
+		{
+			name: "failed redis callback",
+			absent: []string{
+				"server.address", "server.port", "service.peer.name",
+				"network.peer.address", "network.peer.port", "span.metrics.skip",
+			},
+			spanType: "obi.messaging.redis.process",
+			span: &request.Span{
+				Type:          request.EventTypeRedisPubSub,
+				Method:        request.MessagingProcess,
+				Path:          "orders.eu",
+				ContentLength: 7,
+				Status:        1,
+			},
+		},
+		{
 			name:     "amqp producer",
 			absent:   []string{"service.peer.name"},
 			spanType: "obi.messaging.amqp.producer",
