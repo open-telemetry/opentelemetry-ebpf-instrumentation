@@ -158,14 +158,22 @@ func parseMongoLegacyRequest(h msgHeader, body []byte) (mongoLegacyRequest, erro
 	if h.OpCode == opMsg {
 		return mongoLegacyOpMsgRequest(h, body)
 	}
-	if h.OpCode != mongoOpQuery && h.OpCode != mongoOpGetMore {
-		return r, errMongoUnsupportedOpCode
-	}
 	if len(body) < int32Size {
 		return r, errMongoLegacyFrame
 	}
 	flags := binary.LittleEndian.Uint32(body)
 	wireLen := int(h.MessageLength) - msgHeaderSize
+	if h.OpCode == mongoOpKillCursors {
+		if flags != 0 || len(body) < 2*int32Size {
+			return r, errMongoLegacyFrame
+		}
+		count := int(int32(binary.LittleEndian.Uint32(body[int32Size:])))
+		if count < 0 || count != (wireLen-2*int32Size)/8 || (wireLen-2*int32Size)%8 != 0 {
+			return r, errMongoLegacyFrame
+		}
+		r.info.OpName, r.noreply = "killCursors", true
+		return r, nil
+	}
 	db, collection, n, err := mongoLegacyNamespace(body[int32Size:])
 	if err != nil {
 		return r, err
@@ -197,6 +205,33 @@ func parseMongoLegacyRequest(h msgHeader, body []byte) (mongoLegacyRequest, erro
 		if collection == "$cmd" {
 			return mongoLegacyCommand(r, doc)
 		}
+	case mongoOpInsert:
+		if flags & ^uint32(1) != 0 || wireLen == offset {
+			return r, errMongoLegacyFrame
+		}
+		if err := mongoLegacyDocuments(remaining, wireLen-offset, -1); err != nil {
+			return r, err
+		}
+		r.info.OpName, r.noreply = commInsert, true
+	case mongoOpUpdate, mongoOpDelete:
+		if flags != 0 || len(remaining) < int32Size {
+			return r, errMongoLegacyFrame
+		}
+		opFlags := binary.LittleEndian.Uint32(remaining)
+		allowed, count := uint32(3), 2
+		r.info.OpName = commUpdate
+		if h.OpCode == mongoOpDelete {
+			allowed, count = 1, 1
+			r.info.OpName = commDelete
+		}
+		if opFlags & ^allowed != 0 {
+			return r, errMongoLegacyFrame
+		}
+		offset += int32Size
+		if err := mongoLegacyDocuments(body[offset:], wireLen-offset, count); err != nil {
+			return r, err
+		}
+		r.noreply = true
 	case mongoOpGetMore:
 		if flags != 0 || wireLen-offset != int32Size+8 || len(remaining) < int32Size+8 {
 			return r, errMongoLegacyFrame

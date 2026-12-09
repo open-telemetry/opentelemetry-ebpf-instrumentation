@@ -55,7 +55,11 @@ func legacyMongoReply(tb testing.TB, id, responseTo, flags int32, cursor int64, 
 }
 
 func TestMongoLegacyRequests(t *testing.T) {
+	doc := legacyMongoBSON(t, bson.D{{Key: "x", Value: int32(1)}})
 	namespace := []byte("shop.items.archive\x00")
+	insert := append(append(legacyMongoInts(0), namespace...), doc...)
+	update := append(append(append(legacyMongoInts(0), namespace...), legacyMongoInts(3)...), append(doc, doc...)...)
+	deleteBody := append(append(append(legacyMongoInts(0), namespace...), legacyMongoInts(1)...), doc...)
 	getMore := append(append(legacyMongoInts(0), namespace...), legacyMongoInts(2, 42, 0)...)
 	tests := []struct {
 		name, op string
@@ -63,7 +67,11 @@ func TestMongoLegacyRequests(t *testing.T) {
 		noreply  bool
 	}{
 		{"query", "find", legacyMongoQuery(t, 1, "shop.items.archive", 0, bson.D{{Key: "customerField", Value: "private"}}), false},
+		{"insert", "insert", legacyMongoWire(2002, 2, 0, insert), true},
+		{"update", "update", legacyMongoWire(2001, 3, 0, update), true},
+		{"delete", "delete", legacyMongoWire(2006, 4, 0, deleteBody), true},
 		{"get more", "getMore", legacyMongoWire(2005, 5, 0, getMore), false},
+		{"kill cursors", "killCursors", legacyMongoWire(2007, 6, 0, legacyMongoInts(0, 1, 42, 0)), true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -73,8 +81,13 @@ func TestMongoLegacyRequests(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.op, r.info.OpName)
 			assert.Equal(t, tc.noreply, r.noreply)
-			assert.Equal(t, "shop", r.info.DB)
-			assert.Equal(t, "items.archive", r.info.Collection)
+			if tc.name == "kill cursors" {
+				assert.Empty(t, r.info.DB)
+				assert.Empty(t, r.info.Collection)
+			} else {
+				assert.Equal(t, "shop", r.info.DB)
+				assert.Equal(t, "items.archive", r.info.Collection)
+			}
 		})
 	}
 }
@@ -312,7 +325,7 @@ func TestMongoLegacyRejectedReplyPreservesRequest(t *testing.T) {
 	require.Len(t, legacyMongoObserve(conn, directionRecv, 300, good), 1)
 }
 
-func TestMongoLegacySkipReplyless(t *testing.T) {
+func TestMongoLegacyReplylessMixedFrames(t *testing.T) {
 	for _, opcode := range []int32{mongoOpInsert, mongoOpUpdate, mongoOpDelete, mongoOpKillCursors} {
 		t.Run(strconv.Itoa(int(opcode)), func(t *testing.T) {
 			conn := &mongoLegacyConnection{}
@@ -336,15 +349,38 @@ func TestMongoLegacySkipReplyless(t *testing.T) {
 			h, err := mongoLegacyHeader(wire)
 			require.NoError(t, err)
 			_, err = parseMongoLegacyRequest(h, wire[msgHeaderSize:])
-			require.ErrorIs(t, err, errMongoUnsupportedOpCode)
+			require.NoError(t, err)
 			query := legacyMongoQuery(t, 2, "shop.items", 0, bson.D{})
-			require.Empty(t, legacyMongoObserve(conn, directionSend, 100, append(wire, query...)))
+			sent := legacyMongoObserve(conn, directionSend, 100, append(wire, query...))
+			require.Len(t, sent, 1)
+			assert.Equal(t, map[int32]string{
+				mongoOpInsert: "insert", mongoOpUpdate: "update",
+				mongoOpDelete: "delete", mongoOpKillCursors: "killCursors",
+			}[opcode], sent[0].Method)
+			assert.Equal(t, sent[0].Start, sent[0].End)
+			assert.Equal(t, 0, sent[0].Status)
 			spans := legacyMongoObserve(conn, directionRecv, 200, legacyMongoReply(t, 3, 2, 0, 0))
 			require.Len(t, spans, 1)
 			assert.Equal(t, "find", spans[0].Method)
 			require.Empty(t, conn.requests)
 		})
 	}
+}
+
+func TestMongoLegacyReplyless(t *testing.T) {
+	conn := &mongoLegacyConnection{}
+	namespace := []byte("shop.items\x00")
+	body := append(append(legacyMongoInts(0), namespace...), legacyMongoBSON(t, bson.D{{Key: "x", Value: 1}})...)
+	write := legacyMongoWire(2002, 1, 0, body)
+	spans := legacyMongoObserve(conn, directionSend, 100, append(write, write...))
+	require.Len(t, spans, 2)
+	assert.NotEqual(t, spans[0].TraceID, spans[1].TraceID)
+	for _, s := range spans {
+		assert.Equal(t, "insert", s.Method)
+		assert.Equal(t, s.Start, s.End)
+		assert.Equal(t, 0, s.Status)
+	}
+	require.Empty(t, conn.requests)
 }
 
 func TestMongoLegacyExhaust(t *testing.T) {
