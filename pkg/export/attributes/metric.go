@@ -258,6 +258,8 @@ var (
 	HWGPUContextSwitchUtilization    = metric(Name{Section: "hw.gpu.context_switch.utilization", OTEL: "hw.gpu.context_switch.utilization", Unit: "1", Type: InstrumentGauge})
 	HWGPUPipeUtilization             = metric(Name{Section: "hw.gpu.pipe.utilization", OTEL: "hw.gpu.pipe.utilization", Unit: "1", Type: InstrumentGauge})
 	HWGPUMemoryBandwidthUtilization  = metric(Name{Section: "hw.gpu.memory.bandwidth.utilization", OTEL: "hw.gpu.memory.bandwidth.utilization", Unit: "1", Type: InstrumentGauge})
+	HWGPUIO                          = metric(Name{Section: "hw.gpu.io", OTEL: "hw.gpu.io", Unit: "By", Type: InstrumentCounter})
+	HWGPUInterconnectIO              = metric(Name{Section: "hw.gpu.interconnect.io", OTEL: "hw.gpu.interconnect.io", Unit: "By", Type: InstrumentCounter})
 	HWGPUMemoryControllerUtilization = metric(Name{Section: "hw.gpu.memory.controller.utilization", OTEL: "hw.gpu.memory.controller.utilization", Unit: "1", Type: InstrumentGauge})
 	HWGPUSpeed                       = metric(Name{Section: "hw.gpu.speed", OTEL: "hw.gpu.speed", Unit: "Hz", Type: InstrumentGauge})
 	HWPower                          = metric(Name{Section: "hw.power", OTEL: "hw.power", Unit: "W", Type: InstrumentGauge})

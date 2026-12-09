@@ -79,8 +79,23 @@ func fakeLibrary() *library {
 		}
 		return nvmlSuccess
 	}
-	lib.FieldValues = func(_ uintptr, _ int32, field *nvmlFieldValue) int32 {
-		field.valueType, field.value = valueTypeUnsignedInt, 70
+	lib.FieldValues = func(_ uintptr, count int32, first *nvmlFieldValue) int32 {
+		fields := unsafe.Slice(first, count)
+		for i := range fields {
+			f := &fields[i]
+			f.valueType = valueTypeUnsignedLongLong
+			switch f.fieldID {
+			case fieldMemoryTemperature:
+				f.value = 70
+			case fieldNVLinkCount:
+				f.value = 2
+			case fieldNVLinkTX, fieldNVLinkRX:
+				if f.scopeID != allLinks {
+					return nvmlNotSupported
+				}
+				f.value = uint64(f.fieldID)
+			}
+		}
 		return nvmlSuccess
 	}
 	lib.PowerUsage = func(_ uintptr, mw *uint32) int32 { *mw = 68500; return nvmlSuccess }
@@ -173,6 +188,10 @@ func TestSample(t *testing.T) {
 		"hw.gpu.pipe.utilization/fp32":               0.12,
 		"hw.gpu.pipe.utilization/fp16":               0.13,
 		"hw.gpu.memory.bandwidth.utilization/":       0.10,
+		"hw.gpu.io/transmit":                         gpmPCIeTX * bytesPerMiB * gpmMinInterval.Seconds(),
+		"hw.gpu.io/receive":                          gpmPCIeRX * bytesPerMiB * gpmMinInterval.Seconds(),
+		"hw.gpu.interconnect.io/transmit":            0,
+		"hw.gpu.interconnect.io/receive":             0,
 		"hw.gpu.utilization/encoder":                 0.10,
 		"hw.gpu.utilization/decoder":                 0.05,
 		"hw.gpu.memory.usage/":                       4 * gib,
@@ -389,14 +408,7 @@ func TestMemoryTemperatureValueTypes(t *testing.T) {
 		{nvmlFieldValue{valueType: valueTypeDouble, value: math.Float64bits(72.5)}, new(72.5)},
 		{nvmlFieldValue{valueType: valueTypeUnsignedInt, nvmlReturn: nvmlNotSupported}, nil},
 	} {
-		lib := requiredOnly()
-		lib.FieldValues = func(_ uintptr, _ int32, field *nvmlFieldValue) int32 {
-			*field = test.field
-			return nvmlSuccess
-		}
-
-		c := &collector{lib: lib}
-		assert.Equal(t, test.expected, c.memoryTemperature(1))
+		assert.Equal(t, test.expected, test.field.number())
 	}
 }
 
@@ -520,7 +532,7 @@ func TestGPMSamplingWindow(t *testing.T) {
 	lib.GpmMetricsGet = func(req *nvmlGpmMetricsGet) int32 {
 		calls++
 		assert.EqualValues(t, gpmVersion, req.version)
-		assert.EqualValues(t, len(gpmMetrics), req.numMetrics)
+		assert.EqualValues(t, len(gpmMetrics)+2, req.numMetrics, "the gauges and the two PCIe rates")
 		for i := range req.numMetrics {
 			if req.metrics[i].metricID == gpmGR0CtxswActivePct {
 				req.metrics[i].nvmlReturn = nvmlNotSupported
@@ -545,4 +557,148 @@ func TestGPMUnsupportedDevice(t *testing.T) {
 	c, err := newCollector(lib)
 	require.NoError(t, err)
 	assert.NotContains(t, valuesOf(c.sample().Devices[0].Values), "hw.gpu.sm.utilization/")
+}
+
+func TestNVLinkRequiresLinks(t *testing.T) {
+	for _, code := range []int32{nvmlSuccess, nvmlNotSupported} {
+		lib := fakeLibrary()
+		read := lib.FieldValues
+		lib.FieldValues = func(h uintptr, count int32, first *nvmlFieldValue) int32 {
+			result := read(h, count, first)
+			fields := unsafe.Slice(first, count)
+			for i := range fields {
+				if fields[i].fieldID == fieldNVLinkCount {
+					fields[i].nvmlReturn = code
+					fields[i].value = 0
+				}
+			}
+			return result
+		}
+		c, err := newCollector(lib)
+		require.NoError(t, err)
+		c.now = func() time.Time { return c.devices[0].sampled.Add(gpmMinInterval) }
+		values := valuesOf(c.sample().Devices[0].Values)
+		assert.NotContains(t, values, "hw.gpu.interconnect.io/transmit")
+		assert.NotContains(t, values, "hw.gpu.interconnect.io/receive")
+		assert.Contains(t, values, "hw.gpu.io/transmit")
+	}
+}
+
+// GPM reports the PCIe traffic as average rates, which add up to the bytes moved over each window.
+func TestPCIeTrafficFromGPMRates(t *testing.T) {
+	lib := fakeLibrary()
+	lib.PcieThroughput = func(uintptr, int32, *uint32) int32 {
+		t.Error("read the PCIe throughput of a GPU with GPM")
+		return nvmlNotSupported
+	}
+	fail := false
+	lib.GpmMetricsGet = func(req *nvmlGpmMetricsGet) int32 {
+		if fail {
+			return nvmlNotSupported
+		}
+		for i := range req.numMetrics {
+			m := &req.metrics[i]
+			m.value = map[uint32]float64{gpmPCIeTX: 1000, gpmPCIeRX: 500}[m.metricID]
+		}
+		return nvmlSuccess
+	}
+
+	c, err := newCollector(lib)
+	require.NoError(t, err)
+	now := c.devices[0].sampled
+	c.now = func() time.Time { return now }
+
+	// The window that GPM fails to measure is not counted.
+	for _, window := range []struct {
+		length time.Duration
+		fail   bool
+	}{{2 * time.Second, false}, {time.Second, true}, {3 * time.Second, false}} {
+		now = now.Add(window.length)
+		fail = window.fail
+		c.sample()
+	}
+
+	fail = false
+	values := valuesOf(c.sampleDevice(&c.devices[0]).Values)
+	assert.InDelta(t, 1000*bytesPerMiB*5.0, values["hw.gpu.io/transmit"], 1)
+	assert.InDelta(t, 500*bytesPerMiB*5.0, values["hw.gpu.io/receive"], 1)
+}
+
+// Without GPM, the throughput that NVML measures at each poll counts for the time since the previous poll.
+func TestPCIeThroughputWithoutGPM(t *testing.T) {
+	lib := fakeLibrary()
+	lib.GpmQueryDeviceSupport = func(uintptr, *nvmlGpmSupport) int32 { return nvmlSuccess }
+	lib.PcieThroughput = func(_ uintptr, counter int32, kbPerSecond *uint32) int32 {
+		*kbPerSecond = map[int32]uint32{pcieCounterTX: 2000, pcieCounterRX: 1000}[counter]
+		return nvmlSuccess
+	}
+
+	c, err := newCollector(lib)
+	require.NoError(t, err)
+	now := c.devices[0].polled
+	c.now = func() time.Time { return now }
+
+	values := valuesOf(c.sample().Devices[0].Values)
+	assert.InDelta(t, 0.0, values["hw.gpu.io/transmit"], 1e-9)
+
+	now = now.Add(time.Second)
+	c.poll()
+	now = now.Add(500 * time.Millisecond)
+	values = valuesOf(c.sample().Devices[0].Values)
+	assert.InDelta(t, 2000*bytesPerKB*1.5, values["hw.gpu.io/transmit"], 1e-6)
+	assert.InDelta(t, 1000*bytesPerKB*1.5, values["hw.gpu.io/receive"], 1e-6)
+}
+
+// The NVLink totals are read at every poll, so a 32-bit one that wraps around between two samples still adds up.
+func TestNVLinkCounterWraps(t *testing.T) {
+	lib := fakeLibrary()
+	readings := []uint64{0xFFFF_FF00, 0x100, 0x300}
+	lib.FieldValues = func(_ uintptr, count int32, first *nvmlFieldValue) int32 {
+		for i := range unsafe.Slice(first, count) {
+			f := &unsafe.Slice(first, count)[i]
+			f.valueType = valueTypeUnsignedInt
+			switch f.fieldID {
+			case fieldNVLinkCount:
+				f.value = 18
+			case fieldNVLinkTX:
+				f.value, readings = readings[0], readings[1:]
+			default:
+				f.nvmlReturn = nvmlNotSupported
+			}
+		}
+		return nvmlSuccess
+	}
+
+	c, err := newCollector(lib)
+	require.NoError(t, err)
+	c.poll()
+
+	values := valuesOf(c.sample().Devices[0].Values)
+	assert.InDelta(t, 0x400*bytesPerKiB, values["hw.gpu.interconnect.io/transmit"], 1e-9)
+	assert.NotContains(t, values, "hw.gpu.interconnect.io/receive")
+}
+
+func TestCounterUpdate(t *testing.T) {
+	read := func(valueType uint32, value uint64) nvmlFieldValue {
+		return nvmlFieldValue{valueType: valueType, value: value}
+	}
+	for name, test := range map[string]struct {
+		readings []nvmlFieldValue
+		expected *float64
+	}{
+		"no reading":               {nil, nil},
+		"first reading":            {[]nvmlFieldValue{read(valueTypeUnsignedLongLong, 1<<40)}, new(0.0)},
+		"64-bit grows":             {[]nvmlFieldValue{read(valueTypeUnsignedLongLong, 10), read(valueTypeUnsignedLongLong, 25)}, new(15.0)},
+		"64-bit starts over":       {[]nvmlFieldValue{read(valueTypeUnsignedLongLong, 10), read(valueTypeUnsignedLongLong, 4)}, new(4.0)},
+		"32-bit wraps":             {[]nvmlFieldValue{read(valueTypeUnsignedInt, math.MaxUint32-1), read(valueTypeUnsignedInt, 3)}, new(5.0)},
+		"32-bit ignores high bits": {[]nvmlFieldValue{read(valueTypeUnsignedInt, 1<<32|7), read(valueTypeUnsignedInt, 9)}, new(2.0)},
+		"failed reading":           {[]nvmlFieldValue{read(valueTypeUnsignedLongLong, 10), {nvmlReturn: nvmlNotSupported}, read(valueTypeUnsignedLongLong, 12)}, new(2.0)},
+		"not a counter":            {[]nvmlFieldValue{read(valueTypeDouble, 10), read(valueTypeDouble, 20)}, nil},
+	} {
+		var c counter
+		for _, r := range test.readings {
+			c.update(r, 1)
+		}
+		assert.Equal(t, test.expected, c.total(), name)
+	}
 }

@@ -57,6 +57,8 @@ func TestPrometheusNames(t *testing.T) {
 		{HWGPUContextSwitchUtilization, "hw_gpu_context_switch_utilization_ratio"},
 		{HWGPUPipeUtilization, "hw_gpu_pipe_utilization_ratio"},
 		{HWGPUMemoryBandwidthUtilization, "hw_gpu_memory_bandwidth_utilization_ratio"},
+		{HWGPUIO, "hw_gpu_io_bytes_total"},
+		{HWGPUInterconnectIO, "hw_gpu_interconnect_io_bytes_total"},
 		{HWGPUMemoryControllerUtilization, "hw_gpu_memory_controller_utilization_ratio"},
 		{HWGPUSpeed, "hw_gpu_speed_hertz"},
 		{HWPower, "hw_power_watts"},

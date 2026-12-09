@@ -1092,6 +1092,8 @@ func addGPUDefinitions(defs map[Section]AttrReportGroup, kubeAttributes *AttrRep
 		HWGPUContextSwitchUtilization.Section:    {&device, ""},
 		HWGPUPipeUtilization.Section:             {&device, attr.HWGPUPipe},
 		HWGPUMemoryBandwidthUtilization.Section:  {&device, ""},
+		HWGPUIO.Section:                          {&device, attr.NetworkIoDirection},
+		HWGPUInterconnectIO.Section:              {&device, attr.NetworkIoDirection},
 		HWGPUMemoryControllerUtilization.Section: {&device, ""},
 		HWGPUSpeed.Section:                       {&device, attr.HWGPUClockDomain},
 		HWPower.Section:                          {&hwComponent, ""},

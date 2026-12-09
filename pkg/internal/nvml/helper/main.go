@@ -20,7 +20,8 @@ import (
 	"go.opentelemetry.io/obi/pkg/internal/nvml/sample"
 )
 
-// Time between two readings of the utilization of the processes, when samples are further apart.
+// Time between two readings of what NVML does not keep until the next sample,
+// when samples are further apart.
 const utilizationPollInterval = time.Second
 
 func main() {
@@ -64,7 +65,7 @@ func run(interval time.Duration, driverRoot string) error {
 	ticker := time.NewTicker(min(interval, utilizationPollInterval))
 	for nextSample := time.Now(); ; <-ticker.C {
 		if time.Now().Before(nextSample) {
-			c.pollUtilization()
+			c.poll()
 			continue
 		}
 

@@ -38,6 +38,8 @@ var Metrics = []Metric{
 	{attributes.HWGPUContextSwitchUtilization, "Fraction of time the GPU spent switching between contexts, for example between processes that share it through time-slicing."},
 	{attributes.HWGPUPipeUtilization, "Fraction of cycles the GPU execution pipeline was active"},
 	{attributes.HWGPUMemoryBandwidthUtilization, "Fraction of available GPU memory bandwidth used"},
+	{attributes.HWGPUIO, "Bytes transferred over PCIe"},
+	{attributes.HWGPUInterconnectIO, "Payload bytes transferred over GPU interconnects"},
 	{attributes.HWGPUMemoryControllerUtilization, "Fraction of time the GPU memory was being read or written"},
 	{attributes.HWGPUSpeed, "Frequency of a clock of the GPU"},
 	{attributes.HWPower, "Power that the GPU is drawing"},

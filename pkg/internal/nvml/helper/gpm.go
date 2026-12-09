@@ -16,6 +16,10 @@ const (
 	gpmFP32Util          = 12
 	gpmFP16Util          = 13
 	gpmGR0CtxswActivePct = 174
+
+	// PCIe traffic in MiB/s, averaged over the window between two samples.
+	gpmPCIeTX = 20
+	gpmPCIeRX = 21
 )
 
 var gpmMetrics = [...]struct {
@@ -65,17 +69,26 @@ func (c *collector) freeGPM() {
 }
 
 func (c *collector) sampleGPM(d *device, add func(string, string, *float64)) {
-	if d.previous == 0 || c.now().Sub(d.sampled) < gpmMinInterval {
+	now := c.now()
+	window := now.Sub(d.sampled)
+	if d.previous == 0 || window < gpmMinInterval {
 		return
 	}
 	if c.lib.GpmSampleGet(d.handle, d.current) != nvmlSuccess {
 		return
 	}
-	d.sampled = c.now()
-	request := nvmlGpmMetricsGet{version: gpmVersion, numMetrics: uint32(len(gpmMetrics)), sample1: d.previous, sample2: d.current}
+	d.sampled = now
+	rates := [...]struct {
+		id       uint32
+		transfer *transfer
+	}{{gpmPCIeTX, &d.pcieTX}, {gpmPCIeRX, &d.pcieRX}}
+	request := nvmlGpmMetricsGet{version: gpmVersion, numMetrics: uint32(len(gpmMetrics) + len(rates)), sample1: d.previous, sample2: d.current}
 	d.previous, d.current = d.current, d.previous
 	for i, m := range gpmMetrics {
 		request.metrics[i].metricID = m.id
+	}
+	for i, r := range rates {
+		request.metrics[len(gpmMetrics)+i].metricID = r.id
 	}
 	if c.lib.GpmMetricsGet(&request) != nvmlSuccess {
 		return
@@ -83,5 +96,15 @@ func (c *collector) sampleGPM(d *device, add func(string, string, *float64)) {
 	for i, m := range gpmMetrics {
 		result := &request.metrics[i]
 		add(m.metric, m.kind, scaled(result.nvmlReturn, &result.value, fromPercent))
+	}
+	for i, r := range rates {
+		addRate(r.transfer, &request.metrics[len(gpmMetrics)+i], window)
+	}
+}
+
+// addRate adds the bytes that GPM measured at an average rate in MiB/s over the window.
+func addRate(t *transfer, rate *nvmlGpmMetric, window time.Duration) {
+	if rate.nvmlReturn == nvmlSuccess {
+		t.add(rate.value * bytesPerMiB * window.Seconds())
 	}
 }

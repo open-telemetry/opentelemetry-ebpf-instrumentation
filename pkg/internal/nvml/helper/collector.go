@@ -31,6 +31,10 @@ const (
 
 	// NVML_FI_DEV_MEMORY_TEMP, read through the field values call.
 	fieldMemoryTemperature = 82
+	fieldNVLinkCount       = 91
+	fieldNVLinkTX          = 138
+	fieldNVLinkRX          = 139
+	allLinks               = math.MaxUint32
 
 	eventTypeXidCriticalError = 0x8
 )
@@ -51,6 +55,8 @@ const (
 	memoryErrorCorrected         = 0
 	memoryErrorUncorrected       = 1
 	eccCounterAggregate          = 1
+	pcieCounterTX                = 0
+	pcieCounterRX                = 1
 )
 
 // Factors that convert NVML values to the units of the metrics.
@@ -80,6 +86,12 @@ type device struct {
 	handle            uintptr
 	uuid              string
 	name              string
+
+	// The bytes moved since the helper opened the GPU, and when its PCIe throughput was last read.
+	pcieTX, pcieRX     transfer
+	nvlinkTX, nvlinkRX counter
+	links              bool
+	polled             time.Time
 }
 
 type xidKey struct {
@@ -167,6 +179,8 @@ func (c *collector) openMissing() {
 			c.lib.RegisterEvents(dev.handle, eventTypeXidCriticalError, c.eventSet)
 		}
 		c.initGPM(&dev)
+		dev.polled = c.now()
+		c.readTransfers(&dev, dev.polled)
 		c.devices = append(c.devices, dev)
 	}
 	c.missing = missing
@@ -192,8 +206,14 @@ func (c *collector) openDevice(index uint32) (device, error) {
 	return dev, nil
 }
 
-func (c *collector) sample() sample.Sample {
+// poll reads what NVML does not keep until the next sample.
+func (c *collector) poll() {
 	c.pollUtilization()
+	c.pollTransfers()
+}
+
+func (c *collector) sample() sample.Sample {
+	c.poll()
 	c.countXidErrors()
 
 	out := sample.Sample{DriverVersion: c.driverVersion, DeviceErrors: slices.Clone(c.deviceErrors)}
@@ -250,6 +270,12 @@ func (c *collector) sampleDevice(dev *device) sample.Device {
 	add("hw.temperature", "die", scaled(temperatureCode, &temperature, unchanged))
 	add("hw.temperature", "mem", c.memoryTemperature(h))
 	c.sampleGPM(dev, add)
+	add("hw.gpu.io", "transmit", dev.pcieTX.total())
+	add("hw.gpu.io", "receive", dev.pcieRX.total())
+	if dev.links {
+		add("hw.gpu.interconnect.io", "transmit", dev.nvlinkTX.total())
+		add("hw.gpu.interconnect.io", "receive", dev.nvlinkRX.total())
+	}
 	add("hw.temperature.limit", "high.degraded", scaled(lib.TemperatureThreshold(h, temperatureThresholdSlowdown, &slowdown), &slowdown, unchanged))
 	add("hw.temperature.limit", "high.critical", scaled(lib.TemperatureThreshold(h, temperatureThresholdShutdown, &shutdown), &shutdown, unchanged))
 	add("hw.gpu.speed", "graphics", scaled(lib.ClockInfo(h, clockGraphics, &graphicsClock), &graphicsClock, fromMHz))
@@ -312,10 +338,17 @@ func (c *collector) memory(h uintptr) (used, reserved, total *float64) {
 // memoryTemperature returns nil for GPUs that do not report it, such as most GPUs with GDDR memory.
 func (c *collector) memoryTemperature(h uintptr) *float64 {
 	field := nvmlFieldValue{fieldID: fieldMemoryTemperature}
-	if c.lib.FieldValues(h, 1, &field) != nvmlSuccess || field.nvmlReturn != nvmlSuccess {
+	if c.lib.FieldValues(h, 1, &field) != nvmlSuccess {
 		return nil
 	}
 
+	return field.number()
+}
+
+func (field nvmlFieldValue) number() *float64 {
+	if field.nvmlReturn != nvmlSuccess {
+		return nil
+	}
 	// nvmlValue_t is a union whose member the value type selects.
 	switch field.valueType {
 	case valueTypeUnsignedInt:
