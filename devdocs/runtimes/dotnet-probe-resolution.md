@@ -1,7 +1,7 @@
 # Resolving CoreCLR tracing entry points
 
 `ResolveTraceProbes` locates `EventActivityIdControl` and `WriteEventData` in
-stripped Linux CoreCLR libraries for .NET 6–8 on amd64 and arm64. It returns file
+stripped Linux CoreCLR libraries for .NET 6–10 on amd64 and arm64. It returns file
 offsets for attaching uprobes.
 
 ## Registration layouts
@@ -13,7 +13,7 @@ relocations to the corresponding function pointer:
 | Runtime | Registration | Function pointer relative to the name pointer |
 | --- | --- | --- |
 | .NET 6 | `ECFunc`, using the bare method name | Previous 8-byte slot |
-| .NET 7–8 | QCall `minipal::Entry`, using the `EventPipeInternal_` prefix | Next 8-byte slot |
+| .NET 7–10 | QCall `minipal::Entry`, using the `EventPipeInternal_` prefix | Next 8-byte slot |
 
 The relocation type is `R_X86_64_RELATIVE` on amd64 and `R_AARCH64_RELATIVE` on
 arm64. Each method must resolve to one target backed by an executable ELF load
