@@ -9,6 +9,7 @@ This directory contains documentation for the OBI protocol parsers based on raw 
 - [ISO 8583](iso8583.md) describes financial request and response detection.
 - [Kafka](kafka.md): Kafka protocol parser.
 - [Memcached](memcached.md): Memcached text protocol parser.
+- [MongoDB](mongodb.md): MongoDB commands and legacy wire-protocol operations.
 - [MQTT](mqtt.md): MQTT protocol parser.
 - [NATS](nats.md): NATS protocol parser.
 - [AMQP](amqp.md): AMQP 1.0 protocol parser.

@@ -175,6 +175,9 @@ static __always_inline void tcp_capture_append(tcp_req_t *req, call_protocol_arg
 
     req->len += len;
     req->req_len = req->len;
+    if (!req->is_server && mongo_legacy_request(req->buf, req->len)) {
+        req->mongo_legacy = true;
+    }
     tcp_send_large_buffer(req,
                           &args->pid_conn,
                           (void *)args->u_buf,

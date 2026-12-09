@@ -29,7 +29,7 @@ static __always_inline void tcp_multiplex_record_operation(tcp_req_t *req,
 
     const bool multiplexed = req->flags == k_event_type_tcp_multiplex;
     if (!multiplexed) {
-        const bool candidate = tcp_multiplex_candidate(args);
+        const bool candidate = req->mongo_legacy || tcp_multiplex_candidate(args);
         if (!candidate) {
             return;
         }

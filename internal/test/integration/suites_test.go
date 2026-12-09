@@ -1074,6 +1074,23 @@ func TestSuite_PythonMongo(t *testing.T) {
 	require.NoError(t, compose.Close())
 }
 
+func TestSuite_PythonMongoLegacy(t *testing.T) {
+	for _, tc := range []struct{ name, image string }{
+		{"4.4", "mongo:4.4.29@sha256:52c42cbab240b3c5b1748582cc13ef46d521ddacae002bbbda645cebed270ec0"},
+		{"5.0", "mongo:5.0.31@sha256:54bcd8da3ea5eec561b68c605046c55c6b304387dc4c2bf5b3a5f5064fbb7495"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			compose, err := docker.ComposeSuiteWithOverrides("docker-compose-python-mongo.yml", path.Join(pathOutput, "test-suite-python-mongo-legacy-"+tc.name+".log"), "docker-compose-python-mongo-legacy.yml")
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, compose.Close()) })
+			compose.Env = append(compose.Env, `OTEL_EBPF_OPEN_PORT=8080`, `OTEL_EBPF_EXECUTABLE_PATH=`, `TEST_SERVICE_PORTS=8381:8080`, "LEGACY_MONGO_IMAGE="+tc.image)
+			require.NoError(t, compose.Up())
+			testREDMetricsPythonMongoLegacy(t)
+			runWeaverValidation(t)
+		})
+	}
+}
+
 // mongo shares the client's network namespace, so the client sees a local
 // listener on the server port
 func TestSuite_PythonMongoSameNetNS(t *testing.T) {
