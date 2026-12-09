@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/wiremessage"
 )
 
 const (
@@ -25,10 +26,16 @@ const (
 	// Use the documented maxMessageSizeBytes default as a fixed framing bound.
 	// https://www.mongodb.com/docs/manual/reference/command/hello/#mongodb-data-hello.maxMessageSizeBytes
 	mongoMaxMessageSize = 48_000_000
-	mongoQueryExhaust   = 1 << 6
+	mongoQueryExhaust   = uint32(wiremessage.Exhaust)
 	mongoCursorNotFound = 1
 	mongoQueryFailure   = 2
 )
+
+// OP_QUERY reserves bit 0 and bits 8–31; senders must leave them zero.
+// https://www.mongodb.com/docs/manual/legacy-opcodes/#op_query
+const mongoQueryAllowedFlags = uint32(wiremessage.TailableCursor | wiremessage.SecondaryOK |
+	wiremessage.OplogReplay | wiremessage.NoCursorTimeout | wiremessage.AwaitData |
+	wiremessage.Exhaust | wiremessage.Partial)
 
 // Wire fields: https://www.mongodb.com/docs/manual/legacy-opcodes/
 const (
@@ -171,7 +178,7 @@ func parseMongoLegacyRequest(h msgHeader, body []byte) (mongoLegacyRequest, erro
 	remaining := body[offset:]
 	switch h.OpCode {
 	case mongoOpQuery:
-		if flags & ^uint32(0xfe) != 0 || len(remaining) < 2*int32Size {
+		if flags&^mongoQueryAllowedFlags != 0 || len(remaining) < 2*int32Size {
 			return r, errMongoLegacyFrame
 		}
 		r.exhaust = flags&mongoQueryExhaust != 0
