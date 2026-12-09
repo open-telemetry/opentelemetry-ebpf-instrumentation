@@ -35,7 +35,7 @@ var Metrics = []Metric{
 	{attributes.HWGPUMemoryUtilization, "Fraction of the GPU memory in use"},
 	{attributes.HWGPUSMUtilization, "Fraction of streaming multiprocessors that were busy"},
 	{attributes.HWGPUSMOccupancy, "Active warps as a fraction of the maximum resident warps"},
-	{attributes.HWGPUContextSwitchUtilization, "Fraction of time the GPU spent switching between contexts, for example between processes that share it through time-slicing."},
+	{attributes.HWGPUContextSwitchUtilization, "Fraction of time the GPU spent switching between contexts, for example between processes that share it through time-slicing"},
 	{attributes.HWGPUPipeUtilization, "Fraction of cycles the GPU execution pipeline was active"},
 	{attributes.HWGPUMemoryBandwidthUtilization, "Fraction of available GPU memory bandwidth used"},
 	{attributes.HWGPUIO, "Bytes transferred over PCIe"},

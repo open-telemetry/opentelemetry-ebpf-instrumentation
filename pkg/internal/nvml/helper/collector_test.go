@@ -169,7 +169,7 @@ func TestSample(t *testing.T) {
 	c, err := newCollector(fakeLibrary())
 	require.NoError(t, err)
 
-	c.now = func() time.Time { return c.devices[0].sampled.Add(gpmMinInterval) }
+	c.now = func() time.Time { return c.devices[0].sampled.Add(time.Second) }
 	s := c.sample()
 	assert.Equal(t, "570.86.15", s.DriverVersion)
 	require.Len(t, s.Devices, 1)
@@ -189,8 +189,8 @@ func TestSample(t *testing.T) {
 		"hw.gpu.pipe.utilization/fp32":               0.12,
 		"hw.gpu.pipe.utilization/fp16":               0.13,
 		"hw.gpu.memory.bandwidth.utilization/":       0.10,
-		"hw.gpu.io/transmit":                         gpmPCIeTX * bytesPerMiB * gpmMinInterval.Seconds(),
-		"hw.gpu.io/receive":                          gpmPCIeRX * bytesPerMiB * gpmMinInterval.Seconds(),
+		"hw.gpu.io/transmit":                         gpmPCIeTX * bytesPerMiB,
+		"hw.gpu.io/receive":                          gpmPCIeRX * bytesPerMiB,
 		"hw.gpu.interconnect.io/transmit":            0,
 		"hw.gpu.interconnect.io/receive":             0,
 		"hw.gpu.utilization/encoder":                 0.10,
@@ -253,7 +253,7 @@ func TestSampleWritesEveryMetric(t *testing.T) {
 	c, err := newCollector(fakeLibrary())
 	require.NoError(t, err)
 
-	c.now = func() time.Time { return c.devices[0].sampled.Add(gpmMinInterval) }
+	c.now = func() time.Time { return c.devices[0].sampled.Add(time.Second) }
 	s := c.sample()
 	written := map[string]bool{}
 	for _, v := range s.Devices[0].Values {
@@ -406,7 +406,11 @@ func TestMemoryTemperatureValueTypes(t *testing.T) {
 		{nvmlFieldValue{valueType: valueTypeUnsignedInt, value: 70}, new(70.0)},
 		{nvmlFieldValue{valueType: valueTypeSignedInt, value: uint64(uint32(0xFFFFFFFF))}, new(-1.0)},
 		{nvmlFieldValue{valueType: valueTypeUnsignedLongLong, value: 71}, new(71.0)},
+		{nvmlFieldValue{valueType: valueTypeUnsignedLong, value: 1 << 40}, new(float64(1 << 40))},
 		{nvmlFieldValue{valueType: valueTypeDouble, value: math.Float64bits(72.5)}, new(72.5)},
+		{nvmlFieldValue{valueType: valueTypeDouble, value: math.Float64bits(math.NaN())}, nil},
+		{nvmlFieldValue{valueType: valueTypeDouble, value: math.Float64bits(math.Inf(1))}, nil},
+		{nvmlFieldValue{valueType: valueTypeDouble, value: math.Float64bits(math.Inf(-1))}, nil},
 		{nvmlFieldValue{valueType: valueTypeUnsignedInt, nvmlReturn: nvmlNotSupported}, nil},
 	} {
 		assert.Equal(t, test.expected, test.field.number())
@@ -527,13 +531,17 @@ func TestGPMSamplingWindow(t *testing.T) {
 	c, err := newCollector(lib)
 	require.NoError(t, err)
 	d := &c.devices[0]
-	now := d.sampled.Add(gpmMinInterval - time.Nanosecond)
+	now := d.sampled.Add(gpmMinInterval)
 	c.now = func() time.Time { return now }
 	calls := 0
 	lib.GpmMetricsGet = func(req *nvmlGpmMetricsGet) int32 {
 		calls++
 		assert.EqualValues(t, gpmVersion, req.version)
-		assert.EqualValues(t, len(gpmMetrics)+2, req.numMetrics, "the gauges and the two PCIe rates")
+		if req.metrics[0].metricID == gpmGR0CtxswActivePct {
+			assert.EqualValues(t, 1, req.numMetrics)
+		} else {
+			assert.EqualValues(t, len(gpmMetrics)+2, req.numMetrics)
+		}
 		for i := range req.numMetrics {
 			if req.metrics[i].metricID == gpmGR0CtxswActivePct {
 				req.metrics[i].nvmlReturn = nvmlNotSupported
@@ -548,7 +556,59 @@ func TestGPMSamplingWindow(t *testing.T) {
 	values = valuesOf(c.sampleDevice(d).Values)
 	assert.Contains(t, values, "hw.gpu.sm.occupancy/")
 	assert.NotContains(t, values, "hw.gpu.context_switch.utilization/")
+	assert.Equal(t, 2, calls)
+}
+
+func TestGPMGaugeRetention(t *testing.T) {
+	lib := fakeLibrary()
+	c, err := newCollector(lib)
+	require.NoError(t, err)
+	d := &c.devices[0]
+	now := d.sampled.Add(time.Second)
+	c.now = func() time.Time { return now }
+	first := valuesOf(c.sampleDevice(d).Values)
+
+	calls := 0
+	lib.GpmSampleGet = func(uintptr, uintptr) int32 {
+		calls++
+		return nvmlNotSupported
+	}
+	now = now.Add(99 * time.Millisecond)
+	early := valuesOf(c.sampleDevice(d).Values)
+	assert.Zero(t, calls)
+	for _, key := range []string{"hw.gpu.sm.utilization/", "hw.gpu.context_switch.utilization/", "hw.gpu.io/receive", "hw.gpu.io/transmit"} {
+		require.Contains(t, first, key)
+		require.Contains(t, early, key)
+		assert.Equal(t, first[key], early[key])
+	}
+
+	now = now.Add(time.Second)
+	failed := valuesOf(c.sampleDevice(d).Values)
 	assert.Equal(t, 1, calls)
+	assert.NotContains(t, failed, "hw.gpu.sm.utilization/")
+	assert.NotContains(t, failed, "hw.gpu.context_switch.utilization/")
+}
+
+func TestGPMDriverRejectsContextSwitchMetric(t *testing.T) {
+	lib := fakeLibrary()
+	read := lib.GpmMetricsGet
+	lib.GpmMetricsGet = func(req *nvmlGpmMetricsGet) int32 {
+		for i := range req.numMetrics {
+			if req.metrics[i].metricID == gpmGR0CtxswActivePct {
+				return nvmlNotSupported
+			}
+		}
+		return read(req)
+	}
+	c, err := newCollector(lib)
+	require.NoError(t, err)
+	now := c.devices[0].sampled.Add(time.Second)
+	c.now = func() time.Time { return now }
+	values := valuesOf(c.sample().Devices[0].Values)
+	assert.NotContains(t, values, "hw.gpu.context_switch.utilization/")
+	assert.Equal(t, float64(gpmSMUtil)*fromPercent, values["hw.gpu.sm.utilization/"])
+	assert.Equal(t, float64(gpmPCIeTX*bytesPerMiB), values["hw.gpu.io/transmit"])
+	assert.Equal(t, float64(gpmPCIeRX*bytesPerMiB), values["hw.gpu.io/receive"])
 }
 
 func TestGPMUnsupportedDevice(t *testing.T) {
@@ -557,7 +617,10 @@ func TestGPMUnsupportedDevice(t *testing.T) {
 	lib.GpmSampleAlloc = func(*uintptr) int32 { t.Fatal("allocated unsupported GPM sample"); return nvmlNotSupported }
 	c, err := newCollector(lib)
 	require.NoError(t, err)
-	assert.NotContains(t, valuesOf(c.sample().Devices[0].Values), "hw.gpu.sm.utilization/")
+	values := valuesOf(c.sample().Devices[0].Values)
+	assert.NotContains(t, values, "hw.gpu.sm.utilization/")
+	assert.NotContains(t, values, "hw.gpu.io/transmit")
+	assert.NotContains(t, values, "hw.gpu.io/receive")
 }
 
 func TestNVLinkRequiresLinks(t *testing.T) {
@@ -577,7 +640,7 @@ func TestNVLinkRequiresLinks(t *testing.T) {
 		}
 		c, err := newCollector(lib)
 		require.NoError(t, err)
-		c.now = func() time.Time { return c.devices[0].sampled.Add(gpmMinInterval) }
+		c.now = func() time.Time { return c.devices[0].sampled.Add(time.Second) }
 		values := valuesOf(c.sample().Devices[0].Values)
 		assert.NotContains(t, values, "hw.gpu.interconnect.io/transmit")
 		assert.NotContains(t, values, "hw.gpu.interconnect.io/receive")
@@ -585,8 +648,32 @@ func TestNVLinkRequiresLinks(t *testing.T) {
 	}
 }
 
-func TestNonFiniteGPMReadings(t *testing.T) {
-	for _, invalid := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+func TestNVLinkTrafficAfterLinkCountReadFails(t *testing.T) {
+	lib := fakeLibrary()
+	c, err := newCollector(lib)
+	require.NoError(t, err)
+
+	read := lib.FieldValues
+	lib.FieldValues = func(h uintptr, count int32, first *nvmlFieldValue) int32 {
+		result := read(h, count, first)
+		fields := unsafe.Slice(first, count)
+		for i := range fields {
+			switch fields[i].fieldID {
+			case fieldNVLinkCount:
+				fields[i].nvmlReturn = nvmlNotSupported
+			case fieldNVLinkTX, fieldNVLinkRX:
+				fields[i].value++
+			}
+		}
+		return result
+	}
+	values := valuesOf(c.sample().Devices[0].Values)
+	assert.Equal(t, float64(bytesPerKiB), values["hw.gpu.interconnect.io/transmit"])
+	assert.Equal(t, float64(bytesPerKiB), values["hw.gpu.interconnect.io/receive"])
+}
+
+func TestInvalidGPMReadings(t *testing.T) {
+	for _, invalid := range []float64{-1, math.NaN(), math.Inf(1), math.Inf(-1)} {
 		t.Run(fmt.Sprint(invalid), func(t *testing.T) {
 			lib := fakeLibrary()
 			reading := invalid
@@ -620,17 +707,37 @@ func TestNonFiniteGPMReadings(t *testing.T) {
 			values = valuesOf(c.sample().Devices[0].Values)
 			assert.InDelta(t, 0.25, values["hw.gpu.sm.utilization/"], 0)
 			assert.InDelta(t, 25*bytesPerMiB, values["hw.gpu.io/transmit"], 0)
+
+			reading = invalid
+			now = now.Add(time.Second)
+			values = valuesOf(c.sample().Devices[0].Values)
+			assert.NotContains(t, values, "hw.gpu.sm.utilization/")
+			assert.InDelta(t, 25*bytesPerMiB, values["hw.gpu.io/transmit"], 0)
+			assert.InDelta(t, 3*bytesPerMiB, values["hw.gpu.io/receive"], 0)
 		})
 	}
+}
+
+func TestGPMWindowEndsWhenSampleReadCompletes(t *testing.T) {
+	lib := fakeLibrary()
+	c, err := newCollector(lib)
+	require.NoError(t, err)
+	d := &c.devices[0]
+	now := d.sampled.Add(time.Second)
+	c.now = func() time.Time { return now }
+	lib.GpmSampleGet = func(uintptr, uintptr) int32 {
+		now = now.Add(10 * time.Millisecond)
+		return nvmlSuccess
+	}
+
+	values := valuesOf(c.sampleDevice(d).Values)
+	assert.Equal(t, now, d.sampled)
+	assert.InDelta(t, gpmPCIeTX*bytesPerMiB*1.010, values["hw.gpu.io/transmit"], 1)
 }
 
 // GPM reports the PCIe traffic as average rates, which add up to the bytes moved over each window.
 func TestPCIeTrafficFromGPMRates(t *testing.T) {
 	lib := fakeLibrary()
-	lib.PcieThroughput = func(uintptr, int32, *uint32) int32 {
-		t.Error("read the PCIe throughput of a GPU with GPM")
-		return nvmlNotSupported
-	}
 	fail := false
 	lib.GpmMetricsGet = func(req *nvmlGpmMetricsGet) int32 {
 		if fail {
@@ -662,31 +769,6 @@ func TestPCIeTrafficFromGPMRates(t *testing.T) {
 	values := valuesOf(c.sampleDevice(&c.devices[0]).Values)
 	assert.InDelta(t, 1000*bytesPerMiB*5.0, values["hw.gpu.io/transmit"], 1)
 	assert.InDelta(t, 500*bytesPerMiB*5.0, values["hw.gpu.io/receive"], 1)
-}
-
-// Without GPM, the throughput that NVML measures at each poll counts for the time since the previous poll.
-func TestPCIeThroughputWithoutGPM(t *testing.T) {
-	lib := fakeLibrary()
-	lib.GpmQueryDeviceSupport = func(uintptr, *nvmlGpmSupport) int32 { return nvmlSuccess }
-	lib.PcieThroughput = func(_ uintptr, counter int32, kbPerSecond *uint32) int32 {
-		*kbPerSecond = map[int32]uint32{pcieCounterTX: 2000, pcieCounterRX: 1000}[counter]
-		return nvmlSuccess
-	}
-
-	c, err := newCollector(lib)
-	require.NoError(t, err)
-	now := c.devices[0].polled
-	c.now = func() time.Time { return now }
-
-	values := valuesOf(c.sample().Devices[0].Values)
-	assert.InDelta(t, 0.0, values["hw.gpu.io/transmit"], 1e-9)
-
-	now = now.Add(time.Second)
-	c.poll()
-	now = now.Add(500 * time.Millisecond)
-	values = valuesOf(c.sample().Devices[0].Values)
-	assert.InDelta(t, 2000*bytesPerKB*1.5, values["hw.gpu.io/transmit"], 1e-6)
-	assert.InDelta(t, 1000*bytesPerKB*1.5, values["hw.gpu.io/receive"], 1e-6)
 }
 
 // The NVLink totals are read at every poll, so a 32-bit one that wraps around between two samples still adds up.
@@ -729,6 +811,7 @@ func TestCounterUpdate(t *testing.T) {
 		"no reading":               {nil, nil},
 		"first reading":            {[]nvmlFieldValue{read(valueTypeUnsignedLongLong, 1<<40)}, new(0.0)},
 		"64-bit grows":             {[]nvmlFieldValue{read(valueTypeUnsignedLongLong, 10), read(valueTypeUnsignedLongLong, 25)}, new(15.0)},
+		"unsigned long grows":      {[]nvmlFieldValue{read(valueTypeUnsignedLong, 10), read(valueTypeUnsignedLong, 1<<40+10)}, new(float64(1 << 40))},
 		"64-bit starts over":       {[]nvmlFieldValue{read(valueTypeUnsignedLongLong, 10), read(valueTypeUnsignedLongLong, 4)}, new(4.0)},
 		"32-bit wraps":             {[]nvmlFieldValue{read(valueTypeUnsignedInt, math.MaxUint32-1), read(valueTypeUnsignedInt, 3)}, new(5.0)},
 		"32-bit ignores high bits": {[]nvmlFieldValue{read(valueTypeUnsignedInt, 1<<32|7), read(valueTypeUnsignedInt, 9)}, new(2.0)},

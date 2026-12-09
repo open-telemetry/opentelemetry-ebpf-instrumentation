@@ -405,14 +405,24 @@ Notes on what the values mean:
   are no longer reported.
 - SM utilization, occupancy, pipeline utilization and memory bandwidth utilization
   use NVML GPM on supported Hopper or newer GPUs with driver R520 or newer.
-  These ratios average activity between samples at least 100 ms apart. On older
-  GPUs such as the L4, use dcgm-exporter with a counters file containing only
-  the required `DCGM_FI_PROF_*` fields.
-- PCIe byte counters add up the rate that NVML measures: the average over each
-  sample window through GPM on the GPUs that support it, and otherwise the
-  throughput over 20 ms read at every poll, at least once a second, which
-  estimates the traffic between polls. That throughput needs a Maxwell or newer
-  GPU and is not reported in vGPU guests. Interconnect byte counters cover
+  These ratios average activity between samples more than 100 ms apart. The
+  helper takes a baseline when it opens the GPU. With the default 30-second
+  interval, the first ratio covers those first 30 seconds and appears at the
+  end of that interval. On older GPUs such as the L4, use dcgm-exporter with
+  a counters file containing only the required `DCGM_FI_PROF_*` fields.
+- `hw.gpu.context_switch.utilization` is the fraction of the GPM sample
+  window that graphics engine 0 spent switching between contexts.
+- For `hw.gpu.pipe.utilization`, the `fp16`, `fp32`, and `fp64` labels
+  measure non-tensor math at each precision. Tensor Core operations,
+  including FP16 tensor operations, appear under `tensor`.
+- Exporters report the latest GPM ratio. If the helper completes several
+  sampling windows between exports, only the last window reaches the
+  exporter. If several exports occur within one window, they can report the
+  same ratio.
+- PCIe byte counters require NVML GPM. For each direction, OBI multiplies the
+  average transfer rate reported by NVML by the time the helper measures
+  between completed sample reads. OBI adds that byte estimate to the counter.
+- Interconnect byte counters cover
   payload across all NVLink links on GPUs that report at least one link, read
   at every poll so that a 32-bit total that wraps around still adds up.
 - `hw.gpu.memory.controller.utilization` is the fraction of the last sample
@@ -438,8 +448,7 @@ Notes on what the values mean:
 - `hw.gpu.clock.throttled` reports `1` for each reason that currently limits
   the clocks of the GPU and `0` for the others.
 - `process.gpu.utilization` is the average utilization of the process since
-  the previous reading. The other utilization metrics are what the GPU
-  reports when it is read.
+  the previous reading.
 
 Every metric carries `hw.id` and `hw.name`. For NVIDIA, `hw.id` is the NVML
 identifier of the GPU, such as `GPU-4dd8a2f9-1c57-6a0b-9d3e-2f5b7c8e9a10`. It

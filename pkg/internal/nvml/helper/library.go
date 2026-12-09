@@ -145,7 +145,6 @@ type library struct {
 	ThrottleReasons      func(device uintptr, reasons *uint64) int32                                              `nvml:"nvmlDeviceGetCurrentClocksEventReasons,nvmlDeviceGetCurrentClocksThrottleReasons"`
 	ECCErrors            func(device uintptr, errorType, counterType int32, count *uint64) int32                  `nvml:"nvmlDeviceGetTotalEccErrors"`
 	PCIeReplays          func(device uintptr, count *uint32) int32                                                `nvml:"nvmlDeviceGetPcieReplayCounter"`
-	PcieThroughput       func(device uintptr, counter int32, kbPerSecond *uint32) int32                           `nvml:"nvmlDeviceGetPcieThroughput"`
 	FieldValues          func(device uintptr, count int32, values *nvmlFieldValue) int32                          `nvml:"nvmlDeviceGetFieldValues"`
 	RemappedRows         func(device uintptr, corrected, uncorrected, pending, failed *uint32) int32              `nvml:"nvmlDeviceGetRemappedRows"`
 	ComputeProcesses     func(device uintptr, count *uint32, infos *nvmlProcessInfo) int32                        `nvml:"nvmlDeviceGetComputeRunningProcesses_v3,nvmlDeviceGetComputeRunningProcesses_v2"`

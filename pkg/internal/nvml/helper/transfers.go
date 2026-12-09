@@ -3,10 +3,7 @@
 
 package main
 
-import "time"
-
 const (
-	bytesPerKB  = 1000
 	bytesPerKiB = 1024
 	bytesPerMiB = 1 << 20
 )
@@ -47,7 +44,7 @@ func (c *counter) update(field nvmlFieldValue, unit float64) {
 	switch field.valueType {
 	case valueTypeUnsignedInt:
 		value = uint64(uint32(value))
-	case valueTypeUnsignedLongLong:
+	case valueTypeUnsignedLong, valueTypeUnsignedLongLong:
 	default:
 		return
 	}
@@ -72,45 +69,24 @@ func (c *counter) increment(value uint64, valueType uint32) uint64 {
 	return value - c.last
 }
 
-// pollTransfers reads the bytes that the GPUs moved since the previous poll.
+// pollTransfers reads the NVLink bytes that the GPUs moved since the previous poll.
 func (c *collector) pollTransfers() {
-	now := c.now()
 	for i := range c.devices {
-		c.readTransfers(&c.devices[i], now)
+		c.readTransfers(&c.devices[i])
 	}
 }
 
-func (c *collector) readTransfers(d *device, now time.Time) {
+func (c *collector) readTransfers(d *device) {
 	fields := [...]nvmlFieldValue{
 		{fieldID: fieldNVLinkCount},
 		{fieldID: fieldNVLinkTX, scopeID: allLinks},
 		{fieldID: fieldNVLinkRX, scopeID: allLinks},
 	}
 	if c.lib.FieldValues(d.handle, int32(len(fields)), &fields[0]) == nvmlSuccess {
-		links := fields[0].number()
-		d.links = links != nil && *links > 0
+		if links := fields[0].number(); links != nil {
+			d.links = *links > 0
+		}
 		d.nvlinkTX.update(fields[1], bytesPerKiB)
 		d.nvlinkRX.update(fields[2], bytesPerKiB)
-	}
-
-	// GPM measures the PCIe traffic of the GPUs that support it over whole sample windows.
-	if d.previous == 0 {
-		c.readPCIeThroughput(d, now)
-	}
-}
-
-// readPCIeThroughput adds the PCIe traffic since the previous poll, at the rate
-// that NVML measures now over 20 ms. NVML also keeps PCIe byte totals, but in
-// 32-bit fields that wrap around several times a second under load.
-func (c *collector) readPCIeThroughput(d *device, now time.Time) {
-	elapsed := now.Sub(d.polled).Seconds()
-	d.polled = now
-
-	var kbPerSecond uint32
-	if c.lib.PcieThroughput(d.handle, pcieCounterTX, &kbPerSecond) == nvmlSuccess {
-		d.pcieTX.add(float64(kbPerSecond) * bytesPerKB * elapsed)
-	}
-	if c.lib.PcieThroughput(d.handle, pcieCounterRX, &kbPerSecond) == nvmlSuccess {
-		d.pcieRX.add(float64(kbPerSecond) * bytesPerKB * elapsed)
 	}
 }

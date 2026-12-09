@@ -28,7 +28,6 @@ var gpmMetrics = [...]struct {
 }{
 	{gpmSMUtil, "hw.gpu.sm.utilization", ""},
 	{gpmSMOccupancy, "hw.gpu.sm.occupancy", ""},
-	{gpmGR0CtxswActivePct, "hw.gpu.context_switch.utilization", ""},
 	{gpmTensorUtil, "hw.gpu.pipe.utilization", "tensor"},
 	{gpmFP64Util, "hw.gpu.pipe.utilization", "fp64"},
 	{gpmFP32Util, "hw.gpu.pipe.utilization", "fp32"},
@@ -68,15 +67,19 @@ func (c *collector) freeGPM() {
 	}
 }
 
-func (c *collector) sampleGPM(d *device, add func(string, string, *float64)) {
-	now := c.now()
-	window := now.Sub(d.sampled)
-	if d.previous == 0 || window < gpmMinInterval {
+func (c *collector) sampleGPM(d *device) {
+	if d.previous == 0 || c.now().Sub(d.sampled) <= gpmMinInterval {
 		return
 	}
+
+	// A scheduled read replaces the gauges, including when NVML reports none.
+	d.gpmGauges = d.gpmGauges[:0]
+	add := appender(&d.gpmGauges)
 	if c.lib.GpmSampleGet(d.handle, d.current) != nvmlSuccess {
 		return
 	}
+	now := c.now()
+	window := now.Sub(d.sampled)
 	d.sampled = now
 	rates := [...]struct {
 		id       uint32
@@ -99,6 +102,14 @@ func (c *collector) sampleGPM(d *device, add func(string, string, *float64)) {
 	}
 	for i, r := range rates {
 		addRate(r.transfer, &request.metrics[len(gpmMetrics)+i], window)
+	}
+
+	// Older drivers may reject a whole request containing the newer GR0 metric.
+	request.numMetrics = 1
+	request.metrics[0] = nvmlGpmMetric{metricID: gpmGR0CtxswActivePct}
+	if c.lib.GpmMetricsGet(&request) == nvmlSuccess {
+		result := &request.metrics[0]
+		add("hw.gpu.context_switch.utilization", "", scaled(result.nvmlReturn, &result.value, fromPercent))
 	}
 }
 

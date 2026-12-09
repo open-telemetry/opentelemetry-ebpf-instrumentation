@@ -43,6 +43,7 @@ const (
 const (
 	valueTypeDouble           = 0
 	valueTypeUnsignedInt      = 1
+	valueTypeUnsignedLong     = 2
 	valueTypeUnsignedLongLong = 3
 	valueTypeSignedInt        = 5
 
@@ -55,8 +56,6 @@ const (
 	memoryErrorCorrected         = 0
 	memoryErrorUncorrected       = 1
 	eccCounterAggregate          = 1
-	pcieCounterTX                = 0
-	pcieCounterRX                = 1
 )
 
 // Factors that convert NVML values to the units of the metrics.
@@ -83,15 +82,15 @@ var throttleReasons = []struct {
 type device struct {
 	previous, current uintptr
 	sampled           time.Time
+	gpmGauges         []sample.Value
 	handle            uintptr
 	uuid              string
 	name              string
 
-	// The bytes moved since the helper opened the GPU, and when its PCIe throughput was last read.
+	// The bytes moved since the helper opened the GPU.
 	pcieTX, pcieRX     transfer
 	nvlinkTX, nvlinkRX counter
 	links              bool
-	polled             time.Time
 }
 
 type xidKey struct {
@@ -179,8 +178,7 @@ func (c *collector) openMissing() {
 			c.lib.RegisterEvents(dev.handle, eventTypeXidCriticalError, c.eventSet)
 		}
 		c.initGPM(&dev)
-		dev.polled = c.now()
-		c.readTransfers(&dev, dev.polled)
+		c.readTransfers(&dev)
 		c.devices = append(c.devices, dev)
 	}
 	c.missing = missing
@@ -269,7 +267,8 @@ func (c *collector) sampleDevice(dev *device) sample.Device {
 	temperatureCode := lib.Temperature(h, temperatureSensorGPU, &temperature)
 	add("hw.temperature", "die", scaled(temperatureCode, &temperature, unchanged))
 	add("hw.temperature", "mem", c.memoryTemperature(h))
-	c.sampleGPM(dev, add)
+	c.sampleGPM(dev)
+	out.Values = append(out.Values, dev.gpmGauges...)
 	add("hw.gpu.io", "transmit", dev.pcieTX.total())
 	add("hw.gpu.io", "receive", dev.pcieRX.total())
 	if dev.links {
@@ -355,10 +354,14 @@ func (field nvmlFieldValue) number() *float64 {
 		return new(float64(uint32(field.value)))
 	case valueTypeSignedInt:
 		return new(float64(int32(uint32(field.value))))
-	case valueTypeUnsignedLongLong:
+	case valueTypeUnsignedLong, valueTypeUnsignedLongLong:
 		return new(float64(field.value))
 	case valueTypeDouble:
-		return new(math.Float64frombits(field.value))
+		value := math.Float64frombits(field.value)
+		if math.IsNaN(value) || math.IsInf(value, 0) {
+			return nil
+		}
+		return &value
 	default:
 		return nil
 	}
@@ -519,14 +522,14 @@ func appender(values *[]sample.Value) func(metric, kind string, value *float64) 
 }
 
 // scaled returns the value that an NVML call wrote, converted to the unit of
-// its metric, or nil for a failed call or a non-finite result.
+// its metric, or nil for a failed call, a negative result, or a non-finite result.
 func scaled[T uint32 | uint64 | float64](code int32, value *T, factor float64) *float64 {
 	if code != nvmlSuccess {
 		return nil
 	}
 
 	v := float64(*value) * factor
-	if math.IsNaN(v) || math.IsInf(v, 0) {
+	if v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
 		return nil
 	}
 	return &v
