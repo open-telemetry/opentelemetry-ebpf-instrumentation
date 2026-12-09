@@ -371,13 +371,9 @@ static __always_inline tp_info_pid_t *find_parent_trace(const pid_connection_inf
                                                         u16 orig_dport,
                                                         const tp_info_t *wire_tp,
                                                         u64 request_ts) {
-#ifdef OBI_DOTNET_CONTEXT
-    if (dotnet_process_active(pid_tgid)) {
+    if (dotnet_context_active(pid_tgid)) {
         return dotnet_parent_trace(pid_tgid, wire_tp, request_ts);
     }
-#else
-    (void)request_ts;
-#endif
     const u32 rust_pid = obi_pid(pid_tgid);
     const rust_capabilities_t *rust = rust_process_capabilities(rust_pid);
     const rust_thread_state_t *rust_thread =
