@@ -281,7 +281,6 @@ spans:
           messaging.destination.temporary: Redis channels have no temporary flag
           messaging.destination.anonymous: Redis channels are named
           messaging.consumer.group.name: Redis Pub/Sub has no consumer groups
-          messaging.client.id: the receive return does not identify the client ID
           messaging.batch.message_count: each receive returns a single message
           error.type: only successful message returns are captured
     kind: client
