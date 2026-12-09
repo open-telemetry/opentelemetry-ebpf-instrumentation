@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"cmp"
 	"debug/elf"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"slices"
@@ -42,7 +41,7 @@ type TraceProbes struct {
 // ResolveTraceProbes accepts the Linux amd64 and arm64 QCall layouts used by .NET 6–8.
 // Missing, ambiguous, or non-executable targets leave both offsets unset.
 func ResolveTraceProbes(file *elf.File) (TraceProbes, error) {
-	if file.Class != elf.ELFCLASS64 || file.Data != elf.ELFDATA2LSB || (file.Machine != elf.EM_X86_64 && file.Machine != elf.EM_AARCH64) || file.Type != elf.ET_DYN {
+	if file.Class != elf.ELFCLASS64 || (file.Machine != elf.EM_X86_64 && file.Machine != elf.EM_AARCH64) || file.Type != elf.ET_DYN {
 		return TraceProbes{}, errors.New("CoreCLR tracing requires a Linux amd64 or arm64 shared library")
 	}
 	clrResolverMu.Lock()
@@ -148,9 +147,9 @@ func clrRelocations(file *elf.File, count int, scratch []byte) (clrRelocationInd
 			return clrRelocationIndex{}, fmt.Errorf("reading CoreCLR relocations: %w", err)
 		}
 		for len(data) >= clrRelaSize {
-			address := binary.LittleEndian.Uint64(data)
-			info := binary.LittleEndian.Uint64(data[8:])
-			value := binary.LittleEndian.Uint64(data[16:])
+			address := file.ByteOrder.Uint64(data)
+			info := file.ByteOrder.Uint64(data[8:])
+			value := file.ByteOrder.Uint64(data[16:])
 			if info == relative {
 				index.entries = append(index.entries, clrRelocation{address: address, value: value})
 			}
