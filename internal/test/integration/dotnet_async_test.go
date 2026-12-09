@@ -53,6 +53,8 @@ func TestDotnetAsyncContext(t *testing.T) {
 		{6, "mcr.microsoft.com/dotnet/aspnet:6.0@sha256:e70c493f8af7f95bf459cb2b15c7e7a6173228929c2b7a9a6836b19377890e78"},
 		{7, "mcr.microsoft.com/dotnet/aspnet:7.0@sha256:c7d9ee6cd01afe9aa80642e577c7cec9f5d87f88e5d70bd36fd61072079bc55b"},
 		{8, "mcr.microsoft.com/dotnet/aspnet:8.0.33@sha256:b14a41431d252c640aae69b52320e512050fc53bafcb5012b97ccb9ca173c2d5"},
+		{9, "mcr.microsoft.com/dotnet/aspnet:9.0-bookworm-slim@sha256:22db800f670f4c21327f463df2a0bc8f0947b44f58c13e582ab4ed7e34310f3e"},
+		{10, "mcr.microsoft.com/dotnet/aspnet:10.0-noble@sha256:e4f02c02f087efd118ac2d279306df7ef2c686945dd9e42e53a5666564830cd7"},
 	} {
 		t.Run(strconv.Itoa(runtime.version), func(t *testing.T) {
 			compose, err := docker.ComposeSuite("docker-compose-dotnet-async.yml", path.Join(pathOutput, fmt.Sprintf("dotnet-async-%d.log", runtime.version)))
