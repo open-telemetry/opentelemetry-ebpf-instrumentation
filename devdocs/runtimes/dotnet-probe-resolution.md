@@ -3,6 +3,22 @@
 `ResolveTraceProbes` reads allocated ELF relocation and non-executable data
 sections to locate the native EventPipe entry points in stripped CoreCLR builds.
 
+The resolver accepts little-endian ELF64 shared libraries for amd64 and arm64.
+It reads `R_X86_64_RELATIVE` or `R_AARCH64_RELATIVE` relocations according to the
+ELF machine. Both architectures use the .NET 6 ECFunc and .NET 7–8 QCall
+registration layouts; no symbol table is required.
+
+Official arm64 binaries resolve to these file offsets:
+
+| CoreCLR | Activity control | Event writing |
+| --- | --- | --- |
+| 6.0.36 | `0x321060` | `0x3212fc` |
+| 7.0.20 | `0x303cbc` | `0x303f60` |
+| 8.0.33 | `0x30ecb8` | `0x30eea0` |
+
+Resolving offsets does not qualify runtime propagation. That requires loading and
+attaching the probes on an arm64 kernel and checking exported parent chains.
+
 ## Budget
 
 The resolver uses a 64 MiB aggregate input budget and a 64 MiB bulk allocation
