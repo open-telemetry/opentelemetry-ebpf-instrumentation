@@ -317,6 +317,7 @@ func captureRuntimes(cfg *obi.Config) schema.CaptureRuntimes {
 		Rust: schema.Runtime{
 			Enabled: cfg.Rust.Enabled,
 		},
+		Dotnet: schema.DotnetRuntime{Enabled: cfg.Dotnet.Enabled},
 	}
 }
 

@@ -1,0 +1,37 @@
+file_format: "1.0"
+log_level: debug
+tracer_provider:
+  sampler:
+    always_on:
+  processors:
+    - batch:
+        schedule_delay: 1
+        exporter:
+          otlp_http:
+            endpoint: http://localhost:18418
+extensions:
+  obi:
+    version: "2.0"
+    capture:
+      policy:
+        default_action: exclude
+        poll_interval: 500ms
+      rules:
+        - action: include
+          match:
+            process:
+              open_ports: "5081"
+      runtimes:
+        dotnet:
+          enabled: true
+      engine:
+        batching:
+          batch_timeout: 10ms
+          wakeup_len: 1
+        propagation:
+          context_propagation: headers
+          disable_black_box_cp: true
+    enrich:
+      enrichers:
+        kubernetes:
+          mode: disabled

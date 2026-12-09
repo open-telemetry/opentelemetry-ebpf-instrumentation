@@ -5,10 +5,16 @@ package schema // import "go.opentelemetry.io/obi/internal/config/schema"
 
 // CaptureRuntimes groups language runtime capture settings.
 type CaptureRuntimes struct {
-	Go     GoRuntime   `yaml:"go"`
-	NodeJS Runtime     `yaml:"nodejs"`
-	Java   JavaRuntime `yaml:"java"`
-	Rust   Runtime     `yaml:"rust"`
+	Go     GoRuntime     `yaml:"go"`
+	NodeJS Runtime       `yaml:"nodejs"`
+	Java   JavaRuntime   `yaml:"java"`
+	Rust   Runtime       `yaml:"rust"`
+	Dotnet DotnetRuntime `yaml:"dotnet"`
+}
+
+// DotnetRuntime controls the diagnostic and native bridge used for async tracing.
+type DotnetRuntime struct {
+	Enabled bool `yaml:"enabled"`
 }
 
 // Runtime describes generic language runtime capture settings.

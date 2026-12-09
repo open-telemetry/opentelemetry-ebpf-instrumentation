@@ -2045,6 +2045,11 @@
             "filter": {}
           }
         },
+        "dotnet": {
+          "$ref": "#/$defs/DotnetRuntime",
+          "description": "Experimental .NET 6–8 async tracing on Linux amd64. Disabled by default.",
+          "default": { "enabled": false }
+        },
         "rust": {
           "$ref": "#/$defs/RustRuntime",
           "description": "Experimental Rust runtime instrumentation controls: Tokio task tracking and Rustls plaintext capture.\nIf omitted, both features are disabled.\n",
@@ -2052,6 +2057,16 @@
             "enabled": false,
             "filter": {}
           }
+        }
+      }
+    },
+    "DotnetRuntime": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false
         }
       }
     },

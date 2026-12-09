@@ -78,6 +78,8 @@ typedef struct http_info {
     enum parent_status parent_status;
     enum event_source_type event_source;
     u8 response_observation;
+    u8 runtime_trace;
+    u8 _pad_runtime[7];
 } http_info_t;
 
 static __always_inline bool still_responding(const http_info_t *info) {

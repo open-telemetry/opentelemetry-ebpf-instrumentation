@@ -74,6 +74,7 @@ type Tracer struct {
 	rustRuntime      *rustController
 	rustOffHint      sync.Once
 	pythonExceptions *pythonExceptionController
+	dotnetRuntime    *dotnetController
 }
 
 func tlog() *slog.Logger {
@@ -105,6 +106,7 @@ func New(pidFilter ebpfcommon.ServiceFilter, cfg *obi.Config, metrics imetrics.R
 	tracer.pythonRuntime = newPythonRuntimeController(tracer)
 	tracer.rustRuntime = newRustController(tracer)
 	tracer.pythonExceptions = newPythonExceptionController(tracer)
+	tracer.dotnetRuntime = newDotnetController(tracer)
 	return tracer
 }
 
@@ -131,6 +133,9 @@ func (p *Tracer) rebuildValidPids() error {
 }
 
 func (p *Tracer) AllowPID(pid app.PID, ns uint32, fi *exec.FileInfo) {
+	if p.dotnetRuntime != nil {
+		p.dotnetRuntime.allow(pid, ns, fi)
+	}
 	if generation := ensureJVMRuntimeMetricGeneration(fi); generation != 0 {
 		p.jvmGenerations.Store(pid, generation)
 	}
@@ -207,6 +212,13 @@ func ensureJVMRuntimeMetricGeneration(fi *exec.FileInfo) uint64 {
 }
 
 func (p *Tracer) BlockPID(pid app.PID, ns uint32) {
+	if p.dotnetRuntime != nil {
+		p.dotnetRuntime.block(pid, nil)
+	}
+	p.blockPID(pid, ns)
+}
+
+func (p *Tracer) blockPID(pid app.PID, ns uint32) {
 	if p.rustRuntime != nil {
 		p.rustRuntime.block(pid, nil)
 	}
@@ -237,12 +249,15 @@ func (p *Tracer) BlockPID(pid app.PID, ns uint32) {
 	}
 }
 
-// BlockPIDLifecycle removes Python state only for the matching process lifecycle.
+// BlockPIDLifecycle removes runtime state only for the matching process lifecycle.
 func (p *Tracer) BlockPIDLifecycle(pid app.PID, ns uint32, lifecycle *exec.FileInfo) {
+	if p.dotnetRuntime != nil {
+		p.dotnetRuntime.block(pid, lifecycle)
+	}
 	if p.pythonRuntime != nil {
 		p.pythonRuntime.block(pid, ns, lifecycle)
 	}
-	p.BlockPID(pid, ns)
+	p.blockPID(pid, ns)
 }
 
 func (p *Tracer) LoadSpecs() ([]*ebpfcommon.SpecBundle, error) {
@@ -257,6 +272,11 @@ func (p *Tracer) LoadSpecs() ([]*ebpfcommon.SpecBundle, error) {
 	}
 
 	ebpfcommon.FixupSpec(spec, p.cfg.EBPF.OverrideBPFLoopEnabled)
+	if p.cfg.Dotnet.Enabled {
+		spec.Maps["dotnet_processes"].MaxEntries = 4096
+		spec.Maps["dotnet_threads"].MaxEntries = 8192
+		spec.Maps["dotnet_contexts"].MaxEntries = 8192
+	}
 	if !p.exceptionsEnabled() {
 		ebpfcommon.ShrinkPythonExceptionMaps(spec)
 	}
@@ -338,6 +358,7 @@ func (p *Tracer) constants(eventsRingBufSize uint32) map[string]any {
 	}
 
 	m["g_traces_ctx_v1_enabled"] = p.traceCtxMapEnabled
+	m["g_bpf_dotnet_enabled"] = p.cfg.Dotnet.Enabled
 
 	return m
 }
@@ -352,6 +373,9 @@ func (p *Tracer) AddCloser(c ...io.Closer) {
 
 // Close waits for an in-flight PID update and rejects the later ones before closing what they write
 func (p *Tracer) Close() error {
+	if p.dotnetRuntime != nil {
+		p.dotnetRuntime.close()
+	}
 	if p.rustRuntime != nil {
 		_ = p.rustRuntime.Close()
 	}
@@ -847,6 +871,10 @@ func (p *Tracer) Run(
 	eventsChan *msg.Queue[[]request.Span],
 ) {
 	p.eventCtx = ebpfEventContext
+	if p.dotnetRuntime != nil {
+		p.dotnetRuntime.start(ctx, eventsChan)
+		defer p.dotnetRuntime.close()
+	}
 	if p.pythonRuntime != nil {
 		defer p.pythonRuntime.close()
 	}

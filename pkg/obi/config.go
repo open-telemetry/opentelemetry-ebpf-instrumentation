@@ -484,6 +484,7 @@ type Config struct {
 	NodeJS NodeJSConfig `yaml:"nodejs"`
 	Java   JavaConfig   `yaml:"javaagent"`
 	Rust   RustConfig   `yaml:"-" env:"-"`
+	Dotnet DotnetConfig `yaml:"-" env:"-"`
 
 	JVMRuntimeMetrics    JVMRuntimeMetricsConfig    `yaml:"jvm_runtime_metrics"`
 	DotnetRuntimeMetrics DotnetRuntimeMetricsConfig `yaml:"dotnet_runtime_metrics"`
@@ -772,6 +773,11 @@ type NodeJSConfig struct {
 	// processes, capturing spans the application creates through the
 	// OpenTelemetry API when no OpenTelemetry SDK is registered.
 	ManualSpans bool `yaml:"manual_spans" env:"OTEL_EBPF_NODEJS_MANUAL_SPANS"`
+}
+
+// DotnetConfig enables experimental .NET 6–8 async tracing through Config v2.
+type DotnetConfig struct {
+	Enabled bool
 }
 
 // RustConfig controls experimental Tokio task tracking and Rustls plaintext capture.

@@ -1,0 +1,68 @@
+// Copyright The OpenTelemetry Authors
+// SPDX-License-Identifier: Apache-2.0
+
+#pragma once
+
+#include <bpfcore/vmlinux.h>
+#include <bpfcore/bpf_helpers.h>
+
+#if defined(OBI_DOTNET_CONTEXT) || defined(OBI_DOTNET_HEADERS)
+
+#include <maps/dotnet_processes.h>
+#include <pid/pid.h>
+
+volatile const bool g_bpf_dotnet_enabled = false;
+
+static __always_inline bool dotnet_process_active(u64 id) {
+    if (!g_bpf_dotnet_enabled) {
+        return false;
+    }
+    const u32 pid = obi_pid(id);
+    return bpf_map_lookup_elem(&dotnet_processes, &pid) != NULL;
+}
+
+static __always_inline bool dotnet_http_active(void) {
+    return dotnet_process_active(bpf_get_current_pid_tgid());
+}
+
+#ifdef OBI_DOTNET_CONTEXT
+
+#include <bpfcore/bpf_builtins.h>
+#include <maps/dotnet_context.h>
+#include <maps/tp_info_mem.h>
+#include <pid/valid_pid.h>
+
+static __always_inline tp_info_pid_t *
+dotnet_parent_trace(u64 id, const tp_info_t *wire, u64 request_ts) {
+    const u32 pid = valid_pid(id);
+    const u64 *generation = bpf_map_lookup_elem(&dotnet_processes, &pid);
+    const dotnet_thread_activity_t *thread = bpf_map_lookup_elem(&dotnet_threads, &id);
+    if (!generation || !thread || thread->generation != *generation) {
+        return NULL;
+    }
+    dotnet_activity_key_t key = {.generation = *generation, .pid = pid};
+    __builtin_memcpy(key.guid, thread->guid, sizeof(key.guid));
+    const tp_info_pid_t *context = bpf_map_lookup_elem(&dotnet_contexts, &key);
+    if (!context ||
+        (wire && bpf_memcmp(wire->trace_id, context->tp.trace_id, sizeof(wire->trace_id)))) {
+        return NULL;
+    }
+    tp_info_pid_t *parent = tp_info_backup_mem();
+    if (!parent) {
+        return NULL;
+    }
+    *parent = *context;
+    // CLR context remains authoritative beyond the generic transaction window.
+    parent->tp.ts = request_ts;
+    return parent;
+}
+
+#endif
+
+#else
+
+static __always_inline bool dotnet_http_active(void) {
+    return false;
+}
+
+#endif
