@@ -95,7 +95,6 @@ const (
 
 	// OpCodes https://www.mongodb.com/docs/manual/reference/mongodb-wire-protocol/#opcodes
 	opMsg = 2013
-	// TODO (mongo) support compressed messages (OP_COMPRESSED)
 	// TODO (mongo) support legacy messages (OP_QUERY, OP_GET_MORE, OP_INSERT, OP_UPDATE, OP_DELETE, OP_REPLY)
 
 	commHello             = "hello"
@@ -227,6 +226,12 @@ func parseMongoMessage(buf []uint8, hdr msgHeader, time int64, isResponse bool, 
 	switch hdr.OpCode {
 	case opMsg:
 		return parseOpMessage(buf, time, isResponse, pendingRequest, partialCapture, metadataOnly)
+	case opCompressed:
+		message, err := decompressMongoMessage(buf, partialCapture)
+		if err != nil {
+			return nil, false, err
+		}
+		return parseOpMessage(message, time, isResponse, pendingRequest, false, metadataOnly)
 	default:
 		return nil, false, errMongoUnsupportedOpCode
 	}
@@ -304,7 +309,14 @@ func parseOpMessage(buf []uint8, time int64, isResponse bool, pendingRequest *Mo
 	if err != nil {
 		return nil, false, err
 	}
-	sections, err := parseSections(buf[msgHeaderSize+int32Size:], partialCapture, metadataOnly)
+	sectionsEnd := len(buf)
+	if flagBits&flagCheckSumPreset != 0 && !partialCapture {
+		sectionsEnd -= int32Size
+		if sectionsEnd < msgHeaderSize+int32Size {
+			return nil, false, errMongoFailedToParseSections
+		}
+	}
+	sections, err := parseSections(buf[msgHeaderSize+int32Size:sectionsEnd], partialCapture, metadataOnly)
 	if err != nil {
 		return nil, false, errMongoFailedToParseSections
 	}
