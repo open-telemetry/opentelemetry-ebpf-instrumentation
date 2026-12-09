@@ -134,32 +134,52 @@ func TestCumulativeStartTimeResetsAfterRemove(t *testing.T) {
 			Temporality: sdkmetricdata.CumulativeTemporality,
 		}.PrecomputedSum(true)
 
-		t1 := advance(time.Minute)
+		// First interval starts at instrument creation (t0), not the callback time (t1).
+		advance(time.Minute)
 		measure(ctx, 2, attrsA)
 
 		var agg sdkmetricdata.Aggregation
+		c1 := advance(time.Millisecond)
 		collect(&agg)
 		dp1, ok := findSumPoint[int64](t, agg, "/a")
-		if !ok || !dp1.StartTime.Equal(t1) {
-			t.Fatalf("first /a = (%+v, ok=%v), want start=%v", dp1, ok, t1)
+		if !ok || !dp1.StartTime.Equal(t0) || !dp1.Time.Equal(c1) {
+			t.Fatalf("first /a = (%+v, ok=%v), want start=%v time=%v", dp1, ok, t0, c1)
 		}
 
-		// Subsequent collection without remove must preserve t1 despite clear(values).
+		// Subsequent collection without remove preserves t0 despite clear(values).
 		advance(time.Minute)
 		measure(ctx, 4, attrsA)
+		c2 := advance(time.Millisecond)
 		collect(&agg)
 		dp2, ok := findSumPoint[int64](t, agg, "/a")
-		if !ok || !dp2.StartTime.Equal(t1) || dp2.Value != 4 {
-			t.Fatalf("second /a = (%+v, ok=%v), want value=4 start=%v", dp2, ok, t1)
+		if !ok || !dp2.StartTime.Equal(t0) || dp2.Value != 4 {
+			t.Fatalf("second /a = (%+v, ok=%v), want value=4 start=%v", dp2, ok, t0)
 		}
 
-		remove(ctx, attrsA)
-		t4 := advance(5 * time.Minute)
-		measure(ctx, 1, attrsA)
+		// A brand new series observed on a later cycle uses the previous collection timestamp (c2).
+		advance(time.Minute)
+		measure(ctx, 5, attrsA)
+		measure(ctx, 7, attrsB)
+		c3 := advance(time.Millisecond)
 		collect(&agg)
-		dp3, ok := findSumPoint[int64](t, agg, "/a")
-		if !ok || !dp3.StartTime.Equal(t4) || dp3.Value != 1 {
-			t.Fatalf("recreated /a = (%+v, ok=%v), want value=1 start=%v", dp3, ok, t4)
+		dpA3, ok := findSumPoint[int64](t, agg, "/a")
+		if !ok || !dpA3.StartTime.Equal(t0) || dpA3.Value != 5 {
+			t.Fatalf("third /a = (%+v, ok=%v), want value=5 start=%v", dpA3, ok, t0)
+		}
+		dpB3, ok := findSumPoint[int64](t, agg, "/b")
+		if !ok || !dpB3.StartTime.Equal(c2) || dpB3.Value != 7 {
+			t.Fatalf("new /b = (%+v, ok=%v), want value=7 start=%v", dpB3, ok, c2)
+		}
+
+		// Recreated series after remove also uses the previous collection timestamp (c3).
+		remove(ctx, attrsA)
+		advance(5 * time.Minute)
+		measure(ctx, 1, attrsA)
+		advance(time.Millisecond)
+		collect(&agg)
+		dpA4, ok := findSumPoint[int64](t, agg, "/a")
+		if !ok || !dpA4.StartTime.Equal(c3) || dpA4.Value != 1 {
+			t.Fatalf("recreated /a = (%+v, ok=%v), want value=1 start=%v", dpA4, ok, c3)
 		}
 	})
 
@@ -296,7 +316,7 @@ func TestPrecomputedSumChurnBoundsState(t *testing.T) {
 		advance := withFakeClock(t, t0)
 		s := newPrecomputedSum[int64](sdkmetricdata.CumulativeTemporality, true, 0, Builder[int64]{}.resFunc())
 
-		steadyStart := advance(time.Minute)
+		advance(time.Minute)
 		var agg sdkmetricdata.Aggregation
 		for i := range 50 {
 			churn := attribute.NewSet(attribute.String("route", fmt.Sprintf("/churn-%d", i)))
@@ -310,27 +330,29 @@ func TestPrecomputedSumChurnBoundsState(t *testing.T) {
 				t.Fatalf("cycle %d: len(starts) = %d, want 2", i, got)
 			}
 			dp, ok := findSumPoint[int64](t, agg, "/steady")
-			if !ok || !dp.StartTime.Equal(steadyStart) {
-				t.Fatalf("cycle %d: /steady = (%+v, ok=%v), want start=%v", i, dp, ok, steadyStart)
+			if !ok || !dp.StartTime.Equal(t0) {
+				t.Fatalf("cycle %d: /steady = (%+v, ok=%v), want start=%v", i, dp, ok, t0)
 			}
 		}
 
-		// Omitting transient attribute sets drops them cleanly; re-observing gets a new start.
+		// Omitting transient attribute sets drops them cleanly; re-observing gets the previous collection timestamp.
 		advance(time.Minute)
 		s.measure(ctx, 99, steady, nil)
+		omittedCollect := advance(time.Millisecond)
 		s.cumulative(&agg)
 		if got := len(s.starts); got != 1 {
 			t.Fatalf("after omitting churn: len(starts) = %d, want 1", got)
 		}
 
-		reobservedStart := advance(time.Minute)
+		advance(time.Minute)
 		reobserved := attribute.NewSet(attribute.String("route", "/churn-0"))
 		s.measure(ctx, 7, steady, nil)
 		s.measure(ctx, 3, reobserved, nil)
+		advance(time.Millisecond)
 		s.cumulative(&agg)
 		dp, ok := findSumPoint[int64](t, agg, "/churn-0")
-		if !ok || !dp.StartTime.Equal(reobservedStart) {
-			t.Fatalf("reobserved /churn-0 = (%+v, ok=%v), want start=%v", dp, ok, reobservedStart)
+		if !ok || !dp.StartTime.Equal(omittedCollect) {
+			t.Fatalf("reobserved /churn-0 = (%+v, ok=%v), want start=%v", dp, ok, omittedCollect)
 		}
 	})
 

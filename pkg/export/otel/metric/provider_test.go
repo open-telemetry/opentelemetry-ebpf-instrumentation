@@ -425,6 +425,7 @@ func TestCumulativeMetricsResetStartTimeOnRemove(t *testing.T) {
 func TestObservableCounterOmittedSeriesResetsStartTime(t *testing.T) {
 	reader := NewManualReader()
 	meter := NewMeterProvider(WithReader(reader)).Meter("observable-churn")
+	beforeCreate := time.Now()
 	obsCounter, err := meter.Int64ObservableCounter("async_requests")
 	if err != nil {
 		t.Fatalf("create observable counter: %v", err)
@@ -432,13 +433,20 @@ func TestObservableCounterOmittedSeriesResetsStartTime(t *testing.T) {
 
 	steadyAttrs := attribute.NewSet(attribute.String("route", "/steady"))
 	transientAttrs := attribute.NewSet(attribute.String("route", "/transient"))
+	lateAttrs := attribute.NewSet(attribute.String("route", "/late"))
 	var includeTransient atomic.Bool
 	includeTransient.Store(true)
+	var includeLate atomic.Bool
+	var lastCallbackTime atomic.Int64
 
 	_, err = meter.RegisterCallback(func(_ context.Context, o api.Observer) error {
+		lastCallbackTime.Store(time.Now().UnixNano())
 		o.ObserveInt64(obsCounter, 10, api.WithAttributeSet(steadyAttrs))
 		if includeTransient.Load() {
 			o.ObserveInt64(obsCounter, 5, api.WithAttributeSet(transientAttrs))
+		}
+		if includeLate.Load() {
+			o.ObserveInt64(obsCounter, 2, api.WithAttributeSet(lateAttrs))
 		}
 		return nil
 	}, obsCounter)
@@ -457,12 +465,17 @@ func TestObservableCounterOmittedSeriesResetsStartTime(t *testing.T) {
 		return metricdata.DataPoint[int64]{}
 	}
 
+	time.Sleep(5 * time.Millisecond)
 	var first metricdata.ResourceMetrics
 	if err := reader.Collect(t.Context(), &first); err != nil {
 		t.Fatalf("first collect: %v", err)
 	}
+	firstCallback := time.Unix(0, lastCallbackTime.Load())
 	firstSteady := findPoint(first, "/steady")
 	firstTransient := findPoint(first, "/transient")
+	if firstSteady.StartTime.Before(beforeCreate) || !firstSteady.StartTime.Before(firstCallback) {
+		t.Errorf("first /steady StartTime = %v, want in [%v, %v)", firstSteady.StartTime, beforeCreate, firstCallback)
+	}
 
 	// Cycle 2 omits /transient so its cumulative start tracking is pruned.
 	includeTransient.Store(false)
@@ -470,23 +483,30 @@ func TestObservableCounterOmittedSeriesResetsStartTime(t *testing.T) {
 	if err := reader.Collect(t.Context(), &omitted); err != nil {
 		t.Fatalf("second collect: %v", err)
 	}
+	omittedSteady := findPoint(omitted, "/steady")
 
-	time.Sleep(2 * time.Millisecond)
+	time.Sleep(5 * time.Millisecond)
 
-	// Cycle 3 re-observes /transient; /steady keeps its start while /transient resets.
+	// Cycle 3 re-observes /transient and introduces /late; both use cycle 2's collection timestamp.
 	includeTransient.Store(true)
+	includeLate.Store(true)
 	var third metricdata.ResourceMetrics
 	if err := reader.Collect(t.Context(), &third); err != nil {
 		t.Fatalf("third collect: %v", err)
 	}
+	thirdCallback := time.Unix(0, lastCallbackTime.Load())
 	thirdSteady := findPoint(third, "/steady")
 	thirdTransient := findPoint(third, "/transient")
+	thirdLate := findPoint(third, "/late")
 
 	if !thirdSteady.StartTime.Equal(firstSteady.StartTime) {
 		t.Errorf("steady StartTime changed after sibling omission: first=%v third=%v", firstSteady.StartTime, thirdSteady.StartTime)
 	}
-	if !thirdTransient.StartTime.After(firstTransient.StartTime) {
-		t.Errorf("re-observed transient StartTime did not reset: first=%v third=%v", firstTransient.StartTime, thirdTransient.StartTime)
+	if !thirdTransient.StartTime.Equal(omittedSteady.Time) {
+		t.Errorf("re-observed transient StartTime = %v, want previous collection %v (first=%v, callback=%v)", thirdTransient.StartTime, omittedSteady.Time, firstTransient.StartTime, thirdCallback)
+	}
+	if !thirdLate.StartTime.Equal(omittedSteady.Time) {
+		t.Errorf("late-arriving series StartTime = %v, want previous collection %v (callback=%v)", thirdLate.StartTime, omittedSteady.Time, thirdCallback)
 	}
 }
 
