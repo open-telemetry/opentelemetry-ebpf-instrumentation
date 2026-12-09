@@ -25,7 +25,7 @@ fs.existsSync = (p, ...rest) => {
 
 // Inject the bridge FIRST — @opentelemetry/api is not loaded yet.
 (function injectBridge() {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'spanbridge.js'), 'utf8');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'spancontext.js'), 'utf8') + ';\n' + fs.readFileSync(path.join(__dirname, '..', 'spanbridge.js'), 'utf8');
   // eslint-disable-next-line no-eval
   eval(src);
 })();

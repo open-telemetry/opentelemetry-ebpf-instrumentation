@@ -12,3 +12,14 @@ for (const scenario of ['cached', 'late']) {
     assert.equal(JSON.parse(stdout).records, 8);
   });
 }
+
+for (const client of ['ioredis', 'node-redis']) {
+  for (const load of ['cached', 'late']) {
+    for (const manual of ['on', 'off']) {
+      test(`Redis callback context: ${client}, ${load}, manual spans ${manual}`, () => {
+        const stdout = execFileSync(process.execPath, [path.join(__dirname, 'scenario_redis_context.js'), client, load, manual], {encoding: 'utf8'});
+        assert.equal(JSON.parse(stdout).processing, 4);
+      });
+    }
+  }
+}

@@ -39,9 +39,6 @@
   const SENTINEL_FD_DIGITS = String(MAX_SENTINEL_FD).length;
   const FDEXTRACTOR_STORE = Symbol.for('otel-ebpf-instrumentation.fdextractor');
   const ID_POOL_BYTES = 4096;
-  // Manual-span context override / pop sentinel; payload format documented at
-  // the decoder (bpf/generictracer/nodejs.c handle_manual_ctx).
-  const MSPAN_PREFIX = '/dev/null/obi-mspan/';
   // Field size budgets. Attribute key/value budgets must match the fixed
   // BPF/Go otel_attribute_t buffers on the reader side (key[32], value[128]),
   // minus one byte for the NUL terminator the decoder relies on — otherwise
@@ -70,7 +67,6 @@
 
   const fs = require('fs');
   const crypto = require('crypto');
-  const { AsyncLocalStorage, createHook } = require('async_hooks');
 
   // Diagnostics are OFF by default: this code runs inside the customer's
   // process, so it must never write to their stdout/stderr in normal
@@ -179,13 +175,13 @@
   // The guard remains because existsSync can still throw under Node's
   // permission model, and an exception escaping span.end() would reach
   // application code.
-  const emit = (payload) => {
+  const emit = (payload, rootTrace) => {
     // Stop emitting once the app's SDK owns telemetry: either we yielded via a
     // wrapped setter, or an api copy we could not wrap registered the app
     // provider straight into the global registry (detectRegistryHandoff).
     if (yielded || detectRegistryHandoff()) return;
     try {
-      const fd = requestFd();
+      const fd = rootTrace ? -1 : requestFd();
       if (fd >= 0 && fd <= MAX_SENTINEL_FD) {
         fs.existsSync(SENTINEL_PREFIX_FD + String(fd).padStart(SENTINEL_FD_DIGITS, '0') + payload);
       } else {
@@ -195,53 +191,6 @@
       debug('unexpected error emitting span', err);
     }
   };
-
-  // Once the app's SDK owns telemetry — via a wrapped setter (yielded) or a
-  // registration through an unwrapped copy (detectRegistryHandoff, which yields
-  // on the spot) — the bridge must stop pointing the kernel context map at its
-  // own spans, or stale overrides would point eBPF client spans at bridge span
-  // ids that are no longer exported. yieldToApp pops the live override as it
-  // yields, so there is nothing left to clear here.
-  const emitOverride = (span) => {
-    if (yielded || detectRegistryHandoff()) return;
-    const sc = span._spanContext;
-    const fd = requestFd();
-    const fdPart = fd >= 0 && fd <= MAX_SENTINEL_FD ? String(fd).padStart(SENTINEL_FD_DIGITS, '0') : '';
-    try {
-      fs.existsSync(MSPAN_PREFIX + fdPart + sc.traceId + sc.spanId);
-    } catch (err) {
-      debug('unexpected error emitting manual-span override', err);
-    }
-  };
-  const emitPop = () => {
-    if (yielded) return;
-    try {
-      fs.existsSync(MSPAN_PREFIX + '-');
-    } catch (err) {
-      debug('unexpected error emitting manual-span pop', err);
-    }
-  };
-
-  // --- minimal context implementation --------------------------------------
-
-  class Context {
-    constructor(entries) {
-      this._entries = entries ?? new Map();
-    }
-    getValue(key) {
-      return this._entries.get(key);
-    }
-    setValue(key, value) {
-      const m = new Map(this._entries);
-      m.set(key, value);
-      return new Context(m);
-    }
-    deleteValue(key) {
-      const m = new Map(this._entries);
-      m.delete(key);
-      return new Context(m);
-    }
-  }
 
   let idPool = null;
   let idPoolOffset = 0;
@@ -255,59 +204,10 @@
     return hex;
   };
 
-  const ROOT_CONTEXT = new Context();
-  const als = new AsyncLocalStorage();
-
-  // Only bridge-owned spans drive the -mspan/ override; spans from another
-  // provider are ignored.
-  const activeBridgeSpan = (ctx) => {
-    if (!ctx || typeof ctx.getValue !== 'function') return undefined;
-    const s = ctx.getValue(SPAN_KEY);
-    return s instanceof Span ? s : undefined;
-  };
-
-  const contextManager = {
-    active() {
-      return als.getStore() ?? ROOT_CONTEXT;
-    },
-    with(context, fn, thisArg, ...args) {
-      const ctx = context ?? ROOT_CONTEXT;
-      const outer = als.getStore() ?? ROOT_CONTEXT;
-      // Only touch the -mspan/ sentinel when this scope actually establishes a
-      // manual-span override (zero cost when no manual span is involved).
-      const innerSpan = activeBridgeSpan(ctx);
-      return als.run(ctx, () => {
-        if (innerSpan) emitOverride(innerSpan);
-        try {
-          return fn.call(thisArg, ...args);
-        } finally {
-          // Synchronous exit: restore the outer active manual span, or pop if
-          // there is none. The async-continuation case (a callback that runs
-          // after this returns) is re-applied by the before-hook below.
-          if (innerSpan) {
-            const outerSpan = activeBridgeSpan(outer);
-            if (outerSpan) emitOverride(outerSpan);
-            else emitPop();
-          }
-        }
-      });
-    },
-    bind(context, target) {
-      if (typeof target === 'function') {
-        const self = this;
-        return function (...args) {
-          return self.with(context, target, this, ...args);
-        };
-      }
-      return target;
-    },
-    enable() {
-      return this;
-    },
-    disable() {
-      return this;
-    },
-  };
+  const sharedContext = g[Symbol.for('otel-ebpf-instrumentation.span-context')];
+  const { ROOT_CONTEXT, contextManager } = sharedContext;
+  const contextEnabled = () => !yielded && !detectRegistryHandoff();
+  const emitPop = () => { if (!yielded) sharedContext.emitPop(); };
 
   // --- minimal recording span ----------------------------------------------
 
@@ -366,6 +266,8 @@
       this.name = safeStr(name);
       this.kind = kind ?? 0;
       this._parent = parentSpanContext;
+      sharedContext.registerSpan(this);
+      this._contextEnabled = contextEnabled;
       // True when the parent context came from a span the bridge does not own
       // (an app/remote SpanContext). User space must not keep such a parent id
       // while re-anchoring the span onto the OBI request trace — that would
@@ -469,6 +371,7 @@
         sid: this._spanContext.spanId,
         psid: this._parent ? this._parent.spanId : undefined,
         extParent: this._extParent ? true : undefined,
+        rootTrace: this._rootTrace || undefined,
         kind: this.kind,
         startNs: this._startWallNs.toString(),
         durNs: durNs.toString(),
@@ -489,7 +392,7 @@
         debug('dropping span: core payload exceeds transport limit');
         return;
       }
-      emit(payload);
+      emit(payload, this._rootTrace);
     }
   }
 
@@ -541,8 +444,8 @@
       const opts = options ?? {};
       let parent;
       let extParent = false;
+      const parentSpan = ctx.getValue(SPAN_KEY);
       if (opts.root !== true) {
-        const parentSpan = ctx.getValue(SPAN_KEY);
         if (parentSpan && typeof parentSpan.spanContext === 'function') {
           const sc = parentSpan.spanContext();
           if (sc && typeof sc.traceId === 'string' && /^[0-9a-f]{32}$/.test(sc.traceId)) {
@@ -552,6 +455,7 @@
         }
       }
       const span = new Span(name, opts.kind, parent, extParent);
+      span._rootTrace = !!(parentSpan && parentSpan._rootTrace);
       span._scope = this._scope;
       if (opts.attributes) span.setAttributes(opts.attributes);
       return span;
@@ -583,83 +487,6 @@
       return new Tracer(name, version, options);
     },
   };
-
-  // --- keep the active manual span reflected across async callbacks ---------
-
-  // fdextractor.js resets traces_ctx_v1 to the request's SERVER context before
-  // every JS callback (its '-ctx/' / '-noreqctx' sentinels, which also clear the
-  // BPF override shadow). This hook runs right after — spanbridge.js is
-  // evaluated second, so per callback its 'before' fires after fdextractor's —
-  // and re-applies the innermost active manual span's override if one is active
-  // in the current async context. Nothing is emitted when no manual span is
-  // active (zero cost outside manual spans). fs.existsSync is safe here:
-  // synchronous fs ops create no AsyncWrap and cannot re-enter async_hooks.
-  // 'after' drops the override again: a callback that starts no further
-  // callbacks (a timer in an idle process, any work outside a request) would
-  // otherwise leave the manual span latched in traces_ctx_v1 long after it
-  // ended, and every later eBPF client span and enriched log line would carry
-  // it. Only the outermost callback pops, so a nested one does not strip the
-  // override the outer callback is still running under.
-  //
-  // A hook callback that throws has no working view of the active span, so it
-  // can neither refresh nor retire the override: leaving it enabled would keep
-  // charging every callback for a hook that can only latch a stale context.
-  // The first exception therefore retires the hook for good — it pops whatever
-  // override is live, stops both callbacks, and makes a later rehook() a no-op
-  // rather than re-arming a broken hook.
-  let mspanHook;
-  let hookDepth = 0;
-  let overrideEmitted = false;
-  let hookFailed = false;
-  const failHook = (err) => {
-    hookFailed = true;
-    hookDepth = 0;
-    if (overrideEmitted) {
-      overrideEmitted = false;
-      emitPop();
-    }
-    try {
-      if (mspanHook) mspanHook.disable();
-    } catch (_) {
-      // the hookFailed guard has already neutered both callbacks
-    }
-    debug('manual-span context hook failed; disabling it', err);
-  };
-  try {
-    mspanHook = createHook({
-      before() {
-        if (hookFailed) return;
-        hookDepth++;
-        try {
-          const span = activeBridgeSpan(als.getStore());
-          if (span) {
-            emitOverride(span);
-            overrideEmitted = true;
-          }
-        } catch (err) {
-          // never let the hook throw into the app
-          failHook(err);
-        }
-      },
-      after() {
-        if (hookFailed) return;
-        if (hookDepth > 0) hookDepth--;
-        try {
-          if (hookDepth === 0 && overrideEmitted) {
-            emitPop();
-            overrideEmitted = false;
-          }
-        } catch (err) {
-          // never let the hook throw into the app
-          failHook(err);
-        }
-      },
-    });
-    mspanHook.enable();
-  } catch (err) {
-    hookFailed = true;
-    debug('failed to install manual-span context hook', err);
-  }
 
   // --- register into the shared api global registry -------------------------
 
@@ -756,9 +583,7 @@
   g.__obiSpanBridge = {
     version: 2,
     rehook() {
-      if (!mspanHook || hookFailed) return;
-      mspanHook.disable();
-      mspanHook.enable();
+      sharedContext.rehook();
     },
   };
   debug('span bridge activated (pid ' + process.pid + ')');

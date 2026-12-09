@@ -30,6 +30,7 @@ func TestAgentScriptsUseNonThrowingSentinel(t *testing.T) {
 	for name, code := range map[string]string{
 		"fdextractor.js":  _extractorCode,
 		"spanbridge.js":   _spanBridgeCode,
+		"spancontext.js":  _spanContextCode,
 		"redis_pubsub.js": _redisPubSubCode,
 	} {
 		emits := sentinelEmit.FindAllStringSubmatch(code, -1)

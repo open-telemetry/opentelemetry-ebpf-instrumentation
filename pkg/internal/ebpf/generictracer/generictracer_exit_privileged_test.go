@@ -64,13 +64,15 @@ func loadExitTracepoint(t *testing.T, populate bool) []*ebpf.Map {
 func putThreadContext(t *testing.T, maps []*ebpf.Map, pidTgid uint64) {
 	t.Helper()
 	for _, m := range maps {
-		require.NoError(t, m.Put(pidTgid, BpfObiCtxInfoT{TraceId: [16]uint8{1}, SpanId: [8]uint8{1}}))
+		value := make([]byte, m.ValueSize())
+		value[0] = 1
+		require.NoError(t, m.Put(pidTgid, value))
 	}
 }
 
 func threadContextDeleted(maps []*ebpf.Map, pidTgid uint64) bool {
-	var info BpfObiCtxInfoT
 	for _, m := range maps {
+		info := make([]byte, m.ValueSize())
 		if !errors.Is(m.Lookup(pidTgid, &info), ebpf.ErrKeyNotExist) {
 			return false
 		}
