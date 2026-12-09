@@ -310,6 +310,8 @@ runtimes:
         attach_timeout: 10s
     rust:
         enabled: false
+    dotnet:
+        enabled: false
 network:
     capture:
         enabled: false
