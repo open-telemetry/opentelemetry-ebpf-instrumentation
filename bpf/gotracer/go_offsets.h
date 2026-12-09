@@ -192,6 +192,9 @@ typedef enum {
     _tcp_conn_type_addr,
     _redis_message_channel_pos,
     _redis_message_payload_pos,
+    _redis_message_type_delta,
+    _redis_pubsub_msg_ch_pos,
+    _redis_pubsub_all_ch_pos,
     _last_go_offset,
 } go_offset_const;
 
