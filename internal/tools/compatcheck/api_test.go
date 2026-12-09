@@ -168,6 +168,7 @@ type BpfAdded struct{}`
 	const public = `package public
 %s
 type Alias = %sBpfEvent
+type C interface{~[]Alias}
 type Defined %sBpfEvent
 type Envelope struct { Event %sBpfEvent; Name string }
 func Read(%sBpfEvent) {}

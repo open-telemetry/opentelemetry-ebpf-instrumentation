@@ -41,20 +41,7 @@ func newAPISurface(api *apiSnapshot, preserveDependencyIdentity bool) (*apiSurfa
 		anonymous:                  map[*types.Interface]types.Object{},
 		preserveDependencyIdentity: preserveDependencyIdentity,
 	}
-	// Generated C layouts are outside this comparison, including through aliases
-	// and handwritten types defined from those layouts. Erase them before apidiff
-	// so padding and comparability changes cannot leak through public wrappers.
-	for obj := range api.BPFGenerated {
-		if name, ok := obj.(*types.TypeName); ok {
-			t := types.Unalias(name.Type())
-			opaque := types.NewStruct(nil, nil)
-			s.types[t] = opaque
-			switch underlying := t.Underlying().(type) {
-			case *types.Struct, *types.Array:
-				s.types[underlying] = opaque
-			}
-		}
-	}
+	s.excludeBPFTypes(api)
 	for _, path := range slices.Sorted(maps.Keys(roots)) {
 		pkg := roots[path]
 		for _, name := range pkg.Scope().Names() {
@@ -102,6 +89,22 @@ func newAPISurface(api *apiSnapshot, preserveDependencyIdentity bool) (*apiSurfa
 		iface.Complete()
 	}
 	return s, nil
+}
+
+// Erase generated C layouts, including through aliases and handwritten wrappers,
+// so padding and comparability changes cannot leak into API comparisons.
+func (s *apiSurface) excludeBPFTypes(api *apiSnapshot) {
+	for obj := range api.BPFGenerated {
+		if name, ok := obj.(*types.TypeName); ok {
+			t := types.Unalias(name.Type())
+			opaque := types.NewStruct(nil, nil)
+			s.types[t] = opaque
+			switch underlying := t.Underlying().(type) {
+			case *types.Struct, *types.Array:
+				s.types[underlying] = opaque
+			}
+		}
+	}
 }
 
 func (s *apiSurface) name(obj types.Object) string {

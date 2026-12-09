@@ -37,6 +37,7 @@ func TestPRAndReleaseResults(t *testing.T) {
 		introduced, existing                                               int
 		unclassified, existingUnclassified                                 int
 		contextChange                                                      string
+		diagnostic                                                         string
 	}{
 		{
 			name:          "worsened unclassified field type",
@@ -106,6 +107,9 @@ func TestPRAndReleaseResults(t *testing.T) {
 		{name: "changed named replacement field", releaseAPI: "package public;type Event struct{Pid struct{ID int}}", targetAPI: "package public;type PID struct{ID int};type Event struct{Pid PID}", candidateAPI: "package public;type PID struct{ID string};type Event struct{Pid PID}", code: exitBreak, prClass: releaseMajor, releaseClass: releaseMajor, introduced: 1},
 		{name: "second package rename", releaseAPI: "package public;func F(){}", targetAPI: "package target;func F(){}", candidateAPI: "package candidate;func F(){}", code: exitBreak, prClass: releaseMajor, releaseClass: releaseMajor, introduced: 1},
 		{name: "changed concrete constraint term", contextChange: "Type context relative to the target: Count: changed from int to string", releaseAPI: "package public;type C interface{~int}", targetAPI: "package public;type Count int;type C interface{~[]Count}", candidateAPI: "package public;type Count string;type C interface{~[]Count}", code: exitBreak, prClass: releaseMajor, releaseClass: releaseMajor, introduced: 1},
+		{name: "changed private constraint element", diagnostic: "count: changed from int to string", releaseAPI: "package public;type count int;type C interface{~[]count};type D interface{~[]count}", targetAPI: "package public;type count int;type C interface{~[]count};type D interface{~[]count}", candidateAPI: "package public;type count string;type C interface{~[]count};type D interface{~[]count}", code: exitBreak, prClass: releaseMajor, releaseClass: releaseMajor, introduced: 1},
+		{name: "inherited private constraint element", releaseAPI: "package public;type count int;type C interface{~[]count}", targetAPI: "package public;type count string;type C interface{~[]count}", candidateAPI: "package public;type count string;type C interface{~[]count}", prClass: releasePatch, releaseClass: releaseMajor, existing: 1},
+		{name: "private constraint element gains method", releaseAPI: "package public;type count int;type C interface{~[]count}", targetAPI: "package public;type count int;type C interface{~[]count}", candidateAPI: "package public;type count int;func(count) Added(){};type C interface{~[]count}", prClass: releaseMinor, releaseClass: releaseMinor},
 		{name: "widened exported named constraint", releaseAPI: "package public;type Number interface{~int}", targetAPI: "package public;type Number interface{~int}", candidateAPI: "package public;type Number interface{~int | ~string}", code: exitBreak, prClass: releaseMajor, releaseClass: releaseMajor, introduced: 1},
 		{name: "worsened generic constraint", releaseAPI: "package public; func F[T any](v T) {}", targetAPI: "package public; func F[T ~int | ~string](v T) {}", candidateAPI: "package public; func F[T ~int](v T) {}", code: exitBreak, prClass: releaseMajor, releaseClass: releaseMajor, introduced: 1},
 		{name: "rename inherited recursive constraint", releaseAPI: recursiveRelease, targetAPI: recursiveTarget, candidateAPI: recursiveRename, prClass: releasePatch, releaseClass: releaseMajor, existing: 1},
@@ -167,6 +171,9 @@ func TestPRAndReleaseResults(t *testing.T) {
 			}
 			if !strings.Contains(r.Error, tc.errorContains) {
 				t.Fatalf("error=%q, want substring %q", r.Error, tc.errorContains)
+			}
+			if !strings.Contains(output.String(), tc.diagnostic) {
+				t.Fatalf("missing diagnostic %q:\n%s", tc.diagnostic, &output)
 			}
 			if tc.errorContains == "" && (len(r.Baselines) != 1 || r.Baselines[0].Version != tc.version) {
 				t.Fatalf("incorrect release baseline: %+v", r.Baselines)

@@ -311,7 +311,16 @@ func compareAPIProjection(oldAPI, candidateAPI *apiSnapshot, version, platform s
 	if err != nil {
 		return nil, fmt.Errorf("API constraints: %w", err)
 	}
-	changes = append(changes, constraints...)
+	known := map[string]bool{}
+	for _, change := range changes {
+		known[changeKey(change)] = true
+	}
+	for _, change := range constraints {
+		if !known[changeKey(change)] {
+			changes = append(changes, change)
+			known[changeKey(change)] = true
+		}
+	}
 	for i, c := range changes {
 		module := c.Module
 		if module == "" {
@@ -432,6 +441,9 @@ func objectParams(obj types.Object) *types.TypeParamList {
 }
 
 func compareConstraints(before, after *apiSurface, version, platform string) ([]apiChange, error) {
+	// Released constraints are mapped into the candidate graph below, so both
+	// revisions' generated types must be erased there.
+	after.excludeBPFTypes(before.source)
 	var changes []apiChange
 	for id, old := range before.originals {
 		current := after.originals[id]
@@ -439,6 +451,7 @@ func compareConstraints(before, after *apiSurface, version, platform string) ([]
 			continue
 		}
 		oldParams, newParams := objectParams(old), objectParams(current)
+		hasConstraints := oldParams.Len() > 0 || newParams.Len() > 0
 		if oldParams.Len() == newParams.Len() {
 			for i := range oldParams.Len() {
 				projected, err := after.typ(newParams.At(i))
@@ -452,6 +465,7 @@ func compareConstraints(before, after *apiSurface, version, platform string) ([]
 			oldIface, oldIsIface := oldType.Type().Underlying().(*types.Interface)
 			newIface, newIsIface := current.Type().Underlying().(*types.Interface)
 			if oldIsIface && newIsIface && (!oldIface.IsMethodSet() || !newIface.IsMethodSet()) {
+				hasConstraints = true
 				oldConstraint, err := after.constraint(oldIface)
 				if err != nil {
 					return nil, err
@@ -497,8 +511,43 @@ func compareConstraints(before, after *apiSurface, version, platform string) ([]
 			}
 			changes = append(changes, finding)
 		}
+		if !hasConstraints {
+			continue
+		}
+		terms, err := compareConstraintTerms(before.source, after.source, old, current, version, platform)
+		if err != nil {
+			return nil, err
+		}
+		changes = append(changes, terms...)
 	}
 	return changes, nil
+}
+
+func compareConstraintTerms(before, after *apiSnapshot, old, current types.Object, version, platform string) ([]apiChange, error) {
+	oldContext, err := before.constraintContext(old)
+	if err != nil || oldContext == nil {
+		return nil, err
+	}
+	newContext, err := after.constraintContext(current)
+	if err != nil || newContext == nil {
+		return nil, err
+	}
+	// Constraint relations handle added and removed terms. Compare definitions
+	// of shared concrete types without treating a relaxation as a removal.
+	for path, pkg := range oldContext.Packages {
+		oldTerms := types.NewPackage(path, pkg.Name())
+		newTerms := types.NewPackage(path, pkg.Name())
+		for _, name := range pkg.Scope().Names() {
+			obj := newContext.Packages[path].Scope().Lookup(name)
+			if strings.HasPrefix(name, "Term_") && obj != nil {
+				oldTerms.Scope().Insert(pkg.Scope().Lookup(name))
+				newTerms.Scope().Insert(obj)
+			}
+		}
+		oldContext.Packages[path] = oldTerms
+		newContext.Packages[path] = newTerms
+	}
+	return compareAPI(oldContext, newContext, version, platform)
 }
 
 func constraintFinding(old, current types.Object, surface *apiSurface, version, platform string, compatible bool) (apiChange, error) {
@@ -521,17 +570,22 @@ func constraintFinding(old, current types.Object, surface *apiSurface, version, 
 // Reuse projection to find those declarations and expose them as comparison roots.
 func (a *apiSnapshot) constraintContext(obj types.Object) (*apiSnapshot, error) {
 	var constraints []types.Type
-	if iface, ok := obj.Type().Underlying().(*types.Interface); ok {
-		constraints = append(constraints, iface)
+	if _, isType := obj.(*types.TypeName); isType {
+		if iface, ok := obj.Type().Underlying().(*types.Interface); ok {
+			constraints = append(constraints, iface)
+		}
 	}
 	for param := range objectParams(obj).TypeParams() {
 		constraints = append(constraints, param.Constraint())
+	}
+	if len(constraints) == 0 {
+		return nil, nil
 	}
 	pkg := types.NewPackage(coreModule+"/compatcontext", "compatcontext")
 	for i, constraint := range constraints {
 		pkg.Scope().Insert(types.NewVar(token.NoPos, pkg, fmt.Sprintf("Constraint%d", i), constraint))
 	}
-	context := &apiSnapshot{Packages: map[string]*types.Package{pkg.Path(): pkg}, BPFGenerated: a.BPFGenerated}
+	context := &apiSnapshot{Packages: map[string]*types.Package{pkg.Path(): pkg}, Modules: a.Modules, BPFGenerated: a.BPFGenerated, FileSet: a.FileSet, Root: a.Root}
 	surface, err := newAPISurface(context, false)
 	if err != nil {
 		return nil, err
