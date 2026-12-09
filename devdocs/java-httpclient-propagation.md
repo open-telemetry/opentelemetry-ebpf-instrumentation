@@ -9,7 +9,7 @@ Config v2. Header propagation does not require TCP option propagation.
 The injected OBI Java agent must be enabled, and the kernel must support
 `bpf_probe_write_user` under OBI's existing capability and lockdown checks.
 On kernels that require it, OBI needs `CAP_SYS_ADMIN`. If those checks fail,
-OBI leaves the request unchanged. No additional configuration is introduced.
+OBI leaves the request unchanged.
 
 ## Injection and span identity
 
@@ -80,7 +80,7 @@ plaintext observation. The parser, cleanup when `send()` exits, and socket-close
 handling can all try to remove the same entry. Ownership determines which of
 these paths may delete it.
 
-The danger comes from reusing a connection. Suppose cleanup for request A finds
+Connection reuse can race with cleanup. Suppose cleanup for request A finds
 A's reservation and pauses. The parser then consumes A, and request B reserves
 the same connection. If A's cleanup resumes and deletes by connection key alone,
 it deletes B's reservation. Comparing the traceparent before deletion does not
@@ -129,9 +129,6 @@ unsupported kernels, the loader also replaces unreachable `CMPXCHG` instructions
 older verifiers reject unknown instruction encodings before eliminating branches
 behind a false feature constant. Existing Java TLS observation remains available.
 
-The following table compares ownership approaches and explains the choice for
-this implementation.
-
 | Approach | Lifecycle and cost | Decision |
 | --- | --- | --- |
 | Preallocated slots with unique request IDs and a connection index | Bounded allocation and atomic generation claims; stable slot addresses prevent stale-pointer deletion after reuse | Implemented |
@@ -170,12 +167,20 @@ not measure eBPF map occupancy.
 ## Apache HttpClient 4 synchronous execution
 
 Synchronous `CloseableHttpClient.execute()` propagation requires Apache HttpClient
-**4.3 or later in the 4.x series** and Java 8 or later. Apache introduced
-[`CloseableHttpClient`](https://hc.apache.org/httpcomponents-client-4.5.x/current/httpclient/apidocs/org/apache/http/impl/client/CloseableHttpClient.html)
-and
+**4.3 or later in the 4.x series** and Java 8 or later.
+
 [`ManagedHttpClientConnection`](https://hc.apache.org/httpcomponents-client-4.5.x/current/httpclient/apidocs/org/apache/http/conn/ManagedHttpClientConnection.html)
-in 4.3. The hooks require these types and `getSocket()`; compatibility checks
-inspect method signatures rather than version numbers.
+is an interface used by Apache's standard pooling and basic connection managers.
+OBI calls its `getSocket()` method to associate each request attempt with the
+socket's plaintext writes and obtain the connection addresses for eBPF span
+reservation. The broader `HttpClientConnection` interface does not expose the
+socket.
+
+This covers connections implementing `ManagedHttpClientConnection`, including
+custom implementations, when they return a JSSE `SSLSocket` and use the execution
+hooks below. Apache introduced this interface and
+[`CloseableHttpClient`](https://hc.apache.org/httpcomponents-client-4.5.x/current/httpclient/apidocs/org/apache/http/impl/client/CloseableHttpClient.html)
+in 4.3. OBI checks the required method signatures rather than version numbers.
 
 OBI captures the parent in concrete `doExecute(HttpHost, HttpRequest, HttpContext)`
 implementations. All execute overloads and response handlers share this hook;
@@ -192,15 +197,14 @@ the same connection.
 
 Only the matching socket's first nonempty plaintext write is eligible. It must
 contain complete HTTP/1.1 headers and fit within 16 KiB after injection, including
-coalesced body bytes. Split or oversized headers consume that opportunity;
-subsequent body writes cannot trigger injection. Unsupported writes and unavailable
-reservations pass through unchanged. Application request objects are not modified,
-and write exceptions are preserved.
+coalesced body bytes. If headers are split or oversized, OBI skips injection for
+that attempt; subsequent body writes cannot trigger it. OBI also skips injection
+if the write is unsupported or a reservation is unavailable. Application request
+objects and write exceptions are unchanged.
 
-Any supplied `traceparent`, including empty, invalid, duplicate, or mixed-case
-fields, prevents injection. `tracestate` is preserved without being synthesized.
-The existing native sampling policy uses `01` for generated headers, including
-unsampled parents; supplied flags are preserved.
+The [header ownership rules](#ownership-and-compatibility) also apply to Apache
+requests. The existing native sampling policy uses `01` for generated headers,
+including unsampled parents; supplied flags are preserved.
 
 Requests with any `Expect` header are excluded. Plaintext injection, HTTP/2,
 HttpClient 5, async clients, and custom transports/executors that bypass these
@@ -208,10 +212,9 @@ hooks are also excluded. Existing propagation configuration, kernel feature
 checks, and permissions apply. Agent upgrades and enabling propagation after a
 disabled attachment require a JVM restart; disabling propagation does not.
 
-The injected OBI Java agent reports its Apache propagation status through the
-JVM system property `otel.obi.java.agent.apache4.propagation`. This is a
-diagnostic status, not an OBI Config v2 setting. To enable header propagation,
-set `capture.engine.propagation.context_propagation: headers` in OBI Config v2.
+The JVM system property `otel.obi.java.agent.apache4.propagation` reports the
+injected agent's Apache propagation status. Enable header propagation through
+`capture.engine.propagation.context_propagation: headers` in OBI Config v2.
 
 To read the status, run the following command with the Java application's PID
 and find `otel.obi.java.agent.apache4.propagation` in the output:
@@ -262,11 +265,10 @@ with propagation disabled. Disabling header propagation in OBI prevents injectio
 
 ## Scope and validation
 
-Only actual HTTPS HTTP/1.1 requests from `send()` or `sendAsync()` without
-`expectContinue(true)` are eligible.
-HTTP/2, plaintext HTTP, other clients outside the Apache slice above, and messaging use their
-existing instrumentation paths without this injection. An HTTP/2 preference
-that negotiates HTTP/1.1 is still an HTTP/1.1 request.
+For JDK HttpClient, injection requires HTTPS HTTP/1.1 and `send()` or `sendAsync()`
+without `expectContinue(true)`. An HTTP/2 preference that negotiates HTTP/1.1 is
+eligible. HTTP/2, plaintext HTTP, and messaging use their existing instrumentation
+without this injection.
 
 `expectContinue(true)` requests remain excluded. An earlier Java 21/TLS 1.3
 experiment observed cleanup overtaking SEND on a final `417` response; enabling
