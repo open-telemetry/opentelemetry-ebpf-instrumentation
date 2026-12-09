@@ -203,6 +203,28 @@ func TestEchoV5ProbesFollowRouteHarvesting(t *testing.T) {
 	assert.NotContains(t, tracer.GoProbes(), symbol)
 }
 
+func TestRedisChannelProbesStayWithinRedisBinaries(t *testing.T) {
+	disableContextPropagationForTest(t)
+	redisBinary := executableIdentity{Ino: 1}
+	otherBinary := executableIdentity{Ino: 2}
+	tracer := &Tracer{
+		traceOutputEnabled:        true,
+		redisChannelsByExecutable: map[executableIdentity]bool{redisBinary: true},
+	}
+	for _, binary := range []executableIdentity{{}, redisBinary, otherBinary} {
+		tracer.currentBinary = binary
+		for _, symbol := range GoRedisChannelProbeSymbols() {
+			_, attached := tracer.GoProbes()[symbol]
+			assert.Equal(t, binary == redisBinary, attached, symbol)
+		}
+	}
+	tracer.currentBinary = redisBinary
+	tracer.traceOutputEnabled = false
+	for _, symbol := range GoRedisChannelProbeSymbols() {
+		assert.NotContains(t, tracer.GoProbes(), symbol)
+	}
+}
+
 func TestGoChannelLinkProbesRequireChannelOffsets(t *testing.T) {
 	disableContextPropagationForTest(t)
 
