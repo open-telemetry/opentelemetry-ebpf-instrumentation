@@ -14,28 +14,44 @@ import (
 )
 
 const (
-	// This is an aggregate input and scratch-allocation budget, not a CLR limit.
+	// maximumCLRResolverBytes caps the section input and the combined buffer and
+	// index payloads for each call. It excludes ELF metadata and Go runtime overhead.
 	// See devdocs/runtimes/dotnet-probe-resolution.md for the accounting.
 	maximumCLRResolverBytes = 64 << 20
 	clrRelaSize             = 24 // Elf64_Rela: offset, info, and addend.
 )
 
+// clrRelocation describes a pointer before the loader adds the library's base
+// address. address is the pointer slot's virtual address; value is the target's
+// virtual address from the relocation addend. Neither is a file offset.
 type clrRelocation struct{ address, value uint64 }
 
+// clrRelocationIndex supports following registration pointers in either direction.
+// entries is sorted by slot address; byValue indexes entries by target address.
 type clrRelocationIndex struct {
 	entries []clrRelocation
 	byValue []uint32
 }
 
-// TraceProbes contains file offsets for native CoreCLR entry points, including
-// stripped binaries whose QCall registrations retain the function names.
+// TraceProbes contains offsets into a CoreCLR library file for attaching uprobes
+// that observe activity IDs and EventPipe writes.
 type TraceProbes struct {
+	// ActivityControl identifies EventActivityIdControl, which gets or sets the
+	// current thread's activity ID.
 	ActivityControl uint64
-	WriteEventData  uint64
+
+	// WriteEventData identifies the native entry point for writing EventPipe events.
+	WriteEventData uint64
 }
 
-// ResolveTraceProbes accepts the Linux amd64 and arm64 QCall layouts used by .NET 6–8.
-// Missing, ambiguous, or non-executable targets leave both offsets unset.
+// ResolveTraceProbes locates the native tracing entry points in a CoreCLR shared
+// library, including builds without a symbol table. It follows the ECFunc and
+// QCall registrations used by .NET 6–8 on Linux amd64 and arm64.
+//
+// On success, both offsets identify executable targets backed by file data.
+// Resolution errors, including missing or ambiguous registrations and exceeded
+// per-call resource limits, leave both offsets zero. The caller must keep file's
+// backing reader open for the duration of the call.
 func ResolveTraceProbes(file *elf.File) (TraceProbes, error) {
 	if file.Class != elf.ELFCLASS64 || (file.Machine != elf.EM_X86_64 && file.Machine != elf.EM_AARCH64) || file.Type != elf.ET_DYN {
 		return TraceProbes{}, errors.New("CoreCLR tracing requires a Linux amd64 or arm64 shared library")
@@ -66,6 +82,10 @@ func ResolveTraceProbes(file *elf.File) (TraceProbes, error) {
 	return probes, nil
 }
 
+// clrResolverBudget validates section ranges and sizes before reading contents.
+// It returns the total RELA entry count, including entries the resolver may skip,
+// and the largest scanned section size. These bound the relocation indexes and
+// reusable section buffer under the per-call input and allocation limits.
 func clrResolverBudget(file *elf.File) (int, int, error) {
 	var input, count, scratch, sections uint64
 	for _, section := range file.Sections {
@@ -112,11 +132,15 @@ func clrResolverBudget(file *elf.File) (int, int, error) {
 	return int(count), int(scratch), nil
 }
 
+// clrScannedSection selects allocated relocation tables and data that may contain
+// registration names. Executable code and sections absent from memory are skipped.
 func clrScannedSection(section *elf.Section) bool {
 	return section.Flags&elf.SHF_ALLOC != 0 && (section.Type == elf.SHT_RELA ||
 		(section.Type == elf.SHT_PROGBITS && section.Flags&elf.SHF_EXECINSTR == 0))
 }
 
+// readCLRSection reads into scratch, which must hold section.Size bytes. The
+// returned slice aliases scratch and is overwritten by later reads into it.
 func readCLRSection(section *elf.Section, scratch []byte) ([]byte, error) {
 	data := scratch[:int(section.Size)]
 	if len(data) == 0 {
@@ -126,6 +150,10 @@ func readCLRSection(section *elf.Section, scratch []byte) ([]byte, error) {
 	return data, err
 }
 
+// clrRelocations indexes relative relocations for file's machine and rejects
+// duplicate pointer slots. Other relocation types are ignored. The caller must
+// first validate file with clrResolverBudget, then supply its entry count and a
+// scratch buffer of the returned size.
 func clrRelocations(file *elf.File, count int, scratch []byte) (clrRelocationIndex, error) {
 	relative := uint64(elf.R_X86_64_RELATIVE)
 	if file.Machine == elf.EM_AARCH64 {
@@ -162,6 +190,8 @@ func clrRelocations(file *elf.File, count int, scratch []byte) (clrRelocationInd
 	return index, nil
 }
 
+// lookup follows the pointer at address. Both address and the returned target
+// are virtual addresses before the loader adds the library's base address.
 func (r clrRelocationIndex) lookup(address uint64) (uint64, bool) {
 	i, ok := slices.BinarySearchFunc(r.entries, address, func(entry clrRelocation, value uint64) int { return cmp.Compare(entry.address, value) })
 	if !ok {
@@ -170,6 +200,8 @@ func (r clrRelocationIndex) lookup(address uint64) (uint64, bool) {
 	return r.entries[i].value, true
 }
 
+// references finds pointer slots targeting value. The result contains indexes
+// into r.entries and aliases r.byValue; callers must not modify it.
 func (r clrRelocationIndex) references(value uint64) []uint32 {
 	first, ok := slices.BinarySearchFunc(r.byValue, value, func(i uint32, value uint64) int { return cmp.Compare(r.entries[i].value, value) })
 	if !ok {
@@ -182,6 +214,9 @@ func (r clrRelocationIndex) references(value uint64) []uint32 {
 	return r.byValue[first:end]
 }
 
+// resolveCLRRegistration follows a method name's registration to an executable
+// file offset. Multiple registrations may resolve to the same offset; different
+// offsets for one name are ambiguous.
 func resolveCLRRegistration(file *elf.File, relocations clrRelocationIndex, scratch []byte, name string) (uint64, error) {
 	var selected uint64
 	// minipal::Entry stores {name, method}; .NET 6 ECFunc stores the
@@ -242,6 +277,9 @@ func resolveCLRRegistration(file *elf.File, relocations clrRelocationIndex, scra
 	return selected, nil
 }
 
+// clrExecutableOffset translates a link-time virtual address to a nonzero file
+// offset in exactly one executable PT_LOAD segment. The address must be backed by
+// file data; zero-filled memory beyond the segment's Filesz is excluded.
 func clrExecutableOffset(file *elf.File, address uint64) (uint64, bool) {
 	var offset uint64
 	matches := 0
