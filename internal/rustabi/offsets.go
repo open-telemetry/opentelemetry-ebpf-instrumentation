@@ -76,6 +76,13 @@ type Database struct {
 // CrateVersions is the set of linked releases discovered in executable metadata.
 type CrateVersions map[string][]string
 
+// CrateMetadata keeps source failures separate from unrelated library versions.
+// A library with any unsupported runtime source is excluded from Versions.
+type CrateMetadata struct {
+	Versions     map[string][]string
+	SourceErrors map[string]error
+}
+
 type Build struct {
 	Arch           string
 	Rustc          string
@@ -149,11 +156,11 @@ func ReadCompiler(f *elf.File) (Build, error) {
 }
 
 // ReadCrates identifies library versions using cargo-auditable metadata when present,
-// falling back to source paths. Unsupported runtime sources return no versions:
-// returning a registry subset would hide other copies with unknown layouts.
+// falling back to source paths. Unsupported runtime sources invalidate only that
+// library; malformed or unreadable metadata invalidates the entire result.
 // Paths cannot establish a dependency's source or kind.
-func ReadCrates(f *elf.File) (map[string][]string, error) {
-	crates := map[string][]string{}
+func ReadCrates(f *elf.File) (CrateMetadata, error) {
+	crates := CrateMetadata{Versions: map[string][]string{}, SourceErrors: map[string]error{}}
 
 	sections := f.Sections
 	if metadata := f.Section(rustAuditableSection); metadata != nil {
@@ -167,15 +174,15 @@ func ReadCrates(f *elf.File) (map[string][]string, error) {
 
 		data, err := section.Data()
 		if err != nil {
-			return nil, fmt.Errorf("reading %s: %w", section.Name, err)
+			return CrateMetadata{}, fmt.Errorf("reading %s: %w", section.Name, err)
 		}
 
 		if section.Name == rustAuditableSection {
 			if err := addAuditableCrateVersions(crates, data); err != nil {
-				return nil, fmt.Errorf("reading %s: %w", section.Name, err)
+				return CrateMetadata{}, fmt.Errorf("reading %s: %w", section.Name, err)
 			}
 		} else {
-			addPathCrateVersions(crates, data)
+			addPathCrateVersions(crates.Versions, data)
 		}
 	}
 
@@ -203,8 +210,8 @@ func addPathCrateVersions(crates map[string][]string, data []byte) {
 }
 
 // A git/local runtime copy may reuse a registry version with different layouts.
-// Reject it instead of selecting offsets from the remaining registry packages.
-func addAuditableCrateVersions(crates map[string][]string, compressed []byte) error {
+// Invalidate that library instead of selecting offsets from its registry copies.
+func addAuditableCrateVersions(crates CrateMetadata, compressed []byte) error {
 	reader, err := zlib.NewReader(bytes.NewReader(compressed))
 	if err != nil {
 		return err
@@ -239,10 +246,14 @@ func addAuditableCrateVersions(crates map[string][]string, compressed []byte) er
 
 		var source string
 		if json.Unmarshal(pkg.Source, &source) != nil || source != "crates.io" && source != "registry" {
-			return fmt.Errorf("%s %s has unsupported runtime source %s", pkg.Name, pkg.Version, pkg.Source)
+			crates.SourceErrors[pkg.Name] = fmt.Errorf("%s %s has unsupported runtime source %s", pkg.Name, pkg.Version, pkg.Source)
+			delete(crates.Versions, pkg.Name)
+			continue
 		}
 
-		addCrateVersion(crates, pkg.Name, pkg.Version)
+		if crates.SourceErrors[pkg.Name] == nil {
+			addCrateVersion(crates.Versions, pkg.Name, pkg.Version)
+		}
 	}
 
 	return nil

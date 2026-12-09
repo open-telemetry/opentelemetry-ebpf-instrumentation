@@ -9,6 +9,7 @@ import (
 	"debug/elf"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"sync"
 
 	"go.opentelemetry.io/obi/internal/rustabi"
@@ -32,11 +33,17 @@ func (e *rustExecutable) resolveLayouts(f *elf.File, build rustabi.Build, databa
 		return
 	}
 
-	build.Crates = crates
-	e.tls, e.tlsErr = resolveRustlsConfig(build, database)
+	build.Crates = crates.Versions
+	e.tlsErr = crates.SourceErrors["rustls"]
+	if e.tlsErr == nil {
+		e.tls, e.tlsErr = resolveRustlsConfig(build, database)
+	}
 
 	if e.probes.hasHyper {
-		e.hyper, e.hyperErr = resolveHyperConfig(build, database)
+		e.hyperErr = errors.Join(crates.SourceErrors["hyper"], crates.SourceErrors["tokio"])
+		if e.hyperErr == nil {
+			e.hyper, e.hyperErr = resolveHyperConfig(build, database)
+		}
 	}
 }
 

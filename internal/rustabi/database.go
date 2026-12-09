@@ -42,8 +42,14 @@ func Inspect(path string) (Measurement, error) {
 		return Measurement{}, err
 	}
 
+	for _, library := range rustTrackedCrates {
+		if err := crates.SourceErrors[library]; err != nil {
+			return Measurement{}, err
+		}
+	}
+
 	result := Measurement{Compiler: Profile{Arch: build.Arch, Rustc: build.Rustc, CompilerCommit: build.CompilerCommit}}
-	specs := measurementTypes(crates)
+	specs := measurementTypes(crates.Versions)
 
 	if len(specs) == 0 {
 		return result, nil
@@ -59,7 +65,7 @@ func Inspect(path string) (Measurement, error) {
 			return Measurement{}, fmt.Errorf("rust DWARF type %s is missing", spec.name)
 		}
 
-		versions := crates[spec.library]
+		versions := crates.Versions[spec.library]
 
 		// DWARF type names do not identify which crate version defines a layout.
 		if len(versions) > 1 {
