@@ -460,9 +460,11 @@ func compareConstraints(before, after *apiSurface, version, platform string) ([]
 				if err != nil {
 					return nil, err
 				}
-				compatible, changed := constraintRelation(oldConstraint, newConstraint)
+				_, changed := constraintRelation(oldConstraint, newConstraint)
 				if changed {
-					finding, err := constraintFinding(old, current, after, version, platform, compatible)
+					// Consumers use exported constraints in their own generic code.
+					// Widening can remove valid operations; narrowing rejects arguments.
+					finding, err := constraintFinding(old, current, after, version, platform, false)
 					if err != nil {
 						return nil, err
 					}

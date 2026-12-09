@@ -512,7 +512,7 @@ func diagnosticHelp(c apiChange) string {
 	case strings.Contains(c.Message, "old is comparable, new is not"):
 		return "Existing equality checks and map keys no longer compile. Keep this type comparable."
 	case strings.Contains(c.Message, "constraints changed"):
-		return "Keep accepting the released type arguments so existing generic consumers continue to compile."
+		return "Keep exported constraint type sets unchanged and keep generic APIs accepting the released type arguments."
 	default:
 		return "Keep the released declaration so existing callers compile; add a new API for the new behavior."
 	}

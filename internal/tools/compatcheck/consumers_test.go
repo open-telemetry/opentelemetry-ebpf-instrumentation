@@ -22,6 +22,7 @@ type Config struct { Options options.Options }
 		before       string
 		after        string
 		consumer     string
+		declarations string
 		newConsumer  string
 		want         releaseClass
 	}{
@@ -178,6 +179,31 @@ type Config struct { Options options.Options }
 			consumer:    `public.F("value")`, want: releaseMajor,
 		},
 		{
+			name: "widened named constraint", publicBefore: "package public;type Number interface{~int}",
+			publicAfter:  "package public;type Number interface{~int | ~string}",
+			declarations: "func Negate[T public.Number](v T) T {return -v}",
+			consumer:     "_=Negate(1)", want: releaseMajor,
+		},
+		{
+			name: "widened constraint alias", publicBefore: "package public;type Number = interface{~int}",
+			publicAfter:  "package public;type Number = interface{~int | ~string}",
+			declarations: "func Negate[T public.Number](v T) T {return -v}",
+			consumer:     "_=Negate(1)", want: releaseMajor,
+		},
+		{
+			name:         "widened exposed internal constraint",
+			publicBefore: `package public;import "go.opentelemetry.io/obi/pkg/internal/options";type Number interface{options.Number}`,
+			before:       "type Number interface{~int}", after: "type Number interface{~int | ~string}",
+			declarations: "func Negate[T public.Number](v T) T {return -v}",
+			consumer:     "_=Negate(1)", want: releaseMajor,
+		},
+		{
+			name: "equivalent named constraint", publicBefore: "package public;type Number interface{~int | ~string}",
+			publicAfter:  "package public;type Number interface{~string | ~int}",
+			declarations: "func Identity[T public.Number](v T) T {return v}",
+			consumer:     "_=Identity(1)", want: releasePatch,
+		},
+		{
 			name: "nested named constraint", publicBefore: "package public; type Inner interface { ~int | ~string }; type Number interface { Inner }; func F[T Number](v T) {}",
 			publicAfter: "package public; type Inner interface { ~int }; type Number interface { Inner }; func F[T Number](v T) {}",
 			consumer:    `public.F("value")`, want: releaseMajor,
@@ -185,7 +211,12 @@ type Config struct { Options options.Options }
 		{
 			name: "relaxed generic constraint", publicBefore: "package public; func F[T ~int](v T) {}",
 			publicAfter: "package public; func F[U ~int | ~string](v U) {}",
-			consumer:    "public.F(1)", want: releaseMinor,
+			consumer:    "public.F(1)", newConsumer: `public.F("value")`, want: releaseMinor,
+		},
+		{
+			name: "relaxed private named constraint", publicBefore: "package public;type number interface{~int};func F[T number](v T){}",
+			publicAfter: "package public;type number interface{~int | ~string};func F[T number](v T){}",
+			consumer:    "public.F(1)", newConsumer: `public.F("value")`, want: releaseMinor,
 		},
 		{
 			name:         "narrowed internal union constraint",
@@ -214,9 +245,10 @@ type Config struct { Options options.Options }
 			consumer:    "public.F([]int{1})", want: releaseMajor,
 		},
 		{
-			name: "relaxed named comparable constraint", publicBefore: "package public; type C interface{comparable}; func F[T C](v T) {}",
-			publicAfter: "package public; type C interface{}; func F[T C](v T) {}",
-			consumer:    "public.F(1)", newConsumer: "public.F([]int{1})", want: releaseMinor,
+			name: "widened named comparable constraint", publicBefore: "package public; type C interface{comparable}; func F[T C](v T) {}",
+			publicAfter:  "package public; type C interface{}; func F[T C](v T) {}",
+			declarations: "func Equal[T public.C](a,b T) bool {return a==b}",
+			consumer:     "_=Equal(1,1)", newConsumer: "public.F([]int{1})", want: releaseMajor,
 		},
 		{
 			name: "nested comparable constraint", publicBefore: "package public; type C interface{}; type D interface{C}; func F[T D](v T) {}",
@@ -288,11 +320,12 @@ type Config struct { Options options.Options }
 			if compareErr != nil {
 				t.Fatal(compareErr)
 			}
+			source := "package main\nimport \"go.opentelemetry.io/obi/pkg/public\"\n" + tc.declarations + "\nfunc main(){" + tc.consumer + "}\n"
+			compileConsumerSource(t, beforeRoot, source, true)
+			compileConsumerSource(t, afterRoot, source, tc.want != releaseMajor)
 			if got := minimumRelease(changes, "v1.0.0"); got != tc.want {
 				t.Fatalf("minimum release=%s, want %s; changes=%+v", got, tc.want, changes)
 			}
-			compileConsumer(t, beforeRoot, tc.consumer, true)
-			compileConsumer(t, afterRoot, tc.consumer, tc.want != releaseMajor)
 			if tc.newConsumer != "" {
 				compileConsumer(t, beforeRoot, tc.newConsumer, false)
 				compileConsumer(t, afterRoot, tc.newConsumer, true)
@@ -314,9 +347,14 @@ func publicAPIFixture(t *testing.T, public, internal string) string {
 
 func compileConsumer(t *testing.T, root, statement string, wantSuccess bool, replacements ...string) {
 	t.Helper()
+	compileConsumerSource(t, root, `package main; import "go.opentelemetry.io/obi/pkg/public"; func main() { `+statement+" }\n", wantSuccess, replacements...)
+}
+
+func compileConsumerSource(t *testing.T, root, source string, wantSuccess bool, replacements ...string) {
+	t.Helper()
 	consumer := t.TempDir()
 	writeFile(t, filepath.Join(consumer, "go.mod"), "module example.com/consumer\n\ngo 1.26.0\n\nrequire "+coreModule+" v1.0.0\nreplace "+coreModule+" => "+root+"\n"+strings.Join(replacements, "\n"))
-	writeFile(t, filepath.Join(consumer, "main.go"), `package main; import "go.opentelemetry.io/obi/pkg/public"; func main() { `+statement+" }\n")
+	writeFile(t, filepath.Join(consumer, "main.go"), source)
 	cmd := exec.CommandContext(t.Context(), "go", "build", ".")
 	cmd.Dir = consumer
 	cmd.Env = goEnvironment("amd64")
