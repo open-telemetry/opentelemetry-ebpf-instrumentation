@@ -358,6 +358,14 @@
       "allowedVersions": "/^7\\./"
     },
     {
+      "description": "Keep the legacy MongoDB fixture on 5.0.x because 5.1 removed legacy opcodes",
+      "matchManagers": ["docker-compose"],
+      "matchFileNames": ["internal/test/integration/docker-compose-python-mongo-legacy.yml"],
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["mongo", "docker.io/library/mongo", "library/mongo"],
+      "allowedVersions": "/^5\\.0\\./"
+    },
+    {
       "groupName": "Github Actions",
       "matchManagers": ["github-actions"],
       "matchUpdateTypes": ["patch", "digest", "minor", "major"],
