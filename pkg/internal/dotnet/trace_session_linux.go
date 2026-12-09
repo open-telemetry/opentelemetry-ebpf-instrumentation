@@ -39,7 +39,7 @@ func encodeTraceSessionStart() ([]byte, error) {
 func CollectTraces(ctx context.Context, process *procs.ProcessHandle, tempDir string, timeout time.Duration, consume func(io.Reader, uint64) error) error {
 	setup, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	target, err := resolveDiagnosticTargetVersions(setup, process, tempDir, 6, 8)
+	target, err := resolveDiagnosticTargetVersions(setup, process, tempDir, 6, 10)
 	if err != nil {
 		return err
 	}

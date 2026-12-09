@@ -5,8 +5,10 @@ package dotnet
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/hex"
 	"testing"
+	"unicode/utf16"
 
 	"github.com/stretchr/testify/require"
 )
@@ -23,6 +25,19 @@ func processInfo2Fixture(t *testing.T) []byte {
 			"0700000038002e0030002e00330030000000", // 8.0.30
 	)
 	require.NoError(t, err)
+	return payload
+}
+
+func processInfo2VersionFixture(t *testing.T, version string) []byte {
+	t.Helper()
+	payload := processInfo2Fixture(t)
+	oldVersion := utf16.Encode([]rune("8.0.30\x00"))
+	payload = payload[:len(payload)-4-2*len(oldVersion)]
+	encodedVersion := utf16.Encode([]rune(version + "\x00"))
+	payload = binary.LittleEndian.AppendUint32(payload, uint32(len(encodedVersion)))
+	for _, unit := range encodedVersion {
+		payload = binary.LittleEndian.AppendUint16(payload, unit)
+	}
 	return payload
 }
 
