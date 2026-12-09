@@ -23,16 +23,15 @@ unset.
 ## Resource limits
 
 The resolver uses the same 64 MiB ceiling as OBI's CPython ELF function-table
-reader. It checks two limits before reading section contents:
+reader. Each call checks two limits before reading section contents:
 
 - Allocated relocation and non-executable data sections total at most 64 MiB.
 - The reusable section buffer and relocation and section indexes together
   reserve at most 64 MiB.
 
 The allocation check covers these buffers and indexes; parsed ELF metadata and
-Go runtime overhead are outside that accounting. Lookups are serialized to keep
-concurrent process discovery from multiplying the temporary allocations. A
-library exceeding either limit fails resolution.
+Go runtime overhead are outside that accounting. A library exceeding either
+limit fails resolution.
 
 ## Checking a runtime build
 
