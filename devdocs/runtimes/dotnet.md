@@ -176,7 +176,7 @@ have unit coverage, while live coverage uses Linux amd64.
 ## Async request tracing
 
 Config v2 can enable experimental async request tracing for ASP.NET Core/Kestrel
-on Linux amd64 with .NET 6, 7, and 8:
+on Linux amd64 and arm64 with .NET 6, 7, and 8:
 
 ```yaml
 extensions:
@@ -187,6 +187,13 @@ extensions:
         dotnet:
           enabled: true
 ```
+
+Runtime propagation has passed on amd64. ARM64 implementation is enabled, but
+runtime qualification is pending a native arm64 integration run. ELF resolution
+or cross-compilation alone does not qualify propagation. The `.NET async context`
+workflow runs the same .NET 6–8 suite on native amd64 and arm64 runners, checking
+runtime, wire, and exported span identities across HTTP/1.1, HTTP/2, TLS, gRPC,
+and Redis after `await` and `Task.Run`.
 
 The switch is off by default. It does not require runtime metrics or application
 changes. OBI opens a separate diagnostic session for selected processes and

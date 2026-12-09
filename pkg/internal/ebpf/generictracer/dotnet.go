@@ -55,7 +55,7 @@ type dotnetController struct {
 }
 
 func newDotnetController(tracer *Tracer) *dotnetController {
-	if !tracer.cfg.Dotnet.Enabled || runtime.GOARCH != "amd64" {
+	if !tracer.cfg.Dotnet.Enabled || (runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64") {
 		return nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
