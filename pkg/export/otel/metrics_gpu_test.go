@@ -11,6 +11,7 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app/svc"
 	"go.opentelemetry.io/obi/pkg/export/attributes"
@@ -178,8 +179,39 @@ func TestGPUMetricsDropReadingsThatDisappear(t *testing.T) {
 	assert.Equal(t, 0, points())
 }
 
-func TestGPUResourceCarriesTheHostID(t *testing.T) {
-	value, found := createGPUResource("test-host-id").Set().Value("host.id")
+func gpuTestNodeAttrs() []attribute.KeyValue {
+	return []attribute.KeyValue{
+		semconv.K8SNodeName("node-1"),
+		semconv.K8SClusterName("cluster-1"),
+	}
+}
+
+func TestGPUResourceCarriesTheHostAndNode(t *testing.T) {
+	res := createGPUResource("test-host-id", gpuTestNodeAttrs(), attributes.Selection{})
+
+	for key, want := range map[attribute.Key]string{
+		"host.id":          "test-host-id",
+		"k8s.node.name":    "node-1",
+		"k8s.cluster.name": "cluster-1",
+	} {
+		value, found := res.Set().Value(key)
+		require.True(t, found, key)
+		assert.Equal(t, want, value.AsString(), key)
+	}
+}
+
+func TestGPUResourceSelectionKeepsTheHostID(t *testing.T) {
+	selection := attributes.Selection{
+		attributes.Resource.Section: attributes.InclusionLists{Exclude: []string{"k8s.*", "host.*"}},
+	}
+
+	res := createGPUResource("test-host-id", gpuTestNodeAttrs(), selection)
+
+	value, found := res.Set().Value("host.id")
 	require.True(t, found)
 	assert.Equal(t, "test-host-id", value.AsString())
+	for _, key := range []attribute.Key{"k8s.node.name", "k8s.cluster.name"} {
+		_, found := res.Set().Value(key)
+		assert.False(t, found, key)
+	}
 }
