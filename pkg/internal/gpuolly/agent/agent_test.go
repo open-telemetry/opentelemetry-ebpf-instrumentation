@@ -29,11 +29,11 @@ func TestResetHelperCounters(t *testing.T) {
 
 			missing := m.Apply(nil)
 			require.Len(t, missing, 1)
-			require.Equal(t, 100.0, missing[0].Value)
+			require.InDelta(t, 100.0, missing[0].Value, 0)
 
 			r.Value = 200
 			got := m.Apply([]gpuolly.Reading{r})
-			require.Equal(t, tc.want, got[0].Value)
+			require.InDelta(t, tc.want, got[0].Value, 0)
 		})
 	}
 }

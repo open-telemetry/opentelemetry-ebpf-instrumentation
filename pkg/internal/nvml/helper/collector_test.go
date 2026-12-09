@@ -613,13 +613,13 @@ func TestNonFiniteGPMReadings(t *testing.T) {
 			values := valuesOf(s.Devices[0].Values)
 			assert.NotContains(t, values, "hw.gpu.sm.utilization/")
 			assert.NotContains(t, values, "hw.gpu.io/transmit")
-			assert.Equal(t, float64(bytesPerMiB), values["hw.gpu.io/receive"])
+			assert.InDelta(t, bytesPerMiB, values["hw.gpu.io/receive"], 0)
 
 			reading = 25
 			now = now.Add(time.Second)
 			values = valuesOf(c.sample().Devices[0].Values)
-			assert.Equal(t, 0.25, values["hw.gpu.sm.utilization/"])
-			assert.Equal(t, float64(25*bytesPerMiB), values["hw.gpu.io/transmit"])
+			assert.InDelta(t, 0.25, values["hw.gpu.sm.utilization/"], 0)
+			assert.InDelta(t, 25*bytesPerMiB, values["hw.gpu.io/transmit"], 0)
 		})
 	}
 }
