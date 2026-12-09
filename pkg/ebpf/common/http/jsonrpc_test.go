@@ -309,3 +309,18 @@ func TestJSONRPCSpan_PayloadOnlyMethodStaysUnqualified(t *testing.T) {
 	assert.False(t, result.JSONRPC.ServiceQualified)
 	assert.Equal(t, "inventory.lookup.v2", result.JSONRPC.QualifiedMethod())
 }
+
+func TestTryParseJSONRPC_RestoresBodyOnReadError(t *testing.T) {
+	partial := []byte(`{"jsonrpc":"2.0","method":"tools/call"`)
+	req := httptest.NewRequest(http.MethodPost, "/rpc", nil)
+	req.Body = &partialReadCloser{
+		data: partial,
+		err:  io.ErrUnexpectedEOF,
+	}
+
+	assert.Nil(t, TryParseJSONRPC(req))
+
+	restored, err := io.ReadAll(req.Body)
+	require.NoError(t, err)
+	assert.Equal(t, partial, restored)
+}
