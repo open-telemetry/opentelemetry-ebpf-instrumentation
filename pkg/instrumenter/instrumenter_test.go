@@ -8,14 +8,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"go.opentelemetry.io/otel/sdk/resource"
 
 	"go.opentelemetry.io/obi/internal/config/convert"
 	"go.opentelemetry.io/obi/internal/config/schema"
@@ -134,11 +134,9 @@ func TestBuildCommonContextInfo_EBPFReverseDNS(t *testing.T) {
 }
 
 func TestBuildCommonContextInfo_ResourceDetectors(t *testing.T) {
-	expected, err := resource.New(t.Context(), resource.WithOSDescription())
+	release, err := os.ReadFile("/proc/sys/kernel/osrelease")
 	require.NoError(t, err)
-	description, ok := expected.Set().Value("os.description")
-	require.True(t, ok)
-	require.NotEmpty(t, description.AsString())
+	description := "linux " + strings.TrimSpace(string(release))
 
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -182,7 +180,7 @@ extensions:
 			assert.Equal(t, "host-override", ctxInfo.NodeMeta.HostID)
 			assert.Equal(t, tc.ecs, ctxInfo.NodeMeta.Features.Has(metadata.ClusterECS))
 			assert.Equal(t, tc.ecs, requests.Load() > 0)
-			osEntry := metadata.Entry{Key: "os.description", Value: description.AsString()}
+			osEntry := metadata.Entry{Key: "os.description", Value: description}
 			if tc.os {
 				assert.Contains(t, ctxInfo.NodeMeta.Metadata, osEntry)
 			} else {
