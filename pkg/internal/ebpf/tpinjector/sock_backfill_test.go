@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app"
+	"go.opentelemetry.io/obi/pkg/internal/procs"
 )
 
 func connFD(t *testing.T, c syscall.Conn) int {
@@ -56,11 +57,11 @@ func TestBackfillSelectsOnlyClientTCPSockets(t *testing.T) {
 	table, err := readTCPTable(pid)
 	require.NoError(t, err)
 
-	sockets, err := socketFDs(pid)
+	sockets, err := procs.SocketFDs(pid)
 	require.NoError(t, err)
 	inodes := map[int]uint64{}
 	for _, s := range sockets {
-		inodes[s.fd] = s.inode
+		inodes[s.FD] = s.Inode
 	}
 
 	clientFD := connFD(t, client.(*net.TCPConn))

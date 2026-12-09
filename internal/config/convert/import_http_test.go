@@ -387,6 +387,44 @@ func TestV2ToRuntimeHTTPPayloadExtractionRoundTrip(t *testing.T) {
 	require.Equal(t, http.Enrichment.Rules, gotHTTP.Enrichment.Rules)
 }
 
+func TestV2ToRuntimeHTTPEnrichmentHeaderPatternCase(t *testing.T) {
+	t.Parallel()
+
+	ext, err := schema.ParseReceiverYAML([]byte(`
+version: "2.0"
+instrumentation:
+  http:
+    payload_extraction:
+      enrichment:
+        policy:
+          default_action:
+            headers: include
+            body: exclude
+        rules:
+          - action: obfuscate
+            type: headers
+            scope: all
+            match:
+              patterns: ["X-Api-Key"]
+          - action: obfuscate
+            type: headers
+            scope: all
+            match:
+              patterns: ["X-Session"]
+              case_sensitive: true
+`))
+	require.NoError(t, err)
+	cfg, err := V2ToRuntime(ext)
+	require.NoError(t, err)
+
+	// the enricher lowercases header names before matching case-insensitive rules
+	rules := cfg.EBPF.PayloadExtraction.HTTP.Enrichment.Rules
+	require.Len(t, rules, 2)
+	require.True(t, rules[0].Match.Patterns[0].MatchString("x-api-key"))
+	require.True(t, rules[1].Match.Patterns[0].MatchString("X-Session"))
+	require.False(t, rules[1].Match.Patterns[0].MatchString("x-session"))
+}
+
 func TestV2ToRuntimeApplicationFiltersMigratesLegacyRuntimeConfig(t *testing.T) {
 	t.Parallel()
 

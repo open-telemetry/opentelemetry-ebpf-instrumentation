@@ -13,7 +13,6 @@ import (
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/link"
-	v2 "github.com/containers/common/pkg/cgroupv2"
 	"golang.org/x/sys/unix"
 )
 
@@ -35,7 +34,7 @@ type cgroupV2Result struct {
 
 var cgroupV2Once = sync.OnceValue(func() cgroupV2Result {
 	log := slog.With("component", "ebpf.cgroupv2")
-	if enabled, err := v2.Enabled(); err == nil && enabled {
+	if isCgroup2Mount(cgroupFSRoot) {
 		return cgroupV2Result{path: cgroupFSRoot, mfd: -1}
 	}
 	if isCgroup2Mount(cgroupV2Hybrid) {

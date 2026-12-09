@@ -144,6 +144,9 @@ func TestSQLExtraction(t *testing.T) {
 			"ąś∂ń© from źćļńĶ order by col, col2":        {op: "", table: ""},
 			"":         {op: "", table: ""},
 			"//select": {op: "", table: ""},
+			// the tokenizer panics on these
+			"SELECT /*!*/ 1":           {op: "", table: ""},
+			"/*!123*/ SELECT * FROM t": {op: "", table: ""},
 		}
 
 		for q, r := range tests {
@@ -384,6 +387,7 @@ func TestSQLParseUseDatabase(t *testing.T) {
 		{query: "SELECT * FROM orders", notUse: true},
 		{query: "/* USE orders */ SELECT 1", notUse: true},
 		{query: "", notUse: true},
+		{query: "/*!*/ USE orders", notUse: true},
 	}
 
 	for _, tt := range tests {
