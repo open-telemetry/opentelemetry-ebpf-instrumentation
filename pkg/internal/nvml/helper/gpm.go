@@ -104,7 +104,7 @@ func (c *collector) sampleGPM(d *device, add func(string, string, *float64)) {
 
 // addRate adds the bytes that GPM measured at an average rate in MiB/s over the window.
 func addRate(t *transfer, rate *nvmlGpmMetric, window time.Duration) {
-	if rate.nvmlReturn == nvmlSuccess {
-		t.add(rate.value * bytesPerMiB * window.Seconds())
+	if bytes := scaled(rate.nvmlReturn, &rate.value, bytesPerMiB*window.Seconds()); bytes != nil {
+		t.add(*bytes)
 	}
 }

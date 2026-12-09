@@ -4,6 +4,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"strings"
@@ -581,6 +582,45 @@ func TestNVLinkRequiresLinks(t *testing.T) {
 		assert.NotContains(t, values, "hw.gpu.interconnect.io/transmit")
 		assert.NotContains(t, values, "hw.gpu.interconnect.io/receive")
 		assert.Contains(t, values, "hw.gpu.io/transmit")
+	}
+}
+
+func TestNonFiniteGPMReadings(t *testing.T) {
+	for _, invalid := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		t.Run(fmt.Sprint(invalid), func(t *testing.T) {
+			lib := fakeLibrary()
+			reading := invalid
+			lib.GpmMetricsGet = func(req *nvmlGpmMetricsGet) int32 {
+				for i := range req.numMetrics {
+					m := &req.metrics[i]
+					switch m.metricID {
+					case gpmSMUtil, gpmPCIeTX:
+						m.value = reading
+					case gpmPCIeRX:
+						m.value = 1
+					}
+				}
+				return nvmlSuccess
+			}
+			c, err := newCollector(lib)
+			require.NoError(t, err)
+			now := c.devices[0].sampled.Add(time.Second)
+			c.now = func() time.Time { return now }
+
+			s := c.sample()
+			_, err = json.Marshal(s)
+			require.NoError(t, err)
+			values := valuesOf(s.Devices[0].Values)
+			assert.NotContains(t, values, "hw.gpu.sm.utilization/")
+			assert.NotContains(t, values, "hw.gpu.io/transmit")
+			assert.Equal(t, float64(bytesPerMiB), values["hw.gpu.io/receive"])
+
+			reading = 25
+			now = now.Add(time.Second)
+			values = valuesOf(c.sample().Devices[0].Values)
+			assert.Equal(t, 0.25, values["hw.gpu.sm.utilization/"])
+			assert.Equal(t, float64(25*bytesPerMiB), values["hw.gpu.io/transmit"])
+		})
 	}
 }
 

@@ -519,13 +519,17 @@ func appender(values *[]sample.Value) func(metric, kind string, value *float64) 
 }
 
 // scaled returns the value that an NVML call wrote, converted to the unit of
-// its metric, or nil when the call failed.
+// its metric, or nil for a failed call or a non-finite result.
 func scaled[T uint32 | uint64 | float64](code int32, value *T, factor float64) *float64 {
 	if code != nvmlSuccess {
 		return nil
 	}
 
-	return new(float64(*value) * factor)
+	v := float64(*value) * factor
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return nil
+	}
+	return &v
 }
 
 // state reports whether a condition holds as 1 or 0.
