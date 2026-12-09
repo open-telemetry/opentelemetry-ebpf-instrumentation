@@ -75,9 +75,11 @@ var throttleReasons = []struct {
 }
 
 type device struct {
-	handle uintptr
-	uuid   string
-	name   string
+	previous, current uintptr
+	sampled           time.Time
+	handle            uintptr
+	uuid              string
+	name              string
 }
 
 type xidKey struct {
@@ -164,6 +166,7 @@ func (c *collector) openMissing() {
 		if c.eventSet != 0 {
 			c.lib.RegisterEvents(dev.handle, eventTypeXidCriticalError, c.eventSet)
 		}
+		c.initGPM(&dev)
 		c.devices = append(c.devices, dev)
 	}
 	c.missing = missing
@@ -194,8 +197,8 @@ func (c *collector) sample() sample.Sample {
 	c.countXidErrors()
 
 	out := sample.Sample{DriverVersion: c.driverVersion, DeviceErrors: slices.Clone(c.deviceErrors)}
-	for _, dev := range c.devices {
-		out.Devices = append(out.Devices, c.sampleDevice(dev))
+	for i := range c.devices {
+		out.Devices = append(out.Devices, c.sampleDevice(&c.devices[i]))
 	}
 
 	clear(c.usage)
@@ -209,7 +212,7 @@ func (c *collector) sample() sample.Sample {
 	return out
 }
 
-func (c *collector) sampleDevice(dev device) sample.Device {
+func (c *collector) sampleDevice(dev *device) sample.Device {
 	lib, h := c.lib, dev.handle
 	out := sample.Device{UUID: dev.uuid, Name: dev.name, Processes: c.processes(h)}
 	add := appender(&out.Values)
@@ -246,6 +249,7 @@ func (c *collector) sampleDevice(dev device) sample.Device {
 	temperatureCode := lib.Temperature(h, temperatureSensorGPU, &temperature)
 	add("hw.temperature", "die", scaled(temperatureCode, &temperature, unchanged))
 	add("hw.temperature", "mem", c.memoryTemperature(h))
+	c.sampleGPM(dev, add)
 	add("hw.temperature.limit", "high.degraded", scaled(lib.TemperatureThreshold(h, temperatureThresholdSlowdown, &slowdown), &slowdown, unchanged))
 	add("hw.temperature.limit", "high.critical", scaled(lib.TemperatureThreshold(h, temperatureThresholdShutdown, &shutdown), &shutdown, unchanged))
 	add("hw.gpu.speed", "graphics", scaled(lib.ClockInfo(h, clockGraphics, &graphicsClock), &graphicsClock, fromMHz))
@@ -483,7 +487,7 @@ func appender(values *[]sample.Value) func(metric, kind string, value *float64) 
 
 // scaled returns the value that an NVML call wrote, converted to the unit of
 // its metric, or nil when the call failed.
-func scaled[T uint32 | uint64](code int32, value *T, factor float64) *float64 {
+func scaled[T uint32 | uint64 | float64](code int32, value *T, factor float64) *float64 {
 	if code != nvmlSuccess {
 		return nil
 	}

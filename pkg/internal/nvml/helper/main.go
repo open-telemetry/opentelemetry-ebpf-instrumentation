@@ -58,6 +58,8 @@ func run(interval time.Duration, driverRoot string) error {
 		return err
 	}
 
+	defer c.freeGPM()
+
 	encoder := json.NewEncoder(os.Stdout)
 	ticker := time.NewTicker(min(interval, utilizationPollInterval))
 	for nextSample := time.Now(); ; <-ticker.C {

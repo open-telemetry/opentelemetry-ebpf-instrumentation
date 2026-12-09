@@ -35,7 +35,7 @@ func stringGetter(name attr.Name) attributes.Getter[*Reading, string] {
 		return func(r *Reading) string { return r.Device.Vendor }
 	case attr.HWDriverVersion:
 		return func(r *Reading) string { return r.Device.DriverVersion }
-	case attr.HWGPUTask, attr.HWGPUClockDomain, attr.HWState, attr.HWLimitType, attr.HWSensorLocation, attr.ErrorType,
+	case attr.HWGPUPipe, attr.HWGPUTask, attr.HWGPUClockDomain, attr.HWState, attr.HWLimitType, attr.HWSensorLocation, attr.ErrorType,
 		attr.HWGPUClockThrottleReason, attr.HWGPUXidCode:
 		return func(r *Reading) string { return r.Kind }
 	case attr.ProcessPID:

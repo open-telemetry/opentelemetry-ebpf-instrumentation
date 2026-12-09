@@ -57,6 +57,28 @@ func fakeLibrary() *library {
 		return nvmlSuccess
 	}
 	lib.PCIeReplays = func(_ uintptr, count *uint32) int32 { *count = 4; return nvmlSuccess }
+	lib.GpmQueryDeviceSupport = func(_ uintptr, support *nvmlGpmSupport) int32 {
+		support.isSupportedDevice = 1
+		return nvmlSuccess
+	}
+	var handle uintptr
+	lib.GpmSampleAlloc = func(out *uintptr) int32 {
+		handle++
+		*out = handle
+		return nvmlSuccess
+	}
+	lib.GpmSampleFree = func(uintptr) int32 { return nvmlSuccess }
+	lib.GpmSampleGet = func(uintptr, uintptr) int32 { return nvmlSuccess }
+	lib.GpmMetricsGet = func(req *nvmlGpmMetricsGet) int32 {
+		for i := range req.numMetrics {
+			if req.metrics[i].metricID == gpmGR0CtxswActivePct {
+				req.metrics[i].value = 12.5
+			} else {
+				req.metrics[i].value = float64(req.metrics[i].metricID)
+			}
+		}
+		return nvmlSuccess
+	}
 	lib.FieldValues = func(_ uintptr, _ int32, field *nvmlFieldValue) int32 {
 		field.valueType, field.value = valueTypeUnsignedInt, 70
 		return nvmlSuccess
@@ -131,6 +153,7 @@ func TestSample(t *testing.T) {
 	c, err := newCollector(fakeLibrary())
 	require.NoError(t, err)
 
+	c.now = func() time.Time { return c.devices[0].sampled.Add(gpmMinInterval) }
 	s := c.sample()
 	assert.Equal(t, "570.86.15", s.DriverVersion)
 	require.Len(t, s.Devices, 1)
@@ -142,6 +165,14 @@ func TestSample(t *testing.T) {
 	values := valuesOf(dev.Values)
 	for metric, expected := range map[string]float64{
 		"hw.gpu.utilization/general":                 0.75,
+		"hw.gpu.sm.utilization/":                     0.02,
+		"hw.gpu.context_switch.utilization/":         0.125,
+		"hw.gpu.sm.occupancy/":                       0.03,
+		"hw.gpu.pipe.utilization/tensor":             0.05,
+		"hw.gpu.pipe.utilization/fp64":               0.11,
+		"hw.gpu.pipe.utilization/fp32":               0.12,
+		"hw.gpu.pipe.utilization/fp16":               0.13,
+		"hw.gpu.memory.bandwidth.utilization/":       0.10,
 		"hw.gpu.utilization/encoder":                 0.10,
 		"hw.gpu.utilization/decoder":                 0.05,
 		"hw.gpu.memory.usage/":                       4 * gib,
@@ -202,6 +233,7 @@ func TestSampleWritesEveryMetric(t *testing.T) {
 	c, err := newCollector(fakeLibrary())
 	require.NoError(t, err)
 
+	c.now = func() time.Time { return c.devices[0].sampled.Add(gpmMinInterval) }
 	s := c.sample()
 	written := map[string]bool{}
 	for _, v := range s.Devices[0].Values {
@@ -456,4 +488,61 @@ func TestSampleListsGraphicsProcesses(t *testing.T) {
 	// A process that computes and renders is listed once.
 	assert.Equal(t, []uint32{4242, 4243, 4244}, pids)
 	assert.InDelta(t, 2.0*gib, valuesOf(processes[2].Values)["process.gpu.memory.usage/"], 1e-9)
+}
+
+func TestGPMLayout(t *testing.T) {
+	var support nvmlGpmSupport
+	var metric nvmlGpmMetric
+	var req nvmlGpmMetricsGet
+	assert.EqualValues(t, 8, unsafe.Sizeof(support))
+	assert.EqualValues(t, 4, unsafe.Offsetof(support.isSupportedDevice))
+	assert.EqualValues(t, 40, unsafe.Sizeof(metric))
+	assert.EqualValues(t, 4, unsafe.Offsetof(metric.nvmlReturn))
+	assert.EqualValues(t, 8, unsafe.Offsetof(metric.value))
+	assert.EqualValues(t, 16, unsafe.Offsetof(metric.shortName))
+	assert.EqualValues(t, 24, unsafe.Offsetof(metric.longName))
+	assert.EqualValues(t, 32, unsafe.Offsetof(metric.unit))
+	assert.EqualValues(t, 19104, unsafe.Sizeof(req))
+	assert.EqualValues(t, 4, unsafe.Offsetof(req.numMetrics))
+	assert.EqualValues(t, 8, unsafe.Offsetof(req.sample1))
+	assert.EqualValues(t, 16, unsafe.Offsetof(req.sample2))
+	assert.EqualValues(t, 24, unsafe.Offsetof(req.metrics))
+}
+
+func TestGPMSamplingWindow(t *testing.T) {
+	lib := fakeLibrary()
+	c, err := newCollector(lib)
+	require.NoError(t, err)
+	d := &c.devices[0]
+	now := d.sampled.Add(gpmMinInterval - time.Nanosecond)
+	c.now = func() time.Time { return now }
+	calls := 0
+	lib.GpmMetricsGet = func(req *nvmlGpmMetricsGet) int32 {
+		calls++
+		assert.EqualValues(t, gpmVersion, req.version)
+		assert.EqualValues(t, len(gpmMetrics), req.numMetrics)
+		for i := range req.numMetrics {
+			if req.metrics[i].metricID == gpmGR0CtxswActivePct {
+				req.metrics[i].nvmlReturn = nvmlNotSupported
+			}
+		}
+		return nvmlSuccess
+	}
+	values := valuesOf(c.sampleDevice(d).Values)
+	assert.NotContains(t, values, "hw.gpu.sm.occupancy/")
+	assert.Zero(t, calls)
+	now = now.Add(time.Nanosecond)
+	values = valuesOf(c.sampleDevice(d).Values)
+	assert.Contains(t, values, "hw.gpu.sm.occupancy/")
+	assert.NotContains(t, values, "hw.gpu.context_switch.utilization/")
+	assert.Equal(t, 1, calls)
+}
+
+func TestGPMUnsupportedDevice(t *testing.T) {
+	lib := fakeLibrary()
+	lib.GpmQueryDeviceSupport = func(uintptr, *nvmlGpmSupport) int32 { return nvmlSuccess }
+	lib.GpmSampleAlloc = func(*uintptr) int32 { t.Fatal("allocated unsupported GPM sample"); return nvmlNotSupported }
+	c, err := newCollector(lib)
+	require.NoError(t, err)
+	assert.NotContains(t, valuesOf(c.sample().Devices[0].Values), "hw.gpu.sm.utilization/")
 }

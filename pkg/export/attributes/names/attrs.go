@@ -364,6 +364,7 @@ const (
 	HWState          = Name("hw.state")
 	HWLimitType      = Name("hw.limit_type")
 	HWGPUTask        = Name("hw.gpu.task")
+	HWGPUPipe        = Name("hw.gpu.pipe")
 	HWGPUClockDomain = Name("hw.gpu.clock_domain")
 	HWSensorLocation = Name("hw.sensor_location")
 
