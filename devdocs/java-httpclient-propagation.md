@@ -208,8 +208,17 @@ hooks are also excluded. Existing propagation configuration, kernel feature
 checks, and permissions apply. Agent upgrades and enabling propagation after a
 disabled attachment require a JVM restart; disabling propagation does not.
 
-Inspect `otel.obi.java.agent.apache4.propagation` with
-`jcmd <pid> VM.system_properties`:
+The injected OBI Java agent reports its Apache propagation status through the
+JVM system property `otel.obi.java.agent.apache4.propagation`. This is a
+diagnostic status, not an OBI Config v2 setting. To enable header propagation,
+set `capture.engine.propagation.context_propagation: headers` in OBI Config v2.
+
+To read the status, run the following command with the Java application's PID
+and find `otel.obi.java.agent.apache4.propagation` in the output:
+
+```sh
+jcmd <pid> VM.system_properties
+```
 
 | Value | Meaning |
 | --- | --- |
