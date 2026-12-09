@@ -208,6 +208,16 @@ int GUARDED_PROG(obi_uprobe_redis_with_reader_ret, struct pt_regs *, ctx) {
 SCRATCH_MEM_TYPED(redis_receive, redis_receive_t);
 
 static __always_inline int redis_receive_start(struct pt_regs *ctx, bool timeout) {
+
+    if (timeout) {
+        const u64 delta =
+            go_offset_of(get_offsets_table(), (go_offset){.v = _redis_message_type_delta});
+        if (delta != (u64)-1) {
+            const u64 message_type = PT_REGS_IP(ctx) + delta;
+            const u64 pid = pid_from_pid_tgid(bpf_get_current_pid_tgid());
+            bpf_map_update_elem(&redis_message_types, &pid, &message_type, BPF_ANY);
+        }
+    }
     go_addr_key_t key = {};
     go_addr_key_from_id(&key, GOROUTINE_PTR(ctx));
     redis_receive_t *existing = bpf_map_lookup_elem(&ongoing_redis_receives, &key);
@@ -341,4 +351,168 @@ int GUARDED_PROG(obi_uprobe_redis_receive_timeout, struct pt_regs *, ctx) {
 SEC("uprobe/redis_receive_return")
 int GUARDED_PROG(obi_uprobe_redis_receive_ret, struct pt_regs *, ctx) {
     return redis_receive_end(ctx, false);
+}
+
+static __always_inline redis_go_pointer_t redis_save_pointer(struct pt_regs *ctx, const void *ptr) {
+    redis_go_pointer_t saved = {.addr = (u64)ptr};
+    struct {
+        u64 lo;
+        u64 hi;
+    } stack = {};
+    if (!bpf_probe_read_user(&stack, sizeof(stack), GOROUTINE_PTR(ctx)) && saved.addr >= stack.lo &&
+        saved.addr < stack.hi) {
+        saved.stack_off = stack.hi - saved.addr;
+    }
+    return saved;
+}
+
+static __always_inline void *redis_load_pointer(struct pt_regs *ctx,
+                                                const redis_go_pointer_t *saved) {
+    if (!saved->stack_off) {
+        return (void *)saved->addr;
+    }
+    u64 hi = 0;
+    if (bpf_probe_read_user(&hi, sizeof(hi), GOROUTINE_PTR(ctx) + k_g_stack_hi_off)) {
+        return NULL;
+    }
+    return (void *)(hi - saved->stack_off);
+}
+
+static __always_inline int redis_register_channel(struct pt_regs *ctx, u8 interface_element) {
+    const void *channel = GO_PARAM1(ctx);
+    if (channel) {
+        go_addr_key_t key = {};
+        go_addr_key_from_id(&key, (void *)channel);
+        bpf_map_update_elem(&redis_channels, &key, &interface_element, BPF_ANY);
+    }
+    return 0;
+}
+
+SEC("uprobe/redis_message_channel_return")
+int GUARDED_PROG(obi_uprobe_redis_message_channel_ret, struct pt_regs *, ctx) {
+    return redis_register_channel(ctx, false);
+}
+
+SEC("uprobe/redis_all_channel_return")
+int GUARDED_PROG(obi_uprobe_redis_all_channel_ret, struct pt_regs *, ctx) {
+    return redis_register_channel(ctx, true);
+}
+
+// Closing a buffered channel still permits draining it. Invalidate its old
+// registration on allocation, when the runtime can reuse the hchan address.
+SEC("uprobe/redis_makechan_return")
+int GUARDED_PROG(obi_uprobe_redis_makechan_ret, struct pt_regs *, ctx) {
+    go_addr_key_t key = {};
+    go_addr_key_from_id(&key, GO_PARAM1(ctx));
+    bpf_map_delete_elem(&redis_channels, &key);
+    return 0;
+}
+
+static __always_inline void
+redis_channel_output(struct pt_regs *ctx, u64 start, const void *channel, const void *element) {
+    if (!element) {
+        return;
+    }
+    go_addr_key_t key = {};
+    go_addr_key_from_id(&key, (void *)channel);
+    const u8 *interface_element = bpf_map_lookup_elem(&redis_channels, &key);
+    if (!interface_element) {
+        return;
+    }
+    const void *message = NULL;
+    if (*interface_element) {
+        struct {
+            u64 type;
+            void *message;
+        } value = {};
+        const u64 pid = pid_from_pid_tgid(bpf_get_current_pid_tgid());
+        const u64 *expected = bpf_map_lookup_elem(&redis_message_types, &pid);
+        if (!expected || bpf_probe_read_user(&value, sizeof(value), element) ||
+            value.type != *expected) {
+            return;
+        }
+        message = value.message;
+    } else if (bpf_probe_read_user(&message, sizeof(message), element)) {
+        return;
+    }
+    redis_receive_t *receive = redis_receive_mem();
+    if (!receive) {
+        return;
+    }
+    bpf_memset(receive, 0, sizeof(*receive));
+    receive->event.type = k_event_type_go_redis_pubsub;
+    receive->event.start_monotime_ns = start;
+    client_trace_parent(GOROUTINE_PTR(ctx), &receive->event.tp);
+    redis_receive_output(&receive->event, message);
+}
+
+SEC("uprobe/redis_chanrecv")
+int GUARDED_PROG(obi_uprobe_redis_chanrecv, struct pt_regs *, ctx) {
+    go_addr_key_t channel_key = {};
+    go_addr_key_from_id(&channel_key, GO_PARAM1(ctx));
+    if (!bpf_map_lookup_elem(&redis_channels, &channel_key)) {
+        return 0;
+    }
+    redis_channel_receive_t receive = {
+        .start = bpf_ktime_get_ns(),
+        .channel = (u64)GO_PARAM1(ctx),
+        .element = redis_save_pointer(ctx, GO_PARAM2(ctx)),
+    };
+    go_addr_key_t key = {};
+    go_addr_key_from_id(&key, GOROUTINE_PTR(ctx));
+    bpf_map_update_elem(&redis_channel_receives, &key, &receive, BPF_ANY);
+    return 0;
+}
+
+SEC("uprobe/redis_chanrecv_return")
+int GUARDED_PROG(obi_uprobe_redis_chanrecv_ret, struct pt_regs *, ctx) {
+    go_addr_key_t key = {};
+    go_addr_key_from_id(&key, GOROUTINE_PTR(ctx));
+    const redis_channel_receive_t *receive = bpf_map_lookup_elem(&redis_channel_receives, &key);
+    // chanrecv returns (selected, received); a closed or empty channel is not a message.
+    if (receive && GO_PARAM1(ctx) && GO_PARAM2(ctx)) {
+        redis_channel_output(ctx,
+                             receive->start,
+                             (void *)receive->channel,
+                             redis_load_pointer(ctx, &receive->element));
+    }
+    bpf_map_delete_elem(&redis_channel_receives, &key);
+    return 0;
+}
+
+SEC("uprobe/redis_selectgo")
+int GUARDED_PROG(obi_uprobe_redis_selectgo, struct pt_regs *, ctx) {
+    redis_channel_receive_t receive = {
+        .start = bpf_ktime_get_ns(),
+        .element = redis_save_pointer(ctx, GO_PARAM1(ctx)),
+        .sends = (u64)GO_PARAM4(ctx),
+        .cases = (u64)GO_PARAM4(ctx) + (u64)GO_PARAM5(ctx),
+    };
+    go_addr_key_t key = {};
+    go_addr_key_from_id(&key, GOROUTINE_PTR(ctx));
+    bpf_map_update_elem(&redis_selects, &key, &receive, BPF_ANY);
+    return 0;
+}
+
+SEC("uprobe/redis_selectgo_return")
+int GUARDED_PROG(obi_uprobe_redis_selectgo_ret, struct pt_regs *, ctx) {
+    go_addr_key_t key = {};
+    go_addr_key_from_id(&key, GOROUTINE_PTR(ctx));
+    const redis_channel_receive_t *receive = bpf_map_lookup_elem(&redis_selects, &key);
+    const u64 chosen = (u64)GO_PARAM1(ctx);
+    if (receive && GO_PARAM2(ctx) && chosen >= receive->sends && chosen < receive->cases &&
+        chosen < k_go_select_max_cases) {
+        // runtime.scase is the compiler/runtime ABI pair (channel, element).
+        struct {
+            void *channel;
+            void *element;
+        } selected = {};
+        const unsigned char *cases = redis_load_pointer(ctx, &receive->element);
+        if (cases &&
+            !bpf_probe_read_user(&selected, sizeof(selected), cases + chosen * sizeof(selected))) {
+            redis_channel_output(ctx, receive->start, selected.channel, selected.element);
+        }
+    }
+    bpf_map_delete_elem(&redis_selects, &key);
+    return 0;
 }

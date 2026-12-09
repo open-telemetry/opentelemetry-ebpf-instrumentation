@@ -1,0 +1,241 @@
+name: go redis channel application receives
+fixture:
+  compose:
+    files:
+      - docker-compose-obi-go-redis.yml
+      - ../weaver/docker-compose-weaver.yml
+    env:
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4318
+    app_service: testserver
+    app_port: 8080
+  finalize:
+    command: ../finalize-weaver.sh
+    timeout: 3m
+input:
+  - path: /query
+    retry:
+      timeout: 10s
+      interval: 500ms
+      continue_after_success: true
+  - path: /pubsub?protocol=2&pattern=false&api=channel
+  - path: /pubsub?protocol=2&pattern=false&api=channel-select
+  - path: /pubsub?protocol=2&pattern=false&api=subscriptions
+  - path: /pubsub?protocol=2&pattern=false&api=subscriptions-select
+  - path: /pubsub?protocol=2&pattern=false&api=channel-prefetch
+  - path: /pubsub?protocol=2&pattern=false&api=subscriptions-prefetch
+  - path: /pubsub?protocol=2&pattern=true&api=channel
+  - path: /pubsub?protocol=2&pattern=true&api=channel-select
+  - path: /pubsub?protocol=2&pattern=true&api=subscriptions
+  - path: /pubsub?protocol=2&pattern=true&api=subscriptions-select
+  - path: /pubsub?protocol=2&pattern=true&api=channel-prefetch
+  - path: /pubsub?protocol=2&pattern=true&api=subscriptions-prefetch
+  - path: /pubsub?protocol=2&pattern=false&api=channel-range
+  - path: /pubsub?protocol=2&pattern=false&api=subscriptions-range
+  - path: /pubsub?protocol=2&pattern=false&api=channel-default
+  - path: /pubsub?protocol=2&pattern=false&api=channel-unbuffered-select
+  - path: /pubsub?protocol=2&pattern=false&api=subscriptions-unbuffered-select
+  - path: /pubsub?protocol=2&pattern=false&api=channel-wait-select
+  - path: /pubsub?protocol=2&pattern=false&api=subscriptions-wait-select
+  - path: /pubsub?protocol=2&pattern=false&api=channel-cancel
+  - path: /pubsub?protocol=2&pattern=false&api=subscriptions-cancel
+  - path: /pubsub?protocol=3&pattern=false&api=channel
+  - path: /pubsub?protocol=3&pattern=false&api=channel-select
+  - path: /pubsub?protocol=3&pattern=false&api=subscriptions
+  - path: /pubsub?protocol=3&pattern=false&api=subscriptions-select
+  - path: /pubsub?protocol=3&pattern=false&api=channel-prefetch
+  - path: /pubsub?protocol=3&pattern=false&api=subscriptions-prefetch
+  - path: /pubsub?protocol=3&pattern=true&api=channel
+  - path: /pubsub?protocol=3&pattern=true&api=channel-select
+  - path: /pubsub?protocol=3&pattern=true&api=subscriptions
+  - path: /pubsub?protocol=3&pattern=true&api=subscriptions-select
+  - path: /pubsub?protocol=3&pattern=true&api=channel-prefetch
+  - path: /pubsub?protocol=3&pattern=true&api=subscriptions-prefetch
+  - path: /pubsub?protocol=3&pattern=false&api=channel-range
+  - path: /pubsub?protocol=3&pattern=false&api=subscriptions-range
+  - path: /pubsub?protocol=3&pattern=false&api=channel-default
+  - path: /pubsub?protocol=3&pattern=false&api=channel-unbuffered-select
+  - path: /pubsub?protocol=3&pattern=false&api=subscriptions-unbuffered-select
+  - path: /pubsub?protocol=3&pattern=false&api=channel-wait-select
+  - path: /pubsub?protocol=3&pattern=false&api=subscriptions-wait-select
+  - path: /pubsub?protocol=3&pattern=false&api=channel-cancel
+  - path: /pubsub?protocol=3&pattern=false&api=subscriptions-cancel
+expected:
+  traces:
+    - traceql: '{ kind = client && .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-2-false-channel" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-2-false-channel
+          attributes: &receive_attributes
+            - key: messaging.operation.name
+              value: receive
+            - key: messaging.message.body.size
+              value: "9"
+    - traceql: '{ kind = client && .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-2-false-channel-select" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-2-false-channel-select
+          attributes: *receive_attributes
+    - traceql: '{ kind = client && .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-2-false-subscriptions" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-2-false-subscriptions
+          attributes: *receive_attributes
+    - traceql: '{ kind = client && .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-2-false-subscriptions-select" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-2-false-subscriptions-select
+          attributes: *receive_attributes
+    - traceql: '{ .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-2-false-channel-prefetch" }'
+      regex: '"traces"\s*:\s*\[\s*\]'
+    - traceql: '{ .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-2-false-subscriptions-prefetch" }'
+      regex: '"traces"\s*:\s*\[\s*\]'
+    - traceql: '{ kind = client && .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-2-true-channel" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-2-true-channel
+          attributes: *receive_attributes
+    - traceql: '{ kind = client && .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-2-true-channel-select" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-2-true-channel-select
+          attributes: *receive_attributes
+    - traceql: '{ kind = client && .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-2-true-subscriptions" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-2-true-subscriptions
+          attributes: *receive_attributes
+    - traceql: '{ kind = client && .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-2-true-subscriptions-select" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-2-true-subscriptions-select
+          attributes: *receive_attributes
+    - traceql: '{ .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-2-true-channel-prefetch" }'
+      regex: '"traces"\s*:\s*\[\s*\]'
+    - traceql: '{ .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-2-true-subscriptions-prefetch" }'
+      regex: '"traces"\s*:\s*\[\s*\]'
+    - traceql: '{ kind = client && .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-2-false-channel-range" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-2-false-channel-range
+          attributes: *receive_attributes
+    - traceql: '{ kind = client && .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-2-false-subscriptions-range" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-2-false-subscriptions-range
+          attributes: *receive_attributes
+    - traceql: '{ kind = client && .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-2-false-channel-default" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-2-false-channel-default
+          attributes: *receive_attributes
+    - traceql: '{ kind = client && .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-2-false-channel-unbuffered-select" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-2-false-channel-unbuffered-select
+          attributes: *receive_attributes
+    - traceql: '{ kind = client && .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-2-false-subscriptions-unbuffered-select" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-2-false-subscriptions-unbuffered-select
+          attributes: *receive_attributes
+    - traceql: '{ kind = client && .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-2-false-channel-wait-select" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-2-false-channel-wait-select
+          attributes: *receive_attributes
+    - traceql: '{ kind = client && .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-2-false-subscriptions-wait-select" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-2-false-subscriptions-wait-select
+          attributes: *receive_attributes
+    - traceql: '{ .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-2-false-channel-cancel" }'
+      regex: '"traces"\s*:\s*\[\s*\]'
+    - traceql: '{ .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-2-false-subscriptions-cancel" }'
+      regex: '"traces"\s*:\s*\[\s*\]'
+    - traceql: '{ kind = client && .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-3-false-channel" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-3-false-channel
+          attributes: *receive_attributes
+    - traceql: '{ kind = client && .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-3-false-channel-select" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-3-false-channel-select
+          attributes: *receive_attributes
+    - traceql: '{ kind = client && .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-3-false-subscriptions" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-3-false-subscriptions
+          attributes: *receive_attributes
+    - traceql: '{ kind = client && .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-3-false-subscriptions-select" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-3-false-subscriptions-select
+          attributes: *receive_attributes
+    - traceql: '{ .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-3-false-channel-prefetch" }'
+      regex: '"traces"\s*:\s*\[\s*\]'
+    - traceql: '{ .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-3-false-subscriptions-prefetch" }'
+      regex: '"traces"\s*:\s*\[\s*\]'
+    - traceql: '{ kind = client && .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-3-true-channel" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-3-true-channel
+          attributes: *receive_attributes
+    - traceql: '{ kind = client && .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-3-true-channel-select" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-3-true-channel-select
+          attributes: *receive_attributes
+    - traceql: '{ kind = client && .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-3-true-subscriptions" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-3-true-subscriptions
+          attributes: *receive_attributes
+    - traceql: '{ kind = client && .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-3-true-subscriptions-select" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-3-true-subscriptions-select
+          attributes: *receive_attributes
+    - traceql: '{ .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-3-true-channel-prefetch" }'
+      regex: '"traces"\s*:\s*\[\s*\]'
+    - traceql: '{ .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-3-true-subscriptions-prefetch" }'
+      regex: '"traces"\s*:\s*\[\s*\]'
+    - traceql: '{ kind = client && .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-3-false-channel-range" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-3-false-channel-range
+          attributes: *receive_attributes
+    - traceql: '{ kind = client && .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-3-false-subscriptions-range" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-3-false-subscriptions-range
+          attributes: *receive_attributes
+    - traceql: '{ kind = client && .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-3-false-channel-default" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-3-false-channel-default
+          attributes: *receive_attributes
+    - traceql: '{ kind = client && .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-3-false-channel-unbuffered-select" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-3-false-channel-unbuffered-select
+          attributes: *receive_attributes
+    - traceql: '{ kind = client && .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-3-false-subscriptions-unbuffered-select" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-3-false-subscriptions-unbuffered-select
+          attributes: *receive_attributes
+    - traceql: '{ kind = client && .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-3-false-channel-wait-select" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-3-false-channel-wait-select
+          attributes: *receive_attributes
+    - traceql: '{ kind = client && .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-3-false-subscriptions-wait-select" && .messaging.operation.type = "receive" } | count() = 3'
+      count: == 1
+      match_spans:
+        - name: receive obi-pubsub-3-false-subscriptions-wait-select
+          attributes: *receive_attributes
+    - traceql: '{ .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-3-false-channel-cancel" }'
+      regex: '"traces"\s*:\s*\[\s*\]'
+    - traceql: '{ .messaging.system = "redis" && .messaging.destination.name = "obi-pubsub-3-false-subscriptions-cancel" }'
+      regex: '"traces"\s*:\s*\[\s*\]'
