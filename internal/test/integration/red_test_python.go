@@ -145,25 +145,27 @@ func testResponseBodySizeForPython(t *testing.T, url, comm string) {
 	ti.DoHTTPGet(t, url+"/fetch_chunks", 200)
 
 	pq := promtest.Client{HostPort: prometheusHostPort}
-	for _, metric := range []struct{ name, selector string }{
-		{"http_server_response_body_size_bytes", `service_name="` + comm + `",http_route="/chunks"`},
-		{"http_client_response_body_size_bytes", `service_name="` + comm + `",url_template="/chunks"`},
-	} {
-		t.Run(metric.name, func(t *testing.T) {
-			query := fmt.Sprintf("sum(%[1]s_sum{%[2]s}) / sum(%[1]s_count{%[2]s})", metric.name, metric.selector)
-			require.EventuallyWithT(t, func(ct *assert.CollectT) {
-				results, err := pq.Query(query)
-				require.NoError(ct, err)
-				enoughPromResults(ct, results)
-				perResponse, err := strconv.ParseFloat(fmt.Sprint(results[0].Value[1]), 64)
-				require.NoError(ct, err)
-				// The 5000 body bytes come with headers and chunk framing. A double
-				// counted or dropped write lands outside this range.
-				assert.GreaterOrEqual(ct, perResponse, 5000.0)
-				assert.Less(ct, perResponse, 6000.0)
-			}, testTimeout, 100*time.Millisecond)
-		})
-	}
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		server := averagePerResponse(ct, pq, "http_server_response_body_size_bytes",
+			`service_name="`+comm+`",http_route="/chunks"`)
+		client := averagePerResponse(ct, pq, "http_client_response_body_size_bytes",
+			`service_name="`+comm+`",url_template="/chunks"`)
+
+		// Five 1000 byte chunks and their framing are 5040 bytes, headers come on top.
+		assert.GreaterOrEqual(ct, server, 5040.0)
+		assert.Less(ct, server, 6000.0)
+		// Both sides see the same bytes, however the client splits its reads.
+		assert.Equal(ct, server, client)
+	}, testTimeout, 100*time.Millisecond)
+}
+
+func averagePerResponse(ct *assert.CollectT, pq promtest.Client, metric, selector string) float64 {
+	results, err := pq.Query(fmt.Sprintf("sum(%[1]s_sum{%[2]s}) / sum(%[1]s_count{%[2]s})", metric, selector))
+	require.NoError(ct, err)
+	enoughPromResults(ct, results)
+	value, err := strconv.ParseFloat(fmt.Sprint(results[0].Value[1]), 64)
+	require.NoError(ct, err)
+	return value
 }
 
 func testREDMetricsPythonHTTP(t *testing.T) {
