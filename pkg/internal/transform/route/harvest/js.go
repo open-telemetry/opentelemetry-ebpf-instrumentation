@@ -1350,20 +1350,12 @@ func (e *RouteExtractor) scanFile(ctx context.Context, filePath string) error {
 		}
 
 		lineNum++
-		line = scanner.Text()
 
-		// comment lines are skipped even inside a buffered call, so that the
-		// code they quote is not read
+		// comments are skipped even inside a buffered call, so that the code
+		// they quote is not read
+		line, inBlockComment = cutJSBlockComments(scanner.Text(), inBlockComment)
 		physical := strings.TrimSpace(line)
-		if inBlockComment {
-			inBlockComment = !strings.Contains(physical, "*/")
-			continue
-		}
 		if physical == "" || strings.HasPrefix(physical, "//") {
-			continue
-		}
-		if strings.HasPrefix(physical, "/*") {
-			inBlockComment = !strings.Contains(physical, "*/")
 			continue
 		}
 
@@ -1501,6 +1493,27 @@ func (e *RouteExtractor) scanFile(ctx context.Context, filePath string) error {
 	return ctx.Err()
 }
 
+// cutJSBlockComments returns the code of a line that follows the block
+// comments it opens with or closes, and whether a block comment is still open
+// after it
+func cutJSBlockComments(line string, inComment bool) (string, bool) {
+	for {
+		if inComment {
+			end := strings.Index(line, "*/")
+			if end < 0 {
+				return "", true
+			}
+			line = line[end+len("*/"):]
+		}
+
+		rest, opens := strings.CutPrefix(strings.TrimLeft(line, " \t"), "/*")
+		if !opens {
+			return line, false
+		}
+		line, inComment = rest, true
+	}
+}
+
 func hasUnclosedJSCall(line string) bool {
 	return jsParenDepth(line, 0) > 0
 }
@@ -1526,6 +1539,7 @@ func (e *RouteExtractor) ScanDirectory(ctx context.Context, root string) error {
 	if e.compiled {
 		walk = WalkCompiledJSFiles
 	}
+	e.mounts.root = root
 	return walk(ctx, root, func(path string) error {
 		if err := e.scanFile(ctx, path); err != nil {
 			if ctx.Err() != nil {

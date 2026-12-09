@@ -21,16 +21,23 @@ const (
 	// ends import cycles
 	maxModuleHops = 32
 
-	// routers walked and prefixes joined by the expansion of all the mounts
+	// routers walked, mounts followed and prefixes joined by the expansion of
+	// all the mounts
 	maxMountPrefixWork = 1 << 16
 	// bytes of the prefixes the expansion of all the mounts may build
 	maxMountPrefixBytes = 1 << 20
+
+	// levels of nested callback arrays flattened in a mount call
+	maxJSArrayDepth = 8
 )
 
 // extensions of the sources the scan reads, in module resolution order
 var jsModuleExtensions = []string{".js", ".mjs", ".cjs", ".ts"}
 
 var declarationKeywords = []string{"const ", "let ", "var "}
+
+// directories that hold the tests of a Node.js project
+var jsTestDirs = map[string]struct{}{"test": {}, "tests": {}, "__tests__": {}, "spec": {}}
 
 var (
 	// app.use(...), app.route(...), new Hono().basePath(...)
@@ -157,11 +164,17 @@ type mountScan struct {
 	// hold several routers, which cannot be told apart
 	ambiguous map[moduleNode]bool
 
+	// directory the scan started from
+	root string
+
 	// state of the file being scanned
 	file           string
 	bound          map[string]struct{}
 	chain          []chainFrame
 	pendingBinding string
+	// a test mounts the app under a prefix of its own, which the app is not
+	// served under: the mounts of test files are not recorded
+	inTestFile bool
 	// formatters break a long mount call with one argument per line: the calls
 	// left open, innermost last, and the text since the outermost one opened
 	calls    []openMountCall
@@ -183,11 +196,35 @@ func newMountScan() *mountScan {
 
 func (s *mountScan) beginFile(file string) {
 	s.file = file
+	s.inTestFile = isJSTestFile(s.root, file)
 	s.modules[file] = &jsModule{}
 	clear(s.bound)
 	s.chain = s.chain[:0]
 	s.pendingBinding = ""
 	s.dropOpenCalls()
+}
+
+// isJSTestFile reports whether a file is a test: named *.test.* or *.spec.*,
+// or under a test directory of the scanned tree
+func isJSTestFile(root, file string) bool {
+	stem := strings.TrimSuffix(filepath.Base(file), filepath.Ext(file))
+	if strings.HasSuffix(stem, ".test") || strings.HasSuffix(stem, ".spec") {
+		return true
+	}
+	if root == "" {
+		return false
+	}
+
+	rel, err := filepath.Rel(root, filepath.Dir(file))
+	if err != nil {
+		return false
+	}
+	for dir := range strings.SplitSeq(filepath.ToSlash(rel), "/") {
+		if _, ok := jsTestDirs[dir]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 // collect reads the mounts and module bindings of a line, and returns the
@@ -296,21 +333,26 @@ func cutJSLineComment(line string) string {
 // their receiver: router.get('/', h).post('/', h)
 func jsReceiverChain(expr string) string {
 	name, rest := jsIdentifierPrefix(expr)
-	if name == "" || rest == "" {
+	if name == "" || rest == "" || !jsReceiverLinks(rest) {
 		return ""
 	}
-
-	for rest != "" && rest != ";" {
-		if !receiverLinkPattern.MatchString(rest) {
-			return ""
-		}
-		end := endOfJSCall(rest, strings.IndexByte(rest, '('))
-		if end < 0 {
-			return ""
-		}
-		rest = strings.TrimLeft(rest[end+1:], " \t")
-	}
 	return name
+}
+
+// jsReceiverLinks reports whether links holds only links that return their
+// receiver
+func jsReceiverLinks(links string) bool {
+	for links != "" && links != ";" {
+		if !receiverLinkPattern.MatchString(links) {
+			return false
+		}
+		end := endOfJSCall(links, strings.IndexByte(links, '('))
+		if end < 0 {
+			return false
+		}
+		links = strings.TrimLeft(links[end+1:], " \t")
+	}
+	return true
 }
 
 // endOfJSCall returns the offset of the parenthesis that closes the one at
@@ -455,6 +497,9 @@ func (s *mountScan) collectMountLine(physical string, frame int) {
 	for i := 0; i < len(physical); i++ {
 		if len(matches) > 0 && i == matches[0][1]-1 {
 			call := s.openMountCall(physical, matches[0], frame, chainEnd, chainRouter)
+			if s.inTestFile {
+				call.record = nil
+			}
 			s.depth++
 			call.depth, call.start = s.depth, offset+i+1
 			s.calls = append(s.calls, call)
@@ -576,10 +621,7 @@ func (s *mountScan) openMountCall(physical string, m []int, frame, chainEnd int,
 	case m[0] == chainEnd:
 		parent = chainRouter
 	default:
-		// const app = new Hono().route(...): the first link on a new router
-		if _, unchained := jsChainHead(physical[:m[0]]); unchained {
-			parent, _ = jsStatementSubject(physical[:m[0]])
-		}
+		parent = s.chainedReceiver(strings.TrimSpace(physical[:m[0]]), frame)
 	}
 
 	file := s.file
@@ -587,6 +629,25 @@ func (s *mountScan) openMountCall(physical string, m []int, frame, chainEnd int,
 		return openMountCall{returns: parent, record: func(args []string) { s.addRoute(file, parent, args) }}
 	}
 	return openMountCall{returns: parent, record: func(args []string) { s.addUse(file, parent, args) }}
+}
+
+// chainedReceiver returns the router of a mount call chained after other
+// links: the new router a declaration creates (const app = new
+// Hono().route(...)), or the router that links returning their receiver keep
+// (app.get(...).use(...)), on a line of its own or continuing a chain.
+func (s *mountScan) chainedReceiver(head string, frame int) string {
+	alias, unchained := jsChainHead(head)
+	switch {
+	case unchained:
+		name, _ := jsStatementSubject(head)
+		return name
+	case alias != "":
+		return alias
+	case isJSChainLink(head) && frame >= 0 && jsReceiverLinks(head):
+		return s.chain[frame].name
+	default:
+		return jsReceiverChain(head)
+	}
 }
 
 // openBasePath handles Hono's basePath(prefix) in a declaration. It sets X's
@@ -677,11 +738,20 @@ func isJSPathArray(arg string) bool {
 	return first != "" && isJSQuote(first[0])
 }
 
+// jsArrayElements returns the elements of an array argument, flattening the
+// arrays nested in it as Express does, up to maxJSArrayDepth levels
 func jsArrayElements(arg string) []string {
-	if strings.HasPrefix(arg, "[") && strings.HasSuffix(arg, "]") {
-		return splitJSArguments(arg[1 : len(arg)-1])
+	return appendJSArrayElements(nil, arg, maxJSArrayDepth)
+}
+
+func appendJSArrayElements(elements []string, arg string, depth int) []string {
+	if depth == 0 || !strings.HasPrefix(arg, "[") || !strings.HasSuffix(arg, "]") {
+		return append(elements, arg)
 	}
-	return []string{arg}
+	for _, element := range splitJSArguments(arg[1 : len(arg)-1]) {
+		elements = appendJSArrayElements(elements, element, depth-1)
+	}
+	return elements
 }
 
 func parseMountChild(arg string) (mountChild, bool) {
@@ -900,7 +970,7 @@ func (m *jsModule) recordConstant(statement string) {
 	}
 
 	value := jsStringLiteral(match[2])
-	if value == "" {
+	if value == "" && !isEmptyJSString(match[2]) {
 		return
 	}
 
@@ -1161,22 +1231,37 @@ func moduleCandidates(base string) []string {
 }
 
 // mountPrefixes resolves the prefix argument of a mount: a path, an array of
-// paths, or a string constant of the file. A router passed first to use()
-// mounts at the root, but any other name may hold any path, or be a
-// middleware, and no route is safer than a wrong one.
+// paths, or a string constant of the file. A router passed first to use(),
+// alone or in an array of callbacks, mounts at the root, but any other name
+// may hold any path, or be a middleware, and no route is safer than a wrong
+// one.
 func (g *mountGraph) mountPrefixes(file, arg string) ([]string, bool) {
+	if prefixes, ok := g.pathPrefixes(file, arg); ok {
+		return prefixes, true
+	}
+
+	for _, callback := range jsArrayElements(arg) {
+		child, ok := parseMountChild(callback)
+		if !ok {
+			continue
+		}
+		if node, _, found := g.resolve(file, child.spec, child.local, child.member); found && g.routers[node] {
+			return []string{""}, true
+		}
+	}
+
+	return nil, false
+}
+
+// pathPrefixes resolves a path argument written as a literal, an array of
+// them, or a string constant of the file
+func (g *mountGraph) pathPrefixes(file, arg string) ([]string, bool) {
 	if prefixes, ok := literalMountPrefixes(arg); ok {
 		return prefixes, true
 	}
 
 	if value, ok := g.modules[file].consts[arg]; ok && !g.ambiguous[moduleNode{file, arg}] {
 		return literalMountPrefixes(`'` + value + `'`)
-	}
-
-	if child, ok := parseMountChild(arg); ok {
-		if node, _, found := g.resolve(file, child.spec, child.local, child.member); found && g.routers[node] {
-			return []string{""}, true
-		}
 	}
 
 	return nil, false
@@ -1187,13 +1272,19 @@ func literalMountPrefixes(arg string) ([]string, bool) {
 	prefixes := make([]string, 0, len(elements))
 	for _, element := range elements {
 		path := jsStringLiteral(element)
-		if path == "" || strings.ContainsAny(path, unsupportedMountPrefixChars) {
+		if (path == "" && !isEmptyJSString(element)) || strings.ContainsAny(path, unsupportedMountPrefixChars) {
 			return nil, false
 		}
 		prefixes = append(prefixes, path)
 	}
 
 	return prefixes, true
+}
+
+// isEmptyJSString tells an empty string literal, a root path for Express,
+// from an expression jsStringLiteral cannot read
+func isEmptyJSString(arg string) bool {
+	return arg == `''` || arg == `""` || arg == "``"
 }
 
 // basePath returns the own prefix of a router. It fails for a base path that
@@ -1204,7 +1295,7 @@ func (g *mountGraph) basePath(node moduleNode) (string, bool) {
 		return "", true
 	}
 
-	prefixes, resolved := literalMountPrefixes(arg)
+	prefixes, resolved := g.pathPrefixes(node.file, arg)
 	if !resolved || len(prefixes) != 1 || g.ambiguous[node] {
 		return "", false
 	}
@@ -1285,6 +1376,12 @@ func (g *mountGraph) walkPrefixes(ctx context.Context, node moduleNode, own stri
 
 	complete = true
 	for _, edge := range edges {
+		// a walk cut by a cycle is repeated for each route, so each mount
+		// it reads is charged
+		if g.exhausted(ctx) {
+			return prefixes, false
+		}
+		g.work++
 		if !edge.known {
 			continue
 		}

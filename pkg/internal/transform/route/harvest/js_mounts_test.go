@@ -273,6 +273,105 @@ app.route('/api', v1)
 			},
 			routes: []string{"/api/v1/book/:id"},
 		},
+		{
+			name: "mount chained after a route",
+			files: map[string]string{
+				"index.js": `
+const book = require('./book')
+app.get('/health', handler).use('/book', book)
+`,
+				"book.js": `
+const router = Router()
+router.get('/:id', handler)
+module.exports = router
+`,
+			},
+			routes: []string{"/health", "/book/:id"},
+		},
+		{
+			name: "hono route chained after a route",
+			files: map[string]string{
+				"index.ts": `
+const app = new Hono()
+const book = new Hono()
+book.get('/:id', handler)
+app.get('/health', handler).route('/book', book)
+`,
+			},
+			routes: []string{"/health", "/book/:id"},
+		},
+		{
+			name: "router in nested arrays of callbacks",
+			files: map[string]string{
+				"index.js": `
+const book = require('./book')
+app.use('/book', [[auth, [book]]])
+`,
+				"book.js": `
+const router = Router()
+router.get('/:id', handler)
+module.exports = router
+`,
+			},
+			routes: []string{"/book/:id"},
+		},
+		{
+			name: "array of callbacks mounted at the root",
+			files: map[string]string{
+				"index.js": `
+const book = require('./book')
+app.use([auth, book])
+`,
+				"book.js": `
+const router = Router()
+router.get('/book/:id', handler)
+module.exports = router
+`,
+			},
+			routes: []string{"/book/:id"},
+		},
+		{
+			name: "empty path mounts at the root",
+			files: map[string]string{
+				"index.js": `
+const book = require('./book')
+app.use('', book)
+`,
+				"book.js": `
+const router = Router()
+router.get('/book/:id', handler)
+module.exports = router
+`,
+			},
+			routes: []string{"/book/:id"},
+		},
+		{
+			name: "empty path held by a constant",
+			files: map[string]string{
+				"index.js": `
+const ROOT = ''
+const book = require('./book')
+app.use(ROOT, book)
+`,
+				"book.js": `
+const router = Router()
+router.get('/book/:id', handler)
+module.exports = router
+`,
+			},
+			routes: []string{"/book/:id"},
+		},
+		{
+			name: "base path held by a constant",
+			files: map[string]string{
+				"index.ts": `
+const API = '/api'
+const app = new Hono().basePath(API)
+app.get('/book/:id', handler)
+`,
+			},
+			routes: []string{"/api/book/:id"},
+		},
 	}
 
 	for _, tt := range tests {
@@ -362,6 +461,20 @@ app.get('/health', handler)
 	assert.ElementsMatch(t, []string{"/health", "/:id"}, routes)
 }
 
+// A test that mounts the app under a prefix of its own does not change where
+// the app is served
+func TestMountsInTestFilesAreIgnored(t *testing.T) {
+	app := "const app = express()\napp.get('/health', h)\nmodule.exports = app\napp.listen(3000)\n"
+	mount := "const app = require('../index')\nconst server = express()\nserver.use('/prefix', app)\n"
+
+	for _, test := range []string{"test/app.js", "tests/app.js", "__tests__/app.js", "spec/app.js", "src/app.test.js", "src/app.spec.ts"} {
+		t.Run(test, func(t *testing.T) {
+			routes := harvestJSApp(t, map[string]string{"index.js": app, test: mount})
+			assert.Equal(t, []string{"/health"}, routes)
+		})
+	}
+}
+
 // A walk that meets a mount cycle is not memoized, but must still visit each
 // router once rather than every path to it
 func TestMountCycleThroughDiamond(t *testing.T) {
@@ -395,6 +508,31 @@ func TestUnmountedRouterOutlivesTheWorkBudget(t *testing.T) {
 		"z_app.ts":  "app.get('/health', h)\n",
 	})
 	assert.Equal(t, []string{"/health"}, routes)
+}
+
+// A walk cut by a cycle is repeated for each route of the router, so the
+// mounts it follows must spend the budget, not only the routers it visits
+func TestMountEdgesSpendTheWorkBudget(t *testing.T) {
+	const mounts = 5000
+	source := strings.Repeat("r.route('/a', r)\n", mounts) + "r.get('/leaf', h)\n"
+
+	extractor := NewRouteExtractor()
+	require.NoError(t, extractor.ScanDirectory(t.Context(), writeJSApp(t, oneFile("index.ts", source))))
+
+	g := extractor.newMountGraph()
+	for _, r := range extractor.routes {
+		g.mountedRoutes(t.Context(), r, r.Path)
+	}
+	assert.GreaterOrEqual(t, g.work, mounts)
+}
+
+func TestCodeAfterBlockComment(t *testing.T) {
+	routes := harvestJSApp(t, oneFile("index.js", `/*
+ * app.get('/old', handler)
+ */ app.get('/health', handler)
+/* inline */ app.get('/users', handler)
+`))
+	assert.ElementsMatch(t, []string{"/health", "/users"}, routes)
 }
 
 func TestMountPrefixBytesAreBounded(t *testing.T) {
