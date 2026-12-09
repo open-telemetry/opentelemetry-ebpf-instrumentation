@@ -27,28 +27,40 @@
   };
 
   const invoke = (original, receiver, args, info) => {
-    const start = process.hrtime.bigint();
-    let failed = false;
+    let spanContext;
     try {
+      spanContext = {
+        traceId: crypto.randomBytes(16).toString('hex'),
+        spanId: crypto.randomBytes(8).toString('hex'),
+        traceFlags: 1,
+      };
+    } catch (_) {
       return Reflect.apply(original, receiver, args);
-    } catch (err) {
-      failed = true;
-      throw err;
-    } finally {
-      const duration = process.hrtime.bigint() - start;
-      try {
-        const record = {
-          v: 1, name: 'process',
-          tid: crypto.randomBytes(16).toString('hex'),
-          sid: crypto.randomBytes(8).toString('hex'),
-          durNs: String(duration),
-          redis: {channel: info.channel, bodySize: info.bodySize, failed},
-        };
-        fs.existsSync('/dev/null/obi-span/' + JSON.stringify(record));
-      } catch (_) {
-        // Instrumentation must preserve listener return values and exceptions.
-      }
     }
+    const context = globalThis[Symbol.for('otel-ebpf-instrumentation.span-context')];
+    return context.withRootSpan(spanContext, () => {
+      const start = process.hrtime.bigint();
+      let failed = false;
+      try {
+        return Reflect.apply(original, receiver, args);
+      } catch (err) {
+        failed = true;
+        throw err;
+      } finally {
+        const duration = process.hrtime.bigint() - start;
+        try {
+          const record = {
+            v: 1, name: 'process',
+            tid: spanContext.traceId, sid: spanContext.spanId,
+            durNs: String(duration),
+            redis: {channel: info.channel, bodySize: info.bodySize, failed},
+          };
+          fs.existsSync('/dev/null/obi-span/' + JSON.stringify(record));
+        } catch (_) {
+          // Instrumentation must preserve listener return values and exceptions.
+        }
+      }
+    });
   };
 
   const patch = (filename, exported) => {

@@ -23,7 +23,7 @@ fs.existsSync = (file, ...args) => {
   }
   return exists(file, ...args);
 };
-const script = fs.readFileSync(path.join(__dirname, '..', 'redis_pubsub.js'), 'utf8');
+const script = fs.readFileSync(path.join(__dirname, '..', 'spancontext.js'), 'utf8') + ';\n' + fs.readFileSync(path.join(__dirname, '..', 'redis_pubsub.js'), 'utf8');
 eval(script);
 eval(script);
 modules ||= clients();

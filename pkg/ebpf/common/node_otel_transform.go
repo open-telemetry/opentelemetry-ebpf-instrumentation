@@ -32,6 +32,7 @@ type nodeSpanRecord struct {
 	TraceID   string                 `json:"tid"`
 	SpanID    string                 `json:"sid"`
 	ParentID  string                 `json:"psid"`
+	RootTrace bool                   `json:"rootTrace"`
 	ExtParent bool                   `json:"extParent"`
 	Kind      int                    `json:"kind"`
 	StartNs   string                 `json:"startNs"`
@@ -118,7 +119,7 @@ func ReadNodeSpanEventIntoSpan(record *ringbuf.Record) (request.Span, bool, erro
 	var traceID trace.TraceID
 	var parentSpanID trace.SpanID
 	traceFlags := uint8(TPFlagSampled)
-	if event.HasParentCtx != 0 {
+	if event.HasParentCtx != 0 && !rec.RootTrace {
 		traceID = trace.TraceID(event.ParentTraceId)
 		parentSpanID = trace.SpanID(event.ParentSpanId)
 		traceFlags = event.ParentFlags
@@ -132,7 +133,7 @@ func ReadNodeSpanEventIntoSpan(record *ringbuf.Record) (request.Span, bool, erro
 	// the trace ID, so keeping the external parent span id would export a
 	// parent reference into a different trace. In that case the span is
 	// flattened under the OBI request parent instead.
-	if rec.ParentID != "" && (!rec.ExtParent || event.HasParentCtx == 0) {
+	if rec.ParentID != "" && (rec.RootTrace || !rec.ExtParent || event.HasParentCtx == 0) {
 		if psid, err := parseSpanID(rec.ParentID); err == nil {
 			parentSpanID = psid
 		}

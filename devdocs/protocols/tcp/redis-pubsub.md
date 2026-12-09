@@ -37,8 +37,8 @@ supplied the message.
 
 OBI's Node.js injection observes callback dispatch in ioredis and node-redis:
 
-- ioredis: `DataHandler.handleSubscriberReply`, used by RESP2 replies and RESP3
-  pushes. A span is emitted only when an ordinary or pattern message has
+- ioredis: `DataHandler.handleSubscriberReply`, handling Pub/Sub messages over
+  RESP2 and RESP3. A span is emitted only when a message has
   registered string or Buffer listeners.
 - node-redis: `PubSub.handleMessageReply`, with registered ordinary or pattern
   listeners. Buffer and string callbacks for the same message share one span.
@@ -50,9 +50,12 @@ outside that duration. Channel and body-size attributes match Go receives;
 payloads are not recorded. Exceptions retain their original behavior and mark
 the dispatch span as failed.
 
-Dispatch spans start new traces. The subscription socket can retain an old HTTP
-context, which is not a parent of later messages. OBI does not infer publisher
-context or make these spans parents of asynchronous callback work.
+Each dispatch starts a new trace and makes its processing span active while
+calling listeners. Outgoing requests and asynchronous work started by those
+listeners inherit that context, including after dispatch returns. When manual
+spans are enabled, spans created by listeners also inherit it. The previous
+context is restored when dispatch exits. OBI does not infer publisher context
+or inherit an old HTTP context from the subscription socket.
 
 Injection finds the clients' CommonJS dispatch modules already in `require.cache`
 and patches copies loaded later. Bundled clients that do not expose those

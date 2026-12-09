@@ -4,6 +4,7 @@
 package nodejs
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -43,7 +44,13 @@ func TestRedisPubSubInjectionRequiresRedisTraces(t *testing.T) {
 	cfg := obi.DefaultConfig
 	cfg.TracePrinter = debug.TracePrinterText
 	cfg.NodeJS.ManualSpans = false
-	require.Contains(t, (&NodeInjector{cfg: &cfg}).agentCode(), _redisPubSubCode)
+	code := (&NodeInjector{cfg: &cfg}).agentCode()
+	require.Contains(t, code, _redisPubSubCode)
+	require.Contains(t, code, _spanContextCode)
+	require.NotContains(t, code, _spanBridgeCode)
+	require.Less(t, strings.Index(code, _spanContextCode), strings.Index(code, _redisPubSubCode))
 	cfg.Traces.Instrumentations = nil
-	require.NotContains(t, (&NodeInjector{cfg: &cfg}).agentCode(), _redisPubSubCode)
+	code = (&NodeInjector{cfg: &cfg}).agentCode()
+	require.NotContains(t, code, _redisPubSubCode)
+	require.NotContains(t, code, _spanContextCode)
 }

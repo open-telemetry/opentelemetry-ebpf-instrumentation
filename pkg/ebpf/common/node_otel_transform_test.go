@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strconv"
 	"testing"
 	"time"
 	"unsafe"
@@ -333,4 +334,27 @@ func TestReadNodeSpanEventIntoSpan_Invalid(t *testing.T) {
 		`{"sid":"eee19b7ec3c1b174","durNs":"1"}`))
 	require.Error(t, err)
 	assert.True(t, ignore)
+}
+
+func TestNodeConsumerChildPreservesTrace(t *testing.T) {
+	for _, externalParent := range []bool{false, true} {
+		t.Run(strconv.FormatBool(externalParent), func(t *testing.T) {
+			event := NodeSpanEvent{
+				HasParentCtx: 1, ParentTraceId: [16]uint8{1}, ParentSpanId: [8]uint8{2},
+				EndKtime: 1000,
+			}
+			record := nodeSpanRecord{
+				V: 1, Name: "child", TraceID: "5b8efff798038103d269b633813fc60c",
+				SpanID: "eee19b7ec3c1b174", ParentID: "b7ad6b7169203331",
+				RootTrace: true, ExtParent: externalParent, DurNs: "100",
+			}
+			payload, err := json.Marshal(record)
+			require.NoError(t, err)
+			span, ignore, err := ReadNodeSpanEventIntoSpan(nodeSpanRecordBytes(t, &event, string(payload)))
+			require.NoError(t, err)
+			require.False(t, ignore)
+			assert.Equal(t, record.TraceID, span.TraceID.String())
+			assert.Equal(t, record.ParentID, span.ParentSpanID.String())
+		})
+	}
 }

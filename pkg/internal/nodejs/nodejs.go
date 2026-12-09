@@ -297,6 +297,9 @@ var _extractorCode string
 //go:embed redis_pubsub.js
 var _redisPubSubCode string
 
+//go:embed spancontext.js
+var _spanContextCode string
+
 //go:embed spanbridge.js
 var _spanBridgeCode string
 
@@ -327,8 +330,12 @@ func (i *NodeInjector) agentCode() string {
 	if i.cfg.PopulateTraceContext() {
 		code = strings.Replace(code, ctxHookEnabledPlaceholder, ctxHookEnabledOn, 1)
 	}
-	if (i.cfg.Traces.Enabled() || i.cfg.TracePrinter.Enabled()) &&
-		instrumentations.NewInstrumentationSelection(i.cfg.Traces.Instrumentations).RedisEnabled() {
+	redisEnabled := (i.cfg.Traces.Enabled() || i.cfg.TracePrinter.Enabled()) &&
+		instrumentations.NewInstrumentationSelection(i.cfg.Traces.Instrumentations).RedisEnabled()
+	if redisEnabled || i.cfg.NodeJS.ManualSpans {
+		code += ";\n" + _spanContextCode
+	}
+	if redisEnabled {
 		code += ";\n" + _redisPubSubCode
 	}
 	if i.cfg.NodeJS.ManualSpans {

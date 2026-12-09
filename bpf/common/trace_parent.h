@@ -128,6 +128,28 @@ static __always_inline tp_info_pid_t *find_puma_parent_trace(u64 id) {
     return NULL;
 }
 
+// Consumer callbacks have their own trace, independent of the subscription socket.
+static __always_inline tp_info_pid_t *find_nodejs_root_trace(u64 pid_tgid, u64 child_timestamp) {
+    const node_manual_ctx_t *shadow = bpf_map_lookup_elem(&node_manual_ctx_shadow, &pid_tgid);
+    if (!shadow || !shadow->root_trace) {
+        return NULL;
+    }
+    const obi_ctx_info_t *live = &shadow->active;
+    tp_info_pid_t *parent = tp_info_backup_mem();
+    if (!parent) {
+        return NULL;
+    }
+    bpf_memset(parent, 0, sizeof(*parent));
+    bpf_memcpy(parent->tp.trace_id, live->trace_id, TRACE_ID_SIZE_BYTES);
+    bpf_memcpy(parent->tp.span_id, live->span_id, SPAN_ID_SIZE_BYTES);
+    // The active async scope is authoritative even after dispatch has returned.
+    parent->tp.ts = child_timestamp;
+    parent->tp.flags = k_flag_sampled;
+    parent->valid = 1;
+    parent->req_type = k_event_type_node_span;
+    return parent;
+}
+
 static __always_inline tp_info_pid_t *
 find_nodejs_parent_trace(const pid_connection_info_t *p_conn, u16 orig_dport, u64 pid_tgid) {
     connection_info_part_t client_part = {};
@@ -367,7 +389,8 @@ static __always_inline tp_info_pid_t *find_parent_trace(const pid_connection_inf
                                                         lw_thread_t lw_thread,
                                                         trace_key_t *t_key,
                                                         u16 orig_dport,
-                                                        const tp_info_t *wire_tp) {
+                                                        const tp_info_t *wire_tp,
+                                                        u64 child_timestamp) {
     const u32 rust_pid = obi_pid(pid_tgid);
     const rust_capabilities_t *rust = rust_process_capabilities(rust_pid);
     const rust_thread_state_t *rust_thread =
@@ -393,7 +416,12 @@ static __always_inline tp_info_pid_t *find_parent_trace(const pid_connection_inf
         }
     }
 
-    tp_info_pid_t *node_tp = find_nodejs_parent_trace(p_conn, orig_dport, pid_tgid);
+    tp_info_pid_t *node_tp = find_nodejs_root_trace(pid_tgid, child_timestamp);
+    if (parent_trace_matches(node_tp, wire_tp)) {
+        return node_tp;
+    }
+
+    node_tp = find_nodejs_parent_trace(p_conn, orig_dport, pid_tgid);
     if (parent_trace_matches(node_tp, wire_tp)) {
         return node_tp;
     }
@@ -493,11 +521,11 @@ static __always_inline u8 nodejs_manual_parent_span_id(u64 pid_tgid,
                                                        const unsigned char *trace_id,
                                                        unsigned char *span_id_out) {
     // no shadow: this thread is not inside a Node.js manual span
-    const obi_ctx_info_t *shadow = bpf_map_lookup_elem(&node_manual_ctx_shadow, &pid_tgid);
+    const node_manual_ctx_t *shadow = bpf_map_lookup_elem(&node_manual_ctx_shadow, &pid_tgid);
     if (!shadow) {
         return 0;
     }
-    const obi_ctx_info_t *live = bpf_map_lookup_elem(&traces_ctx_v1, &pid_tgid);
+    const obi_ctx_info_t *live = shadow->root_trace ? &shadow->active : obi_ctx__get(pid_tgid);
     if (!live) {
         return 0;
     }
@@ -516,7 +544,7 @@ find_trace_for_client_request_with_t_key(const pid_connection_info_t *p_conn,
                                          lw_thread_t lw_thread,
                                          tp_info_t *tp) {
     tp_info_pid_t *server_tp =
-        find_parent_trace(p_conn, pid_tgid, lw_thread, t_key, orig_dport, NULL);
+        find_parent_trace(p_conn, pid_tgid, lw_thread, t_key, orig_dport, NULL, tp->ts);
 
     if (server_tp && server_tp->valid && valid_trace(server_tp->tp.trace_id)) {
         bpf_dbg_printk("Found existing server tp for client call");
@@ -535,7 +563,8 @@ find_trace_for_client_request_with_t_key(const pid_connection_info_t *p_conn,
         __builtin_memcpy(tp->parent_id, server_tp->tp.span_id, sizeof(tp->parent_id));
         tp->flags = server_tp->tp.flags;
 
-        if (nodejs_manual_parent_span_id(pid_tgid, tp->trace_id, tp->parent_id)) {
+        if (server_tp->req_type == k_event_type_node_span ||
+            nodejs_manual_parent_span_id(pid_tgid, tp->trace_id, tp->parent_id)) {
             return k_parent_status_live;
         }
         return parent_kind(server_tp);
@@ -566,7 +595,7 @@ find_parent_trace_for_client_request_with_t_key(const pid_connection_info_t *p_c
                                                 tp_info_t *tp,
                                                 const tp_info_t *wire_tp) {
     tp_info_pid_t *server_tp =
-        find_parent_trace(p_conn, pid_tgid, lw_thread, t_key, orig_dport, wire_tp);
+        find_parent_trace(p_conn, pid_tgid, lw_thread, t_key, orig_dport, wire_tp, tp->ts);
 
     if (server_tp && server_tp->valid && valid_trace(server_tp->tp.trace_id)) {
         bpf_dbg_printk("Found existing server tp for client call");
@@ -583,7 +612,8 @@ find_parent_trace_for_client_request_with_t_key(const pid_connection_info_t *p_c
 
         *tp = server_tp->tp;
 
-        if (nodejs_manual_parent_span_id(pid_tgid, tp->trace_id, tp->span_id)) {
+        if (server_tp->req_type == k_event_type_node_span ||
+            nodejs_manual_parent_span_id(pid_tgid, tp->trace_id, tp->span_id)) {
             return k_parent_status_live;
         }
         return parent_kind(server_tp);
@@ -624,7 +654,8 @@ static __always_inline u8 find_trace_for_wire_client_request(const pid_connectio
     trace_key_t key = {};
     trace_key_from_pid_tid(&key);
     const u64 id = bpf_get_current_pid_tgid();
-    tp_info_pid_t *parent = find_parent_trace(p_conn, id, lw_thread, &key, orig_dport, wire_tp);
+    tp_info_pid_t *parent =
+        find_parent_trace(p_conn, id, lw_thread, &key, orig_dport, wire_tp, wire_tp->ts);
 
     if (!parent) {
         return k_parent_status_none;
@@ -638,7 +669,8 @@ static __always_inline u8 find_trace_for_wire_client_request(const pid_connectio
     }
 
     __builtin_memcpy(wire_tp->parent_id, parent->tp.span_id, sizeof(wire_tp->parent_id));
-    if (nodejs_manual_parent_span_id(id, wire_tp->trace_id, wire_tp->parent_id)) {
+    if (parent->req_type == k_event_type_node_span ||
+        nodejs_manual_parent_span_id(id, wire_tp->trace_id, wire_tp->parent_id)) {
         return k_parent_status_live;
     }
 

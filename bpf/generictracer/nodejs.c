@@ -219,6 +219,7 @@ static __always_inline int handle_async_switch(char *buf, const u64 pid_tgid) {
 
 // Manual-span context override emitted by the span bridge (spanbridge.js):
 //     /dev/null/obi-mspan/[<4-digit fd>]<32-hex trace_id><16-hex span_id>   -> override
+//     /dev/null/obi-mspan/+<32-hex trace_id><16-hex span_id>       -> new trace
 //     /dev/null/obi-mspan/-                                   -> pop
 //
 // "Override" means: the innermost active manual span is now this one; make the
@@ -253,10 +254,10 @@ static __always_inline int handle_manual_ctx(const char *path, const u64 pid_tgi
     // restored entry current, and a span ending after the request would parent
     // under it. The marker is the whole payload, so n counts it plus the NUL.
     if (hexbuf[0] == '-' && n == 2) {
-        obi_ctx_info_t *shadow = bpf_map_lookup_elem(&node_manual_ctx_shadow, &pid_tgid);
+        node_manual_ctx_t *shadow = bpf_map_lookup_elem(&node_manual_ctx_shadow, &pid_tgid);
         if (shadow) {
-            if (g_traces_ctx_v1_enabled && valid_trace(shadow->trace_id)) {
-                bpf_map_update_elem(&traces_ctx_v1, &pid_tgid, shadow, BPF_ANY);
+            if (g_traces_ctx_v1_enabled && valid_trace(shadow->base.trace_id)) {
+                bpf_map_update_elem(&traces_ctx_v1, &pid_tgid, &shadow->base, BPF_ANY);
             } else {
                 bpf_map_delete_elem(&traces_ctx_v1, &pid_tgid);
             }
@@ -270,7 +271,10 @@ static __always_inline int handle_manual_ctx(const char *path, const u64 pid_tgi
     // counts the NUL terminator.
     const unsigned char *hex = hexbuf;
     const tp_info_pid_t *server = 0;
-    if (n == k_mspan_fd_payload_len + 1) {
+    const bool root_trace = hexbuf[0] == '+' && n == k_mspan_hex_len + 2;
+    if (root_trace) {
+        hex = hexbuf + 1;
+    } else if (n == k_mspan_fd_payload_len + 1) {
         u32 fd = 0;
         if (nodejs_parse_fd(hexbuf, &fd) != 0) {
             return 0;
@@ -290,32 +294,35 @@ static __always_inline int handle_manual_ctx(const char *path, const u64 pid_tgi
     // for manual spans alone), the live entry otherwise. No base at all is
     // recorded as an all-zero marker so pop / span-end can tell it apart from a
     // real server context.
-    obi_ctx_info_t *shadow = bpf_map_lookup_elem(&node_manual_ctx_shadow, &pid_tgid);
+    node_manual_ctx_t *shadow = bpf_map_lookup_elem(&node_manual_ctx_shadow, &pid_tgid);
     if (!shadow) {
-        obi_ctx_info_t base = {};
+        node_manual_ctx_t saved = {};
+        obi_ctx_info_t *base = &saved.base;
         const obi_ctx_info_t *live = obi_ctx__get(pid_tgid);
         if (server) {
-            bpf_memcpy(base.trace_id, server->tp.trace_id, TRACE_ID_SIZE_BYTES);
-            bpf_memcpy(base.span_id, server->tp.span_id, SPAN_ID_SIZE_BYTES);
+            bpf_memcpy(base->trace_id, server->tp.trace_id, TRACE_ID_SIZE_BYTES);
+            bpf_memcpy(base->span_id, server->tp.span_id, SPAN_ID_SIZE_BYTES);
         } else if (live) {
-            base = *live;
+            *base = *live;
         }
-        bpf_map_update_elem(&node_manual_ctx_shadow, &pid_tgid, &base, BPF_ANY);
+        bpf_map_update_elem(&node_manual_ctx_shadow, &pid_tgid, &saved, BPF_ANY);
         shadow = bpf_map_lookup_elem(&node_manual_ctx_shadow, &pid_tgid);
         if (!shadow) {
             return 0;
         }
     }
 
+    shadow->root_trace = root_trace;
     obi_ctx_info_t newlive = {};
-    if (valid_trace(shadow->trace_id)) {
+    if (!root_trace && valid_trace(shadow->base.trace_id)) {
         // Keep the request trace id; adopt the manual span's span id.
-        bpf_memcpy(newlive.trace_id, shadow->trace_id, TRACE_ID_SIZE_BYTES);
+        bpf_memcpy(newlive.trace_id, shadow->base.trace_id, TRACE_ID_SIZE_BYTES);
     } else {
         // No request in flight: the manual span is its own (bridge) trace.
         bpf_memcpy(newlive.trace_id, sentinel.trace_id, TRACE_ID_SIZE_BYTES);
     }
     bpf_memcpy(newlive.span_id, sentinel.span_id, SPAN_ID_SIZE_BYTES);
+    shadow->active = newlive;
     bpf_map_update_elem(&traces_ctx_v1, &pid_tgid, &newlive, BPF_ANY);
 
     bpf_dbg_printk("nodejs_mspan override: pid_tgid=%llx", pid_tgid);
@@ -377,10 +384,10 @@ static __always_inline int handle_node_span(const char *path, const u64 pid_tgid
             ev->parent_flags = tp->tp.flags;
         }
     } else if (variant == k_span_variant_plain) {
-        const obi_ctx_info_t *shadow = bpf_map_lookup_elem(&node_manual_ctx_shadow, &pid_tgid);
+        const node_manual_ctx_t *shadow = bpf_map_lookup_elem(&node_manual_ctx_shadow, &pid_tgid);
         const obi_ctx_info_t *octx;
         if (shadow) {
-            octx = valid_trace(shadow->trace_id) ? shadow : NULL;
+            octx = valid_trace(shadow->base.trace_id) ? &shadow->base : NULL;
         } else {
             octx = obi_ctx__get(pid_tgid);
         }

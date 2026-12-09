@@ -21,6 +21,8 @@
   net.Socket.prototype.connect = orig.socketConnect;
   net.Socket.prototype.write = orig.socketWrite;
   net.Socket.prototype._destroy = orig.socketDestroy;
+  if (!orig.socketWriteGeneric) orig.socketWriteGeneric = net.Socket.prototype._writeGeneric;
+  if (orig.socketWriteGeneric) net.Socket.prototype._writeGeneric = orig.socketWriteGeneric;
   if (orig.ctxHook) {
     orig.ctxHook.disable();
     orig.ctxHook = undefined;
@@ -185,6 +187,17 @@
 
       return result;
     };
+
+    // Preserve a write's context when a pending connect retries it later.
+    if (orig.socketWriteGeneric) {
+      net.Socket.prototype._writeGeneric = function (...args) {
+        const context = globalThis[Symbol.for('otel-ebpf-instrumentation.span-context')];
+        if (context && typeof context.writeSocket === 'function') {
+          return context.writeSocket(this, orig.socketWriteGeneric, args);
+        }
+        return Reflect.apply(orig.socketWriteGeneric, this, args);
+      };
+    }
 
     net.Socket.prototype.write = function (data, ...rest) {
       const doWrite = () => orig.socketWrite.apply(this, [data, ...rest]);
