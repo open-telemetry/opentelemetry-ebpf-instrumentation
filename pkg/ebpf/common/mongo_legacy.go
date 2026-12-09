@@ -25,10 +25,25 @@ const (
 	// Use the documented maxMessageSizeBytes default as a fixed framing bound.
 	// https://www.mongodb.com/docs/manual/reference/command/hello/#mongodb-data-hello.maxMessageSizeBytes
 	mongoMaxMessageSize = 48_000_000
-	mongoReplyBodySize  = 4 + 8 + 4 + 4
 	mongoQueryExhaust   = 1 << 6
 	mongoCursorNotFound = 1
 	mongoQueryFailure   = 2
+)
+
+// Wire fields: https://www.mongodb.com/docs/manual/legacy-opcodes/
+const (
+	mongoReservedSize          = int32Size
+	mongoFlagsSize             = int32Size
+	mongoCursorIDSize          = 8
+	mongoStartingFromSize      = int32Size
+	mongoNumberReturnedSize    = int32Size
+	mongoNumberToSkipSize      = int32Size
+	mongoNumberToReturnSize    = int32Size
+	mongoNumberOfCursorIDsSize = int32Size
+	mongoMinNamespaceSize      = len("a.b\x00")
+	mongoMinDocumentSize       = int32Size + len("\x00")
+
+	mongoReplyBodySize = mongoFlagsSize + mongoCursorIDSize + mongoStartingFromSize + mongoNumberReturnedSize
 )
 
 var errMongoLegacyFrame = errors.New("invalid legacy MongoDB frame")
@@ -55,17 +70,17 @@ func mongoLegacyHeader(buf []byte) (msgHeader, error) {
 	case mongoOpReply:
 		minimum += mongoReplyBodySize
 	case mongoOpUpdate:
-		minimum += 4 + 4 + 4 + 2*5
+		minimum += mongoReservedSize + mongoMinNamespaceSize + mongoFlagsSize + 2*mongoMinDocumentSize
 	case mongoOpInsert:
-		minimum += 4 + 4 + 5
+		minimum += mongoFlagsSize + mongoMinNamespaceSize + mongoMinDocumentSize
 	case mongoOpQuery:
-		minimum += 4 + 4 + 8 + 5
+		minimum += mongoFlagsSize + mongoMinNamespaceSize + mongoNumberToSkipSize + mongoNumberToReturnSize + mongoMinDocumentSize
 	case mongoOpGetMore:
-		minimum += 4 + 4 + 4 + 8
+		minimum += mongoReservedSize + mongoMinNamespaceSize + mongoNumberToReturnSize + mongoCursorIDSize
 	case mongoOpDelete:
-		minimum += 4 + 4 + 4 + 5
+		minimum += mongoReservedSize + mongoMinNamespaceSize + mongoFlagsSize + mongoMinDocumentSize
 	case mongoOpKillCursors:
-		minimum += 4 + 4
+		minimum += mongoReservedSize + mongoNumberOfCursorIDsSize
 	case opMsg:
 		minimum = minOpMsgSize
 	default:
