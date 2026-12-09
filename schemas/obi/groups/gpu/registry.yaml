@@ -49,6 +49,18 @@ attributes:
       CUDA introspection APIs. Omitted when the process never asked CUDA
       about the device.
     examples: ["NVIDIA H20-3e"]
+  - key: hw.gpu.pipe
+    annotations:
+      obi:
+        upstream_deviation: upstream defines no attribute for GPU execution pipelines
+    type:
+      members:
+        - {id: tensor, value: tensor, stability: development, brief: "The TENSOR pipeline."}
+        - {id: fp64, value: fp64, stability: development, brief: "The FP64 pipeline."}
+        - {id: fp32, value: fp32, stability: development, brief: "The FP32 pipeline."}
+        - {id: fp16, value: fp16, stability: development, brief: "The FP16 pipeline."}
+    stability: development
+    brief: GPU execution pipeline.
   - key: hw.gpu.clock_domain
     annotations:
       obi:
@@ -110,6 +122,7 @@ attribute_groups:
       Attributes carried on OBI's GPU device metrics.
     stability: development
     attributes:
+      - ref: hw.gpu.pipe
       - ref: hw.gpu.clock_domain
       - ref: hw.gpu.clock.throttle.reason
       - ref: hw.gpu.xid.code

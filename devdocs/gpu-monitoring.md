@@ -367,6 +367,13 @@ conventions and move to the upstream definition once there is one.
 | `hw.gpu.memory.usage`                  | updowncounter | By      | | NVIDIA, AMD |
 | `hw.gpu.memory.limit`                  | updowncounter | By      | | NVIDIA, AMD |
 | `hw.gpu.memory.utilization`            | gauge         | 1       | | NVIDIA, AMD |
+| `hw.gpu.sm.utilization`                | gauge         | 1       | | NVIDIA |
+| `hw.gpu.sm.occupancy`                  | gauge         | 1       | | NVIDIA |
+| `hw.gpu.context_switch.utilization`    | gauge         | 1       | | NVIDIA (Hopper or newer, driver R575 or newer) |
+| `hw.gpu.pipe.utilization`              | gauge         | 1       | `hw.gpu.pipe`: `tensor`, `fp64`, `fp32`, `fp16` | NVIDIA |
+| `hw.gpu.memory.bandwidth.utilization`  | gauge         | 1       | | NVIDIA |
+| `hw.gpu.io`                            | counter       | By      | `network.io.direction`: `transmit`, `receive` | NVIDIA |
+| `hw.gpu.interconnect.io`               | counter       | By      | `network.io.direction`: `transmit`, `receive` | NVIDIA |
 | `hw.gpu.memory.controller.utilization` | gauge         | 1       | | NVIDIA, AMD |
 | `hw.gpu.memory.reserved`               | updowncounter | By      | | NVIDIA |
 | `hw.gpu.memory.remapped_rows`          | gauge         | {row}   | `error.type`: `corrected`, `uncorrected` | NVIDIA |
@@ -396,6 +403,18 @@ Notes on what the values mean:
   that merges several GPUs does not go backwards, and an exporter that reports
   a counter as a difference does not lose its baseline. The gauges of that GPU
   are no longer reported.
+- SM utilization, occupancy, pipeline utilization and memory bandwidth utilization
+  use NVML GPM on supported Hopper or newer GPUs with driver R520 or newer.
+  These ratios average activity between samples at least 100 ms apart. On older
+  GPUs such as the L4, use dcgm-exporter with a counters file containing only
+  the required `DCGM_FI_PROF_*` fields.
+- PCIe byte counters add up the rate that NVML measures: the average over each
+  sample window through GPM on the GPUs that support it, and otherwise the
+  throughput over 20 ms read at every poll, at least once a second, which
+  estimates the traffic between polls. That throughput needs a Maxwell or newer
+  GPU and is not reported in vGPU guests. Interconnect byte counters cover
+  payload across all NVLink links on GPUs that report at least one link, read
+  at every poll so that a 32-bit total that wraps around still adds up.
 - `hw.gpu.memory.controller.utilization` is the fraction of the last sample
   period during which the GPU memory was being read or written, which
   `nvidia-smi` shows as memory utilization. `hw.gpu.memory.utilization` is the

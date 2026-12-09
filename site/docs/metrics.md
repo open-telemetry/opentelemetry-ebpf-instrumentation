@@ -784,6 +784,55 @@ Whether a reason is currently limiting the clocks of the GPU: `1` (true) or `0` 
 | `hw.name` | string | `recommended` | development | An easily-recognizable name for the hardware component | eth0 |
 | `hw.vendor` | string | `recommended` | development | Vendor name of the hardware component | Dell; HP; Intel; AMD; LSI; Lenovo |
 
+## `hw.gpu.context_switch.utilization`
+
+Fraction of time the GPU spent switching between contexts, for example between processes that share it through time-slicing.
+
+| Instrument | Unit | Stability |
+| --- | --- | --- |
+| gauge | 1 | development |
+
+| Attribute | Type | Requirement level | Stability | Description | Examples |
+| --- | --- | --- | --- | --- | --- |
+| `hw.driver_version` | string | `opt_in` | development | Driver version for the hardware component | 10.2.1-3 |
+| `hw.id` | string | `required` | development | An identifier for the hardware component, unique within the monitored host | win32battery_battery_testsysa33_1 |
+| `hw.model` | string | `opt_in` | development | Descriptive model name of the hardware component | PERC H740P; Intel(R) Core(TM) i7-10700K; Dell XPS 15 Battery |
+| `hw.name` | string | `recommended` | development | An easily-recognizable name for the hardware component | eth0 |
+| `hw.vendor` | string | `recommended` | development | Vendor name of the hardware component | Dell; HP; Intel; AMD; LSI; Lenovo |
+
+## `hw.gpu.interconnect.io`
+
+Payload bytes transferred over GPU interconnects.
+
+| Instrument | Unit | Stability |
+| --- | --- | --- |
+| counter | By | development |
+
+| Attribute | Type | Requirement level | Stability | Description | Examples |
+| --- | --- | --- | --- | --- | --- |
+| `hw.driver_version` | string | `opt_in` | development | Driver version for the hardware component | 10.2.1-3 |
+| `hw.id` | string | `required` | development | An identifier for the hardware component, unique within the monitored host | win32battery_battery_testsysa33_1 |
+| `hw.model` | string | `opt_in` | development | Descriptive model name of the hardware component | PERC H740P; Intel(R) Core(TM) i7-10700K; Dell XPS 15 Battery |
+| `hw.name` | string | `recommended` | development | An easily-recognizable name for the hardware component | eth0 |
+| `hw.vendor` | string | `recommended` | development | Vendor name of the hardware component | Dell; HP; Intel; AMD; LSI; Lenovo |
+| `network.io.direction` | enum | `recommended` | development | The network IO operation direction. | transmit |
+
+## `hw.gpu.memory.bandwidth.utilization`
+
+Fraction of available GPU memory bandwidth used.
+
+| Instrument | Unit | Stability |
+| --- | --- | --- |
+| gauge | 1 | development |
+
+| Attribute | Type | Requirement level | Stability | Description | Examples |
+| --- | --- | --- | --- | --- | --- |
+| `hw.driver_version` | string | `opt_in` | development | Driver version for the hardware component | 10.2.1-3 |
+| `hw.id` | string | `required` | development | An identifier for the hardware component, unique within the monitored host | win32battery_battery_testsysa33_1 |
+| `hw.model` | string | `opt_in` | development | Descriptive model name of the hardware component | PERC H740P; Intel(R) Core(TM) i7-10700K; Dell XPS 15 Battery |
+| `hw.name` | string | `recommended` | development | An easily-recognizable name for the hardware component | eth0 |
+| `hw.vendor` | string | `recommended` | development | Vendor name of the hardware component | Dell; HP; Intel; AMD; LSI; Lenovo |
+
 ## `hw.gpu.memory.controller.utilization`
 
 Fraction of time during the last sample period that the GPU memory was being read or written.
@@ -824,6 +873,55 @@ GPU memory that the driver reserves for itself.
 | Instrument | Unit | Stability |
 | --- | --- | --- |
 | updowncounter | By | development |
+
+| Attribute | Type | Requirement level | Stability | Description | Examples |
+| --- | --- | --- | --- | --- | --- |
+| `hw.driver_version` | string | `opt_in` | development | Driver version for the hardware component | 10.2.1-3 |
+| `hw.id` | string | `required` | development | An identifier for the hardware component, unique within the monitored host | win32battery_battery_testsysa33_1 |
+| `hw.model` | string | `opt_in` | development | Descriptive model name of the hardware component | PERC H740P; Intel(R) Core(TM) i7-10700K; Dell XPS 15 Battery |
+| `hw.name` | string | `recommended` | development | An easily-recognizable name for the hardware component | eth0 |
+| `hw.vendor` | string | `recommended` | development | Vendor name of the hardware component | Dell; HP; Intel; AMD; LSI; Lenovo |
+
+## `hw.gpu.pipe.utilization`
+
+Fraction of cycles the GPU execution pipeline was active.
+
+| Instrument | Unit | Stability |
+| --- | --- | --- |
+| gauge | 1 | development |
+
+| Attribute | Type | Requirement level | Stability | Description | Examples |
+| --- | --- | --- | --- | --- | --- |
+| `hw.driver_version` | string | `opt_in` | development | Driver version for the hardware component | 10.2.1-3 |
+| `hw.gpu.pipe` | enum | `recommended` | development | GPU execution pipeline. | tensor; fp64; fp32; fp16 |
+| `hw.id` | string | `required` | development | An identifier for the hardware component, unique within the monitored host | win32battery_battery_testsysa33_1 |
+| `hw.model` | string | `opt_in` | development | Descriptive model name of the hardware component | PERC H740P; Intel(R) Core(TM) i7-10700K; Dell XPS 15 Battery |
+| `hw.name` | string | `recommended` | development | An easily-recognizable name for the hardware component | eth0 |
+| `hw.vendor` | string | `recommended` | development | Vendor name of the hardware component | Dell; HP; Intel; AMD; LSI; Lenovo |
+
+## `hw.gpu.sm.occupancy`
+
+Active warps as a fraction of the maximum resident warps.
+
+| Instrument | Unit | Stability |
+| --- | --- | --- |
+| gauge | 1 | development |
+
+| Attribute | Type | Requirement level | Stability | Description | Examples |
+| --- | --- | --- | --- | --- | --- |
+| `hw.driver_version` | string | `opt_in` | development | Driver version for the hardware component | 10.2.1-3 |
+| `hw.id` | string | `required` | development | An identifier for the hardware component, unique within the monitored host | win32battery_battery_testsysa33_1 |
+| `hw.model` | string | `opt_in` | development | Descriptive model name of the hardware component | PERC H740P; Intel(R) Core(TM) i7-10700K; Dell XPS 15 Battery |
+| `hw.name` | string | `recommended` | development | An easily-recognizable name for the hardware component | eth0 |
+| `hw.vendor` | string | `recommended` | development | Vendor name of the hardware component | Dell; HP; Intel; AMD; LSI; Lenovo |
+
+## `hw.gpu.sm.utilization`
+
+Fraction of streaming multiprocessors that were busy.
+
+| Instrument | Unit | Stability |
+| --- | --- | --- |
+| gauge | 1 | development |
 
 | Attribute | Type | Requirement level | Stability | Description | Examples |
 | --- | --- | --- | --- | --- | --- |

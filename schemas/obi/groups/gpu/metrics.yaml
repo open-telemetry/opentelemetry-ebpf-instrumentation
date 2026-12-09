@@ -313,6 +313,98 @@ metrics:
       - {ref: hw.model, requirement_level: opt_in}
       - {ref: hw.driver_version, requirement_level: opt_in}
 
+  - name: hw.gpu.sm.utilization
+    annotations: *no_gpu_device_metric
+    instrument: gauge
+    unit: "1"
+    stability: development
+    requirement_level: recommended
+    brief: >
+      Fraction of streaming multiprocessors that were busy.
+    attributes:
+      - {ref: hw.id, requirement_level: required}
+      - {ref: hw.name, requirement_level: recommended}
+      - {ref: hw.vendor, requirement_level: recommended}
+      - {ref: hw.model, requirement_level: opt_in}
+      - {ref: hw.driver_version, requirement_level: opt_in}
+
+  - name: hw.gpu.sm.occupancy
+    annotations: *no_gpu_device_metric
+    instrument: gauge
+    unit: "1"
+    stability: development
+    requirement_level: recommended
+    brief: >
+      Active warps as a fraction of the maximum resident warps.
+    attributes:
+      - {ref: hw.id, requirement_level: required}
+      - {ref: hw.name, requirement_level: recommended}
+      - {ref: hw.vendor, requirement_level: recommended}
+      - {ref: hw.model, requirement_level: opt_in}
+      - {ref: hw.driver_version, requirement_level: opt_in}
+
+  - name: hw.gpu.context_switch.utilization
+    annotations: *no_gpu_device_metric
+    instrument: gauge
+    unit: "1"
+    stability: development
+    requirement_level: recommended
+    brief: >
+      Fraction of time the GPU spent switching between contexts, for example between processes that share it through time-slicing.
+    attributes:
+      - {ref: hw.id, requirement_level: required}
+      - {ref: hw.name, requirement_level: recommended}
+      - {ref: hw.vendor, requirement_level: recommended}
+      - {ref: hw.model, requirement_level: opt_in}
+      - {ref: hw.driver_version, requirement_level: opt_in}
+
+  - name: hw.gpu.pipe.utilization
+    annotations: *no_gpu_device_metric
+    instrument: gauge
+    unit: "1"
+    stability: development
+    requirement_level: recommended
+    brief: >
+      Fraction of cycles the GPU execution pipeline was active.
+    attributes:
+      - {ref: hw.id, requirement_level: required}
+      - {ref: hw.name, requirement_level: recommended}
+      - {ref: hw.vendor, requirement_level: recommended}
+      - {ref: hw.model, requirement_level: opt_in}
+      - {ref: hw.driver_version, requirement_level: opt_in}
+      - {ref: hw.gpu.pipe, requirement_level: recommended}
+
+  - name: hw.gpu.memory.bandwidth.utilization
+    annotations: *no_gpu_device_metric
+    instrument: gauge
+    unit: "1"
+    stability: development
+    requirement_level: recommended
+    brief: >
+      Fraction of available GPU memory bandwidth used.
+    attributes:
+      - {ref: hw.id, requirement_level: required}
+      - {ref: hw.name, requirement_level: recommended}
+      - {ref: hw.vendor, requirement_level: recommended}
+      - {ref: hw.model, requirement_level: opt_in}
+      - {ref: hw.driver_version, requirement_level: opt_in}
+
+  - name: hw.gpu.interconnect.io
+    annotations: *no_gpu_device_metric
+    instrument: counter
+    unit: "By"
+    stability: development
+    requirement_level: recommended
+    brief: >
+      Payload bytes transferred over GPU interconnects.
+    attributes:
+      - {ref: hw.id, requirement_level: required}
+      - {ref: hw.name, requirement_level: recommended}
+      - {ref: hw.vendor, requirement_level: recommended}
+      - {ref: hw.model, requirement_level: opt_in}
+      - {ref: hw.driver_version, requirement_level: opt_in}
+      - {ref: network.io.direction, requirement_level: recommended}
+
   - name: hw.gpu.clock.throttled
     annotations: *no_gpu_device_metric
     instrument: updowncounter
