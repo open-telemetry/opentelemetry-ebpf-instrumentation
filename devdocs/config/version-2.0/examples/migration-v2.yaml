@@ -505,8 +505,6 @@ extensions:
                             key_file: ""
                             server_name: ""
                 cloud:
-                    detection:
-                        enabled: true
                     cluster_name: ""
                     region: ""
                     refresh_interval: 30s

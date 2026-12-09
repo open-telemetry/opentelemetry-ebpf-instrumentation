@@ -136,6 +136,8 @@ func TestFetchEntries_DeduplicateByPriority(t *testing.T) {
 }
 
 func TestHostIDOverride(t *testing.T) {
+	originalTimeout := connectionTimeout
+	t.Cleanup(func() { connectionTimeout = originalTimeout })
 	connectionTimeout = 50 * time.Millisecond
 	nm := NewNodeMeta(t.Context(), "host_override", nil, DefaultRetryConfig)
 	assert.Equal(t, "host_override", nm.HostID)

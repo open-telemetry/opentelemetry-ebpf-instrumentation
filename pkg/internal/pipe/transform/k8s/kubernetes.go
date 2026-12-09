@@ -34,6 +34,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/kube"
 	"go.opentelemetry.io/obi/pkg/kube/kubecache/informer"
 	"go.opentelemetry.io/obi/pkg/metadata"
+	"go.opentelemetry.io/obi/pkg/pipe/global"
 	"go.opentelemetry.io/obi/pkg/pipe/msg"
 	"go.opentelemetry.io/obi/pkg/pipe/swarm"
 	"go.opentelemetry.io/obi/pkg/pipe/swarm/swarms"
@@ -61,15 +62,16 @@ func log() *slog.Logger { return slog.With("component", "k8s.MetadataDecorator")
 func MetadataDecoratorProvider[T any](
 	ctx context.Context,
 	cfg *transform.KubernetesDecorator,
-	provider *metadata.MetadataProvider,
+	ctxInfo *global.ContextInfo,
+	detectors metadata.ResourceDetectors,
 	attrs func(T) *pipe.CommonAttrs,
 	input, output *msg.Queue[[]T],
 ) swarm.InstanceFunc {
 	return func(_ context.Context) (swarm.RunFunc, error) {
-		if !provider.K8sInformer.IsKubeEnabled() {
+		if !ctxInfo.K8sInformer.IsKubeEnabled() {
 			return swarm.Bypass(input, output)
 		}
-		nt, err := newDecorator(ctx, cfg, provider)
+		nt, err := newDecorator(ctx, cfg, ctxInfo, detectors)
 		if err != nil {
 			return nil, fmt.Errorf("instantiating k8s.MetadataDecorator: %w", err)
 		}
@@ -197,14 +199,19 @@ func (n *decorator) nodeLabels(a *pipe.CommonAttrs, prefix string, meta *informe
 }
 
 // newDecorator create a new transform
-func newDecorator(ctx context.Context, cfg *transform.KubernetesDecorator, provider *metadata.MetadataProvider) (*decorator, error) {
-	store, err := provider.K8sInformer.Get(ctx)
+func newDecorator(
+	ctx context.Context,
+	cfg *transform.KubernetesDecorator,
+	ctxInfo *global.ContextInfo,
+	detectors metadata.ResourceDetectors,
+) (*decorator, error) {
+	store, err := ctxInfo.K8sInformer.Get(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("instantiating k8s.MetadataDecorator: %w", err)
 	}
 	nt := decorator{
 		log:         log(),
-		clusterName: transform.KubeClusterNameWithMetadataProvider(ctx, cfg, provider),
+		clusterName: transform.KubeClusterNameWithDetectors(ctx, cfg, ctxInfo, detectors),
 		store:       store,
 	}
 	if nt.log.Enabled(ctx, slog.LevelDebug) {

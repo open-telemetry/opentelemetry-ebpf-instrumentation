@@ -21,24 +21,27 @@ import (
 )
 
 func gceInventoryRefresher(ctx context.Context, node *metadata.NodeMeta,
-	settings GCENameResolverConfig, cloudCfg CloudMetadataConfig,
+	settings GCENameResolverConfig, cloudCfg CloudMetadataConfig, allowUndetected bool,
 ) (cloud.MetadataRefresher, error) {
-	var platform string
+	var platform, project, zone string
 	for _, entry := range node.Metadata {
 		switch entry.Key {
 		case attr.Name(semconv.CloudPlatformKey):
 			platform = entry.Value
 		case attr.Name(semconv.CloudAccountIDKey):
-			if settings.ProjectID == "" {
-				settings.ProjectID = entry.Value
-			}
+			project = entry.Value
 		case attr.Name(semconv.CloudAvailabilityZoneKey):
-			if settings.Zone == "" {
-				settings.Zone = entry.Value
-			}
+			zone = entry.Value
 		}
 	}
-	if platform != semconv.CloudPlatformGCPComputeEngine.Value.AsString() {
+	if platform == semconv.CloudPlatformGCPComputeEngine.Value.AsString() {
+		if settings.ProjectID == "" {
+			settings.ProjectID = project
+		}
+		if settings.Zone == "" {
+			settings.Zone = zone
+		}
+	} else if !allowUndetected {
 		return nil, nil
 	}
 	if cloudCfg.RefreshInterval <= 0 {
