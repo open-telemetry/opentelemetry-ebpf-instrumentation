@@ -6,6 +6,8 @@
 #include <bpfcore/vmlinux.h>
 #include <bpfcore/bpf_helpers.h>
 
+#include <common/tp_info.h>
+
 #if defined(OBI_DOTNET_CONTEXT) || defined(OBI_DOTNET_HEADERS)
 
 #include <maps/dotnet_processes.h>
@@ -25,12 +27,24 @@ static __always_inline bool dotnet_http_active(void) {
     return dotnet_process_active(bpf_get_current_pid_tgid());
 }
 
+#else
+
+static __always_inline bool dotnet_http_active(void) {
+    return false;
+}
+
+#endif
+
 #ifdef OBI_DOTNET_CONTEXT
 
 #include <bpfcore/bpf_builtins.h>
 #include <maps/dotnet_context.h>
 #include <maps/tp_info_mem.h>
 #include <pid/valid_pid.h>
+
+static __always_inline bool dotnet_context_active(u64 id) {
+    return dotnet_process_active(id);
+}
 
 static __always_inline tp_info_pid_t *
 dotnet_parent_trace(u64 id, const tp_info_t *wire, u64 request_ts) {
@@ -57,12 +71,19 @@ dotnet_parent_trace(u64 id, const tp_info_t *wire, u64 request_ts) {
     return parent;
 }
 
-#endif
-
 #else
 
-static __always_inline bool dotnet_http_active(void) {
+static __always_inline bool dotnet_context_active(u64 id) {
+    (void)id;
     return false;
+}
+
+static __always_inline tp_info_pid_t *
+dotnet_parent_trace(u64 id, const tp_info_t *wire, u64 request_ts) {
+    (void)id;
+    (void)wire;
+    (void)request_ts;
+    return NULL;
 }
 
 #endif
