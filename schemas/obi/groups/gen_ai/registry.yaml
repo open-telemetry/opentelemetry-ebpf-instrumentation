@@ -1,5 +1,17 @@
 file_format: definition/2
 attributes:
+  # Extends the upstream `gen_ai.provider.name` enum with the GenAI, embedding,
+  # rerank, vector-retrieval, and OpenAI-compatible-gateway providers OBI
+  # detects. Extension members mirror pkg/ebpf/common/http/{embedding,rerank,
+  # retrieval}.go, the Qwen/DashScope and Ollama parsers, and SUPPORT_MATRIX.md;
+  # adding a provider there requires adding its member here (weaver-validated
+  # suites fail otherwise).
+  #
+  # User-configured `payload_extraction.http.genai.openai_compatible.gateways[].provider`
+  # is free-form and normalized onto this enum by `openAICompatibleProviderName`
+  # in pkg/appolly/app/request/span.go: unknown names report as `custom` (like
+  # upstream's `_OTHER` on `http.request.method`). Adding a member here requires
+  # adding it to `genAIProviderNames` too; a test asserts the two agree.
   - key: gen_ai.provider.name
     stability: development
     type:
@@ -227,43 +239,19 @@ attributes:
       semconv defines an official embedding input-count attribute.
 
 attribute_groups:
-  # Overrides two `gen_ai.*` attributes:
+  # Overrides `gen_ai.provider.name` (extended enum; see comments above its
+  # definition for provider-table and `genAIProviderNames` / `custom` sync
+  # rules) and `gen_ai.operation.name` (re-typed as an open string).
   #
-  # - `gen_ai.provider.name`: extends the upstream enum with the GenAI,
-  #   embedding, rerank, vector-retrieval and OpenAI-compatible-gateway
-  #   providers OBI detects that upstream semconv has no member for. The
-  #   extension members mirror the provider-detection tables in
-  #   pkg/ebpf/common/http/{embedding,rerank,retrieval}.go, the Qwen/DashScope
-  #   and Ollama parsers, and the gateways listed in SUPPORT_MATRIX.md; adding
-  #   a provider to those tables requires adding its member here (the
-  #   weaver-validated suites fail otherwise).
+  # Upstream's note for `gen_ai.operation.name` recommends system-specific
+  # operation names, and OBI emits each provider's vocabulary ('invoke_model',
+  # 'conversation'/'response', 'rerank', ...). MCP emits only 'execute_tool'
+  # (and omits it for non-tool methods). An unidentifiable endpoint reports
+  # '_OTHER' (like `http.request.method`), deliberately not `custom` because an
+  # open string emits every known operation verbatim.
   #
-  #   One value is user-configured rather than detected:
-  #   `payload_extraction.http.genai.openai_compatible.gateways[].provider`.
-  #   It is free-form, so `openAICompatibleProviderName` in
-  #   pkg/appolly/app/request/span.go normalizes it onto this enum: a name with
-  #   no member below reports as `custom`, the same shape upstream gives
-  #   `http.request.method`, whose `_OTHER` absorbs methods the instrumentation
-  #   does not know. Adding a member here requires adding it to
-  #   `genAIProviderNames` too; a test asserts the two agree.
-  # - `gen_ai.operation.name`: re-typed as a plain string. Upstream's note
-  #   explicitly recommends system-specific operation names, and OBI emits the
-  #   provider's own vocabulary ('invoke_model' for Bedrock,
-  #   'conversation'/'response' for the OpenAI APIs, 'rerank', ...),
-  #   which upstream's enum has no members for. MCP is not part of this: it
-  #   emits only the upstream-defined 'execute_tool', and nothing at all for
-  #   methods that are not tool calls.
-  #
-  #   An endpoint OBI cannot identify reports '_OTHER', the same marker
-  #   upstream gives `http.request.method` for a method the instrumentation
-  #   does not know. It is deliberately not `custom`: that marks a value we
-  #   know but have no member for, and since this attribute is an open string
-  #   every operation OBI can read is emitted verbatim, so the only residual
-  #   case is one it could not identify at all.
-  #
-  # See ../../README.md for how the definitions above take precedence over the
-  # upstream ones, and why an extended enum carries the full upstream member
-  # list.
+  # See ../../README.md for how the definitions above take precedence over
+  # upstream ones and why an extended enum carries the full upstream member list.
   - id: x.obi.gen_ai
     visibility: public
     brief: >

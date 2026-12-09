@@ -64,8 +64,30 @@ func TestLintSchemaFilterAllowsDeprecatedIncludeUnreferenced(t *testing.T) {
 	}
 }
 
+const expectedV1DependencyUsesV1Path = `[{
+	"diagnostic": {"severity": "Error"},
+	"error": {"V1DependencyUsesV1Path": {
+		"format": "V1",
+		"schema_url": "https://opentelemetry.io/schemas/1.41.0"
+	}}
+}]`
+
+func TestLintSchemaFilterAllowsV1DependencyUsesV1Path(t *testing.T) {
+	remaining := runLintSchemaFilter(t, expectedV1DependencyUsesV1Path)
+	if len(remaining) != 0 {
+		t.Fatalf("expected the pinned upstream V1DependencyUsesV1Path warning to be filtered, got %d diagnostics", len(remaining))
+	}
+}
+
 func TestLintSchemaFilterKeepsUnrelatedDiagnostics(t *testing.T) {
 	cases := map[string]string{
+		"v1 dependency for unexpected schema url": `[{
+			"diagnostic": {"severity": "Error"},
+			"error": {"V1DependencyUsesV1Path": {
+				"format": "V1",
+				"schema_url": "https://example.com/schemas/1.0.0"
+			}}
+		}]`,
 		"attribute override duplicate": `[{
 			"diagnostic": {"severity": "Error"},
 			"error": {"DuplicateAttributeId": {
