@@ -17,8 +17,15 @@ const (
 
 var mongoLegacyProtocol = tcpMultiplexProtocol{
 	match: func(x tcpExchange) bool {
-		h, err := mongoLegacyHeader(x.request.UnsafeView())
-		return !x.event.IsServer && err == nil && h.OpCode != mongoOpReply && h.OpCode != opMsg
+		if x.event.IsServer {
+			return false
+		}
+		var header [msgHeaderSize]byte
+		if err := x.request.CopyAt(0, header[:]); err != nil {
+			return false
+		}
+		h, err := mongoLegacyHeader(header[:])
+		return err == nil && h.OpCode != mongoOpReply && h.OpCode != opMsg
 	},
 	newDecoder: func(*config.EBPFTracer) tcpMultiplexDecoder {
 		return &mongoLegacyConnection{}

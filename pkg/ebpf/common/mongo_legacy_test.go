@@ -126,6 +126,31 @@ func TestMongoLegacyKillCursorsCommand(t *testing.T) {
 	}
 }
 
+func TestMongoLegacyProtocolMatchChunkedHeader(t *testing.T) {
+	wire := legacyMongoQuery(t, 1, "shop.items", 0, bson.D{{Key: "payload", Value: strings.Repeat("x", 8192)}})
+	chunks := largebuf.NewLargeBuffer()
+	chunks.AppendChunk(wire[:8])
+	chunks.AppendChunk(wire[8:])
+	var buffer largebuf.LargeBuffer
+	x := tcpExchange{event: &TCPRequestInfo{}, request: &buffer}
+	var matched bool
+	allocs := testing.AllocsPerRun(10, func() {
+		// Each match sees a buffer that has never materialized its chunks.
+		buffer = *chunks
+		matched = mongoLegacyProtocol.match(x)
+	})
+	assert.True(t, matched)
+	assert.Zero(t, allocs, "matching must not allocate a contiguous payload")
+	for size := range msgHeaderSize {
+		x.request = largebuf.NewLargeBufferFrom(wire[:size])
+		assert.False(t, mongoLegacyProtocol.match(x), "short header: %d", size)
+	}
+	x.request = largebuf.NewLargeBufferFrom(wire[:msgHeaderSize])
+	assert.True(t, mongoLegacyProtocol.match(x), "a complete header needs no captured body")
+	x.event.IsServer = true
+	assert.False(t, mongoLegacyProtocol.match(x))
+}
+
 func TestMongoLegacyReplyOutcomes(t *testing.T) {
 	tests := []struct {
 		name, operation string
