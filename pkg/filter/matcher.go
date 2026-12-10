@@ -15,7 +15,7 @@ import (
 // Matcher condition for a given field of the record type T.
 type Matcher[T any] struct {
 	// Glob will be compared with the value of the field
-	Glob glob.Glob
+	Glob *glob.Pattern
 	// Negate the condition value
 	Negate bool
 	// Getter for the field to be compared with the Glob

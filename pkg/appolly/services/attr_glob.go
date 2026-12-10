@@ -133,11 +133,11 @@ type GlobAttributes struct {
 	Metrics perapp.SvcMetricsConfig `yaml:"metrics" env:"-"`
 }
 
-// GlobAttr provides a YAML handler for glob.Glob so the type can be parsed from YAML or environment variables
+// GlobAttr provides a YAML handler for glob.Pattern so the type can be parsed from YAML or environment variables
 type GlobAttr struct {
 	// str is kept for debugging/printing purposes
 	str  string
-	glob glob.Glob
+	glob *glob.Pattern
 }
 
 func (GlobAttr) JSONSchema() *jsonschema.Schema {
