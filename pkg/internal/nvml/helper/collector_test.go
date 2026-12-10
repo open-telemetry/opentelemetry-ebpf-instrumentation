@@ -579,7 +579,7 @@ func TestGPMGaugeRetention(t *testing.T) {
 	for _, key := range []string{"hw.gpu.sm.utilization/", "hw.gpu.context_switch.utilization/", "hw.gpu.io/receive", "hw.gpu.io/transmit"} {
 		require.Contains(t, first, key)
 		require.Contains(t, early, key)
-		assert.Equal(t, first[key], early[key])
+		assert.InDelta(t, first[key], early[key], 0)
 	}
 
 	now = now.Add(time.Second)
@@ -606,9 +606,9 @@ func TestGPMDriverRejectsContextSwitchMetric(t *testing.T) {
 	c.now = func() time.Time { return now }
 	values := valuesOf(c.sample().Devices[0].Values)
 	assert.NotContains(t, values, "hw.gpu.context_switch.utilization/")
-	assert.Equal(t, float64(gpmSMUtil)*fromPercent, values["hw.gpu.sm.utilization/"])
-	assert.Equal(t, float64(gpmPCIeTX*bytesPerMiB), values["hw.gpu.io/transmit"])
-	assert.Equal(t, float64(gpmPCIeRX*bytesPerMiB), values["hw.gpu.io/receive"])
+	assert.InDelta(t, float64(gpmSMUtil)*fromPercent, values["hw.gpu.sm.utilization/"], 1e-9)
+	assert.InDelta(t, float64(gpmPCIeTX*bytesPerMiB), values["hw.gpu.io/transmit"], 0)
+	assert.InDelta(t, float64(gpmPCIeRX*bytesPerMiB), values["hw.gpu.io/receive"], 0)
 }
 
 func TestGPMUnsupportedDevice(t *testing.T) {
@@ -668,8 +668,8 @@ func TestNVLinkTrafficAfterLinkCountReadFails(t *testing.T) {
 		return result
 	}
 	values := valuesOf(c.sample().Devices[0].Values)
-	assert.Equal(t, float64(bytesPerKiB), values["hw.gpu.interconnect.io/transmit"])
-	assert.Equal(t, float64(bytesPerKiB), values["hw.gpu.interconnect.io/receive"])
+	assert.InDelta(t, float64(bytesPerKiB), values["hw.gpu.interconnect.io/transmit"], 0)
+	assert.InDelta(t, float64(bytesPerKiB), values["hw.gpu.interconnect.io/receive"], 0)
 }
 
 func TestInvalidGPMReadings(t *testing.T) {
