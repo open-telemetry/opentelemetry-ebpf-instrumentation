@@ -10,6 +10,8 @@ on:
     paths:
       - ".github/workflows/workflow_integration_tests_vm.yml"
       - ".github/actions/free-disk/**"
+      - ".github/actions/build-java-agent/**"
+      - "javaagent.Dockerfile*"
       - ".github/actions/generate-bpf/**"
       - ".github/actions/setup-lvh-kernel/**"
       - ".dockerignore"
@@ -89,7 +91,7 @@ jobs:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -133,6 +135,20 @@ jobs:
             bash scripts/kernel-matrix-json.sh --kind=integration >> "$GITHUB_OUTPUT"
           fi
 
+  build-java-agent:
+    name: Build Java agent
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+
+      - uses: $/.github/actions/build-java-agent
+        with:
+          artifact-name: vm-java-agent-${{ github.run_id }}
+
   generate-bpf:
     name: Generate BPF
     runs-on: ubuntu-26.04
@@ -150,7 +166,7 @@ jobs:
   # the only test image built from OBI's sources, so it is rebuilt on every run while the fixtures stay cached
   build-obi-image:
     name: Build OBI test image
-    needs: generate-bpf
+    needs: [generate-bpf, build-java-agent]
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
@@ -173,7 +189,7 @@ jobs:
 
       - name: Log in to Docker Hub
         if: steps.check-docker-token.outputs.has_token == 'true'
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ vars.DOCKER_USERNAME }}
           password: ${{ (github.event_name != 'workflow_dispatch' || !inputs.ref) && secrets.DOCKER_TOKEN_EBPF_INSTRUMENTATION || '' }}
@@ -182,6 +198,12 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: vm-bpf-generated-${{ github.run_id }}
+
+      - name: Download Java agent
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vm-java-agent-${{ github.run_id }}
+          path: pkg/internal/java/embedded
 
       - name: Build and save OBI test image
         run: |
@@ -199,7 +221,7 @@ jobs:
 
   prep:
     name: Prep test artifacts
-    needs: [vm-test-matrix, generate-bpf]
+    needs: [vm-test-matrix, generate-bpf, build-java-agent]
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     env:
@@ -226,13 +248,13 @@ jobs:
 
       - name: Log in to Docker Hub
         if: steps.check-docker-token.outputs.has_token == 'true'
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ vars.DOCKER_USERNAME }}
           password: ${{ (github.event_name != 'workflow_dispatch' || !inputs.ref) && secrets.DOCKER_TOKEN_EBPF_INSTRUMENTATION || '' }}
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0 # zizmor: ignore[cache-poisoning] go.sum verifies module integrity
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0 # zizmor: ignore[cache-poisoning] go.sum verifies module integrity
         with:
           go-version-file: "go.mod"
           cache: true
@@ -256,6 +278,12 @@ jobs:
         with:
           name: vm-bpf-generated-${{ github.run_id }}
 
+      - name: Download Java agent
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vm-java-agent-${{ github.run_id }}
+          path: pkg/internal/java/embedded
+
       - name: Build test tools
         run: make prereqs
 
@@ -272,7 +300,7 @@ jobs:
         with:
           path: compiled-tests/docker-images.tar
           # Every path the fixture Dockerfiles copy; the OBI image comes from build-obi-image.
-          key: vm-fixture-images-${{ hashFiles('internal/test/**', '.dockerignore', 'scripts/discover-integration-images.sh', 'go.mod', 'go.sum') }}
+          key: vm-fixture-images-${{ hashFiles('internal/test/**', 'pkg/internal/java/embedded/obi-java-agent.jar', '.dockerignore', 'scripts/discover-integration-images.sh', 'go.mod', 'go.sum') }}
 
       - name: Compute base-image cache key
         id: cache-key

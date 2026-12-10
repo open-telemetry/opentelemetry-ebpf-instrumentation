@@ -1,4 +1,4 @@
-FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS builder
+FROM golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS builder
 
 ARG TARGETARCH
 
@@ -32,11 +32,11 @@ ENV TOOLS_DIR=/go/bin
 RUN --mount=type=cache,target=/gomod-cache --mount=type=cache,target=/go-cache \
     cd internal/tools/debug && go build -o /go/bin/dlv github.com/go-delve/delve/cmd/dlv
 
-# Prior to using this debug.Dockerfile, you should manually run `make docker-generate`
+# Before building this image, run `make docker-generate java-docker-build`.
 RUN --mount=type=cache,target=/gomod-cache --mount=type=cache,target=/go-cache \
     make debug
 
-FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 
 WORKDIR /
 
