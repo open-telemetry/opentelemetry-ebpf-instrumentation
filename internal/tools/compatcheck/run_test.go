@@ -41,6 +41,7 @@ func TestPRAndReleaseResults(t *testing.T) {
 		contextChange                                                      string
 		diagnostic                                                         string
 	}{
+		{name: "narrowed generic interface parameter", releaseAPI: "package public;type I[T any] interface{}", targetAPI: "package public;type I[T ~int] interface{}", candidateAPI: "package public;type I[T int] interface{}", code: exitBreak, prClass: releaseMajor, releaseClass: releaseMajor, introduced: 1, diagnostic: "I: constraints changed from [interface{}] interface{} to [interface{int}] interface{}"},
 		{name: "relaxed method constraint", releaseAPI: methodConstraint, targetAPI: methodConstraint, candidateAPI: "package public;func F[T any](v T){}", prClass: releaseMinor, releaseClass: releaseMinor},
 		{name: "relaxed method constraint with parameter change", releaseAPI: methodConstraint, targetAPI: methodConstraint, candidateAPI: "package public;func F[T any](v *T){}", code: exitBreak, prClass: releaseMajor, releaseClass: releaseMajor, introduced: 1},
 		{name: "private constraint term rename", releaseAPI: privateConstraint, targetAPI: privateConstraint, candidateAPI: "package public;type renamed int;type C interface{~[]renamed}", prClass: releasePatch, releaseClass: releasePatch},

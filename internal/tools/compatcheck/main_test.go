@@ -227,6 +227,42 @@ func TestAttributionOfAPIChanges(t *testing.T) {
 		introduced, existing                                      int
 	}{
 		{
+			name:         "narrowed generic interface parameter",
+			released:     "package public;type I[T any] interface{}",
+			target:       "package public;type I[T ~int] interface{}",
+			candidate:    "package public;type I[T int] interface{}",
+			declarations: "type MyInt int",
+			consumer:     "var _ public.I[MyInt]",
+			introduced:   1,
+		},
+		{
+			name:         "inherited generic interface parameter rename",
+			released:     "package public;type I[T any] interface{}",
+			target:       "package public;type I[T ~int] interface{}",
+			candidate:    "package public;type I[U ~int] interface{}",
+			declarations: "type MyInt int",
+			consumer:     "var _ public.I[MyInt]",
+			existing:     1,
+		},
+		{
+			name:         "narrowed generic interface body",
+			released:     "package public;type I[T any] interface{~int}",
+			target:       "package public;type I[T ~int] interface{~int}",
+			candidate:    "package public;type I[T ~int] interface{int}",
+			declarations: "type MyInt int;func Check[T public.I[int]](){}",
+			consumer:     "Check[MyInt]()",
+			introduced:   1,
+		},
+		{
+			name:         "narrowed generic interface alias parameter",
+			released:     "package public;type I[T any] = interface{}",
+			target:       "package public;type I[T ~int] = interface{}",
+			candidate:    "package public;type I[T int] = interface{}",
+			declarations: "type MyInt int",
+			consumer:     "var _ public.I[MyInt]",
+			introduced:   1,
+		},
+		{
 			name:         "private-only nested constraint type",
 			released:     "package public;type C interface{~int}",
 			target:       "package public;type other struct{Exposed int};type item struct{Value int;hidden other};type C interface{~[]item}",

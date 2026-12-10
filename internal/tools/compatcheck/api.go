@@ -721,13 +721,6 @@ func (a *apiSnapshot) constraintTerm(t types.Type, canonical bool) (string, map[
 }
 
 func describeConstraints(obj types.Object, surface *apiSurface) (string, error) {
-	if iface, ok := obj.Type().Underlying().(*types.Interface); ok {
-		projected, err := surface.constraint(iface)
-		if err != nil {
-			return "", err
-		}
-		return surface.describe(types.TypeString(projected, types.RelativeTo(surface.pkg))), nil
-	}
 	var constraints []string
 	for param := range objectParams(obj).TypeParams() {
 		projected, err := surface.constraint(param.Constraint())
@@ -736,7 +729,19 @@ func describeConstraints(obj types.Object, surface *apiSurface) (string, error) 
 		}
 		constraints = append(constraints, surface.describe(types.TypeString(projected, types.RelativeTo(surface.pkg))))
 	}
-	return "[" + strings.Join(constraints, ", ") + "]", nil
+	parameters := "[" + strings.Join(constraints, ", ") + "]"
+	if iface, ok := obj.Type().Underlying().(*types.Interface); ok {
+		projected, err := surface.constraint(iface)
+		if err != nil {
+			return "", err
+		}
+		body := surface.describe(types.TypeString(projected, types.RelativeTo(surface.pkg)))
+		if len(constraints) == 0 {
+			return body, nil
+		}
+		return parameters + " " + body, nil
+	}
+	return parameters, nil
 }
 
 func constraintRelation(old, current *types.Interface) (compatible, changed bool) {
