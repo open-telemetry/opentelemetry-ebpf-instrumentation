@@ -159,6 +159,8 @@ func testREDMetricsPythonMongoLegacy(t *testing.T) {
 		{"count", "legacyitems"},
 		{"find", "largesenditems"},
 		{"find", "aftersenditems"},
+		{"find", "splitheaderitems"},
+		{"find", "aftersplititems"},
 	} {
 		span := TestCaseSpan{
 			Name: tc.operation + " " + tc.collection,

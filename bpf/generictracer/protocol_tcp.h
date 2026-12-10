@@ -245,7 +245,7 @@ static __always_inline void handle_unknown_tcp_connection(void *ctx, call_protoc
             req->mongo_legacy =
                 !is_server &&
                 (args->mongo_legacy || mongo_legacy_request(args->small_buf, args->bytes_len));
-            req->req_len = bytes_len;
+            req->req_len = args->full_len;
             bpf_clamp_umax(bytes_len, k_tcp_max_len);
             req->flags = k_event_type_tcp_request;
             req->conn_info = pid_conn->conn;

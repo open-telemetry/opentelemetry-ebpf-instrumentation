@@ -174,7 +174,7 @@ static __always_inline void tcp_capture_append(tcp_req_t *req, call_protocol_arg
     }
 
     req->len += len;
-    req->req_len = req->len;
+    req->req_len += args->full_len;
     if (!req->is_server && !req->mongo_legacy && mongo_legacy_request(req->buf, req->len)) {
         const bool reclassified = req->protocol_type != k_protocol_type_unknown ||
                                   args->protocol_type != k_protocol_type_unknown;

@@ -24,12 +24,14 @@ class LegacyMongo:
         self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self.ids = itertools.count(10)
 
-    def send(self, opcode, body, split=False):
+    def send(self, opcode, body, split_at=()):
         request_id = next(self.ids)
         wire = struct.pack("<iiii", len(body) + 16, request_id, 0, opcode) + body
-        if split:
-            for chunk in (wire[:8], wire[8:16], wire[16:]):
-                self.sock.sendall(chunk)
+        if split_at:
+            start = 0
+            for end in (*split_at, len(wire)):
+                self.sock.sendall(wire[start:end])
+                start = end
                 time.sleep(0.02)
         else:
             self.sock.sendall(wire)
@@ -58,10 +60,10 @@ class LegacyMongo:
             raise RuntimeError(f"Legacy MongoDB query failed: {docs}")
         return cursor, docs
 
-    def query(self, namespace, query, batch_size=2, split=False):
+    def query(self, namespace, query, batch_size=2, split_at=()):
         body = struct.pack("<i", 0) + namespace.encode() + b"\0"
         body += struct.pack("<ii", 0, batch_size) + BSON.encode(query)
-        return self.reply(self.send(2004, body, split))
+        return self.reply(self.send(2004, body, split_at))
 
     def command(self, command):
         _, docs = self.query("legacydb.$cmd", command, batch_size=-1)
@@ -85,7 +87,7 @@ class LegacyMongo:
                   + BSON.encode({"_id": 0}) + BSON.encode({"$set": {"updated": True}}))
         self.command({"getLastError": 1})
 
-        cursor, docs = self.query("legacydb.legacyitems", {}, split=True)
+        cursor, docs = self.query("legacydb.legacyitems", {}, split_at=(8, 16))
         if len(docs) != 2 or cursor == 0:
             raise RuntimeError("Expected a legacy cursor after the first batch")
         get_more = struct.pack("<i", 0) + namespace + struct.pack("<iq", 1, cursor)
@@ -95,6 +97,8 @@ class LegacyMongo:
 
         self.query("legacydb.largesenditems", {"$comment": "x" * (16 * 1024)})
         self.query("legacydb.aftersenditems", {})
+        self.query("legacydb.splitheaderitems", {"$comment": "x" * (16 * 1024)}, split_at=(8,))
+        self.query("legacydb.aftersplititems", {})
         self.command({"count": "legacyitems"})
         cursor, _ = self.query("legacydb.legacyitems", {})
         if cursor == 0:

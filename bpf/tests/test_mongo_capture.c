@@ -43,7 +43,7 @@ static bool operations_present;
 static tcp_multiplex_record_t emitted;
 static tcp_multiplex_cont_t continuation;
 static unsigned int continuation_count;
-static unsigned char wire_request[128];
+static unsigned char wire_request[2 * k_iovec_max_len];
 static u32 wire_request_len;
 static union {
     max_align_t alignment;
@@ -224,11 +224,54 @@ static void check_large_receive(bool continuation_record) {
     }
 }
 
+static void check_large_header_continuation(bool large_buffers) {
+    unsigned char request[2 * k_iovec_max_len] = {
+        0, 0x40, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0xd4, 7, 0, 0};
+    const u32 opening_len = 8;
+    cache_present = operations_present = false;
+    wire_request_len = 0;
+    postgres_max_captured_bytes = tcp_max_captured_bytes = large_buffers ? sizeof(request) : 0;
+    call_protocol_args_t args = {
+        .u_buf = (u64)request,
+        .bytes_len = opening_len,
+        .full_len = opening_len,
+        .direction = TCP_SEND,
+    };
+    tcp_req_t req = {
+        .flags = k_event_type_tcp_request,
+        .direction = TCP_SEND,
+        .start_monotime_ns = 100,
+        .len = opening_len,
+        .req_len = opening_len,
+    };
+    memcpy(req.buf, request, opening_len);
+    tcp_capture_first(&req, &args);
+    assert(!operations_present);
+
+    args.u_buf = (u64)(request + opening_len);
+    args.bytes_len = k_iovec_max_len;
+    args.full_len = sizeof(request) - opening_len;
+    bpf_ktime_ns_value = 110;
+    tcp_capture_append(&req, &args);
+    assert(req.mongo_legacy);
+    assert(req.req_len == sizeof(request));
+    assert(req.len == opening_len + k_iovec_max_len);
+    assert(operations.header.count == 1);
+    assert(operations.operations[0].inline_offset == opening_len);
+    assert(operations.operations[0].len == sizeof(request) - opening_len);
+    if (large_buffers) {
+        assert(wire_request_len == opening_len + k_iovec_max_len);
+        assert(!memcmp(wire_request, request, wire_request_len));
+    }
+}
+
 int main(void) {
     bpf_map_lookup_elem_hook = lookup;
     bpf_map_update_elem_hook = update;
     bpf_map_delete_elem_hook = remove_entry;
     bpf_ringbuf_output_hook = output;
+    check_large_header_continuation(false);
+    check_large_header_continuation(true);
     check_large_receive(false);
     check_large_receive(true);
     for (u32 split = 1; split < k_mongo_wire_header_len; ++split) {

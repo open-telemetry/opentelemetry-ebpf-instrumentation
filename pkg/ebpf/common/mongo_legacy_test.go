@@ -432,6 +432,37 @@ func TestMongoLegacyDispatcherLargeReceive(t *testing.T) {
 	}
 }
 
+func TestMongoLegacyDispatcherLargeSplitHeader(t *testing.T) {
+	const openingBytes, capturedAppendBytes = 8, 8 * 1024
+	ctx, cfg, filter := newTraceDispatcherTestContext()
+	t.Cleanup(ctx.Close)
+	ctx.tcpMultiplex.protocols = []tcpMultiplexProtocol{mongoLegacyProtocol}
+	query := legacyMongoQuery(t, 1, "shop.items", 0, bson.D{{Key: "payload", Value: strings.Repeat("x", 16*1024)}})
+	first := newTCPTestRecord(directionSend, 100, 150, query, legacyMongoReply(t, 11, 1, 0, 0))
+	first.MongoLegacy = true
+	first.Len = openingBytes + capturedAppendBytes
+	// The opening write preceded protocol recognition. Only the large append has a range.
+	first.operations[0] = BpfTcpIoRangeT{
+		Timestamp: 110, Len: uint32(len(query) - openingBytes), InlineOffset: openingBytes, InlineLen: uint16(len(first.Buf) - openingBytes),
+	}
+	span, ignored, err := ReadBPFTraceAsSpan(ctx, cfg, &ringbuf.Record{RawSample: first.raw()}, filter)
+	require.NoError(t, err)
+	require.False(t, ignored)
+	assert.Equal(t, "items", span.Path)
+	assert.Equal(t, int64(100), span.Start)
+	assert.Equal(t, int64(150), span.End)
+
+	next := newTCPTestRecord(directionSend, 200, 250,
+		legacyMongoQuery(t, 2, "shop.next", 0, bson.D{}), legacyMongoReply(t, 12, 2, 0, 0))
+	next.MongoLegacy = true
+	next.header.PreviousRecord = first.StartMonotimeNs
+	span, ignored, err = ReadBPFTraceAsSpan(ctx, cfg, &ringbuf.Record{RawSample: next.raw()}, filter)
+	require.NoError(t, err)
+	require.False(t, ignored)
+	assert.Equal(t, "next", span.Path)
+	assert.Equal(t, int64(250), span.End)
+}
+
 func TestMongoLegacyDispatcherLateHeader(t *testing.T) {
 	ctx, cfg, filter := newTraceDispatcherTestContext()
 	t.Cleanup(ctx.Close)
