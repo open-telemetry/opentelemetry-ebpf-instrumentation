@@ -61,7 +61,6 @@
           obi_protocol_http2_grpc_handle_start_frame_server_huffscan,                              \
           void *)                                                                                  \
     OBI_JUMP_TABLE_EXTRA_ENTRIES(entry)
-// clang-format on
 
 #define OBI_JUMP_TABLE_SLOT(slot, prog, ctx_type) slot,
 enum { OBI_JUMP_TABLE_ENTRIES(OBI_JUMP_TABLE_SLOT) k_tail_count };
@@ -72,8 +71,8 @@ OBI_JUMP_TABLE_ENTRIES(OBI_JUMP_TABLE_DECL)
 #undef OBI_JUMP_TABLE_DECL
 
 #define OBI_JUMP_TABLE_VALUE(slot, prog, ctx_type) [slot] = (void *)&prog,
-#define OBI_JUMP_TABLE_VALUES                                                                      \
-    { OBI_JUMP_TABLE_ENTRIES(OBI_JUMP_TABLE_VALUE) }
+#define OBI_JUMP_TABLE_VALUES {OBI_JUMP_TABLE_ENTRIES(OBI_JUMP_TABLE_VALUE)}
+// clang-format on
 
 struct {
     __uint(type, BPF_MAP_TYPE_PROG_ARRAY);
