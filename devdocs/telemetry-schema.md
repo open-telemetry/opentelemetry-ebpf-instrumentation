@@ -268,6 +268,15 @@ section empty once drained.
   flows where either peer has no known zone, such as traffic to external addresses. Those
   series, with an empty `src.zone` or `dst.zone`, disappear; their bytes are still in
   `obi.network.flow.bytes`.
+- On Kubernetes, `obi.stat.tcp.io` (`obi_stat_tcp_io_bytes_total` in Prometheus) from pods with
+  `hostNetwork: true`, OBI included, carries the pod's `k8s.src.*` and `service.*` values
+  instead of the node's, or instead of none when the socket's source address matches no object:
+  a CNI gateway address towards a pod on the same node, a loopback address (kube-apiserver to
+  etcd) or a link-local one (node-local DNS). Those series move to the pod, and with
+  `drop_external` the ones that had no labels are now exported; attribute keys are
+  unchanged, and the other stat metrics and network flows still report the node. See "Kubernetes
+  source of hostNetwork pods" in [metrics.md](metrics.md). With an external `k8s-cache`, it
+  needs a `k8s-cache` of the same release.
 
 ## Hosting notes
 
