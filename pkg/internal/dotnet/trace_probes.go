@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"slices"
 	"unsafe"
+
+	"go.opentelemetry.io/obi/pkg/internal/procs"
 )
 
 const (
@@ -258,7 +260,7 @@ func resolveCLRRegistration(file *elf.File, relocations clrRelocationIndex, scra
 					if !ok {
 						continue
 					}
-					if offset, ok := clrExecutableOffset(file, target); ok {
+					if offset, err := procs.ExecutableFileOffset(file, target); err == nil {
 						if selected != 0 && selected != offset {
 							return 0, errors.New("expected one executable registration, found 2")
 						}
@@ -272,24 +274,4 @@ func resolveCLRRegistration(file *elf.File, relocations clrRelocationIndex, scra
 		return 0, errors.New("expected one executable registration, found 0")
 	}
 	return selected, nil
-}
-
-// clrExecutableOffset translates a link-time virtual address to a nonzero file
-// offset in exactly one executable PT_LOAD segment. The address must be backed by
-// file data; zero-filled memory beyond the segment's Filesz is excluded.
-func clrExecutableOffset(file *elf.File, address uint64) (uint64, bool) {
-	var offset uint64
-	matches := 0
-	for _, program := range file.Progs {
-		if program.Type != elf.PT_LOAD || program.Flags&elf.PF_X == 0 || address < program.Vaddr || address-program.Vaddr >= program.Filesz {
-			continue
-		}
-		candidate := program.Off + (address - program.Vaddr)
-		if candidate < program.Off || candidate == 0 {
-			return 0, false
-		}
-		offset = candidate
-		matches++
-	}
-	return offset, matches == 1
 }
