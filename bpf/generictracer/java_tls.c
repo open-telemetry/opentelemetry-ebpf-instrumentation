@@ -173,27 +173,7 @@ static __always_inline void java_http1_traceparent_release(const unsigned char *
         0) {
         return;
     }
-    http_info_t *info = bpf_map_lookup_elem(&ongoing_http, &conn);
-    if (info && request_id) {
-        // The slot may already be consumed; end only this request's body-write scope.
-        __sync_val_compare_and_swap(&info->java_http1_request_id, request_id, 0);
-    }
-    java_http1_request_t *request = java_http1_request_lookup(&conn, request_id);
-    unsigned char *scratch = tp_char_buf_mem();
-    if (!request || !scratch) {
-        return;
-    }
-    unsigned char *reserved_traceparent = scratch;
-    unsigned char *released_traceparent = scratch + TP_MAX_VAL_LENGTH;
-    if (bpf_probe_read_user(
-            released_traceparent, TP_MAX_VAL_LENGTH, uarg + k_http1_traceparent_offset) != 0) {
-        return;
-    }
-    make_tp_string(reserved_traceparent, &request->data.tp.tp);
-    // A delayed cleanup must not delete a later request on a reused connection.
-    if (bpf_memcmp(reserved_traceparent, released_traceparent, TP_MAX_VAL_LENGTH) == 0) {
-        java_http1_request_retire(&conn, request, request_id);
-    }
+    java_http1_request_release(&conn, request_id, uarg + k_http1_traceparent_offset);
 }
 
 static __always_inline u8 cmd_to_op(u8 cmd) {
