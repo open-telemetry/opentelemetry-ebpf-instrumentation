@@ -14,9 +14,7 @@ from bson import BSON, decode_all
 # Fixed framing bound from MongoDB's documented maxMessageSizeBytes default.
 # https://www.mongodb.com/docs/manual/reference/command/hello/#mongodb-data-hello.maxMessageSizeBytes
 DEFAULT_MAX_MESSAGE_SIZE = 48_000_000
-
-# Keep setup writes below the capture limit while exercising large replies.
-SPLIT_WRITE_CHUNK_SIZE = 4096
+EMPTY_REPLY_SIZE = struct.calcsize("<iiii") + struct.calcsize("<iqii")
 
 
 class LegacyMongo:
@@ -30,10 +28,7 @@ class LegacyMongo:
         request_id = next(self.ids)
         wire = struct.pack("<iiii", len(body) + 16, request_id, 0, opcode) + body
         if split:
-            chunks = [wire[:8], wire[8:16]]
-            chunks.extend(wire[pos:pos + SPLIT_WRITE_CHUNK_SIZE]
-                          for pos in range(16, len(wire), SPLIT_WRITE_CHUNK_SIZE))
-            for chunk in chunks:
+            for chunk in (wire[:8], wire[8:16], wire[16:]):
                 self.sock.sendall(chunk)
                 time.sleep(0.02)
         else:
@@ -51,10 +46,12 @@ class LegacyMongo:
         return bytes(data)
 
     def reply(self, request_id):
-        size, _, response_to, opcode = struct.unpack("<iiii", self.read(16))
-        if opcode != 1 or response_to != request_id or not 36 <= size <= DEFAULT_MAX_MESSAGE_SIZE:
+        # Empty OP_REPLY frames are 36 bytes: force a final one-byte receive.
+        prefix = self.read(EMPTY_REPLY_SIZE - 1)
+        size, _, response_to, opcode = struct.unpack("<iiii", prefix[:16])
+        if opcode != 1 or response_to != request_id or not EMPTY_REPLY_SIZE <= size <= DEFAULT_MAX_MESSAGE_SIZE:
             raise RuntimeError("Invalid legacy MongoDB reply header")
-        body = self.read(size - 16)
+        body = prefix[16:] + self.read(size - len(prefix))
         flags, cursor, _, count = struct.unpack("<iqii", body[:20])
         docs = decode_all(body[20:])
         if len(docs) != count or flags & 3:
@@ -82,7 +79,7 @@ class LegacyMongo:
         self.send(2006, struct.pack("<i", 0) + namespace + struct.pack("<i", 0) + BSON.encode({}))
         self.command({"getLastError": 1})
         documents = b"".join(BSON.encode({"_id": i, "value": "x" * (16 * 1024)}) for i in range(3))
-        self.send(2002, struct.pack("<i", 0) + namespace + documents, split=True)
+        self.send(2002, struct.pack("<i", 0) + namespace + documents)
         self.command({"getLastError": 1})
         self.send(2001, struct.pack("<i", 0) + namespace + struct.pack("<i", 0)
                   + BSON.encode({"_id": 0}) + BSON.encode({"$set": {"updated": True}}))
@@ -96,6 +93,8 @@ class LegacyMongo:
         if len(docs) != 1:
             raise RuntimeError("Expected the remaining legacy cursor document")
 
+        self.query("legacydb.largesenditems", {"$comment": "x" * (16 * 1024)})
+        self.query("legacydb.aftersenditems", {})
         self.command({"count": "legacyitems"})
         cursor, _ = self.query("legacydb.legacyitems", {})
         if cursor == 0:

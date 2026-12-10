@@ -625,8 +625,16 @@ int BPF_KPROBE_GUARDED(obi_kprobe_tcp_sendmsg, struct sock *sk, struct msghdr *m
 
                         bpf_map_delete_elem(&msg_buffers, &e_key);
                         // Logically last for !ssl.
-                        handle_buf_with_connection(
-                            ctx, &s_args.p_conn, buf, size, NO_SSL, TCP_SEND, orig_dport, sk);
+                        handle_user_buf_with_connection(ctx,
+                                                        &s_args.p_conn,
+                                                        buf,
+                                                        size,
+                                                        NULL,
+                                                        s_args.size,
+                                                        NO_SSL,
+                                                        TCP_SEND,
+                                                        orig_dport,
+                                                        sk);
                     }
                 }
                 bpf_map_delete_elem(&msg_buffers, &e_key);
@@ -704,9 +712,9 @@ int BPF_KPROBE_GUARDED(obi_kprobe_tcp_rate_check_app_limited, struct sock *sk) {
                 // handle_buf_with_connection logic and then mark it as seen by making
                 // m_buf->pos be the size of the buffer.
                 if (!m_buf->pos) {
-                    const u16 size = use_fallback
-                                         ? min(m_buf->real_size, (u16)k_kprobes_http2_buf_size)
-                                         : m_buf->real_size;
+                    const u16 full_len = m_buf->real_size;
+                    const u16 size =
+                        use_fallback ? min(full_len, (u16)k_kprobes_http2_buf_size) : full_len;
                     m_buf->pos = size;
 
                     // The sock_msg buffer is the only readable copy of this
@@ -726,8 +734,16 @@ int BPF_KPROBE_GUARDED(obi_kprobe_tcp_rate_check_app_limited, struct sock *sk) {
 
                         bpf_map_delete_elem(&msg_buffers, &e_key);
                         // Logically last for !ssl.
-                        handle_buf_with_connection(
-                            ctx, &s_args.p_conn, buf, size, NO_SSL, TCP_SEND, orig_dport, sk);
+                        handle_user_buf_with_connection(ctx,
+                                                        &s_args.p_conn,
+                                                        buf,
+                                                        size,
+                                                        NULL,
+                                                        full_len,
+                                                        NO_SSL,
+                                                        TCP_SEND,
+                                                        orig_dport,
+                                                        sk);
                     }
                 }
                 bpf_map_delete_elem(&msg_buffers, &e_key);
@@ -1214,11 +1230,18 @@ static __always_inline int return_recvmsg(void *ctx, struct sock *in_sock, u64 i
         return 0;
     }
 
-    // We want the full response (or most of it) to be able to parse HTTP headers/body.
-    // Avoid processing 0 or 1 byte packets (eg. AWS api's response to PUT requests) as
-    // they would end the request tracking prematurely.
-    if (copied_len <= 1) {
-        return 0;
+    // HTTP can use one-byte notifications that would end tracking prematurely.
+    // Established MongoDB streams need every byte to keep their frame boundaries.
+    if (copied_len == 1) {
+        if (!parse_sock_info((struct sock *)sock_ptr, &info.conn)) {
+            return 0;
+        }
+        sort_connection_info(&info.conn);
+        info.pid = pid_from_pid_tgid(id);
+        const tcp_req_t *req = bpf_map_lookup_elem(&ongoing_tcp_req, &info);
+        if (!req || !req->mongo_legacy) {
+            return 0;
+        }
     }
 
     unsigned char *buf = 0;

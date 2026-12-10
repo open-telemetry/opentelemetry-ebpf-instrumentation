@@ -153,19 +153,25 @@ func testREDMetricsPythonMongoLegacy(t *testing.T) {
 	testCase := TestCase{
 		Route: "http://localhost:8381", Subpath: "mongo-legacy", Comm: "main", Namespace: "integration-test",
 	}
-	for _, op := range []string{"find", "getMore", "count"} {
+	for _, tc := range []struct{ operation, collection string }{
+		{"find", "legacyitems"},
+		{"getMore", "legacyitems"},
+		{"count", "legacyitems"},
+		{"find", "largesenditems"},
+		{"find", "aftersenditems"},
+	} {
 		span := TestCaseSpan{
-			Name: op + " legacyitems",
+			Name: tc.operation + " " + tc.collection,
 			Attributes: []attribute.KeyValue{
 				attribute.String("db.system.name", "mongodb"),
-				attribute.String("db.operation.name", op),
+				attribute.String("db.operation.name", tc.operation),
 				attribute.String("span.kind", "client"),
 				attribute.Int("server.port", 27017),
 			},
 		}
 		span.Attributes = append(span.Attributes,
 			attribute.String("db.namespace", "legacydb"),
-			attribute.String("db.collection.name", "legacyitems"))
+			attribute.String("db.collection.name", tc.collection))
 		testCase.Spans = append(testCase.Spans, span)
 	}
 	waitForMongoTestComponents(t, testCase.Route, "/"+testCase.Subpath)
