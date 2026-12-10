@@ -9,7 +9,7 @@ import (
 
 	"github.com/invopop/jsonschema"
 	"github.com/ohler55/ojg/jp"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 
 	"go.opentelemetry.io/obi/pkg/appolly/services"
 )

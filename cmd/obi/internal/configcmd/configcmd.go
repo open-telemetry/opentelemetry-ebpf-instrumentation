@@ -20,7 +20,6 @@ import (
 	"sync"
 
 	"go.yaml.in/yaml/v3"
-	legacyyaml "gopkg.in/yaml.v3"
 
 	"go.opentelemetry.io/collector/pdata/pmetric"
 	"go.opentelemetry.io/collector/pdata/ptrace"
@@ -483,7 +482,7 @@ func newV1Config(mode validationMode) (*obi.Config, error) {
 func decodeV1Config(data []byte, cfg *obi.Config, knownFields bool) error {
 	// V1 custom unmarshallers use gopkg.in/yaml.v3.Node, so decoding through
 	// go.yaml.in/yaml/v3 would bypass their compatibility behavior.
-	decoder := legacyyaml.NewDecoder(bytes.NewReader(data))
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(knownFields)
 	if err := decoder.Decode(cfg); err != nil {
 		return err
@@ -507,7 +506,7 @@ type yamlFieldLocation struct {
 // their YAML paths only when every decode error has that shape, so invalid known
 // fields remain hard failures.
 func unknownV1FieldPaths(data []byte, decodeErr error) ([]string, bool) {
-	var typeErr *legacyyaml.TypeError
+	var typeErr *yaml.TypeError
 	if !errors.As(decodeErr, &typeErr) {
 		return nil, false
 	}

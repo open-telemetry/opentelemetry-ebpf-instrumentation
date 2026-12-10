@@ -12,7 +12,7 @@ import (
 
 	"github.com/invopop/jsonschema"
 	"github.com/yl2chen/cidranger"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 
 	attr "go.opentelemetry.io/obi/pkg/export/attributes/names"
 	"go.opentelemetry.io/obi/pkg/internal/pipe"
