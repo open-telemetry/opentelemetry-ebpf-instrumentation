@@ -10,7 +10,6 @@ import (
 	"github.com/gobwas/glob"
 	"github.com/invopop/jsonschema"
 	orderedmap "github.com/wk8/go-ordered-map/v2"
-	"go.yaml.in/yaml/v3"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app"
 	"go.opentelemetry.io/obi/pkg/export/otel/perapp"
@@ -164,20 +163,21 @@ func (p *GlobAttr) IsSet() bool {
 	return p.glob != nil
 }
 
-func (p *GlobAttr) UnmarshalYAML(value *yaml.Node) error {
-	if value.Kind != yaml.ScalarNode {
-		return fmt.Errorf("GlobAttr: unexpected YAML node kind %d", value.Kind)
+func (p *GlobAttr) UnmarshalYAML(unmarshal func(any) error) error {
+	var pattern string
+	if err := unmarshal(&pattern); err != nil {
+		return fmt.Errorf("GlobAttr: %w", err)
 	}
-	if len(value.Value) == 0 {
+	if len(pattern) == 0 {
 		p.glob = nil
 		return nil
 	}
 
-	re, err := glob.Compile(value.Value)
+	re, err := glob.Compile(pattern)
 	if err != nil {
-		return fmt.Errorf("invalid regular expression in node %s: %w", value.Tag, err)
+		return fmt.Errorf("invalid glob pattern %q: %w", pattern, err)
 	}
-	p.str = value.Value
+	p.str = pattern
 	p.glob = re
 	return nil
 }

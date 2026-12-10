@@ -9,7 +9,6 @@ import (
 
 	"github.com/invopop/jsonschema"
 	"github.com/ohler55/ojg/jp"
-	"go.yaml.in/yaml/v3"
 
 	"go.opentelemetry.io/obi/pkg/appolly/services"
 )
@@ -422,7 +421,7 @@ type HTTPParsingMatch struct {
 
 // UnmarshalYAML deserializes the match config and compiles glob patterns
 // and JSONPath expressions from their raw string values.
-func (m *HTTPParsingMatch) UnmarshalYAML(value *yaml.Node) error {
+func (m *HTTPParsingMatch) UnmarshalYAML(unmarshal func(any) error) error {
 	var raw struct {
 		Patterns             []string      `yaml:"patterns"`
 		CaseSensitive        bool          `yaml:"case_sensitive"`
@@ -431,7 +430,7 @@ func (m *HTTPParsingMatch) UnmarshalYAML(value *yaml.Node) error {
 		Methods              []HTTPMethod  `yaml:"methods"`
 		ResponseStatusCode   *NumericRange `yaml:"response_status_code"`
 	}
-	if err := value.Decode(&raw); err != nil {
+	if err := unmarshal(&raw); err != nil {
 		return err
 	}
 
