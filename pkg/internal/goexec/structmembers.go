@@ -93,6 +93,13 @@ var goAutoSDKActivationModules = [...]activationModule{
 	},
 }
 
+// The internal Auto SDK requires a released root module with the reviewed
+// hooks and a released trace module with the reviewed SpanContext layout.
+var goInternalAutoSDKActivationModules = [...]activationModule{
+	{path: "go.opentelemetry.io/otel", sums: map[string]string{}},
+	{path: "go.opentelemetry.io/otel/trace", sums: map[string]string{}},
+}
+
 const (
 	// go common
 	ConnFdPos GoOffset = iota + 1 // start at 1, must match what's in go_offsets.h
@@ -270,6 +277,11 @@ const (
 	GrpcSyscallConnTypeAddress
 	TLSConnTypeAddress
 	TCPConnTypeAddress
+
+	// Internal Auto SDK metadata is resolved separately in Go. The selected
+	// global SDK uses the same BPF offset slots as the legacy SDK.
+	InternalAutoSDKSpanContextPos
+	InternalAutoSDKActivationSupported
 )
 
 //go:embed offsets.json
@@ -645,6 +657,12 @@ var structMembers = map[string]structInfo{
 			"spanContext": AutoSDKSpanContextPos,
 		},
 	},
+	"go.opentelemetry.io/otel/internal/autosdk.span": {
+		lib: "go.opentelemetry.io/otel",
+		fields: map[string]GoOffset{
+			"spanContext": InternalAutoSDKSpanContextPos,
+		},
+	},
 	"go.opentelemetry.io/otel/trace.autoSpan": {
 		lib:    "go.opentelemetry.io/otel/trace",
 		fields: map[string]GoOffset{"spanContext": EmbeddedSDKSpanContextPos},
@@ -985,15 +1003,21 @@ func setGoAutoSDKActivationSupport(
 	elfFile *elf.File,
 ) {
 	fieldOffsets[EmbeddedSDKActivationSupported] = uint64(0)
+	fieldOffsets[AutoSDKActivationSupported] = uint64(0)
+	fieldOffsets[InternalAutoSDKActivationSupported] = uint64(0)
+	if !goAutoSDKActivationArchitectureSupported(elfFile) {
+		return
+	}
+
+	internalSDK := activationModulesSupported(modules, goInternalAutoSDKActivationModules[:])
 	traceVersion, err := version.NewVersion(modules.versions["go.opentelemetry.io/otel/trace"])
-	if goAutoSDKActivationArchitectureSupported(elfFile) &&
-		err == nil && !traceVersion.LessThan(otelEmbeddedSDKMin) &&
+	if err == nil && !traceVersion.LessThan(otelEmbeddedSDKMin) &&
 		activationModulesSupported(modules, goAutoSDKActivationModules[1:]) {
 		fieldOffsets[EmbeddedSDKActivationSupported] = uint64(1)
 	}
-	fieldOffsets[AutoSDKActivationSupported] = uint64(0)
-	if goAutoSDKActivationArchitectureSupported(elfFile) &&
-		goAutoSDKActivationSupported(modules) {
+	if internalSDK {
+		fieldOffsets[InternalAutoSDKActivationSupported] = uint64(1)
+	} else if goAutoSDKActivationSupported(modules) {
 		fieldOffsets[AutoSDKActivationSupported] = uint64(1)
 	}
 }

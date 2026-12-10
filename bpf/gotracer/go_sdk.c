@@ -40,7 +40,7 @@ enum { k_go_interface_type_offset = 8 };
 enum { k_go_ptr_arr_size = 16 };
 enum { k_go_auto_activation_max_attempts = 3 };
 enum { k_efault = 14 };
-enum go_sdk_kind { k_external_sdk, k_embedded_sdk };
+enum go_sdk_kind { k_external_sdk, k_embedded_sdk, k_internal_sdk };
 
 const char ERROR_KEY[] = "exception.message";
 const u32 ERROR_KEY_SIZE = sizeof(ERROR_KEY) - 1;
@@ -678,14 +678,13 @@ int GUARDED_PROG(obi_uprobe_embedded_sdk_tracer_start, struct pt_regs *, ctx) {
     return auto_sdk_tracer_start(ctx, k_embedded_sdk);
 }
 
-SEC("uprobe/auto_sdk_context_with_value")
-int GUARDED_PROG(obi_uprobe_auto_sdk_context_WithValue, struct pt_regs *, ctx) {
-    if (!g_bpf_probe_write_user_enabled) {
-        return 0;
-    }
+SEC("uprobe/internal_auto_sdk_tracer_start")
+int GUARDED_PROG(obi_uprobe_internal_auto_sdk_tracer_start, struct pt_regs *, ctx) {
+    return auto_sdk_tracer_start(ctx, k_internal_sdk);
+}
 
-    void *span_ptr = GO_PARAM6(ctx);
-    if (!span_ptr) {
+static __always_inline int finish_deferred_context(void *span_ptr, bool internal_sdk) {
+    if (!g_bpf_probe_write_user_enabled || !span_ptr) {
         return 0;
     }
 
@@ -693,7 +692,7 @@ int GUARDED_PROG(obi_uprobe_auto_sdk_context_WithValue, struct pt_regs *, ctx) {
     go_addr_key_from_id(&s_key, span_ptr);
 
     go_auto_span_state_t *state_ptr = bpf_map_lookup_elem(&active_go_auto_spans, &s_key);
-    if (!state_ptr || state_ptr->committed) {
+    if (!state_ptr || state_ptr->committed || (state_ptr->sdk == k_internal_sdk) != internal_sdk) {
         return 0;
     }
 
@@ -708,6 +707,17 @@ int GUARDED_PROG(obi_uprobe_auto_sdk_context_WithValue, struct pt_regs *, ctx) {
     bpf_dbg_printk("go auto SDK deferred context span=%lx", span_ptr);
     commit_go_auto_span_state(&s_key, &state);
     return 0;
+}
+
+SEC("uprobe/auto_sdk_context_with_value")
+int GUARDED_PROG(obi_uprobe_auto_sdk_context_WithValue, struct pt_regs *, ctx) {
+    return finish_deferred_context(GO_PARAM6(ctx), false);
+}
+
+SEC("uprobe/internal_auto_sdk_span_started")
+int GUARDED_PROG(obi_uprobe_internal_auto_sdk_span_started, struct pt_regs *, ctx) {
+    // The SDK calls this hook after assigning spanContext, when its memory is writable.
+    return finish_deferred_context(GO_PARAM1(ctx), true);
 }
 
 SEC("uprobe/nonRecordingSpan_End")

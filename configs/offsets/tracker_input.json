@@ -195,7 +195,8 @@
     "inspect": "./configs/offsets/otelsdk/inspect.go",
     "versions": ">= v1.10.0",
     "fields": {
-      "go.opentelemetry.io/otel/internal/global.tracer": ["delegate"]
+      "go.opentelemetry.io/otel/internal/global.tracer": ["delegate"],
+      "go.opentelemetry.io/otel/internal/autosdk.span": ["[1.49.0]spanContext"]
     }
   },
   "go.opentelemetry.io/auto/sdk": {

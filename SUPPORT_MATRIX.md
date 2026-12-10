@@ -165,13 +165,17 @@ OBI v0.11.0 can automatically activate the OpenTelemetry Go Auto SDK for spans c
 `otel.Tracer` API when the application has not registered a `TracerProvider`. See the
 [runnable Go Trace API example](examples/go-trace-api/README.md).
 
-All three canonical, unreplaced modules must be present in the inspected executable:
+The legacy Auto SDK uses three canonical, unreplaced modules in the inspected executable:
 
 | Module | Compatibility baseline |
 |:-------|:-----------------------|
 | `go.opentelemetry.io/auto/sdk` | `>= v1.1.0` |
 | `go.opentelemetry.io/otel` | `>= v1.33.0` |
 | `go.opentelemetry.io/otel/trace` | `>= v1.33.0` |
+
+Activation for the Auto SDK built into `go.opentelemetry.io/otel` requires the canonical, unreplaced
+`otel` and `otel/trace` modules. Support for a release begins after OBI validates its checksums and
+probe layout. Stripped binaries also need field offsets for that release in OBI's offset database.
 
 Each OBI release recognizes module versions that were available and validated when that release was built. The current
 allowlist recognizes `go.opentelemetry.io/auto/sdk` `v1.1.0`, `v1.2.0`, and `v1.2.1`, plus the exact `.0` releases of

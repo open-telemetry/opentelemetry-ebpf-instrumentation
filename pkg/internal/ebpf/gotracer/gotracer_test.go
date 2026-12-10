@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"os"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -877,7 +878,8 @@ func TestGoAutoSDKActivationProbeGroupRequiresSpanContextOffsets(t *testing.T) {
 		"go.opentelemetry.io/auto/sdk.(*span).ended",
 		"go.opentelemetry.io/otel/internal/global.(*tracer).newSpan",
 	}
-	assert.Equal(t, append(expectedSymbols, embeddedSDKActivationProbeSymbols...), GoAutoSDKActivationProbeSymbols())
+	activationSymbols := slices.Concat(expectedSymbols, embeddedSDKActivationProbeSymbols, goInternalAutoSDKActivationProbeSymbols)
+	assert.Equal(t, activationSymbols, GoAutoSDKActivationProbeSymbols())
 	require.Len(t, groups[0].Probes, len(expectedSymbols))
 	for index, symbol := range expectedSymbols {
 		assert.Equal(t, symbol, groups[0].Probes[index].Symbol)
@@ -886,6 +888,47 @@ func TestGoAutoSDKActivationProbeGroupRequiresSpanContextOffsets(t *testing.T) {
 	assert.False(t, groups[0].Probes[1].ProcessScoped)
 	assert.False(t, groups[0].Probes[2].ProcessScoped)
 	assert.True(t, groups[0].Probes[3].ProcessScoped)
+}
+
+func TestInternalAutoSDKSelectsItsProbesAndOffsetWhenBothSDKsAreLinked(t *testing.T) {
+	setContextPropagationSupportForTest(t, true)
+
+	tracer := &Tracer{log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	start, started := new(ebpf.Program), new(ebpf.Program)
+	tracer.bpfObjects.ObiUprobeInternalAutoSdkTracerStart = start
+	tracer.bpfObjects.ObiUprobeInternalAutoSdkSpanStarted = started
+	fileInfo := exec.New(exec.Init{Ino: 1})
+	offsets := goAutoSDKSpanContextOffsets()
+	offsets.Field[goexec.InternalAutoSDKSpanContextPos] = uint64(96)
+	offsets.Field[goexec.InternalAutoSDKActivationSupported] = uint64(1)
+	tracer.recordGoAutoSDKActivationSupport(fileInfo, offsets)
+	tracer.ProcessBinary(fileInfo)
+
+	groups := tracer.GoProbeGroups()
+	require.Len(t, groups, 1)
+	assert.Equal(t, "go_internal_auto_sdk_activation", groups[0].Name)
+	assert.Equal(t, goInternalAutoSDKActivationPrerequisiteSymbols, groups[0].RequiresAll)
+	require.Len(t, groups[0].Probes, 4)
+	assert.Equal(t, "go.opentelemetry.io/otel/internal/autosdk.(*tracer).start", groups[0].Probes[0].Symbol)
+	assert.Same(t, start, groups[0].Probes[0].Probe.Start)
+	assert.Equal(t, "go.opentelemetry.io/otel/internal/autosdk.(*span).started", groups[0].Probes[1].Symbol)
+	assert.Same(t, started, groups[0].Probes[1].Probe.Start)
+	assert.Equal(t, "go.opentelemetry.io/otel/internal/autosdk.(*span).ended", groups[0].Probes[2].Symbol)
+	assert.Equal(t, "go.opentelemetry.io/otel/internal/global.(*tracer).newSpan", groups[0].Probes[3].Symbol)
+	assert.True(t, groups[0].Probes[3].ProcessScoped)
+
+	var offTable BpfOffTableT
+	setGoAutoSDKSpanContextOffsets(&offTable, offsets)
+	assert.Equal(t, uint64(96), offTable.Table[goexec.AutoSDKSpanContextPos])
+	assert.Equal(t, uint64(1), offTable.Table[goexec.AutoSDKActivationSupported])
+
+	delete(offsets.Field, goexec.InternalAutoSDKActivationSupported)
+	tracer.recordGoAutoSDKActivationSupport(fileInfo, offsets)
+	groups = tracer.GoProbeGroups()
+	require.Len(t, groups, 1)
+	assert.Equal(t, "go_auto_sdk_activation", groups[0].Name)
+	setGoAutoSDKSpanContextOffsets(&offTable, offsets)
+	assert.Equal(t, uint64(80), offTable.Table[goexec.AutoSDKSpanContextPos])
 }
 
 func TestGoAutoSDKActivationAvailabilityUsesExecutableIdentity(t *testing.T) {
