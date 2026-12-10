@@ -12,7 +12,7 @@ require (
 	go.opentelemetry.io/collector/pdata v1.73.0
 	go.opentelemetry.io/collector/receiver v1.73.0
 	go.opentelemetry.io/collector/receiver/receivertest v0.167.0
-	go.opentelemetry.io/obi v1.0.0
+	go.opentelemetry.io/obi v1.0.1
 	go.uber.org/zap/exp v0.3.0
 	go.yaml.in/yaml/v3 v3.0.6
 )
