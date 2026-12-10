@@ -758,7 +758,7 @@
       "fr": {
         "versions": {
           "oldest": "0.12.0",
-          "newest": "0.64.0"
+          "newest": "0.65.0"
         },
         "offsets": [
           {
@@ -802,7 +802,7 @@
       "nextStreamID": {
         "versions": {
           "oldest": "0.12.0",
-          "newest": "0.64.0"
+          "newest": "0.65.0"
         },
         "offsets": [
           {
@@ -830,7 +830,7 @@
       "tconn": {
         "versions": {
           "oldest": "0.12.0",
-          "newest": "0.64.0"
+          "newest": "0.65.0"
         },
         "offsets": [
           {
@@ -842,7 +842,7 @@
       "tlsState": {
         "versions": {
           "oldest": "0.12.0",
-          "newest": "0.64.0"
+          "newest": "0.65.0"
         },
         "offsets": [
           {
@@ -860,7 +860,7 @@
       "w": {
         "versions": {
           "oldest": "0.12.0",
-          "newest": "0.64.0"
+          "newest": "0.65.0"
         },
         "offsets": [
           {
@@ -874,7 +874,7 @@
       "Fields": {
         "versions": {
           "oldest": "0.12.0",
-          "newest": "0.64.0"
+          "newest": "0.65.0"
         },
         "offsets": [
           {
@@ -888,7 +888,7 @@
       "conn": {
         "versions": {
           "oldest": "0.12.0",
-          "newest": "0.64.0"
+          "newest": "0.65.0"
         },
         "offsets": [
           {
@@ -902,7 +902,7 @@
       "w": {
         "versions": {
           "oldest": "0.12.0",
-          "newest": "0.64.0"
+          "newest": "0.65.0"
         },
         "offsets": [
           {
@@ -930,7 +930,7 @@
       "s": {
         "versions": {
           "oldest": "1.40.0",
-          "newest": "1.85.0"
+          "newest": "1.85.1"
         },
         "offsets": [
           {
@@ -944,7 +944,7 @@
       "Stream": {
         "versions": {
           "oldest": "1.69.0",
-          "newest": "1.85.0"
+          "newest": "1.85.1"
         },
         "offsets": [
           {
@@ -958,7 +958,7 @@
       "Stream": {
         "versions": {
           "oldest": "1.69.0",
-          "newest": "1.85.0"
+          "newest": "1.85.1"
         },
         "offsets": [
           {
@@ -970,7 +970,7 @@
       "st": {
         "versions": {
           "oldest": "1.69.0",
-          "newest": "1.85.0"
+          "newest": "1.85.1"
         },
         "offsets": [
           {
@@ -992,7 +992,7 @@
       "id": {
         "versions": {
           "oldest": "1.40.0",
-          "newest": "1.85.0"
+          "newest": "1.85.1"
         },
         "offsets": [
           {
@@ -1008,7 +1008,7 @@
       "method": {
         "versions": {
           "oldest": "1.40.0",
-          "newest": "1.85.0"
+          "newest": "1.85.1"
         },
         "offsets": [
           {
@@ -1032,7 +1032,7 @@
       "st": {
         "versions": {
           "oldest": "1.40.0",
-          "newest": "1.85.0"
+          "newest": "1.85.1"
         },
         "offsets": [
           {
@@ -1054,7 +1054,7 @@
       "buf": {
         "versions": {
           "oldest": "1.40.0",
-          "newest": "1.85.0"
+          "newest": "1.85.1"
         },
         "offsets": [
           {
@@ -1074,7 +1074,7 @@
       "bufHandle": {
         "versions": {
           "oldest": "1.84.0",
-          "newest": "1.85.0"
+          "newest": "1.85.1"
         },
         "offsets": [
           {
@@ -1086,7 +1086,7 @@
       "conn": {
         "versions": {
           "oldest": "1.40.0",
-          "newest": "1.85.0"
+          "newest": "1.85.1"
         },
         "offsets": [
           {
@@ -1106,7 +1106,7 @@
       "offset": {
         "versions": {
           "oldest": "1.40.0",
-          "newest": "1.85.0"
+          "newest": "1.85.1"
         },
         "offsets": [
           {
@@ -1128,7 +1128,7 @@
       "conn": {
         "versions": {
           "oldest": "1.40.0",
-          "newest": "1.85.0"
+          "newest": "1.85.1"
         },
         "offsets": [
           {
@@ -1148,7 +1148,7 @@
       "scheme": {
         "versions": {
           "oldest": "1.40.0",
-          "newest": "1.85.0"
+          "newest": "1.85.1"
         },
         "offsets": [
           {
@@ -1174,7 +1174,7 @@
       "conn": {
         "versions": {
           "oldest": "1.40.0",
-          "newest": "1.85.0"
+          "newest": "1.85.1"
         },
         "offsets": [
           {
