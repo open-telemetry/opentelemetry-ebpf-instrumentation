@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"time"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app"
 	"go.opentelemetry.io/obi/pkg/appolly/services"
@@ -33,6 +34,16 @@ var errWatcherKubeEnricherStopped = errors.New("watcher kube enricher stopped")
 // gets back to its other sources.
 const podEventsBatchSize = 64
 
+const (
+	containerLookupGracePeriod   = 5 * time.Second
+	containerLookupRetryInterval = 500 * time.Millisecond
+)
+
+type pendingProcess struct {
+	attrs    ProcessAttrs
+	deadline time.Time
+}
+
 // watcherKubeEnricher keeps an update relational snapshot of the in-host process-pods-deployments,
 // which is continuously updated from two sources: the input from the ProcessWatcher and the kube.Store.
 type watcherKubeEnricher struct {
@@ -48,6 +59,8 @@ type watcherKubeEnricher struct {
 	processByContainer map[string][]ProcessAttrs
 	// PIDs already reported for running in an unrecognized kubelet cgroup format
 	unknownCgroupWarned map[app.PID]struct{}
+	pendingByPID        map[app.PID]pendingProcess
+	now                 func() time.Time
 
 	podEvents *isync.Queue[Event[*informer.ObjectMeta]]
 	// podEventsReady signals enrich that podEvents has new events
@@ -93,6 +106,8 @@ func newWatcherKubeEnricher(
 		containerByPID:      map[app.PID]container.Info{},
 		processByContainer:  map[string][]ProcessAttrs{},
 		unknownCgroupWarned: map[app.PID]struct{}{},
+		pendingByPID:        map[app.PID]pendingProcess{},
+		now:                 time.Now,
 		podEvents:           isync.NewQueue[Event[*informer.ObjectMeta]](),
 		podEventsReady:      make(chan struct{}, 1),
 		done:                make(chan struct{}),
@@ -153,10 +168,17 @@ func (wk *watcherKubeEnricher) enrich(ctx context.Context) {
 	wk.log.Debug("starting watcherKubeEnricher")
 	wk.store.Subscribe(wk)
 
+	retryTicker := time.NewTicker(containerLookupRetryInterval)
+	defer retryTicker.Stop()
+
 	for {
 		select {
 		case <-wk.podEventsReady:
 			wk.drainPodEvents(ctx)
+		case <-retryTicker.C:
+			if events := wk.retryPendingProcesses(); len(events) > 0 {
+				wk.output.SendCtx(ctx, events)
+			}
 		case processEvents, ok := <-wk.input:
 			if !ok {
 				wk.log.Debug("input channel closed. Stopping")
@@ -186,7 +208,8 @@ func (wk *watcherKubeEnricher) enrichPodEvent(ctx context.Context, podEvent Even
 		wk.log.Debug("Pod added",
 			"namespace", podEvent.Obj.Namespace, "name", podEvent.Obj.Name,
 			"containers", podEvent.Obj.Pod.Containers)
-		if events := wk.onNewPod(podEvent.Obj); len(events) > 0 {
+		events := append(wk.onNewPod(podEvent.Obj), wk.retryPendingProcesses()...)
+		if len(events) > 0 {
 			wk.output.SendCtx(ctx, events)
 		}
 	case EventDeleted:
@@ -227,21 +250,31 @@ func (wk *watcherKubeEnricher) enrichProcessEvent(processEvents []Event[ProcessA
 func (wk *watcherKubeEnricher) onNewProcess(procInfo ProcessAttrs) (ProcessAttrs, bool) {
 	wk.mt.Lock()
 	defer wk.mt.Unlock()
+	return wk.resolveProcess(procInfo, false)
+}
+
+func (wk *watcherKubeEnricher) retryPendingProcesses() []Event[ProcessAttrs] {
+	wk.mt.Lock()
+	defer wk.mt.Unlock()
+	now := wk.now()
+	var events []Event[ProcessAttrs]
+	for _, pending := range wk.pendingByPID {
+		expired := !now.Before(pending.deadline)
+		if procInfo, ok := wk.resolveProcess(pending.attrs, expired); ok {
+			events = append(events, Event[ProcessAttrs]{Type: EventCreated, Obj: procInfo})
+		}
+	}
+	return events
+}
+
+func (wk *watcherKubeEnricher) resolveProcess(procInfo ProcessAttrs, expired bool) (ProcessAttrs, bool) {
 	// 1. get container owning the process and cache it
 	// 2. forward the process only once its pod is known, decorated with the pod attributes
 	containerInfo, err := wk.getContainerInfo(procInfo.pid)
 	if err != nil {
-		// it is expected for any process not running inside a container
-		wk.log.Debug("can't get container info for PID", "pid", procInfo.pid, "error", err)
-		if errors.Is(err, container.ErrUnknownKubeletCgroup) {
-			wk.warnUnknownKubeletCgroup(procInfo.pid)
-			return procInfo, true
-		}
-		if errors.Is(err, container.ErrContainerNotFound) {
-			return procInfo, true
-		}
-		return ProcessAttrs{}, false
+		return wk.onContainerLookupError(procInfo, err, expired)
 	}
+	delete(wk.pendingByPID, procInfo.pid)
 
 	wk.log.Debug("found container info for process", "pid", procInfo.pid, "container", containerInfo.ContainerID)
 
@@ -256,6 +289,36 @@ func (wk *watcherKubeEnricher) onNewProcess(procInfo ProcessAttrs) (ProcessAttrs
 
 	wk.log.Debug("matched process with running container", "pid", procInfo.pid, "container", containerInfo.ContainerID)
 	return withMetadata(procInfo, pod.Meta, containerInfo.ContainerID), true
+}
+
+func (wk *watcherKubeEnricher) onContainerLookupError(procInfo ProcessAttrs, err error, expired bool) (ProcessAttrs, bool) {
+	if errors.Is(err, container.ErrUnknownKubeletCgroup) {
+		delete(wk.pendingByPID, procInfo.pid)
+		wk.warnUnknownKubeletCgroup(procInfo.pid)
+		return procInfo, true
+	}
+	if !expired {
+		wk.holdPending(procInfo, err)
+		return ProcessAttrs{}, false
+	}
+
+	delete(wk.pendingByPID, procInfo.pid)
+	wk.log.Debug("can't get container info for PID", "pid", procInfo.pid, "error", err)
+	// it is expected for any process not running inside a container
+	if errors.Is(err, container.ErrContainerNotFound) {
+		return procInfo, true
+	}
+	return ProcessAttrs{}, false
+}
+
+func (wk *watcherKubeEnricher) holdPending(procInfo ProcessAttrs, err error) {
+	deadline := wk.now().Add(containerLookupGracePeriod)
+	if pending, ok := wk.pendingByPID[procInfo.pid]; ok {
+		deadline = pending.deadline
+	} else {
+		wk.log.Debug("can't get container info for PID yet. Holding process", "pid", procInfo.pid, "error", err)
+	}
+	wk.pendingByPID[procInfo.pid] = pendingProcess{attrs: procInfo, deadline: deadline}
 }
 
 // upsertProcess keeps a single, most recent copy of each process of a container
@@ -303,6 +366,7 @@ func (wk *watcherKubeEnricher) onProcessTerminate(procInfo ProcessAttrs) {
 	}
 	delete(wk.containerByPID, procInfo.pid)
 	delete(wk.unknownCgroupWarned, procInfo.pid)
+	delete(wk.pendingByPID, procInfo.pid)
 	wk.store.DeleteProcess(procInfo.pid)
 }
 

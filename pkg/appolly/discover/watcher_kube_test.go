@@ -6,10 +6,12 @@ package discover
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -148,18 +150,176 @@ func TestWatcherKubeEnricherForwardsProcessesWithoutContainer(t *testing.T) {
 		containerInfoForPID = prevContainerInfoForPID
 	})
 
+	now := time.Now()
+	wk.now = func() time.Time { return now }
+
 	wk.enrichProcessEvent([]Event[ProcessAttrs]{
 		{Type: EventCreated, Obj: ProcessAttrs{pid: 1, openPorts: []uint32{10248}}},
 	})
+	testutil.ChannelEmpty(t, outputCh, emptyTimeout)
+	assert.Empty(t, wk.retryPendingProcesses())
 
-	events := testutil.ReadChannel(t, outputCh, timeout)
-	require.Len(t, events, 1)
-	assert.Equal(t, Event[ProcessAttrs]{
+	now = now.Add(containerLookupGracePeriod)
+	assert.Equal(t, []Event[ProcessAttrs]{{
 		Type: EventCreated,
 		Obj:  ProcessAttrs{pid: 1, openPorts: []uint32{10248}},
-	}, events[0])
+	}}, wk.retryPendingProcesses())
+	assert.Empty(t, wk.pendingByPID)
 	assert.Empty(t, wk.containerByPID)
 	assert.Empty(t, wk.processByContainer)
+}
+
+func TestWatcherKubeEnricherRetriesContainerLookup(t *testing.T) {
+	var cgroupReady bool
+	prevContainerInfoForPID := containerInfoForPID
+	containerInfoForPID = func(pid app.PID) (container.Info, error) {
+		if !cgroupReady {
+			return container.Info{}, container.ErrContainerNotFound
+		}
+		return fakeContainerInfo(pid)
+	}
+	t.Cleanup(func() { containerInfoForPID = prevContainerInfoForPID })
+
+	fInformer := &fakeInformer{}
+	store := kube.NewStore(fInformer, kube.ResourceLabels{}, nil, imetrics.NoopReporter{})
+	input := msg.NewQueue[[]Event[ProcessAttrs]](msg.ChannelBufferLen(10))
+	defer input.Close()
+	output := msg.NewQueue[[]Event[ProcessAttrs]](msg.ChannelBufferLen(10))
+	outputCh := output.Subscribe()
+	defer output.Close()
+	wk := newWatcherKubeEnricher(store, input.Subscribe(), output)
+
+	pod := &informer.ObjectMeta{
+		Name: "pod-1", Namespace: namespace, Kind: "Pod",
+		Pod: &informer.PodInfo{Containers: []*informer.ContainerInfo{{Id: "container-1", Name: "app"}}},
+	}
+
+	t.Run("on the next Pod event", func(t *testing.T) {
+		cgroupReady = false
+		wk.enrichProcessEvent([]Event[ProcessAttrs]{{Type: EventCreated, Obj: ProcessAttrs{pid: 1}}})
+		testutil.ChannelEmpty(t, outputCh, emptyTimeout)
+
+		cgroupReady = true
+		fInformer.Notify(&informer.Event{Type: informer.EventType_CREATED, Resource: pod})
+		wk.enrichPodEvent(t.Context(), Event[*informer.ObjectMeta]{Type: EventCreated, Obj: pod})
+
+		events := testutil.ReadChannel(t, outputCh, timeout)
+		require.Len(t, events, 1)
+		assert.Equal(t, EventCreated, events[0].Type)
+		assert.Equal(t, app.PID(1), events[0].Obj.pid)
+		assert.Equal(t, "pod-1", events[0].Obj.metadata[services.AttrPodName])
+		assert.Empty(t, wk.pendingByPID)
+	})
+
+	t.Run("on a periodic retry when the Pod is already known", func(t *testing.T) {
+		wk.enrichProcessEvent([]Event[ProcessAttrs]{{Type: EventDeleted, Obj: ProcessAttrs{pid: 1}}})
+		testutil.ReadChannel(t, outputCh, timeout)
+
+		cgroupReady = false
+		wk.enrichProcessEvent([]Event[ProcessAttrs]{{Type: EventCreated, Obj: ProcessAttrs{pid: 1}}})
+		testutil.ChannelEmpty(t, outputCh, emptyTimeout)
+
+		cgroupReady = true
+		events := wk.retryPendingProcesses()
+		require.Len(t, events, 1)
+		assert.Equal(t, "pod-1", events[0].Obj.metadata[services.AttrPodName])
+		assert.Empty(t, wk.pendingByPID)
+	})
+
+	t.Run("never after the process terminates", func(t *testing.T) {
+		wk.enrichProcessEvent([]Event[ProcessAttrs]{{Type: EventDeleted, Obj: ProcessAttrs{pid: 1}}})
+		testutil.ReadChannel(t, outputCh, timeout)
+
+		cgroupReady = false
+		wk.enrichProcessEvent([]Event[ProcessAttrs]{{Type: EventCreated, Obj: ProcessAttrs{pid: 2}}})
+		wk.enrichProcessEvent([]Event[ProcessAttrs]{{Type: EventDeleted, Obj: ProcessAttrs{pid: 2}}})
+		testutil.ReadChannel(t, outputCh, timeout)
+		assert.Empty(t, wk.pendingByPID)
+
+		cgroupReady = true
+		assert.Empty(t, wk.retryPendingProcesses())
+	})
+}
+
+func TestWatcherKubeEnricherDropsProcessWhoseLookupKeepsFailing(t *testing.T) {
+	prevContainerInfoForPID := containerInfoForPID
+	containerInfoForPID = func(_ app.PID) (container.Info, error) {
+		return container.Info{}, errors.New("reading cgroup: permission denied")
+	}
+	t.Cleanup(func() { containerInfoForPID = prevContainerInfoForPID })
+
+	fInformer := &fakeInformer{}
+	store := kube.NewStore(fInformer, kube.ResourceLabels{}, nil, imetrics.NoopReporter{})
+	input := msg.NewQueue[[]Event[ProcessAttrs]](msg.ChannelBufferLen(10))
+	defer input.Close()
+	output := msg.NewQueue[[]Event[ProcessAttrs]](msg.ChannelBufferLen(10))
+	defer output.Close()
+	wk := newWatcherKubeEnricher(store, input.Subscribe(), output)
+	now := time.Now()
+	wk.now = func() time.Time { return now }
+
+	wk.enrichProcessEvent([]Event[ProcessAttrs]{{Type: EventCreated, Obj: ProcessAttrs{pid: 1}}})
+	require.Contains(t, wk.pendingByPID, app.PID(1))
+
+	now = now.Add(containerLookupGracePeriod / 2)
+	wk.enrichProcessEvent([]Event[ProcessAttrs]{{Type: EventCreated, Obj: ProcessAttrs{pid: 1}}})
+	now = now.Add(containerLookupGracePeriod / 2)
+
+	assert.Empty(t, wk.retryPendingProcesses())
+	assert.Empty(t, wk.pendingByPID)
+}
+
+func TestWatcherKubeEnricherAppliesK8sCriteriaAfterLateContainerLookup(t *testing.T) {
+	var cgroupReady atomic.Bool
+	prevContainerInfoForPID, prevProcessInfo := containerInfoForPID, processInfo
+	containerInfoForPID = func(pid app.PID) (container.Info, error) {
+		if !cgroupReady.Load() {
+			return container.Info{}, container.ErrContainerNotFound
+		}
+		return fakeContainerInfo(pid)
+	}
+	processInfo = fakeProcessInfo
+	t.Cleanup(func() {
+		containerInfoForPID = prevContainerInfoForPID
+		processInfo = prevProcessInfo
+	})
+
+	fInformer := &fakeInformer{}
+	store := kube.NewStore(fInformer, kube.ResourceLabels{}, nil, imetrics.NoopReporter{})
+	inputQueue := msg.NewQueue[[]Event[ProcessAttrs]](msg.ChannelBufferLen(10))
+	defer inputQueue.Close()
+	connectQueue := msg.NewQueue[[]Event[ProcessAttrs]](msg.ChannelBufferLen(10))
+	outputQueue := msg.NewQueue[[]Event[ProcessMatch]](msg.ChannelBufferLen(10))
+	outputCh := outputQueue.Subscribe()
+	swi := swarm.Instancer{}
+	swi.Add(WatcherKubeEnricherProvider(&fakeMetadataProvider{store: store}, inputQueue, connectQueue))
+
+	pipeConfig := obi.Config{}
+	require.NoError(t, yaml.Unmarshal([]byte(`discovery:
+  instrument:
+  - name: everything
+    exe_path: "*"
+  exclude_instrument:
+  - k8s_namespace: kube-system
+`), &pipeConfig))
+	swi.Add(criteriaMatcherProvider(&pipeConfig, connectQueue, outputQueue, FindingCriteria(&pipeConfig), nil, nil))
+
+	nodesRunner, err := swi.Instance(t.Context())
+	require.NoError(t, err)
+	nodesRunner.Start(t.Context())
+
+	deployOwnedPod(fInformer, "kube-system", "coredns-abc", "coredns", "coredns", "container-77", "coredns")
+	deployOwnedPod(fInformer, "apps", "web-abc", "web", "web", "container-78", "web")
+
+	newProcess(inputQueue, 77, []uint32{53})
+	newProcess(inputQueue, 78, []uint32{8080})
+	testutil.ChannelEmpty(t, outputCh, emptyTimeout)
+
+	cgroupReady.Store(true)
+	matches := testutil.ReadChannel(t, outputCh, timeout)
+	require.Len(t, matches, 1)
+	testKubeMatch(t, matches[0], "everything", 78)
+	testutil.ChannelEmpty(t, outputCh, 2*containerLookupRetryInterval)
 }
 
 func TestWatcherKubeEnricherWithMatcher(t *testing.T) {
