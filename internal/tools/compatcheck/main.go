@@ -68,6 +68,8 @@ type apiChange struct {
 	Unsupported bool         `json:"-"`
 	Location    string       `json:"location,omitempty"`
 	Reason      string       `json:"reason,omitempty"`
+
+	constraintKey string
 }
 
 type baseline struct {
@@ -558,7 +560,11 @@ func attributeChanges(head, base []apiChange) ([]apiChange, []apiChange) {
 }
 
 func changeKey(f apiChange) string {
-	return fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%t\x00%t\x00%s", f.Baseline, f.Platform, f.Package, f.Identifier, f.Compatible, f.Unsupported, f.Message)
+	message := f.Message
+	if f.constraintKey != "" {
+		message = f.constraintKey
+	}
+	return fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%t\x00%t\x00%s", f.Baseline, f.Platform, f.Package, f.Identifier, f.Compatible, f.Unsupported, message)
 }
 
 func sortAPIChanges(changes []apiChange) {

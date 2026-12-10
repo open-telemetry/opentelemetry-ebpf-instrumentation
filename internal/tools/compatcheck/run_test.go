@@ -29,6 +29,8 @@ func TestPRAndReleaseResults(t *testing.T) {
 	const addition = original + "; func Added() {}"
 	const anonymous = "package public; type Event struct { Pid struct { _ int; ID int } }"
 	const named = "package public; type PID struct { _ int; ID int }; type Event struct { Pid PID }"
+	const methodConstraint = "package public;func F[T interface{M()}](v T){}"
+	const privateConstraint = "package public;type count int;type C interface{~[]count}"
 	for _, tc := range []struct {
 		name, releaseAPI, targetAPI, candidateAPI, proposed                string
 		version, modulePath, candidateModule, releaseModule, errorContains string
@@ -39,6 +41,12 @@ func TestPRAndReleaseResults(t *testing.T) {
 		contextChange                                                      string
 		diagnostic                                                         string
 	}{
+		{name: "relaxed method constraint", releaseAPI: methodConstraint, targetAPI: methodConstraint, candidateAPI: "package public;func F[T any](v T){}", prClass: releaseMinor, releaseClass: releaseMinor},
+		{name: "relaxed method constraint with parameter change", releaseAPI: methodConstraint, targetAPI: methodConstraint, candidateAPI: "package public;func F[T any](v *T){}", code: exitBreak, prClass: releaseMajor, releaseClass: releaseMajor, introduced: 1},
+		{name: "private constraint term rename", releaseAPI: privateConstraint, targetAPI: privateConstraint, candidateAPI: "package public;type renamed int;type C interface{~[]renamed}", prClass: releasePatch, releaseClass: releasePatch},
+		{name: "private constraint term rename with element change", releaseAPI: privateConstraint, targetAPI: privateConstraint, candidateAPI: "package public;type renamed string;type C interface{~[]renamed}", code: exitBreak, prClass: releaseMajor, releaseClass: releaseMajor, introduced: 1},
+		{name: "inherited private constraint term rename", releaseAPI: "package public;type C interface{~int}", targetAPI: privateConstraint, candidateAPI: "package public;type renamed int;type C interface{~[]renamed}", prClass: releasePatch, releaseClass: releaseMajor, existing: 1},
+		{name: "inherited private constraint term rename with element change", releaseAPI: "package public;type C interface{~int}", targetAPI: privateConstraint, candidateAPI: "package public;type renamed string;type C interface{~[]renamed}", code: exitBreak, prClass: releaseMajor, releaseClass: releaseMajor, introduced: 1, contextChange: "count: changed from int to string"},
 		{
 			name:          "worsened unclassified field type",
 			contextChange: "PID.ID: changed from int to string",

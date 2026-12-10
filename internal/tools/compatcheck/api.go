@@ -235,6 +235,10 @@ func compareAPIProjection(oldAPI, candidateAPI *apiSnapshot, version, platform s
 	if err != nil {
 		return nil, fmt.Errorf("candidate API: %w", err)
 	}
+	correspondence, err := projectConstraintTerms(beforeSurface, afterSurface)
+	if err != nil {
+		return nil, fmt.Errorf("API constraint terms: %w", err)
+	}
 
 	// apidiff.Change has no source object. The pinned version formats Message as
 	// "<selector>: <detail>", for example:
@@ -319,7 +323,7 @@ func compareAPIProjection(oldAPI, candidateAPI *apiSnapshot, version, platform s
 		})
 	}
 	changes = append(changes, compareInterfaceMethods(oldAPI, candidateAPI, version, platform)...)
-	constraints, err := compareConstraints(beforeSurface, afterSurface, version, platform)
+	constraints, err := compareConstraints(beforeSurface, afterSurface, correspondence, version, platform)
 	if err != nil {
 		return nil, fmt.Errorf("API constraints: %w", err)
 	}
@@ -452,7 +456,7 @@ func objectParams(obj types.Object) *types.TypeParamList {
 	return nil
 }
 
-func compareConstraints(before, candidate *apiSurface, version, platform string) ([]apiChange, error) {
+func compareConstraints(before, candidate *apiSurface, correspondence map[types.Type]types.Type, version, platform string) ([]apiChange, error) {
 	// Type-set relations ignore generated identities. Handwritten methods are
 	// checked through the ordinary API and concrete constraint-term comparisons.
 	after, err := newAPISurface(candidate.source, candidate.preserveDependencyIdentity, bpfOpaque)
@@ -462,14 +466,21 @@ func compareConstraints(before, candidate *apiSurface, version, platform string)
 	// Released constraints are mapped into the candidate graph below, so both
 	// revisions' generated types must be erased there.
 	after.excludeBPFTypes(before.source)
+	for old, current := range correspondence {
+		projected, err := after.typ(current)
+		if err != nil {
+			return nil, err
+		}
+		after.types[old] = projected
+	}
 	var changes []apiChange
-	for id, old := range before.originals {
+	for _, id := range before.pkg.Scope().Names() {
+		old := before.originals[id]
 		current := after.originals[id]
-		if current == nil || before.pkg.Scope().Lookup(id) == nil {
+		if current == nil || before.name(old) != id {
 			continue
 		}
 		oldParams, newParams := objectParams(old), objectParams(current)
-		hasConstraints := oldParams.Len() > 0 || newParams.Len() > 0
 		if oldParams.Len() == newParams.Len() {
 			for i := range oldParams.Len() {
 				projected, err := after.typ(newParams.At(i))
@@ -483,7 +494,6 @@ func compareConstraints(before, candidate *apiSurface, version, platform string)
 			oldIface, oldIsIface := oldType.Type().Underlying().(*types.Interface)
 			newIface, newIsIface := current.Type().Underlying().(*types.Interface)
 			if oldIsIface && newIsIface && (!oldIface.IsMethodSet() || !newIface.IsMethodSet()) {
-				hasConstraints = true
 				oldConstraint, err := after.constraint(oldIface)
 				if err != nil {
 					return nil, err
@@ -529,43 +539,81 @@ func compareConstraints(before, candidate *apiSurface, version, platform string)
 			}
 			changes = append(changes, finding)
 		}
-		if !hasConstraints {
-			continue
-		}
-		terms, err := compareConstraintTerms(before.source, after.source, old, current, version, platform)
-		if err != nil {
-			return nil, err
-		}
-		changes = append(changes, terms...)
 	}
 	return changes, nil
 }
 
-func compareConstraintTerms(before, after *apiSnapshot, old, current types.Object, version, platform string) ([]apiChange, error) {
-	oldContext, err := before.constraintContext(old)
-	if err != nil || oldContext == nil {
-		return nil, err
+// Expose shared concrete terms in the same apidiff pass as the ordinary API.
+// Its correspondence checks then reject inconsistent private renames across
+// constraints, fields, parameters and results. Added/removed terms are left to
+// constraintRelation. The returned private pairs put type-set operations in
+// one graph without making their definitions opaque to apidiff.
+func projectConstraintTerms(before, after *apiSurface) (map[types.Type]types.Type, error) {
+	pairs := map[types.Type]types.Type{}
+	conflicts := map[types.Type]bool{}
+	bind := func(old, current types.Type) {
+		if previous := pairs[old]; previous != nil && previous != current {
+			conflicts[old] = true
+		}
+		pairs[old] = current
 	}
-	newContext, err := after.constraintContext(current)
-	if err != nil || newContext == nil {
-		return nil, err
-	}
-	// Constraint relations handle added and removed terms. Compare definitions
-	// of shared concrete types without treating a relaxation as a removal.
-	for path, pkg := range oldContext.Packages {
-		oldTerms := types.NewPackage(path, pkg.Name())
-		newTerms := types.NewPackage(path, pkg.Name())
-		for _, name := range pkg.Scope().Names() {
-			obj := newContext.Packages[path].Scope().Lookup(name)
-			if strings.HasPrefix(name, "Term_") && obj != nil {
-				oldTerms.Scope().Insert(pkg.Scope().Lookup(name))
-				newTerms.Scope().Insert(obj)
+	for _, id := range before.pkg.Scope().Names() {
+		old := before.originals[id]
+		current := after.originals[id]
+		if current == nil {
+			continue
+		}
+		oldContext, err := before.source.constraintContext(old)
+		if err != nil {
+			return nil, err
+		}
+		newContext, err := after.source.constraintContext(current)
+		if err != nil {
+			return nil, err
+		}
+		if oldContext == nil || newContext == nil {
+			continue
+		}
+		for path, pkg := range oldContext.Packages {
+			for _, name := range pkg.Scope().Names() {
+				obj := newContext.Packages[path].Scope().Lookup(name)
+				if !strings.HasPrefix(name, "Term_") || obj == nil {
+					continue
+				}
+				digest := sha256.Sum256([]byte(id + "/" + name))
+				termID := fmt.Sprintf("P%x_term", digest[:8])
+				for _, side := range []struct {
+					surface *apiSurface
+					owner   types.Object
+					term    types.Type
+				}{{before, old, pkg.Scope().Lookup(name).Type()}, {after, current, obj.Type()}} {
+					t, err := side.surface.typ(side.term)
+					if err != nil {
+						return nil, err
+					}
+					side.surface.pkg.Scope().Insert(types.NewVar(token.NoPos, side.surface.pkg, termID, t))
+					side.surface.originals[termID] = side.owner
+				}
+				_, oldNames, err := before.source.constraintTerm(pkg.Scope().Lookup(name).Type(), true)
+				if err != nil {
+					return nil, err
+				}
+				_, newNames, err := after.source.constraintTerm(obj.Type(), true)
+				if err != nil {
+					return nil, err
+				}
+				for name, oldType := range oldNames {
+					if newType := newNames[name]; newType != nil {
+						bind(oldType.Type(), newType.Type())
+					}
+				}
 			}
 		}
-		oldContext.Packages[path] = oldTerms
-		newContext.Packages[path] = newTerms
 	}
-	return compareAPI(oldContext, newContext, version, platform)
+	for old := range conflicts {
+		delete(pairs, old)
+	}
+	return pairs, nil
 }
 
 func constraintFinding(old, current types.Object, surface *apiSurface, version, platform string, compatible bool) (apiChange, error) {
@@ -581,7 +629,20 @@ func constraintFinding(old, current types.Object, surface *apiSurface, version, 
 	if err != nil {
 		return apiChange{}, err
 	}
-	return apiChange{Baseline: version, Platform: platform, Package: old.Pkg().Path(), Identifier: old.Name(), Before: describeAPIObject(old), After: describeAPIObject(current), Message: fmt.Sprintf("%s: constraints changed from %s to %s", old.Name(), before, after), Compatible: compatible, Location: surface.source.location(current), TypeContext: context}, nil
+	// Private spellings must not change attribution. TypeContext still detects
+	// changes to the definitions behind an otherwise matching constraint.
+	var keys []string
+	for _, obj := range []types.Object{old, current} {
+		canonical := newTypeSurface(surface.source, false, bpfOpaque)
+		canonical.excludeBPFTypes(&apiSnapshot{BPFGenerated: surface.bpfGenerated})
+		canonical.privateNames = map[types.Object]string{}
+		key, err := describeConstraints(obj, canonical)
+		if err != nil {
+			return apiChange{}, err
+		}
+		keys = append(keys, key)
+	}
+	return apiChange{constraintKey: strings.Join(keys, "\x00"), Baseline: version, Platform: platform, Package: old.Pkg().Path(), Identifier: old.Name(), Before: describeAPIObject(old), After: describeAPIObject(current), Message: fmt.Sprintf("%s: constraints changed from %s to %s", old.Name(), before, after), Compatible: compatible, Location: surface.source.location(current), TypeContext: context}, nil
 }
 
 // apidiff compares interface methods, not constraint terms. Expose the terms
@@ -604,10 +665,7 @@ func (a *apiSnapshot) constraintContext(obj types.Object) (*apiSnapshot, error) 
 		pkg.Scope().Insert(types.NewVar(token.NoPos, pkg, fmt.Sprintf("Constraint%d", i), constraint))
 	}
 	context := &apiSnapshot{Packages: map[string]*types.Package{pkg.Path(): pkg}, Modules: a.Modules, BPFGenerated: a.BPFGenerated, FileSet: a.FileSet, Root: a.Root}
-	surface, err := newAPISurface(context, false, bpfOpaque)
-	if err != nil {
-		return nil, err
-	}
+	byShape := map[string][]types.Type{}
 	for _, constraint := range constraints {
 		terms, err := typeparams.NormalTerms(constraint)
 		if errors.Is(err, typeparams.ErrEmptyTypeSet) {
@@ -617,17 +675,49 @@ func (a *apiSnapshot) constraintContext(obj types.Object) (*apiSnapshot, error) 
 			return nil, err
 		}
 		for _, term := range terms {
-			projected, err := surface.typ(term.Type())
+			shape, _, err := a.constraintTerm(term.Type(), true)
 			if err != nil {
 				return nil, err
 			}
-			// Projection normalizes type parameter names; term order must not
-			// affect correspondence between revisions either.
-			digest := sha256.Sum256([]byte(types.TypeString(projected, nil)))
-			pkg.Scope().Insert(types.NewVar(token.NoPos, pkg, fmt.Sprintf("Term_%x", digest[:8]), term.Type()))
+			if !slices.ContainsFunc(byShape[shape], func(t types.Type) bool { return types.Identical(t, term.Type()) }) {
+				byShape[shape] = append(byShape[shape], term.Type())
+			}
+		}
+	}
+	for shape, terms := range byShape {
+		for _, term := range terms {
+			key := shape
+			if len(terms) > 1 {
+				// Multiple private terms with the same shape have no unique
+				// correspondence. Keep their identities rather than guessing.
+				var err error
+				key, _, err = a.constraintTerm(term, false)
+				if err != nil {
+					return nil, err
+				}
+			}
+			digest := sha256.Sum256([]byte(key))
+			pkg.Scope().Insert(types.NewVar(token.NoPos, pkg, fmt.Sprintf("Term_%x", digest[:8]), term))
 		}
 	}
 	return context, nil
+}
+
+func (a *apiSnapshot) constraintTerm(t types.Type, canonical bool) (string, map[string]types.Object, error) {
+	surface := newTypeSurface(a, false, bpfOpaque)
+	if canonical {
+		surface.privateNames = map[types.Object]string{}
+	}
+	projected, err := surface.typ(t)
+	if err != nil {
+		return "", nil, err
+	}
+	shape := types.TypeString(projected, types.RelativeTo(surface.pkg))
+	names := map[string]types.Object{}
+	for obj, name := range surface.privateNames {
+		names[name] = obj
+	}
+	return shape, names, nil
 }
 
 func describeConstraints(obj types.Object, surface *apiSurface) (string, error) {

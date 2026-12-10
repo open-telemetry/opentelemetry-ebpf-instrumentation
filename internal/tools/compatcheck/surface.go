@@ -35,6 +35,8 @@ type apiSurface struct {
 	ifaces    []*types.Interface
 	owner     types.Object
 	anonymous map[*types.Interface]types.Object
+	// Non-nil for term keys: number private identities and omit named definitions.
+	privateNames map[types.Object]string
 
 	bpfGenerated map[types.Object]bool
 	bpfMode      bpfProjection
@@ -43,19 +45,9 @@ type apiSurface struct {
 }
 
 func newAPISurface(api *apiSnapshot, preserveDependencyIdentity bool, bpfMode bpfProjection) (*apiSurface, error) {
-	roots := api.Packages
-	s := &apiSurface{
-		pkg: types.NewPackage(coreModule, "obi"), roots: roots, source: api,
-		named: map[string]*types.Named{}, types: map[types.Type]types.Type{},
-		originals: map[string]types.Object{}, context: types.NewContext(),
-		anonymous:                  map[*types.Interface]types.Object{},
-		bpfGenerated:               map[types.Object]bool{},
-		bpfMode:                    bpfMode,
-		preserveDependencyIdentity: preserveDependencyIdentity,
-	}
-	s.excludeBPFTypes(api)
-	for _, path := range slices.Sorted(maps.Keys(roots)) {
-		pkg := roots[path]
+	s := newTypeSurface(api, preserveDependencyIdentity, bpfMode)
+	for _, path := range slices.Sorted(maps.Keys(api.Packages)) {
+		pkg := api.Packages[path]
 		for _, name := range pkg.Scope().Names() {
 			obj := pkg.Scope().Lookup(name)
 			if !obj.Exported() || s.bpfGenerated[obj] {
@@ -103,6 +95,20 @@ func newAPISurface(api *apiSnapshot, preserveDependencyIdentity bool, bpfMode bp
 	return s, nil
 }
 
+func newTypeSurface(api *apiSnapshot, preserveDependencyIdentity bool, bpfMode bpfProjection) *apiSurface {
+	s := &apiSurface{
+		pkg: types.NewPackage(coreModule, "obi"), roots: api.Packages, source: api,
+		named: map[string]*types.Named{}, types: map[types.Type]types.Type{},
+		originals: map[string]types.Object{}, context: types.NewContext(),
+		anonymous:                  map[*types.Interface]types.Object{},
+		bpfGenerated:               map[types.Object]bool{},
+		bpfMode:                    bpfMode,
+		preserveDependencyIdentity: preserveDependencyIdentity,
+	}
+	s.excludeBPFTypes(api)
+	return s
+}
+
 // Erase generated C layouts, including through aliases and handwritten wrappers,
 // so padding and comparability changes cannot leak into API comparisons.
 func (s *apiSurface) excludeBPFTypes(api *apiSnapshot) {
@@ -123,6 +129,17 @@ func (s *apiSurface) excludeBPFTypes(api *apiSnapshot) {
 }
 
 func (s *apiSurface) name(obj types.Object) string {
+	// Term matching ignores unnameable type spellings, but retains repeated
+	// references to the same type. Definitions are still checked by apidiff.
+	if _, isType := obj.(*types.TypeName); isType && s.privateNames != nil && (!obj.Exported() || internalPackage(obj.Pkg().Path())) {
+		name := s.privateNames[obj]
+		if name == "" {
+			name = fmt.Sprintf("private%d", len(s.privateNames))
+			s.privateNames[obj] = name
+			s.originals[name] = obj
+		}
+		return name
+	}
 	prefix := "p"
 	if s.roots[obj.Pkg().Path()] != nil && obj.Exported() {
 		prefix = "P"
@@ -227,6 +244,16 @@ func (s *apiSurface) typ(t types.Type) (types.Type, error) {
 			params = append(params, p)
 		}
 		named.SetTypeParams(params)
+		if s.privateNames != nil {
+			// Term keys describe identity and type arguments, not definitions.
+			// Traversing definitions here would make private numbering depend
+			// on fields and methods outside the term's syntax.
+			for _, param := range params {
+				param.SetConstraint(types.NewInterfaceType(nil, nil).Complete())
+			}
+			named.SetUnderlying(types.NewStruct(nil, nil))
+			return named, nil
+		}
 		previousOwner := s.owner
 		s.owner = t.Obj()
 		defer func() { s.owner = previousOwner }()
@@ -260,6 +287,10 @@ func (s *apiSurface) typ(t types.Type) (types.Type, error) {
 	case *types.TypeParam:
 		param := types.NewTypeParam(types.NewTypeName(token.NoPos, s.pkg, fmt.Sprintf("T%d", t.Index()), nil), nil)
 		s.types[t] = param
+		if s.privateNames != nil {
+			param.SetConstraint(types.NewInterfaceType(nil, nil).Complete())
+			return param, nil
+		}
 		constraint, err := s.typ(t.Constraint())
 		if err != nil {
 			return nil, err
