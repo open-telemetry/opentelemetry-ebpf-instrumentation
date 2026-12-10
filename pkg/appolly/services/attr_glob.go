@@ -155,6 +155,16 @@ func NewGlob(pattern string) GlobAttr {
 	return GlobAttr{str: pattern, glob: glob.MustCompile(pattern)}
 }
 
+// CompileGlob is like [NewGlob], but returns an error instead of panicking
+// when the pattern is invalid.
+func CompileGlob(pattern string) (GlobAttr, error) {
+	compiled, err := glob.Compile(pattern)
+	if err != nil {
+		return GlobAttr{}, fmt.Errorf("invalid glob pattern %q: %w", pattern, err)
+	}
+	return GlobAttr{str: pattern, glob: compiled}, nil
+}
+
 // IsSet reports whether p holds a compiled glob. A zero or unset GlobAttr has
 // no compiled matcher, so IsSet returns false and MatchString accepts every
 // input. This is different from a glob compiled from an empty pattern, which
