@@ -98,7 +98,10 @@ A minor version bump is allowed for backward-compatible additions and behavior-p
 
 ### Patch version bumps
 
-A patch version bump is allowed only for backward-compatible fixes that do not require user migration, or security fixes meeting the [security-related changes exception](#security-related-changes). This includes:
+A patch version bump is allowed only for backward-compatible fixes that do not
+require user migration, telemetry corrections described under
+[Correctness fixes](#correctness-fixes), or security fixes meeting the
+[security-related changes exception](#security-related-changes). This includes:
 
 - bug fixes that preserve public contracts
 - security fixes
@@ -115,9 +118,17 @@ example, correcting span parentage can qualify when prior parent relationships
 are unspecified by the stable contract and the fix brings emitted spans into
 line with their documented semantics ([TELEMETRY.md](./TELEMETRY.md#compatibility-caveats)).
 
-Stable configuration defaults have a separate rule: changing a default so an
-unchanged, valid configuration behaves materially differently requires a major
-release unless the [security-related changes exception](#security-related-changes)
+Telemetry bugs that violate the semantic-convention version OBI claims to
+implement may be fixed in minor or patch releases, including when the fix changes
+output for an unchanged configuration. For example, telemetry emitted by default
+may be made opt-in when that version specifies it as opt-in. The fix must identify
+the violated requirement and document the behavior change and any required user
+action in the release notes. Changes introduced by adopting a newer
+semantic-convention version follow the normal compatibility rules.
+
+Apart from these telemetry corrections, changing a stable configuration default
+so an unchanged, valid configuration behaves materially differently requires a
+major release unless the [security-related changes exception](#security-related-changes)
 applies. A compatible fix can add a rollback setting while preserving existing
 configuration defaults.
 
@@ -225,6 +236,7 @@ Not allowed before a major release:
 #### Emitted telemetry
 
 [TELEMETRY.md](./TELEMETRY.md) is the source of truth for the stable v1 telemetry surface and identifies which registry entries and exporter representations receive these guarantees. The rules below apply only to that stable surface.
+Telemetry corrections follow the [correctness-fix rules](#correctness-fixes).
 
 Allowed in minor releases:
 
