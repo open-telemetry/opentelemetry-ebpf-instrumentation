@@ -226,8 +226,11 @@ func mongoLegacyCommand(r mongoLegacyRequest, doc bson.D) (mongoLegacyRequest, e
 	if err != nil {
 		return r, err
 	}
-	if op == "getMore" {
+	switch op {
+	case "getMore":
 		collection, _ = findStringInBson(doc, "collection")
+	case "killCursors":
+		collection, _ = doc[0].Value.(string)
 	}
 	r.info.OpName, r.info.Collection, r.command = op, collection, true
 	return r, nil

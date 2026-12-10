@@ -106,6 +106,26 @@ func TestMongoLegacyCommands(t *testing.T) {
 	}
 }
 
+func TestMongoLegacyKillCursorsCommand(t *testing.T) {
+	for _, wrapped := range []bool{false, true} {
+		t.Run(strconv.FormatBool(wrapped), func(t *testing.T) {
+			doc := bson.D{{Key: "killCursors", Value: "items"}, {Key: "cursors", Value: bson.A{int64(42)}}}
+			if wrapped {
+				doc = bson.D{{Key: "$query", Value: doc}}
+			}
+			conn := &mongoLegacyConnection{}
+			wire := legacyMongoQuery(t, 1, "shop.$cmd", 0, doc)
+			require.Empty(t, legacyMongoObserve(conn, directionSend, 100, wire))
+			reply := legacyMongoReply(t, 2, 1, 0, 0, bson.D{{Key: "ok", Value: 1.0}})
+			spans := legacyMongoObserve(conn, directionRecv, 200, reply)
+			require.Len(t, spans, 1)
+			assert.Equal(t, "killCursors", spans[0].Method)
+			assert.Equal(t, "items", spans[0].Path)
+			assert.Equal(t, "shop", spans[0].DBNamespace)
+		})
+	}
+}
+
 func TestMongoLegacyReplyOutcomes(t *testing.T) {
 	tests := []struct {
 		name, operation string
