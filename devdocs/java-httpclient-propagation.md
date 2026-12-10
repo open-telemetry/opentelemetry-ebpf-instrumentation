@@ -203,8 +203,9 @@ if the write is unsupported or a reservation is unavailable. Application request
 objects and write exceptions are unchanged.
 
 The [header ownership rules](#ownership-and-compatibility) also apply to Apache
-requests. The existing native sampling policy uses `01` for generated headers,
-including unsampled parents; supplied flags are preserved.
+requests. Generated headers preserve the captured parent's sampled bit: `00`
+for an unsampled parent and `01` for a sampled parent. Without a parent, OBI's
+sampling policy determines the bit. Application-supplied flags are unchanged.
 
 Requests with any `Expect` header are excluded. Plaintext injection, HTTP/2,
 HttpClient 5, async clients, and custom transports/executors that bypass these
