@@ -12,11 +12,13 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.opentelemetry.io/obi/internal/test/tools"
 )
 
 func TestTransitiveGlobCompatibility(t *testing.T) {
-	root, err := filepath.Abs("../..")
-	require.NoError(t, err)
+	root := tools.ProjectDir()
+	require.FileExists(t, filepath.Join(root, "go.mod"))
 
 	moduleFormat, err := os.ReadFile("testdata/go.mod.fmt")
 	require.NoError(t, err)
