@@ -2,7 +2,9 @@
 
 This document defines the versioning and stability policy for OpenTelemetry eBPF Instrumentation (OBI).
 
-OBI follows [Semantic Versioning 2.0.0](https://semver.org/) and Go semantic import versioning.
+OBI follows [Semantic Versioning 2.0.0](https://semver.org/), subject to the
+[security-related changes exception](#security-related-changes), and Go semantic
+import versioning.
 
 ## Current status
 
@@ -68,11 +70,12 @@ For `v0` releases:
 ## Compatibility and release rules after v1
 
 These rules apply to the stable core OBI surfaces described under
-[Current status](#current-status).
+[Current status](#current-status). The [security-related changes exception](#security-related-changes)
+qualifies the release and surface-specific rules below only within its stated limits.
 
 ### Major version bumps
 
-A major version bump is required for any breaking change to a stable surface. This includes:
+A major version bump is required for any breaking change to a stable surface unless it meets the [security-related changes exception](#security-related-changes). This includes:
 
 - Go module API changes such as removing or renaming exported packages, functions, methods, types, fields, or constants, or changing their behavior incompatibly
 - changes that require a new semantic import version path for `v2+`
@@ -95,7 +98,7 @@ A minor version bump is allowed for backward-compatible additions and behavior-p
 
 ### Patch version bumps
 
-A patch version bump is allowed only for backward-compatible fixes that do not require user migration. This includes:
+A patch version bump is allowed only for backward-compatible fixes that do not require user migration, or security fixes meeting the [security-related changes exception](#security-related-changes). This includes:
 
 - bug fixes that preserve public contracts
 - security fixes
@@ -114,7 +117,8 @@ line with their documented semantics ([TELEMETRY.md](./TELEMETRY.md#compatibilit
 
 Stable configuration defaults have a separate rule: changing a default so an
 unchanged, valid configuration behaves materially differently requires a major
-release. A compatible fix can add a rollback setting while preserving existing
+release unless the [security-related changes exception](#security-related-changes)
+applies. A compatible fix can add a rollback setting while preserving existing
 configuration defaults.
 
 An opt-out can mitigate an unexpected effect -
@@ -122,6 +126,45 @@ the applicable contract determines compatibility.
 A compatible fix may offer its opt-out in Config v2 only.
 Config v1 remains frozen, with its applicable guarantees intact;
 deprecation likewise preserves applicable guarantees.
+
+### Security-related changes
+
+OBI adopts the OpenTelemetry client policy for
+[security-related changes](https://opentelemetry.io/docs/specs/otel/versioning-and-stability/#security-related-changes).
+A minor or patch release MAY include an incompatible security fix to
+implementation behavior, configuration defaults or accepted values, or supported
+runtime or dependency versions, even when the previous contract was documented.
+This includes adopting such fixes from dependencies.
+
+The fix MUST mitigate a concrete, identified security risk, and incompatibility
+MUST be limited to what that mitigation requires. Performance improvements or
+resource savings alone do not qualify. Security safeguards may affect emitted
+telemetry, for example by limiting oversized values or dropping unsafe records.
+
+Existing source compatibility guarantees, including SDK plugin interfaces, MUST
+be preserved. OBI's [Go ABI policy](#go-module-api) remains unchanged. The fix MUST
+follow OpenTelemetry's [error-handling requirements](https://opentelemetry.io/docs/specs/otel/error-handling/).
+This exception MUST NOT be used to remove or rename public APIs, change API
+signatures, remove or rename configuration parameters, redefine semantic
+conventions, bypass signal deprecation or removal requirements, or introduce
+unrelated incompatibilities.
+
+Release notes MUST explain the risk and mitigation, identify affected behavior,
+settings, and runtime or dependency requirements, compare the old and new
+behavior and requirements, and describe required user actions. Include any newly
+rejected input or configuration and any telemetry truncation or loss. Where safe
+and feasible, maintainers SHOULD offer an override or another migration path.
+Release notes MUST describe available migration paths and the security cost of
+restoring earlier behavior. An override does not make an incompatible fix
+backward compatible; this explicit exception permits it.
+
+For example, the [Go OTLP exporter security fix](https://github.com/open-telemetry/opentelemetry-go/pull/9273)
+makes an endpoint's `https://` scheme take precedence over a conflicting
+`OTEL_EXPORTER_OTLP_INSECURE=true`, preventing plaintext transmission of telemetry
+and authentication headers. Adopting it can stop exports to a plaintext-only
+collector despite an unchanged configuration. It qualifies for this exception
+when the release notes explain the transport change and migration options,
+including the security implications of explicitly choosing plaintext.
 
 ### Surface-specific rules after v1
 
