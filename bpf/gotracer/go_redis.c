@@ -226,6 +226,36 @@ int GUARDED_PROG(obi_uprobe_redis_receive_message, struct pt_regs *, ctx) {
     return 0;
 }
 
+static __always_inline void redis_receive_output(redis_pubsub_req_t *req, const void *message) {
+    off_table_t *ot = get_offsets_table();
+    const u64 channel_pos = go_offset_of(ot, (go_offset){.v = _redis_message_channel_pos});
+    const u64 payload_pos = go_offset_of(ot, (go_offset){.v = _redis_message_payload_pos});
+    if (!message || channel_pos == (u64)-1 || payload_pos == (u64)-1) {
+        return;
+    }
+
+    struct {
+        const unsigned char *ptr;
+        u64 len;
+    } channel = {};
+    if (bpf_probe_read_user(&channel, sizeof(channel), message + channel_pos) ||
+        channel.len > sizeof(req->channel)) {
+        return;
+    }
+    req->channel_len = channel.len;
+    if (channel.len && bpf_probe_read_user(req->channel, channel.len, channel.ptr)) {
+        return;
+    }
+    if (bpf_probe_read_user(&req->body_size,
+                            sizeof(req->body_size),
+                            message + payload_pos + k_go_string_len_offset)) {
+        return;
+    }
+    req->end_monotime_ns = bpf_ktime_get_ns();
+    task_pid(&req->pid);
+    events_ringbuf_output(req, sizeof(*req));
+}
+
 SEC("uprobe/redis_receive_message_return")
 int GUARDED_PROG(obi_uprobe_redis_receive_message_ret, struct pt_regs *, ctx) {
     go_addr_key_t key = {};
@@ -235,36 +265,9 @@ int GUARDED_PROG(obi_uprobe_redis_receive_message_ret, struct pt_regs *, ctx) {
         return 0;
     }
 
-    const void *message = GO_PARAM1(ctx);
-    off_table_t *ot = get_offsets_table();
-    const u64 channel_pos = go_offset_of(ot, (go_offset){.v = _redis_message_channel_pos});
-    const u64 payload_pos = go_offset_of(ot, (go_offset){.v = _redis_message_payload_pos});
-    if (!message || GO_PARAM2(ctx) || channel_pos == (u64)-1 || payload_pos == (u64)-1) {
-        goto done;
+    if (!GO_PARAM2(ctx)) {
+        redis_receive_output(req, GO_PARAM1(ctx));
     }
-
-    struct {
-        const unsigned char *ptr;
-        u64 len;
-    } channel = {};
-    if (bpf_probe_read_user(&channel, sizeof(channel), message + channel_pos) ||
-        channel.len > sizeof(req->channel)) {
-        goto done;
-    }
-    req->channel_len = channel.len;
-    if (channel.len && bpf_probe_read_user(req->channel, channel.len, channel.ptr)) {
-        goto done;
-    }
-    if (bpf_probe_read_user(&req->body_size,
-                            sizeof(req->body_size),
-                            message + payload_pos + k_go_string_len_offset)) {
-        goto done;
-    }
-    req->end_monotime_ns = bpf_ktime_get_ns();
-    task_pid(&req->pid);
-    events_ringbuf_output(req, sizeof(*req));
-
-done:
     bpf_map_delete_elem(&ongoing_redis_receives, &key);
     return 0;
 }
