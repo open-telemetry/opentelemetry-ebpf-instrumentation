@@ -147,7 +147,7 @@ static __always_inline void tcp_capture_first(tcp_req_t *req, call_protocol_args
 // Append same-direction bytes and record where this operation lands in each buffer.
 static __always_inline void tcp_capture_append(tcp_req_t *req, call_protocol_args_t *args) {
     const u32 len = args->bytes_len;
-    tcp_io_range_t op = {.len = len, .large_offset = tcp_captured_bytes(req, args->direction)};
+    tcp_io_range_t op = {.len = len};
 
     u32 off = req->len;
     if (off > 0 && off < sizeof(req->buf)) {
@@ -175,9 +175,28 @@ static __always_inline void tcp_capture_append(tcp_req_t *req, call_protocol_arg
 
     req->len += len;
     req->req_len = req->len;
-    if (!req->is_server && mongo_legacy_request(req->buf, req->len)) {
+    if (!req->is_server && !req->mongo_legacy && mongo_legacy_request(req->buf, req->len)) {
+        const bool reclassified = req->protocol_type != k_protocol_type_unknown ||
+                                  args->protocol_type != k_protocol_type_unknown;
         req->mongo_legacy = true;
+        req->protocol_type = args->protocol_type = k_protocol_type_unknown;
+        if (reclassified) {
+            bpf_map_delete_elem(&protocol_cache, &args->pid_conn.conn);
+            // A split MongoDB header can resemble another protocol. Its earlier
+            // bytes must also move from that protocol's buffers to wire capture.
+            req->lb_req_bytes = 0;
+            u32 prefix_len = min(off, sizeof(req->buf));
+            bpf_clamp_umax(prefix_len, sizeof(req->buf));
+            unknown_send_large_buffer(req,
+                                      &args->pid_conn,
+                                      req->buf,
+                                      prefix_len,
+                                      PACKET_TYPE_REQUEST,
+                                      args->direction,
+                                      k_large_buf_action_init);
+        }
     }
+    op.large_offset = tcp_captured_bytes(req, args->direction);
     tcp_send_large_buffer(req,
                           &args->pid_conn,
                           (void *)args->u_buf,

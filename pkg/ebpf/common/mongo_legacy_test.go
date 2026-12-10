@@ -337,6 +337,32 @@ func TestMongoLegacyDispatcherContinuations(t *testing.T) {
 	assert.Equal(t, "items", span.Path)
 }
 
+func TestMongoLegacyDispatcherLateHeader(t *testing.T) {
+	ctx, cfg, filter := newTraceDispatcherTestContext()
+	t.Cleanup(ctx.Close)
+	ctx.tcpMultiplex.protocols = []tcpMultiplexProtocol{mongoLegacyProtocol}
+	query := legacyMongoQuery(t, 10, "shop.items", 0, bson.D{})
+	record := newTCPTestRecord(directionSend, 100, 110, query, nil)
+	record.MongoLegacy = true
+	// The opening I/O was unclassified; operation capture started on append.
+	record.operations[0] = BpfTcpIoRangeT{
+		Timestamp: 110, Len: uint32(len(query) - 13), InlineOffset: 13, InlineLen: uint16(len(query) - 13),
+	}
+	_, ignored, err := ReadBPFTraceAsSpan(ctx, cfg, &ringbuf.Record{RawSample: record.raw()}, filter)
+	require.NoError(t, err)
+	require.True(t, ignored)
+	reply := legacyMongoReply(t, 11, 10, 0, 0)
+	_, ignored, err = ReadBPFTraceAsSpan(ctx, cfg, &ringbuf.Record{RawSample: record.continuation(150, reply[:13])}, filter)
+	require.NoError(t, err)
+	require.True(t, ignored)
+	span, ignored, err := ReadBPFTraceAsSpan(ctx, cfg, &ringbuf.Record{RawSample: record.continuation(200, reply[13:])}, filter)
+	require.NoError(t, err)
+	require.False(t, ignored)
+	assert.Equal(t, "items", span.Path)
+	assert.Equal(t, int64(100), span.Start)
+	assert.Equal(t, int64(200), span.End)
+}
+
 func TestMongoLegacySplitOpMsgTransition(t *testing.T) {
 	conn := &mongoLegacyConnection{}
 	hello := legacyMongoQuery(t, 3, "admin.$cmd", 0, bson.D{{Key: "ismaster", Value: 1}})
