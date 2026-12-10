@@ -20,14 +20,7 @@ if [ ! -f "$git_file" ]; then
     exit 0
 fi
 
-gitdir=$(sed -n 's/^gitdir: //p' "$git_file")
-case $gitdir in
-    /*) ;;
-    *) gitdir="$workspace/$gitdir" ;;
-esac
-
-# The worktree's Git directory is <common dir>/worktrees/<name>.
-common_dir=$(dirname "$(dirname "$gitdir")")
+common_dir=$(readlink "$workspace/.devcontainer/.git-common")
 if [ -e "$common_dir" ]; then
     exit 0
 fi
