@@ -160,8 +160,8 @@ type mountScan struct {
 	basePathAliases map[moduleNode]string
 	// router a variable holds as is: const routes = router.get(...)
 	routerAliases map[moduleNode]string
-	// names bound more than once in a file (declared or imported): they may
-	// hold several routers, which cannot be told apart
+	// names bound more than once in a file (declared, imported or taken as a
+	// parameter): they may hold several routers, which cannot be told apart
 	ambiguous map[moduleNode]bool
 
 	// directory the scan started from
@@ -172,6 +172,8 @@ type mountScan struct {
 	bound          map[string]struct{}
 	chain          []chainFrame
 	pendingBinding string
+	// what the last physical line ended inside of
+	text jsText
 	// a test mounts the app under a prefix of its own, which the app is not
 	// served under: the mounts of test files are not recorded
 	inTestFile bool
@@ -199,6 +201,7 @@ func (s *mountScan) beginFile(file string) {
 	s.inTestFile = isJSTestFile(s.root, file)
 	s.modules[file] = &jsModule{}
 	clear(s.bound)
+	s.text = jsText{}
 	s.chain = s.chain[:0]
 	s.pendingBinding = ""
 	s.dropOpenCalls()
@@ -231,6 +234,16 @@ func isJSTestFile(root, file string) bool {
 // router the chained calls of the line apply to. fresh is the offset of the
 // physical line in line, the statement the scanner buffered.
 func (s *mountScan) collect(line string, fresh int) string {
+	// a mount in a comment or in a multi-line string is not made
+	code, text := blankJSText(line[fresh:], s.text)
+	s.text = text
+	if strings.TrimSpace(code) == "" {
+		return ""
+	}
+	if code != line[fresh:] {
+		line = line[:fresh] + code
+	}
+
 	start := jsStatementStart(line)
 	trimmed := strings.TrimLeft(start, " \t")
 	frame := s.chainOwner(len(start)-len(trimmed), trimmed)
@@ -246,12 +259,12 @@ func (s *mountScan) collect(line string, fresh int) string {
 		frame = -1
 	}
 
-	code := cutJSLineComment(physical)
 	for _, keyword := range declarationKeywords {
-		forEachDeclaredName(code, keyword, s.bind)
+		forEachDeclaredName(physical, keyword, s.bind)
 	}
-	s.recordModuleBindings(strings.TrimSpace(code))
-	s.collectMountLine(code, frame)
+	forEachParameterName(physical, s.bind)
+	s.recordModuleBindings(strings.TrimSpace(physical))
+	s.collectMountLine(physical, frame)
 
 	if frame < 0 {
 		return ""
@@ -317,16 +330,215 @@ func (s *mountScan) chainOwner(indent int, trimmed string) int {
 	return len(s.chain) - 1
 }
 
-func cutJSLineComment(line string) string {
-	for i := 0; i < len(line); i++ {
-		switch {
-		case isJSQuote(line[i]):
-			i = endOfJSString(line, i)
-		case strings.HasPrefix(line[i:], "//"):
-			return line[:i]
+// jsText is what a physical line of JavaScript ends inside of
+type jsText struct {
+	comment, template bool
+}
+
+// blankJSText replaces with spaces the comments and multi-line template
+// literals of a physical line, which hold text and not code, and keeps the
+// offsets of the code. Strings closed on the line are kept: they hold the
+// paths of the mounts.
+func blankJSText(line string, in jsText) (string, jsText) {
+	if in == (jsText{}) && !strings.ContainsAny(line, "/`") {
+		return line, in
+	}
+
+	code := []byte(line)
+	blank := func(from, to int) {
+		for i := from; i < to; i++ {
+			code[i] = ' '
 		}
 	}
-	return line
+
+	start := 0
+	switch {
+	case in.comment:
+		start = strings.Index(line, "*/")
+		if start >= 0 {
+			start += len("*/")
+		}
+	case in.template:
+		start = closingJSQuote(line, 0, '`') + 1
+	}
+	if start < 0 || start > len(line) {
+		blank(0, len(line))
+		return string(code), in
+	}
+	blank(0, start)
+
+	for i := start; i < len(line); i++ {
+		switch {
+		case strings.HasPrefix(line[i:], "//"):
+			blank(i, len(line))
+			return string(code), jsText{}
+		case strings.HasPrefix(line[i:], "/*"):
+			// the slash of /*/ does not close the comment
+			end := strings.Index(line[i+len("/*"):], "*/")
+			if end < 0 {
+				blank(i, len(line))
+				return string(code), jsText{comment: true}
+			}
+			end += i + len("/*") + len("*/")
+			blank(i, end)
+			i = end - 1
+		case isJSQuote(line[i]):
+			end := endOfJSString(line, i)
+			if line[i] == '`' && end == len(line) {
+				blank(i, len(line))
+				return string(code), jsText{template: true}
+			}
+			i = end
+		case line[i] == '/' && jsRegexMayStart(string(code[:i])):
+			// a regular expression such as /\/*$/ holds no comment
+			if end := endOfJSRegex(line, i); end > 0 {
+				i = end
+			}
+		}
+	}
+	return string(code), jsText{}
+}
+
+// jsRegexMayStart tells a slash that starts a regular expression from a
+// division by the token before it
+func jsRegexMayStart(code string) bool {
+	before := strings.TrimRight(code, " \t")
+	if before == "" {
+		return true
+	}
+
+	last := before[len(before)-1]
+	switch {
+	case last == ')' || last == ']' || isJSQuote(last):
+		return false
+	case isURLPatternNameChar(last):
+		_, keyword := jsRegexKeywords[jsReceiverBefore(before, len(before))]
+		return keyword
+	}
+	return true
+}
+
+// keywords a regular expression may follow, unlike a name it would divide
+var jsRegexKeywords = map[string]struct{}{
+	"return": {}, "typeof": {}, "instanceof": {}, "in": {}, "of": {}, "new": {}, "delete": {},
+	"void": {}, "throw": {}, "case": {}, "do": {}, "else": {}, "yield": {}, "await": {},
+}
+
+// endOfJSRegex returns the offset of the slash that closes the regular
+// expression opened at open, or -1 when the line does not close it
+func endOfJSRegex(line string, open int) int {
+	inClass := false
+	for i := open + 1; i < len(line); i++ {
+		switch line[i] {
+		case '\\':
+			i++
+		case '[':
+			inClass = true
+		case ']':
+			inClass = false
+		case '/':
+			if !inClass {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+// forEachParameterName calls fn for each parameter of the functions, methods,
+// arrow functions and catch clauses of code. Inside the function, the name
+// holds whatever it is called with, not the router declared under that name.
+func forEachParameterName(code string, fn func(string)) {
+	for i := strings.IndexByte(code, ')'); i >= 0; i = nextIndex(code, ")", i) {
+		body := skipJSReturnType(code[i+1:])
+		if !strings.HasPrefix(body, "{") && !strings.HasPrefix(body, "=>") {
+			continue
+		}
+		open := startOfJSCall(code, i)
+		if open < 0 {
+			continue
+		}
+		head := strings.TrimRight(code[:open], " \t")
+		if _, statement := jsBlockStatements[jsReceiverBefore(head, len(head))]; !statement {
+			forEachJSParameter(code[open+1:i], fn)
+		}
+	}
+
+	// a single parameter without parentheses: router => ...
+	for i := strings.Index(code, "=>"); i >= 0; i = nextIndex(code, "=>", i) {
+		before := strings.TrimRight(code[:i], " \t")
+		if name := jsReceiverBefore(before, len(before)); name != "" {
+			fn(name)
+		}
+	}
+}
+
+func nextIndex(s, substr string, i int) int {
+	next := strings.Index(s[i+len(substr):], substr)
+	if next < 0 {
+		return -1
+	}
+	return i + len(substr) + next
+}
+
+// statements whose parenthesis, followed by a block, holds no parameters
+var jsBlockStatements = map[string]struct{}{"if": {}, "for": {}, "while": {}, "switch": {}, "with": {}}
+
+// skipJSReturnType skips the TypeScript return type that may follow the
+// parameters of a function: (router: Router): Router {
+func skipJSReturnType(after string) string {
+	after = strings.TrimLeft(after, " \t")
+	typ, typed := strings.CutPrefix(after, ":")
+	if !typed {
+		return after
+	}
+	end := strings.IndexAny(typ, "{=")
+	if end < 0 || strings.ContainsAny(typ[:end], "()?;,") {
+		return after
+	}
+	return typ[end:]
+}
+
+// startOfJSCall is endOfJSCall backwards, from the closing parenthesis at end
+func startOfJSCall(s string, end int) int {
+	depth := 0
+	for i := end; i >= 0; i-- {
+		switch s[i] {
+		case ')':
+			depth++
+		case '(':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+// forEachJSParameter calls fn for each name a parameter list binds,
+// destructuring patterns included: {router, app: server} binds router and server
+func forEachJSParameter(list string, fn func(string)) {
+	for _, param := range splitJSArguments(list) {
+		param = strings.TrimPrefix(param, "...")
+		if param == "" || (param[0] != '{' && param[0] != '[') {
+			if name, _ := jsIdentifierPrefix(param); name != "" {
+				fn(name)
+			}
+			continue
+		}
+
+		inner := param[1:]
+		if end := strings.LastIndexAny(inner, "}]"); end >= 0 {
+			inner = inner[:end]
+		}
+		for _, element := range splitJSArguments(inner) {
+			if _, value, renamed := strings.Cut(element, ":"); renamed && param[0] == '{' {
+				element = value
+			}
+			forEachJSParameter(element, fn)
+		}
+	}
 }
 
 // jsReceiverChain returns Y when expr is Y followed by links that all return

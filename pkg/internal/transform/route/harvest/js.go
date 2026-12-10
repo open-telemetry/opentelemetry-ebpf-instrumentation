@@ -924,8 +924,13 @@ func (c *urlPatternCall) consume(text string) int {
 // endOfJSString returns the offset of the closing quote of the string literal
 // that starts at open, or len(s) when the literal does not close in s.
 func endOfJSString(s string, open int) int {
-	quote := s[open]
-	for i := open + 1; i < len(s); i++ {
+	return closingJSQuote(s, open+1, s[open])
+}
+
+// closingJSQuote is endOfJSString for a literal whose text starts at from, such
+// as a template literal continued from a previous line
+func closingJSQuote(s string, from int, quote byte) int {
+	for i := from; i < len(s); i++ {
 		switch s[i] {
 		case '\\':
 			i++

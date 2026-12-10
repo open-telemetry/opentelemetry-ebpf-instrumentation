@@ -535,6 +535,49 @@ func TestCodeAfterBlockComment(t *testing.T) {
 	assert.ElementsMatch(t, []string{"/health", "/users"}, routes)
 }
 
+// A mount quoted in a comment or a string is not made, and a regular
+// expression is not read as a comment
+func TestMountsInTextAreIgnored(t *testing.T) {
+	app := "const app = express()\napp.get('/health', h)\n"
+	books := "const books = express.Router()\nbooks.get('/:id', h)\n"
+
+	for name, test := range map[string]struct {
+		source string
+		want   []string
+	}{
+		"inline block comment":       {app + "const ignored = 1 /* server.use('/test', app) */\n", []string{"/health"}},
+		"block comment after code":   {app + "const ignored = 1 /*\n  server.use('/test', app)\n*/\n", []string{"/health"}},
+		"comment opened by /*/":      {app + "const ignored = 1 /*/\n  server.use('/test', app)\n*/\n", []string{"/health"}},
+		"multi-line template":        {app + "const doc = `\n  server.use('/test', app)\n`\n", []string{"/health"}},
+		"mount after a template":     {app + books + "const doc = `\n  text\n`; app.use('/books', books)\n", []string{"/health", "/books/:id"}},
+		"mount after a regex":        {app + books + "const trailing = /\\/*$/\napp.use('/books', books)\n", []string{"/health", "/books/:id"}},
+		"mount after a division":     {app + books + "const half = (a + b) / 2 /* note */\napp.use('/books', books)\n", []string{"/health", "/books/:id"}},
+		"single-line template mount": {app + books + "app.use(`/books`, books)\n", []string{"/health", "/books/:id"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.ElementsMatch(t, test.want, harvestJSApp(t, oneFile("index.js", test.source)))
+		})
+	}
+}
+
+// Inside a function, a parameter holds whatever router the function is called
+// with, not the router of the file declared under the same name
+func TestMountOfShadowingParameter(t *testing.T) {
+	router := "const app = express()\nconst router = express.Router()\nrouter.get('/health', h)\nconst other = express.Router()\nother.get('/x', h)\n"
+
+	for name, setup := range map[string]string{
+		"function":       "function setup(router) {\n  app.use('/other', router)\n}\n",
+		"arrow function": "const setup = (router) => {\n  app.use('/other', router)\n}\n",
+		"typed method":   "class Routes {\n  setup(router: Router): void {\n    app.use('/other', router)\n  }\n}\n",
+		"destructured":   "const setup = ({ router }) => {\n  app.use('/other', router)\n}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			routes := harvestJSApp(t, oneFile("index.ts", router+setup+"setup(other)\n"))
+			assert.NotContains(t, routes, "/other/health")
+		})
+	}
+}
+
 func TestMountPrefixBytesAreBounded(t *testing.T) {
 	prefix := "/" + strings.Repeat("x", 1024)
 	var source strings.Builder
