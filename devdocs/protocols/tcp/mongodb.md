@@ -45,10 +45,11 @@ holds at most 1,024 process and connection pairs. Socket operations are publishe
 without waiting for connection close.
 
 The normal TCP capture budget still applies. Uncaptured payload can be skipped
-when its wire length is known, but an uncaptured frame header prevents further
-decoding in that direction. Commands whose name or status cannot be recovered
-from captured BSON are omitted. Lost request events, ambiguous request IDs, and
-unmatched replies do not produce reply-backed spans.
+when its wire length is known, but an uncaptured frame header stops decoding
+that direction for the rest of the record. After a framing error, OBI retries
+header decoding at the next TCP record. Commands whose name or status cannot be
+recovered from captured BSON are omitted. Lost request events, ambiguous request
+IDs, and unmatched replies do not produce reply-backed spans.
 
 Compressed `OP_COMPRESSED` payloads remain unsupported. Ordinary `OP_MSG`
 exchanges use the existing MongoDB parser. Go driver library instrumentation is

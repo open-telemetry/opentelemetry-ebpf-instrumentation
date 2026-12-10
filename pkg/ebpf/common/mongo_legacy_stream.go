@@ -61,6 +61,11 @@ func (conn *mongoLegacyConnection) exchange(x tcpExchange) ([]request.Span, bool
 	if x.event.IsServer || x.event.Direction != directionSend {
 		return nil, false
 	}
+	for i := range conn.streams {
+		if conn.streams[i].broken {
+			conn.streams[i] = mongoLegacyStream{}
+		}
+	}
 	first, recorded := x.firstOperation()
 	var spans []request.Span
 	if recorded {

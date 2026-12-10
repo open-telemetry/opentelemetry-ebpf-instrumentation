@@ -397,6 +397,41 @@ func TestMongoLegacyDispatcherOneByteReceive(t *testing.T) {
 	assert.Equal(t, int64(250), span.End)
 }
 
+func TestMongoLegacyDispatcherRecoversAfterLostReplyByte(t *testing.T) {
+	ctx, cfg, filter := newTraceDispatcherTestContext()
+	t.Cleanup(ctx.Close)
+	ctx.tcpMultiplex.protocols = []tcpMultiplexProtocol{mongoLegacyProtocol}
+	queries := append(legacyMongoQuery(t, 1, "shop.first", 0, bson.D{}), legacyMongoQuery(t, 2, "shop.second", 0, bson.D{})...)
+	reply := legacyMongoReply(t, 11, 1, 0, 0)
+	first := newTCPTestRecord(directionSend, 100, 150, queries, reply[:len(reply)-1])
+	first.MongoLegacy = true
+	_, ignored, err := ReadBPFTraceAsSpan(ctx, cfg, &ringbuf.Record{RawSample: first.raw()}, filter)
+	require.NoError(t, err)
+	require.True(t, ignored)
+
+	// Lose the final byte of the first reply, then receive the next reply.
+	_, ignored, err = ReadBPFTraceAsSpan(ctx, cfg, &ringbuf.Record{RawSample: first.continuation(250, legacyMongoReply(t, 12, 2, 0, 0))}, filter)
+	require.NoError(t, err)
+	require.True(t, ignored)
+	key := multiplexKey(first.Pid, first.ConnInfo)
+	session, ok := ctx.tcpMultiplex.sessions.Get(key)
+	require.True(t, ok)
+	conn := session.decoder.(*mongoLegacyConnection)
+	require.True(t, conn.streams[directionRecv].broken)
+
+	third := newTCPTestRecord(directionSend, 300, 350,
+		legacyMongoQuery(t, 3, "shop.third", 0, bson.D{}), legacyMongoReply(t, 13, 3, 0, 0))
+	third.MongoLegacy = true
+	third.header.PreviousRecord = first.StartMonotimeNs
+	span, ignored, err := ReadBPFTraceAsSpan(ctx, cfg, &ringbuf.Record{RawSample: third.raw()}, filter)
+	require.NoError(t, err)
+	require.False(t, ignored)
+	assert.Equal(t, "third", span.Path)
+	assert.Equal(t, int64(300), span.Start)
+	assert.Equal(t, int64(350), span.End)
+	assert.False(t, conn.streams[directionRecv].broken)
+}
+
 func TestMongoLegacyDispatcherLargeReceive(t *testing.T) {
 	for _, continuation := range []bool{false, true} {
 		t.Run(strconv.FormatBool(continuation), func(t *testing.T) {
