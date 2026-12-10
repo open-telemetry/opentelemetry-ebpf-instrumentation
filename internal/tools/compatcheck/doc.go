@@ -8,6 +8,7 @@
 // files, and independently versioned modules are excluded as roots. bpf2go
 // declarations and generated layouts are excluded, including through handwritten
 // aliases and wrappers.
+// Handwritten methods on generated types remain part of the checked API.
 //
 // Usage:
 //

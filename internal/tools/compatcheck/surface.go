@@ -14,6 +14,13 @@ import (
 	"strings"
 )
 
+type bpfProjection bool
+
+const (
+	bpfOpaque             bpfProjection = false
+	bpfHandwrittenMethods bpfProjection = true
+)
+
 // apidiff follows correspondence within one package. Compare public module
 // declarations together so aliases and exposed types share that correspondence.
 // Private members retain their original package identities.
@@ -29,16 +36,21 @@ type apiSurface struct {
 	owner     types.Object
 	anonymous map[*types.Interface]types.Object
 
+	bpfGenerated map[types.Object]bool
+	bpfMode      bpfProjection
+
 	preserveDependencyIdentity bool
 }
 
-func newAPISurface(api *apiSnapshot, preserveDependencyIdentity bool) (*apiSurface, error) {
+func newAPISurface(api *apiSnapshot, preserveDependencyIdentity bool, bpfMode bpfProjection) (*apiSurface, error) {
 	roots := api.Packages
 	s := &apiSurface{
 		pkg: types.NewPackage(coreModule, "obi"), roots: roots, source: api,
 		named: map[string]*types.Named{}, types: map[types.Type]types.Type{},
 		originals: map[string]types.Object{}, context: types.NewContext(),
 		anonymous:                  map[*types.Interface]types.Object{},
+		bpfGenerated:               map[types.Object]bool{},
+		bpfMode:                    bpfMode,
 		preserveDependencyIdentity: preserveDependencyIdentity,
 	}
 	s.excludeBPFTypes(api)
@@ -46,7 +58,7 @@ func newAPISurface(api *apiSnapshot, preserveDependencyIdentity bool) (*apiSurfa
 		pkg := roots[path]
 		for _, name := range pkg.Scope().Names() {
 			obj := pkg.Scope().Lookup(name)
-			if !obj.Exported() || api.BPFGenerated[obj] {
+			if !obj.Exported() || s.bpfGenerated[obj] {
 				continue
 			}
 			id := s.name(obj)
@@ -95,10 +107,13 @@ func newAPISurface(api *apiSnapshot, preserveDependencyIdentity bool) (*apiSurfa
 // so padding and comparability changes cannot leak into API comparisons.
 func (s *apiSurface) excludeBPFTypes(api *apiSnapshot) {
 	for obj := range api.BPFGenerated {
+		s.bpfGenerated[obj] = true
 		if name, ok := obj.(*types.TypeName); ok {
 			t := types.Unalias(name.Type())
 			opaque := types.NewStruct(nil, nil)
-			s.types[t] = opaque
+			if s.bpfMode == bpfOpaque {
+				s.types[t] = opaque
+			}
 			switch underlying := t.Underlying().(type) {
 			case *types.Struct, *types.Array:
 				s.types[underlying] = opaque
@@ -197,7 +212,7 @@ func (s *apiSurface) typ(t types.Type) (types.Type, error) {
 			return named, nil
 		}
 		pkg := s.pkg
-		if s.preserveDependencyIdentity && s.roots[t.Obj().Pkg().Path()] == nil && t.Obj().Exported() && !internalPackage(t.Obj().Pkg().Path()) {
+		if s.preserveDependencyIdentity && !s.bpfGenerated[t.Obj()] && s.roots[t.Obj().Pkg().Path()] == nil && t.Obj().Exported() && !internalPackage(t.Obj().Pkg().Path()) {
 			pkg = t.Obj().Pkg()
 		}
 		obj := types.NewTypeName(token.NoPos, pkg, id, nil)
@@ -222,12 +237,19 @@ func (s *apiSurface) typ(t types.Type) (types.Type, error) {
 			}
 			param.SetConstraint(constraint)
 		}
-		underlying, err := s.typ(t.Underlying())
-		if err != nil {
-			return nil, err
+		var underlying types.Type = types.NewStruct(nil, nil)
+		if !s.bpfGenerated[t.Obj()] {
+			var err error
+			underlying, err = s.typ(t.Underlying())
+			if err != nil {
+				return nil, err
+			}
 		}
 		named.SetUnderlying(underlying)
 		for method := range t.Methods() {
+			if s.bpfGenerated[method] {
+				continue
+			}
 			projected, err := s.method(method, pkg)
 			if err != nil {
 				return nil, err
