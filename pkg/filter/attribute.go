@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 
-	glob "go.opentelemetry.io/obi/internal/legacyglob"
+	glob "go.opentelemetry.io/obi/internal/third_party/legacyglob"
 	"go.opentelemetry.io/obi/pkg/export/attributes"
 	attr "go.opentelemetry.io/obi/pkg/export/attributes/names"
 	"go.opentelemetry.io/obi/pkg/export/instrumentations"

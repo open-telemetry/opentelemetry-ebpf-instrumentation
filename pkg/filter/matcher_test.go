@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	glob "go.opentelemetry.io/obi/internal/legacyglob"
+	glob "go.opentelemetry.io/obi/internal/third_party/legacyglob"
 )
 
 func TestMatches(t *testing.T) {

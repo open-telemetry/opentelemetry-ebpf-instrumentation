@@ -725,7 +725,7 @@ license-header-check:
 	           ! -path './.tmp/*' \
 	           ! -path './NOTICES/*' \
 	           ! -path './examples/store-demo/app/*' \
-	           ! -path './internal/legacyglob/*' ) ; do \
+	           ! -path './internal/third_party/legacyglob/*' ) ; do \
 	           awk '/Copyright The OpenTelemetry Authors|generated|GENERATED/ && NR<=4 { found=1; next } END { if (!found) print FILENAME }' $$f; \
 	   done); \
 	   if [ -n "$${licRes}" ]; then \
@@ -1017,11 +1017,11 @@ check-ebpf-ver-synced:
 .PHONY: vanity-import-check vanity-import-fix-check
 vanity-import-fix-check: vanity-import-fix
 vanity-import-check vanity-import-fix-check:
-	go tool $(TOOLS_MODFILE) porto --include-internal --skip-dirs "^(NOTICES|internal/legacyglob)$$" -l . || ( echo "(run: make vanity-import-fix)"; exit 1 )
+	go tool $(TOOLS_MODFILE) porto --include-internal --skip-dirs "^(NOTICES|internal/third_party/legacyglob)$$" -l . || ( echo "(run: make vanity-import-fix)"; exit 1 )
 
 .PHONY: vanity-import-fix
 vanity-import-fix: $(PORTO)
-	go tool $(TOOLS_MODFILE) porto --include-internal --skip-dirs "^(NOTICES|internal/legacyglob)$$" -w .
+	go tool $(TOOLS_MODFILE) porto --include-internal --skip-dirs "^(NOTICES|internal/third_party/legacyglob)$$" -w .
 
 .PHONY: regenerate-port-lookup
 regenerate-port-lookup:

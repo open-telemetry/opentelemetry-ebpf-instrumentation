@@ -18,7 +18,7 @@ on:
       - "cmd/**"
       - "configs/**"
       - "internal/config/**"
-      - "internal/legacyglob/**"
+      - "internal/third_party/legacyglob/**"
       - "internal/test/integration/**"
       - "internal/test/tools/**"
       - "internal/test/vm/**"
@@ -179,7 +179,7 @@ jobs:
         with:
           path: compiled-tests/docker-images.tar
           # Hash every discovered build input so source changes cannot reuse stale images.
-          key: vm-docker-images-${{ hashFiles('internal/test/integration/**', 'internal/config/**', 'internal/legacyglob/**', 'Makefile', '.dockerignore', 'scripts/discover-integration-images.sh', 'bpf/**', 'cmd/**', 'pkg/**', 'go.mod', 'go.sum') }}
+          key: vm-docker-images-${{ hashFiles('internal/test/integration/**', 'internal/config/**', 'internal/third_party/legacyglob/**', 'Makefile', '.dockerignore', 'scripts/discover-integration-images.sh', 'bpf/**', 'cmd/**', 'pkg/**', 'go.mod', 'go.sum') }}
 
       - name: Pre-build Docker images
         if: steps.docker-images-cache.outputs.cache-hit != 'true'

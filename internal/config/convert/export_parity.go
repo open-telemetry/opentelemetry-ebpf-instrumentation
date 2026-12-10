@@ -10,8 +10,8 @@ import (
 	"strings"
 
 	"go.opentelemetry.io/obi/internal/config/schema"
-	"go.opentelemetry.io/obi/internal/legacyglob/syntax"
-	"go.opentelemetry.io/obi/internal/legacyglob/syntax/ast"
+	"go.opentelemetry.io/obi/internal/third_party/legacyglob/syntax"
+	"go.opentelemetry.io/obi/internal/third_party/legacyglob/syntax/ast"
 	"go.opentelemetry.io/obi/pkg/appolly/discover"
 	"go.opentelemetry.io/obi/pkg/appolly/services"
 	"go.opentelemetry.io/obi/pkg/export/instrumentations"

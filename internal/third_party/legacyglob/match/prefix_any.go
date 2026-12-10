@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	sutil "go.opentelemetry.io/obi/internal/legacyglob/util/strings"
+	sutil "go.opentelemetry.io/obi/internal/third_party/legacyglob/util/strings"
 )
 
 type PrefixAny struct {

@@ -3,7 +3,7 @@ package debug
 import (
 	"bytes"
 	"fmt"
-	"go.opentelemetry.io/obi/internal/legacyglob/match"
+	"go.opentelemetry.io/obi/internal/third_party/legacyglob/match"
 	"math/rand"
 )
 

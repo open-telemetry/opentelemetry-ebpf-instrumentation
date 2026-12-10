@@ -1,8 +1,8 @@
 package glob
 
 import (
-	"go.opentelemetry.io/obi/internal/legacyglob/compiler"
-	"go.opentelemetry.io/obi/internal/legacyglob/syntax"
+	"go.opentelemetry.io/obi/internal/third_party/legacyglob/compiler"
+	"go.opentelemetry.io/obi/internal/third_party/legacyglob/syntax"
 )
 
 // Glob represents compiled glob pattern.

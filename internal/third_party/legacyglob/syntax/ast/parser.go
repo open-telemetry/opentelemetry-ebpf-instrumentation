@@ -3,7 +3,7 @@ package ast
 import (
 	"errors"
 	"fmt"
-	"go.opentelemetry.io/obi/internal/legacyglob/syntax/lexer"
+	"go.opentelemetry.io/obi/internal/third_party/legacyglob/syntax/lexer"
 	"unicode/utf8"
 )
 

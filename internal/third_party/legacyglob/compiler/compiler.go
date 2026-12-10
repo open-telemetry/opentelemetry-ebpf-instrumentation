@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"reflect"
 
-	"go.opentelemetry.io/obi/internal/legacyglob/match"
-	"go.opentelemetry.io/obi/internal/legacyglob/syntax/ast"
-	"go.opentelemetry.io/obi/internal/legacyglob/util/runes"
+	"go.opentelemetry.io/obi/internal/third_party/legacyglob/match"
+	"go.opentelemetry.io/obi/internal/third_party/legacyglob/syntax/ast"
+	"go.opentelemetry.io/obi/internal/third_party/legacyglob/util/runes"
 )
 
 func optimizeMatcher(matcher match.Matcher) match.Matcher {

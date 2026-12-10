@@ -17,7 +17,7 @@ import (
 	otelconfx "go.opentelemetry.io/contrib/otelconf/x"
 
 	"go.opentelemetry.io/obi/internal/config/schema"
-	glob "go.opentelemetry.io/obi/internal/legacyglob"
+	glob "go.opentelemetry.io/obi/internal/third_party/legacyglob"
 	"go.opentelemetry.io/obi/pkg/appolly/services"
 	"go.opentelemetry.io/obi/pkg/config"
 	"go.opentelemetry.io/obi/pkg/export"

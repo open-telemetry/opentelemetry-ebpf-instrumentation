@@ -2,7 +2,7 @@ package match
 
 import (
 	"fmt"
-	"go.opentelemetry.io/obi/internal/legacyglob/util/strings"
+	"go.opentelemetry.io/obi/internal/third_party/legacyglob/util/strings"
 )
 
 type Any struct {

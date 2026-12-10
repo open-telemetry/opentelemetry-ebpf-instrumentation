@@ -1,9 +1,9 @@
 package compiler
 
 import (
-	"go.opentelemetry.io/obi/internal/legacyglob/match"
-	"go.opentelemetry.io/obi/internal/legacyglob/match/debug"
-	"go.opentelemetry.io/obi/internal/legacyglob/syntax/ast"
+	"go.opentelemetry.io/obi/internal/third_party/legacyglob/match"
+	"go.opentelemetry.io/obi/internal/third_party/legacyglob/match/debug"
+	"go.opentelemetry.io/obi/internal/third_party/legacyglob/syntax/ast"
 	"reflect"
 	"testing"
 )
