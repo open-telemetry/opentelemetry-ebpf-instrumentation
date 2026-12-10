@@ -50,7 +50,12 @@ func newAPISurface(api *apiSnapshot, preserveDependencyIdentity bool, bpfMode bp
 		pkg := api.Packages[path]
 		for _, name := range pkg.Scope().Names() {
 			obj := pkg.Scope().Lookup(name)
-			if !obj.Exported() || s.bpfGenerated[obj] {
+			if !obj.Exported() {
+				continue
+			}
+			// Generated type roots retain handwritten methods. Their layouts and
+			// generated methods are erased by typ; declaration changes are ignored.
+			if _, isType := obj.(*types.TypeName); s.bpfGenerated[obj] && !isType {
 				continue
 			}
 			id := s.name(obj)

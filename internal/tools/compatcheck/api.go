@@ -276,6 +276,11 @@ func compareAPIProjection(oldAPI, candidateAPI *apiSnapshot, version, platform s
 		readable = strings.TrimPrefix(readable, path+".")
 		beforeMember := apiMember(beforeObj, identifier)
 		afterMember := apiMember(afterObj, identifier)
+		if (oldAPI.BPFGenerated[beforeObj] || candidateAPI.BPFGenerated[afterObj]) && beforeMember == beforeObj && afterMember == afterObj {
+			// The generated declaration is excluded; handwritten methods on it
+			// are still compared through their member selectors.
+			continue
+		}
 		location := candidateAPI.location(afterMember)
 		if location == "" {
 			location = candidateAPI.location(afterObj)
