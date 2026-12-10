@@ -18,6 +18,7 @@ COPY bpf/ bpf/
 COPY cmd/ cmd/
 COPY internal/config/ internal/config/
 COPY internal/tools/debug/ internal/tools/debug/
+COPY internal/legacyglob/ internal/legacyglob/
 COPY pkg/ pkg/
 COPY go.mod go.mod
 COPY go.sum go.sum

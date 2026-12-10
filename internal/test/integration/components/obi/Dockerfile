@@ -21,6 +21,7 @@ COPY cmd/ cmd/
 COPY internal/goabi/ internal/goabi/
 COPY internal/goversion/ internal/goversion/
 COPY internal/config/ internal/config/
+COPY internal/legacyglob/ internal/legacyglob/
 COPY pkg/ pkg/
 COPY Makefile Makefile
 

@@ -15,6 +15,7 @@ COPY LICENSE LICENSE
 COPY NOTICE NOTICE
 COPY Makefile Makefile
 COPY cmd/ cmd/
+COPY internal/legacyglob/ internal/legacyglob/
 COPY pkg/ pkg/
 
 # Build
