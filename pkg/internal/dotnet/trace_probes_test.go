@@ -32,6 +32,26 @@ func TestResolveTraceProbes(t *testing.T) {
 							probes, err := ResolveTraceProbes(file)
 							require.NoError(t, err)
 							require.Equal(t, TraceProbes{ActivityControl: 0x3010, WriteEventData: 0x3020}, probes)
+
+							t.Run("suffix-pooled name", func(t *testing.T) {
+								data, err := file.Sections[1].Data()
+								require.NoError(t, err)
+								data[0] = 'x'
+								file.Sections[1].ReaderAt = bytes.NewReader(data)
+
+								probes, err := ResolveTraceProbes(file)
+								require.NoError(t, err)
+								require.Equal(t, TraceProbes{ActivityControl: 0x3010, WriteEventData: 0x3020}, probes)
+
+								// A pointer to the longer string must not match its suffix.
+								relocations, err := file.Sections[2].Data()
+								require.NoError(t, err)
+								file.ByteOrder.PutUint64(relocations[16:], file.Sections[1].Addr)
+								file.Sections[2].ReaderAt = bytes.NewReader(relocations)
+								probes, err = ResolveTraceProbes(file)
+								require.ErrorContains(t, err, "found 0")
+								require.Zero(t, probes)
+							})
 						})
 					}
 				})

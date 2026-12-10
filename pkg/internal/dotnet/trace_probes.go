@@ -245,9 +245,6 @@ func resolveCLRRegistration(file *elf.File, relocations clrRelocationIndex, scra
 				}
 				position += start
 				start = position + len(token)
-				if position != 0 && data[position-1] != 0 {
-					continue
-				}
 				nameAddress := section.Addr + uint64(position)
 				if nameAddress < section.Addr {
 					return 0, errors.New("CoreCLR name address overflow")
