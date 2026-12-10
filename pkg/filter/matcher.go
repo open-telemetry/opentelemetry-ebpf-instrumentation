@@ -7,15 +7,18 @@ import (
 	"errors"
 	"strconv"
 
-	"github.com/gobwas/glob"
-
 	"go.opentelemetry.io/obi/pkg/export/attributes"
 )
+
+// Glob keeps custom matchers independent of the glob compiler used by OBI.
+type Glob interface {
+	Match(string) bool
+}
 
 // Matcher condition for a given field of the record type T.
 type Matcher[T any] struct {
 	// Glob will be compared with the value of the field
-	Glob glob.Glob
+	Glob Glob
 	// Negate the condition value
 	Negate bool
 	// Getter for the field to be compared with the Glob
