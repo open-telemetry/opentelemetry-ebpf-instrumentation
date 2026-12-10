@@ -18,7 +18,7 @@ func TestTransitiveGlobCompatibility(t *testing.T) {
 	root, err := filepath.Abs("../..")
 	require.NoError(t, err)
 
-	moduleTemplate, err := os.ReadFile("testdata/go.mod.tmpl")
+	moduleFormat, err := os.ReadFile("testdata/go.mod.fmt")
 	require.NoError(t, err)
 	consumer, err := os.ReadFile("testdata/consumer_test.go")
 	require.NoError(t, err)
@@ -43,7 +43,7 @@ func TestTransitiveGlobCompatibility(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			directory := t.TempDir()
-			module := fmt.Sprintf(string(moduleTemplate), test.confmapVersion, filepath.ToSlash(root))
+			module := fmt.Sprintf(string(moduleFormat), test.confmapVersion, filepath.ToSlash(root))
 			require.NoError(t, os.WriteFile(filepath.Join(directory, "go.mod"), []byte(module), 0o600))
 			require.NoError(t, os.WriteFile(filepath.Join(directory, "consumer_test.go"), consumer, 0o600))
 
