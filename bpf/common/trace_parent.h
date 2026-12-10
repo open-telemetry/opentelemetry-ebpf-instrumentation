@@ -520,7 +520,6 @@ static __always_inline tp_info_pid_t *find_parent_trace(const pid_connection_inf
 static __always_inline u8 nodejs_manual_parent_span_id(u64 pid_tgid,
                                                        const unsigned char *trace_id,
                                                        unsigned char *span_id_out) {
-    // no shadow: this thread is not inside a Node.js manual span
     const node_manual_ctx_t *shadow = bpf_map_lookup_elem(&node_manual_ctx_shadow, &pid_tgid);
     if (!shadow) {
         return 0;
