@@ -147,10 +147,18 @@ var logEnricherTestTraceparents = [5]struct{ traceID, parentID string }{
 }
 
 func containerLogs(t assert.TestingT, cl *client.Client, containerID string) []string {
-	reader, err := cl.ContainerLogs(context.TODO(), containerID, client.ContainerLogsOptions{
+	return containerLogsWithOptions(t, cl, containerID, client.ContainerLogsOptions{
 		ShowStdout: true,
 		ShowStderr: true,
 	})
+}
+
+type dockerLogClient interface {
+	ContainerLogs(context.Context, string, client.ContainerLogsOptions) (client.ContainerLogsResult, error)
+}
+
+func containerLogsWithOptions(t assert.TestingT, cl dockerLogClient, containerID string, options client.ContainerLogsOptions) []string {
+	reader, err := cl.ContainerLogs(context.TODO(), containerID, options)
 	if err != nil {
 		assert.NoError(t, err)
 		return nil

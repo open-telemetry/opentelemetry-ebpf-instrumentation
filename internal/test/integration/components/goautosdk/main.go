@@ -5,13 +5,16 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"reflect"
 	"runtime"
+	"runtime/debug"
 	"strings"
+	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -22,6 +25,8 @@ const (
 	listenAddress         = ":8090"
 	oversizedAttrLen      = 20 * 1024
 	pageBoundarySearchMax = 2048
+	deferredWriteAttempts = 256
+	reservedSpanContexts  = 8192
 )
 
 var (
@@ -67,6 +72,14 @@ func main() {
 		}
 		w.Header().Set("X-Auto-SDK-Span-Address", fmt.Sprintf("%x", spanAddress))
 		w.WriteHeader(http.StatusOK)
+	})
+	http.HandleFunc("/deferred-write", func(w http.ResponseWriter, r *http.Request) {
+		var candidates map[string]deferredWriteCandidate
+		runWithTracer(r, func() {
+			candidates = emitDeferredWriteCandidates()
+		})
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(candidates)
 	})
 	http.HandleFunc("/oversized", func(w http.ResponseWriter, r *http.Request) {
 		runWithTracer(r, emitOversizedThenRoot)
@@ -180,6 +193,48 @@ func emitPageBoundarySpans() uintptr {
 	}
 	runtime.KeepAlive(spans)
 	return 0
+}
+
+type deferredWriteCandidate struct {
+	Operation string
+	TraceID   string
+	SpanID    string
+}
+
+func emitDeferredWriteCandidates() map[string]deferredWriteCandidate {
+	debug.FreeOSMemory()
+	oldGCPercent := debug.SetGCPercent(-1)
+	defer debug.SetGCPercent(oldGCPercent)
+
+	// Fill the warm allocator slots without touching the zero-valued contexts.
+	// The SDK's temporary span contexts then allocate on fresh heap pages.
+	contexts := make([]*trace.SpanContext, reservedSpanContexts)
+	for i := range contexts {
+		contexts[i] = new(trace.SpanContext)
+	}
+
+	candidates := make(map[string]deferredWriteCandidate)
+	spans := make([]trace.Span, 0, deferredWriteAttempts)
+	for attempt := range deferredWriteAttempts {
+		operation := spanName(fmt.Sprintf("deferred-write-%d", attempt))
+		_, span := tracer.Start(context.Background(), operation)
+		spans = append(spans, span)
+		sc := span.SpanContext()
+		value := reflect.ValueOf(span)
+		if sc.IsValid() && value.Kind() == reflect.Pointer {
+			candidates[fmt.Sprintf("%x", value.Pointer())] = deferredWriteCandidate{
+				Operation: operation,
+				TraceID:   sc.TraceID().String(),
+				SpanID:    sc.SpanID().String(),
+			}
+		}
+		span.End()
+		// Give the agent's debug-event reader time to drain between attempts.
+		time.Sleep(time.Millisecond)
+	}
+	runtime.KeepAlive(spans)
+	runtime.KeepAlive(contexts)
+	return candidates
 }
 
 func emitOversizedThenRoot() {
