@@ -65,7 +65,8 @@ typedef struct call_protocol_args {
     // header scan reads it, to cover its whole window.
     u64 user_buf;
     u32 user_len;
-    u32 full_len; // Socket-operation bytes, including any uncaptured suffix.
+    u32 full_len;       // Socket-operation bytes, including any uncaptured suffix.
+    u64 tcp_send_start; // Entry timestamp when a send is captured on return.
 } call_protocol_args_t;
 
 static __always_inline void read_request_buf(http_info_t *info, const call_protocol_args_t *args) {

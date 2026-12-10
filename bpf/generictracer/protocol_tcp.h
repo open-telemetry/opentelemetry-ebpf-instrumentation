@@ -252,7 +252,8 @@ static __always_inline void handle_unknown_tcp_connection(void *ctx, call_protoc
             fixup_connection_info(&req->conn_info, direction, orig_dport);
             req->ssl = args->ssl;
             req->direction = direction;
-            req->start_monotime_ns = bpf_ktime_get_ns();
+            req->start_monotime_ns =
+                args->tcp_send_start ? args->tcp_send_start : bpf_ktime_get_ns();
             req->end_monotime_ns = 0;
             req->resp_len = 0;
             req->len = bytes_len;

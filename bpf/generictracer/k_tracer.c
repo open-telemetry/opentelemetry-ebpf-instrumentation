@@ -44,6 +44,7 @@
 #include <generictracer/protocol_postgres.h>
 #include <generictracer/protocol_mssql.h>
 #include <generictracer/protocol_tcp.h>
+#include <generictracer/tcp_send.h>
 #include <generictracer/ssl_defs.h>
 #include <generictracer/tls_prefix.h>
 
@@ -505,6 +506,8 @@ int BPF_KPROBE_GUARDED(obi_kprobe_tcp_sendmsg, struct sock *sk, struct msghdr *m
 
     bpf_dbg_printk("=== kprobe/tcp_sendmsg id=%d, sock=%llx, size=%d ===", id, sk, size);
 
+    bpf_map_delete_elem(&pending_tcp_sends, &id);
+
     send_args_t s_args = {.size = size, .buffer_read = 0, .sock_ptr = (u64)sk};
 
     if (parse_sock_info(sk, &s_args.p_conn.conn)) {
@@ -617,6 +620,15 @@ int BPF_KPROBE_GUARDED(obi_kprobe_tcp_sendmsg, struct sock *sk, struct msghdr *m
                     }
 
                     if (!ssl) {
+                        if (tcp_send_needs_completion(&s_args.p_conn, buf, size)) {
+                            const u64 sock_p = (u64)sk;
+                            bpf_map_delete_elem(&active_send_args, &id);
+                            bpf_map_delete_elem(&active_send_sock_args, &sock_p);
+                            tcp_stage_send(id, &s_args, buf, size);
+                            bpf_map_delete_elem(&msg_buffers, &e_key);
+                            return 0;
+                        }
+
                         s_args.buffer_read = 1;
 
                         const u64 sock_p = (u64)sk;
@@ -665,6 +677,10 @@ int BPF_KPROBE_GUARDED(obi_kprobe_tcp_rate_check_app_limited, struct sock *sk) {
     }
 
     bpf_dbg_printk("=== kprobe/tcp_rate_check_app_limited(sendmsg) id=%d, sock=%llx ===", id, sk);
+
+    if (bpf_map_lookup_elem(&pending_tcp_sends, &id)) {
+        return 0;
+    }
 
     send_args_t s_args = {
         .buffer_read = 0,
@@ -725,6 +741,15 @@ int BPF_KPROBE_GUARDED(obi_kprobe_tcp_rate_check_app_limited, struct sock *sk) {
                     }
 
                     if (!ssl) {
+                        if (tcp_send_needs_completion(&s_args.p_conn, buf, size)) {
+                            const u64 sock_p = (u64)sk;
+                            bpf_map_delete_elem(&active_send_args, &id);
+                            bpf_map_delete_elem(&active_send_sock_args, &sock_p);
+                            tcp_stage_send(id, &s_args, buf, size);
+                            bpf_map_delete_elem(&msg_buffers, &e_key);
+                            return 0;
+                        }
+
                         s_args.buffer_read = 1;
                         s_args.size = size;
                         bpf_dbg_printk("msg_buffer: size=%d, buf=[%s]", size, buf);
@@ -768,10 +793,30 @@ int BPF_KRETPROBE_GUARDED(obi_kretprobe_tcp_sendmsg, int sent_len) {
     const u64 id = bpf_get_current_pid_tgid();
 
     if (!valid_pid(id)) {
+        bpf_map_delete_elem(&pending_tcp_sends, &id);
         return 0;
     }
 
     bpf_dbg_printk("=== kretprobe/tcp_sendmsg id=%d, sent_len=%d ===", id, sent_len);
+
+    tcp_send_snapshot_t *completed = tcp_complete_send(id, sent_len);
+    if (completed) {
+        call_protocol_args_t *args = make_protocol_args(&completed->info,
+                                                        k_lw_thread_none,
+                                                        k_protocol_selector_all,
+                                                        completed->buf,
+                                                        completed->captured_len,
+                                                        NO_SSL,
+                                                        TCP_SEND,
+                                                        completed->orig_dport,
+                                                        (struct sock *)completed->sock_ptr);
+        if (args) {
+            args->full_len = completed->sent_len;
+            args->tcp_send_start = completed->observed;
+            preempt_guarded_tail_call(ctx, &jump_table, k_tail_handle_buf_with_args);
+        }
+        return 0;
+    }
 
     send_args_t *s_args = bpf_map_lookup_elem(&active_send_args, &id);
     if (s_args) {
@@ -1643,6 +1688,7 @@ int GUARDED_PROG(obi_tp_sched_process_exit, void *, ctx) {
     const u64 pid_tgid = bpf_get_current_pid_tgid();
     bpf_map_delete_elem(&node_manual_ctx_shadow, &pid_tgid);
     bpf_map_delete_elem(&rust_threads, &pid_tgid);
+    bpf_map_delete_elem(&pending_tcp_sends, &pid_tgid);
     // not obi_ctx__del(): the manual span override writes the entry even when
     // trace context population is off
     bpf_map_delete_elem(&traces_ctx_v1, &pid_tgid);

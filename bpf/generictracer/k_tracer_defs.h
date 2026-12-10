@@ -63,6 +63,7 @@ static __always_inline call_protocol_args_t *make_protocol_args(const pid_connec
     args->ssl = ssl;
     args->bytes_len = bytes_len;
     args->full_len = bytes_len;
+    args->tcp_send_start = 0;
     args->direction = direction;
     args->orig_dport = orig_dport;
     args->sock_ptr = (u64)sk;

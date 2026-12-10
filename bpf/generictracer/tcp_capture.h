@@ -147,7 +147,7 @@ static __always_inline void tcp_capture_first(tcp_req_t *req, call_protocol_args
 // Append same-direction bytes and record where this operation lands in each buffer.
 static __always_inline void tcp_capture_append(tcp_req_t *req, call_protocol_args_t *args) {
     const u32 len = args->bytes_len;
-    tcp_io_range_t op = {.len = args->full_len};
+    tcp_io_range_t op = {.timestamp = args->tcp_send_start, .len = args->full_len};
 
     u32 off = req->len;
     if (off > 0 && off < sizeof(req->buf)) {
