@@ -77,6 +77,10 @@ func (c *collector) pollTransfers() {
 }
 
 func (c *collector) readTransfers(d *device) {
+	if d.noNVLinks {
+		return
+	}
+
 	fields := [...]nvmlFieldValue{
 		{fieldID: fieldNVLinkCount},
 		{fieldID: fieldNVLinkTX, scopeID: allLinks},
@@ -85,6 +89,7 @@ func (c *collector) readTransfers(d *device) {
 	if c.lib.FieldValues(d.handle, int32(len(fields)), &fields[0]) == nvmlSuccess {
 		if links := fields[0].number(); links != nil {
 			d.links = *links > 0
+			d.noNVLinks = *links == 0
 		}
 		d.nvlinkTX.update(fields[1], bytesPerKiB)
 		d.nvlinkRX.update(fields[2], bytesPerKiB)

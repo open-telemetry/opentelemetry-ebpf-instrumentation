@@ -403,7 +403,7 @@ metrics:
       - {ref: hw.vendor, requirement_level: recommended}
       - {ref: hw.model, requirement_level: opt_in}
       - {ref: hw.driver_version, requirement_level: opt_in}
-      - {ref: network.io.direction, requirement_level: recommended}
+      - {ref: network.io.direction, requirement_level: required}
 
   - name: hw.gpu.clock.throttled
     annotations: *no_gpu_device_metric

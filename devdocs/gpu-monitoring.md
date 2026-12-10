@@ -422,6 +422,8 @@ Notes on what the values mean:
 - PCIe byte counters require NVML GPM. For each direction, OBI multiplies the
   average transfer rate reported by NVML by the time the helper measures
   between completed sample reads. OBI adds that byte estimate to the counter.
+  Each PCIe counter first appears when GPM reports a valid rate for that
+  direction over a completed sampling window.
 - Interconnect byte counters cover
   payload across all NVLink links on GPUs that report at least one link, read
   at every poll so that a 32-bit total that wraps around still adds up.

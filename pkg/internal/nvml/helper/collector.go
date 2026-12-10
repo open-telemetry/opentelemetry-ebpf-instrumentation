@@ -91,6 +91,7 @@ type device struct {
 	pcieTX, pcieRX     transfer
 	nvlinkTX, nvlinkRX counter
 	links              bool
+	noNVLinks          bool
 }
 
 type xidKey struct {

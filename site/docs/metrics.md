@@ -815,7 +815,7 @@ Payload bytes transferred over GPU interconnects.
 | `hw.model` | string | `opt_in` | development | Descriptive model name of the hardware component | PERC H740P; Intel(R) Core(TM) i7-10700K; Dell XPS 15 Battery |
 | `hw.name` | string | `recommended` | development | An easily-recognizable name for the hardware component | eth0 |
 | `hw.vendor` | string | `recommended` | development | Vendor name of the hardware component | Dell; HP; Intel; AMD; LSI; Lenovo |
-| `network.io.direction` | enum | `recommended` | development | The network IO operation direction. | transmit |
+| `network.io.direction` | enum | `required` | development | The network IO operation direction. | transmit |
 
 ## `hw.gpu.memory.bandwidth.utilization`
 

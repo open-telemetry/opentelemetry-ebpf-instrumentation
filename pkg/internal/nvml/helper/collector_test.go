@@ -625,6 +625,7 @@ func TestGPMUnsupportedDevice(t *testing.T) {
 
 func TestNVLinkRequiresLinks(t *testing.T) {
 	for _, code := range []int32{nvmlSuccess, nvmlNotSupported} {
+		linkReads := 0
 		lib := fakeLibrary()
 		read := lib.FieldValues
 		lib.FieldValues = func(h uintptr, count int32, first *nvmlFieldValue) int32 {
@@ -632,6 +633,7 @@ func TestNVLinkRequiresLinks(t *testing.T) {
 			fields := unsafe.Slice(first, count)
 			for i := range fields {
 				if fields[i].fieldID == fieldNVLinkCount {
+					linkReads++
 					fields[i].nvmlReturn = code
 					fields[i].value = 0
 				}
@@ -645,6 +647,11 @@ func TestNVLinkRequiresLinks(t *testing.T) {
 		assert.NotContains(t, values, "hw.gpu.interconnect.io/transmit")
 		assert.NotContains(t, values, "hw.gpu.interconnect.io/receive")
 		assert.Contains(t, values, "hw.gpu.io/transmit")
+		if code == nvmlSuccess {
+			assert.Equal(t, 1, linkReads)
+		} else {
+			assert.Greater(t, linkReads, 1)
+		}
 	}
 }
 
