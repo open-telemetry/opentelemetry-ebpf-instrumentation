@@ -519,7 +519,7 @@ func compareConstraints(before, candidate *apiSurface, correspondence map[types.
 				}
 			}
 		}
-		compatible, changed := true, false
+		compatible, changed, inferenceUncertain := true, false, false
 		if oldParams.Len() != newParams.Len() {
 			compatible, changed = false, true
 		} else {
@@ -535,6 +535,13 @@ func compareConstraints(before, candidate *apiSurface, correspondence map[types.
 				allowed, differs := constraintRelation(oldConstraint, newConstraint)
 				compatible = compatible && allowed
 				changed = changed || differs
+				if _, isFunction := old.(*types.Func); isFunction && allowed && differs {
+					mayInfer, err := before.source.constraintMayInferTypes(oldParams.At(i), oldParams)
+					if err != nil {
+						return nil, err
+					}
+					inferenceUncertain = inferenceUncertain || mayInfer
+				}
 			}
 		}
 		if changed {
@@ -542,10 +549,41 @@ func compareConstraints(before, candidate *apiSurface, correspondence map[types.
 			if err != nil {
 				return nil, err
 			}
+			if compatible && inferenceUncertain {
+				finding.Compatible = false
+				finding.Unsupported = true
+				finding.Reason = "Constraint relaxation may break type argument inference in existing calls. Source compatibility review is required."
+			}
 			changes = append(changes, finding)
 		}
 	}
 	return changes, nil
+}
+
+// Exact terms can determine a type argument without value arguments. References
+// to other function parameters can infer them through methods or structural
+// terms. Type-set inclusion does not establish inference compatibility.
+func (a *apiSnapshot) constraintMayInferTypes(param *types.TypeParam, params *types.TypeParamList) (bool, error) {
+	terms, err := typeparams.NormalTerms(param.Constraint())
+	if errors.Is(err, typeparams.ErrEmptyTypeSet) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if len(terms) == 1 && !terms[0].Tilde() {
+		return true, nil
+	}
+	surface := newTypeSurface(a, false, bpfHandwrittenMethods)
+	if _, err := surface.typ(param.Constraint()); err != nil {
+		return false, err
+	}
+	for other := range params.TypeParams() {
+		if other != param && surface.types[other] != nil {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // Expose shared concrete terms in the same apidiff pass as the ordinary API.

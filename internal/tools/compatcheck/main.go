@@ -505,6 +505,8 @@ func diagnosticHelp(c apiChange) string {
 	switch {
 	case c.Unsupported && strings.Contains(c.Reason, "constant value"):
 		return "Verify that existing uses retain their documented meaning; a value change alone is inconclusive."
+	case c.Unsupported && strings.Contains(c.Reason, "type argument inference"):
+		return "Preserve existing type argument inference, or add a new API for the relaxed constraints."
 	case c.Unsupported:
 		return "Keep the released type until source compatibility can be established for this replacement."
 	case strings.Contains(c.Message, "added method to an existing interface"):

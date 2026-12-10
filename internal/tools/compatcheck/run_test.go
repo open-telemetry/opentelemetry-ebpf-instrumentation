@@ -31,6 +31,8 @@ func TestPRAndReleaseResults(t *testing.T) {
 	const named = "package public; type PID struct { _ int; ID int }; type Event struct { Pid PID }"
 	const methodConstraint = "package public;func F[T interface{M()}](v T){}"
 	const privateConstraint = "package public;type count int;type C interface{~[]count}"
+	const inferredMethod = "package public;func F[T interface{M(U)},U any](t T){}"
+	const lostInference = "package public;func F[T any,U any](t T){}"
 	for _, tc := range []struct {
 		name, releaseAPI, targetAPI, candidateAPI, proposed                string
 		version, modulePath, candidateModule, releaseModule, errorContains string
@@ -41,6 +43,9 @@ func TestPRAndReleaseResults(t *testing.T) {
 		contextChange                                                      string
 		diagnostic                                                         string
 	}{
+		{name: "lost method inference", releaseAPI: inferredMethod, targetAPI: inferredMethod, candidateAPI: lostInference, code: exitError, prClass: releaseIncomplete, releaseClass: releaseIncomplete, unclassified: 1, diagnostic: "type argument inference"},
+		{name: "inherited lost inference", releaseAPI: inferredMethod, targetAPI: lostInference, candidateAPI: lostInference, prClass: releasePatch, releaseClass: releaseIncomplete, existingUnclassified: 1},
+		{name: "lost exact type inference", releaseAPI: "package public;func F[T int](){}", targetAPI: "package public;func F[T int](){}", candidateAPI: "package public;func F[T any](){}", code: exitError, prClass: releaseIncomplete, releaseClass: releaseIncomplete, unclassified: 1, diagnostic: "type argument inference"},
 		{name: "narrowed generic interface parameter", releaseAPI: "package public;type I[T any] interface{}", targetAPI: "package public;type I[T ~int] interface{}", candidateAPI: "package public;type I[T int] interface{}", code: exitBreak, prClass: releaseMajor, releaseClass: releaseMajor, introduced: 1, diagnostic: "I: constraints changed from [interface{}] interface{} to [interface{int}] interface{}"},
 		{name: "relaxed method constraint", releaseAPI: methodConstraint, targetAPI: methodConstraint, candidateAPI: "package public;func F[T any](v T){}", prClass: releaseMinor, releaseClass: releaseMinor},
 		{name: "relaxed method constraint with parameter change", releaseAPI: methodConstraint, targetAPI: methodConstraint, candidateAPI: "package public;func F[T any](v *T){}", code: exitBreak, prClass: releaseMajor, releaseClass: releaseMajor, introduced: 1},

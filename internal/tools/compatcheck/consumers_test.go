@@ -504,6 +504,61 @@ type Config struct { Options options.Options }
 	}
 }
 
+func TestConstraintInference(t *testing.T) {
+	const method = "package public;func F[T interface{M(U)},U any](t T){}"
+	const relaxed = "package public;func F[T any,U any](t T){}"
+	for _, tc := range []struct {
+		name, before, after, declarations, consumer string
+		candidateCompiles                           bool
+		want                                        releaseClass
+	}{
+		{name: "method argument", before: method, after: relaxed, declarations: "type input struct{};func(input)M(int){}", consumer: "public.F(input{})", want: releaseIncomplete},
+		{name: "explicit arguments", before: method, after: relaxed, declarations: "type input struct{};func(input)M(int){}", consumer: "public.F[input,int](input{})", candidateCompiles: true, want: releaseIncomplete},
+		{name: "slice element", before: "package public;func F[S ~[]E,E any](s S){}", after: "package public;func F[S any,E any](s S){}", consumer: "public.F([]int{})", want: releaseIncomplete},
+		{name: "named constraint", before: "package public;type C[U any]interface{M(U)};func F[T C[U],U any](t T){}", after: "package public;type C[U any]interface{M(U)};func F[T any,U any](t T){}", declarations: "type input struct{};func(input)M(int){}", consumer: "public.F(input{})", want: releaseIncomplete},
+		{name: "nil argument", before: "package public;func F[T interface{M(U)},U any](t T,u U){}", after: "package public;func F[T any,U any](t T,u U){}", declarations: "type input struct{};func(input)M(*int){}", consumer: "public.F(input{},nil)", want: releaseIncomplete},
+		{name: "exact type", before: "package public;func F[T int](){}", after: "package public;func F[T any](){}", consumer: "public.F()", want: releaseIncomplete},
+		{name: "independent parameters", before: "package public;func F[T ~int,U any](t T,u U){}", after: "package public;func F[T any,U any](t T,u U){}", consumer: "public.F(1, false)", candidateCompiles: true, want: releaseMinor},
+		{name: "parameter rename", before: method, after: "package public;func F[V interface{M(W)},W any](v V){}", declarations: "type input struct{};func(input)M(int){}", consumer: "public.F(input{})", candidateCompiles: true, want: releasePatch},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var snapshots []*apiSnapshot
+			for i, api := range []string{tc.before, tc.after} {
+				root := publicAPIFixture(t, api, "")
+				source := "package main\nimport \"go.opentelemetry.io/obi/pkg/public\"\n" + tc.declarations + "\nfunc main(){" + tc.consumer + "}"
+				compileConsumerSource(t, root, source, i == 0 || tc.candidateCompiles)
+				snapshot, err := loadAPI(t.Context(), root, "amd64")
+				if err != nil {
+					t.Fatal(err)
+				}
+				snapshots = append(snapshots, snapshot)
+			}
+			changes, err := compareAPI(snapshots[0], snapshots[1], "v1.0.0", "linux/amd64")
+			if err != nil {
+				t.Fatal(err)
+			}
+			findings, unresolved := actionableChanges(changes)
+			got := minimumRelease(changes, "v1.0.0")
+			if len(unresolved) > 0 {
+				got = releaseIncomplete
+			}
+			if got != tc.want {
+				t.Fatalf("release=%s, want %s; changes=%+v", got, tc.want, changes)
+			}
+			wantUnresolved := 0
+			if tc.want == releaseIncomplete {
+				wantUnresolved = 1
+			}
+			if len(findings) != 0 || len(unresolved) != wantUnresolved {
+				t.Fatalf("findings=%+v; unresolved=%+v", findings, unresolved)
+			}
+			if len(unresolved) == 1 && !strings.Contains(unresolved[0].Reason, "type argument inference") {
+				t.Fatalf("missing inference explanation: %+v", unresolved[0])
+			}
+		})
+	}
+}
+
 func TestHandwrittenBPFMethods(t *testing.T) {
 	const stable = "func(bpfEvent) Stable(){}"
 	for _, tc := range []struct {
