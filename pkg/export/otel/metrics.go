@@ -192,6 +192,7 @@ type Metrics struct {
 type TargetMetrics struct {
 	resourceAttributes       attribute.Set
 	tracesResourceAttributes attribute.Set
+	sdkLanguage              svc.InstrumentableType
 }
 
 func ReportMetrics(
@@ -1617,7 +1618,7 @@ func (mr *MetricsReporter) ensureTargetMetrics(service *svc.Attrs) *TargetMetric
 		return targetMetrics
 	}
 
-	targetMetrics := &TargetMetrics{}
+	targetMetrics := &TargetMetrics{sdkLanguage: service.SDKLanguage}
 
 	targetMetrics.resourceAttributes = attribute.NewSet(mr.resourceAttrsForService(service)...)
 
@@ -1683,6 +1684,13 @@ func (mr *MetricsReporter) onProcessEvent(pe *exec.ProcessEvent) {
 
 	if pe.Type == exec.ProcessEventCreated {
 		uid := snap.UID
+		// A generic process takes the language its service instance already reports, so
+		// discovery order does not decide it.
+		if current, ok := mr.targetMetrics[uid]; ok && snap.SDKLanguage == svc.InstrumentableGeneric &&
+			current.sdkLanguage != svc.InstrumentableGeneric &&
+			current.sdkLanguage != svc.InstrumentableUnknown {
+			snap.SDKLanguage = current.sdkLanguage
+		}
 
 		// Handle the case when the PID changed its feathers, e.g. got new metadata impacting the service name.
 		// There's no new PID, just an update to the metadata.
