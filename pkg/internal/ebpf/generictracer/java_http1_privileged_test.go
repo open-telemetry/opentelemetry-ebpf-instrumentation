@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/hex"
+	"log/slog"
 	"os"
 	"runtime"
 	"testing"
@@ -422,7 +423,25 @@ func TestJavaHTTP1BodyWriteOwnership(t *testing.T) {
 	if !ebpfcommon.SupportsJavaHTTP1ReservationCleanup() {
 		t.Skip("this test requires CMPXCHG support")
 	}
-	objects := loadJavaHTTP1Reservations(t, true)
+	for _, test := range []struct {
+		name string
+		loop bool
+	}{
+		{name: "legacy"},
+		{name: "bpf_loop", loop: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if test.loop && !ebpfcommon.SupportsEBPFLoops(slog.Default(), false) {
+				t.Skip("this test requires bpf_loop")
+			}
+			testJavaHTTP1BodyWriteOwnership(t, test.loop)
+		})
+	}
+}
+
+func testJavaHTTP1BodyWriteOwnership(t *testing.T, useBPFLoop bool) {
+	t.Helper()
+	objects := loadJavaHTTP1ReservationsWithLoops(t, true, useBPFLoop)
 	read := func() BpfHttpInfoT {
 		var key BpfPidConnectionInfoT
 		var info BpfHttpInfoT
@@ -439,15 +458,20 @@ func TestJavaHTTP1BodyWriteOwnership(t *testing.T) {
 	require.Equal(t, owner, initial.JavaHttp1RequestId)
 	require.Zero(t, javaHTTP1MapSize(t, objects.Requests), "body ownership does not retain a reservation slot")
 	time.Sleep(200 * time.Millisecond)
-	body := []byte("GET /body HTTP/1.1\r\nX-Body: request-looking\r\n\r\n")
-	javaHTTP1Data(a, javaHTTP1SendOp, body)
-	responseBody := []byte("HTTP/1.1 299 Body\r\nX-Body: response-looking\r\n\r\n")
-	javaHTTP1Data(a, javaHTTP1SendOp, responseBody)
-	continued := read()
-	require.Equal(t, initial.Tp, continued.Tp, "later body writes retain the header's exact identity")
-	require.Equal(t, initial.Len+uint32(len(body)+len(responseBody)), continued.Len)
-	require.Zero(t, continued.Status, "a response-looking body is still request data")
-	require.Equal(t, owner, continued.JavaHttp1RequestId)
+	expectedLen := initial.Len
+	for _, body := range [][]byte{
+		[]byte("GET /body HTTP/1.1\r\nX-Body: request-looking\r\n\r\n"),
+		[]byte("HTTP/1.1 299 Body\r\nX-Body: response-looking\r\n\r\n"),
+		[]byte("traceparent: 00-11111111111111111111111111111111-2222222222222222-00\r\n"),
+	} {
+		javaHTTP1Data(a, javaHTTP1SendOp, body)
+		expectedLen += uint32(len(body))
+		continued := read()
+		require.Equal(t, initial.Tp, continued.Tp, "later body writes retain the header's exact identity")
+		require.Equal(t, expectedLen, continued.Len)
+		require.Zero(t, continued.Status, "a response-looking body is still request data")
+		require.Equal(t, owner, continued.JavaHttp1RequestId)
+	}
 	a[0] = javaHTTP1Release
 	javaHTTP1Ioctl(a)
 	require.Zero(t, read().JavaHttp1RequestId, "release ends body ownership after slot consumption")

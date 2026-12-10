@@ -1195,23 +1195,6 @@ static __always_inline int __obi_protocol_http(struct pt_regs *ctx) {
         return 0;
     }
 
-    http_info_t *writing = bpf_map_lookup_elem(&ongoing_http, &args->pid_conn);
-    if (args->ssl && args->direction == TCP_SEND && writing &&
-        writing->type == k_event_type_http_client && writing->java_http1_request_id &&
-        still_reading(writing) && !java_http1_request_id(&args->pid_conn)) {
-        // An active Java write scope owns these bytes, even if a slow body resembles HTTP.
-        writing->len += args->bytes_len;
-        http_send_large_buffer(ctx,
-                               writing,
-                               &args->pid_conn,
-                               (void *)args->u_buf,
-                               args->bytes_len,
-                               PACKET_TYPE_REQUEST,
-                               args->direction,
-                               k_large_buf_action_append);
-        return 0;
-    }
-
     http_info_t *in = empty_http_info();
     if (!in) {
         bpf_dbg_printk("Error allocating http info from per CPU map");
