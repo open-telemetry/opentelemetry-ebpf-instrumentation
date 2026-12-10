@@ -186,7 +186,7 @@ func mustKeepLanguageDetectionSkipsOutOfCaptureRules(cur map[string]any, ex map[
 			continue
 		}
 		globs := toStringSlice(process["exe_path_glob"])
-		compiledGlobs := make([]glob.Glob, 0, len(globs))
+		compiledGlobs := make([]*glob.Pattern, 0, len(globs))
 		for _, pattern := range globs {
 			compiled, err := glob.Compile(pattern)
 			if err != nil {
