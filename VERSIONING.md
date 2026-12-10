@@ -70,12 +70,15 @@ For `v0` releases:
 ## Compatibility and release rules after v1
 
 These rules apply to the stable core OBI surfaces described under
-[Current status](#current-status). The [security-related changes exception](#security-related-changes)
-qualifies the release and surface-specific rules below only within its stated limits.
+[Current status](#current-status). The [telemetry corrections](#correctness-fixes)
+and [security fixes](#security-related-changes) allowed below qualify both the
+release and surface-specific rules within their stated limits.
 
 ### Major version bumps
 
-A major version bump is required for any breaking change to a stable surface unless it meets the [security-related changes exception](#security-related-changes). This includes:
+A major version bump is required for any breaking change to a stable surface,
+except for the [telemetry corrections](#correctness-fixes) and
+[security fixes](#security-related-changes) allowed below. This includes:
 
 - Go module API changes such as removing or renaming exported packages, functions, methods, types, fields, or constants, or changing their behavior incompatibly
 - changes that require a new semantic import version path for `v2+`
@@ -214,7 +217,9 @@ Not allowed before a major release:
 - removing or renaming commands, flags, or environment variables
 - changing exit code meaning
 - changing stdout or stderr contracts relied on by automation
-- changing defaults in a way that alters existing invocation behavior
+- changing defaults in a way that alters existing invocation behavior, except for
+  [telemetry corrections](#correctness-fixes) and [security fixes](#security-related-changes)
+  allowed above
 
 #### Configuration file and schema
 
@@ -231,7 +236,9 @@ Not allowed before a major release:
 - changing field meaning
 - changing serialized names
 - making validation stricter for previously valid configs
-- changing defaults so an unchanged config produces materially different behavior
+- changing defaults so an unchanged config produces materially different behavior,
+  except for [telemetry corrections](#correctness-fixes) and
+  [security fixes](#security-related-changes) allowed above
 
 #### Emitted telemetry
 
