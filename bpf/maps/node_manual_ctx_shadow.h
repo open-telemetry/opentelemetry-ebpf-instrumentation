@@ -10,14 +10,11 @@
 
 #include <shared/obi_ctx.h>
 
-// Per-thread saved "base" trace context, stashed when the Node.js span bridge
-// overrides traces_ctx_v1 to point at an active manual span (the '-mspan/'
-// sentinel). The base is the pre-override entry: either the request's SERVER
-// context (a real base) or a zeroed all-zero-trace-id marker meaning "no base
-// existed" (the override happened outside any request). The span-end handler
-// reads the base for root-span parenting, the pop marker restores it, and the
-// per-callback '-ctx' / '-noreqctx' refresh clears it (each callback re-derives
-// the base and the bridge re-applies the override right after).
+// Saved request context and active Node.js span context for each thread.
+// Keep the base for pop and manual-span parenting, and the active context for
+// consumer parenting even if network capture updates traces_ctx_v1.
+// fdextractor.js clears this state on callback switches; spancontext.js
+// reapplies the current scope afterwards.
 typedef struct node_manual_ctx {
     obi_ctx_info_t base;
     obi_ctx_info_t active;

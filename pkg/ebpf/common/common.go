@@ -100,7 +100,7 @@ const (
 	EventTypeGoRuntimeHistogram    = uint8(BpfEventTypeK_eventTypeGoRuntimeHistogram)     // Go runtime histogram metrics
 	EventTypeGoAutoActivated       = uint8(BpfEventTypeK_eventTypeGoAutoActivated)        // internal Auto SDK activation control event
 	EventTypeNodejsEventLoop       = uint8(BpfEventTypeK_eventTypeNodejsEventloop)        // Node.js event-loop runtime metrics
-	EventNodeSpan                  = uint8(BpfEventTypeK_eventTypeNodeSpan)               // OTel API manual span from the Node.js span bridge
+	EventNodeSpan                  = uint8(BpfEventTypeK_eventTypeNodeSpan)               // Node.js manual span or Redis Pub/Sub callback span
 	EventTypeKHTTP2RequestHeaders  = uint8(BpfEventTypeK_eventTypeK_http2RequestHeaders)  // Internal request HPACK observation
 	EventTypeKHTTP2ResponseHeaders = uint8(BpfEventTypeK_eventTypeK_http2ResponseHeaders) // Internal response HPACK observation
 	EventTypeNodejsGC              = uint8(BpfEventTypeK_eventTypeNodejsGc)               // Node.js/V8 garbage-collection cycle

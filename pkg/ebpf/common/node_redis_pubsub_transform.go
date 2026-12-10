@@ -38,9 +38,17 @@ func readNodeRedisPubSub(rec *nodeSpanRecord, event *NodeSpanEvent, spanID trace
 		Method:        request.MessagingProcess,
 		Path:          message.Channel,
 		ContentLength: int64(message.BodySize),
-		RequestStart:  start, Start: start, End: end,
-		TraceID: traceID, SpanID: spanID, TraceFlags: TPFlagSampled,
-		Status: status,
-		Pid:    request.PidInfo{HostPID: app.PID(event.Pid.HostPid), UserPID: app.PID(event.Pid.UserPid), Namespace: event.Pid.Ns},
+		RequestStart:  start,
+		Start:         start,
+		End:           end,
+		TraceID:       traceID,
+		SpanID:        spanID,
+		TraceFlags:    TPFlagSampled,
+		Status:        status,
+		Pid: request.PidInfo{
+			HostPID:   app.PID(event.Pid.HostPid),
+			UserPID:   app.PID(event.Pid.UserPid),
+			Namespace: event.Pid.Ns,
+		},
 	}, false, nil
 }

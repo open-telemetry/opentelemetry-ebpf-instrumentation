@@ -5,11 +5,8 @@ package ebpfcommon // import "go.opentelemetry.io/obi/pkg/ebpf/common"
 
 import (
 	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"math"
-	"strconv"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -18,30 +15,8 @@ import (
 
 	"go.opentelemetry.io/obi/pkg/appolly/app"
 	"go.opentelemetry.io/obi/pkg/appolly/app/request"
-	"go.opentelemetry.io/obi/pkg/ebpf/ringbuf"
 	"go.opentelemetry.io/obi/pkg/ebpf/timing"
 )
-
-// nodeSpanRecord is the JSON document serialized by the Node.js span bridge
-// (pkg/internal/nodejs/spanbridge.js) and smuggled to BPF through a sentinel
-// uv_fs_access path (bpf/generictracer/nodejs.c).
-type nodeSpanRecord struct {
-	Redis     *nodeRedisPubSubRecord `json:"redis,omitempty"`
-	V         int                    `json:"v"`
-	Name      string                 `json:"name"`
-	TraceID   string                 `json:"tid"`
-	SpanID    string                 `json:"sid"`
-	ParentID  string                 `json:"psid"`
-	RootTrace bool                   `json:"rootTrace"`
-	ExtParent bool                   `json:"extParent"`
-	Kind      int                    `json:"kind"`
-	StartNs   string                 `json:"startNs"`
-	DurNs     string                 `json:"durNs"`
-	EndWallNs string                 `json:"endWallNs"`
-	Status    int                    `json:"status"`
-	StatusMsg string                 `json:"statusMsg"`
-	Attrs     map[string]any         `json:"attrs"`
-}
 
 // nodeSpanAttr mirrors tracesgen.SpanAttr (itself the Go mirror of the BPF
 // otel_attribute_t): the JSON marshaling of a slice of these is the exact
@@ -54,68 +29,7 @@ type nodeSpanAttr struct {
 	Value     [128]uint8
 }
 
-// ReadNodeSpanEventIntoSpan converts a node_span_event_t into the same
-// request.Span shape ReadGoOTelEventIntoSpan produces, so the Node.js manual
-// spans flow through the existing EventTypeManualSpan pipeline unchanged.
-//
-// Timing: the BPF event carries the monotonic timestamp of the sentinel
-// (which fires inside span.end()), and the JSON carries the span duration;
-// both timestamps are therefore in the kernel monotonic domain the rest of
-// the pipeline expects (see request.Span.Timings).
-//
-// Trace context: when BPF found a current request context (traces_ctx_v1,
-// maintained by the fdextractor.js async-context sentinels), the span is
-// re-anchored onto that trace: it inherits the request's trace ID, and spans
-// without an in-bridge parent are parented under OBI's automatic server span.
-func ReadNodeSpanEventIntoSpan(record *ringbuf.Record) (request.Span, bool, error) {
-	event, err := ReinterpretCast[NodeSpanEvent](record.RawSample)
-	if err != nil {
-		return request.Span{}, true, err
-	}
-
-	plen := int(event.PayloadLen)
-	if plen <= 0 || plen > len(event.Payload) {
-		return request.Span{}, true, errors.New("invalid node span payload length")
-	}
-
-	var rec nodeSpanRecord
-	if err := json.Unmarshal(event.Payload[:plen], &rec); err != nil {
-		return request.Span{}, true, err
-	}
-	if rec.Name == "" {
-		return request.Span{}, true, errors.New("node span without a name")
-	}
-
-	spanID, err := parseSpanID(rec.SpanID)
-	if err != nil {
-		return request.Span{}, true, err
-	}
-
-	// Duration is a non-negative nanosecond count from the bridge's
-	// process.hrtime; parse it as a signed int64 directly (it comfortably
-	// fits) to avoid an unchecked uint64->int64 narrowing.
-	durNs, err := strconv.ParseInt(rec.DurNs, 10, 64)
-	if err != nil || durNs < 0 {
-		return request.Span{}, true, errors.New("invalid node span duration")
-	}
-	// The sentinel fires inside span.end(), so the anchor is the end() call
-	// time and anchor - durNs is the span's actual start. An explicit end
-	// timestamp only moves the end; it must never shift the start.
-	anchor := int64(event.EndKtime)
-	start := anchor - durNs
-	end := anchor
-	if rec.EndWallNs != "" {
-		if wallEnd, err := strconv.ParseInt(rec.EndWallNs, 10, 64); err == nil {
-			if monoEnd, ok := nodeExplicitEnd(wallEnd, anchor); ok && monoEnd >= start {
-				end = monoEnd
-			}
-		}
-	}
-
-	if rec.Redis != nil {
-		return readNodeRedisPubSub(&rec, event, spanID, start, end)
-	}
-
+func readNodeManualSpan(rec *nodeSpanRecord, event *NodeSpanEvent, spanID trace.SpanID, start, end int64) request.Span {
 	var traceID trace.TraceID
 	var parentSpanID trace.SpanID
 	traceFlags := uint8(TPFlagSampled)
@@ -126,13 +40,8 @@ func ReadNodeSpanEventIntoSpan(record *ringbuf.Record) (request.Span, bool, erro
 	} else if tid, err := parseTraceID(rec.TraceID); err == nil {
 		traceID = tid
 	}
-	// An in-bridge parent (nested manual span) wins over the request context:
-	// its own root is the one anchored to the automatic span. An EXTERNAL
-	// parent (the app supplied a parent context the bridge does not own) is
-	// honored only when there is no OBI request context: re-anchoring rewrites
-	// the trace ID, so keeping the external parent span id would export a
-	// parent reference into a different trace. In that case the span is
-	// flattened under the OBI request parent instead.
+	// Preserve bridge parents and consumer traces. Re-anchoring an external
+	// parent onto a request trace would point at a span in a different trace.
 	if rec.ParentID != "" && (rec.RootTrace || !rec.ExtParent || event.HasParentCtx == 0) {
 		if psid, err := parseSpanID(rec.ParentID); err == nil {
 			parentSpanID = psid
@@ -163,7 +72,7 @@ func ReadNodeSpanEventIntoSpan(record *ringbuf.Record) (request.Span, bool, erro
 			UserPID:   app.PID(event.Pid.UserPid),
 			Namespace: event.Pid.Ns,
 		},
-	}, false, nil
+	}
 }
 
 // The OTel JS SpanKind enum is zero-based (INTERNAL=0); Go's is shifted by
@@ -211,26 +120,6 @@ func nodeStatusToCode(jsStatus int) int {
 	default: // JS UNSET / unknown
 		return int(codes.Unset)
 	}
-}
-
-func parseTraceID(s string) (trace.TraceID, error) {
-	var id trace.TraceID
-	b, err := hex.DecodeString(s)
-	if err != nil || len(b) != len(id) {
-		return id, errors.New("invalid trace id")
-	}
-	copy(id[:], b)
-	return id, nil
-}
-
-func parseSpanID(s string) (trace.SpanID, error) {
-	var id trace.SpanID
-	b, err := hex.DecodeString(s)
-	if err != nil || len(b) != len(id) {
-		return id, errors.New("invalid span id")
-	}
-	copy(id[:], b)
-	return id, nil
 }
 
 // encodedNodeAttrs converts the bridge's JSON attributes into the Statement
