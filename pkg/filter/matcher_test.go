@@ -8,9 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gobwas/glob"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	glob "go.opentelemetry.io/obi/internal/legacyglob"
 )
 
 func TestMatches(t *testing.T) {
