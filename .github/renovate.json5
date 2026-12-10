@@ -410,6 +410,12 @@
       "enabled": false
     },
     {
+      "description": "Keep the Rustls offset fixtures on the versions their checked-in ELFs were built from",
+      "matchManagers": ["cargo"],
+      "matchFileNames": ["internal/rustabi/testdata/**"],
+      "enabled": false
+    },
+    {
       "groupName": "Python",
       "matchManagers": ["pip-compile"],
       "matchUpdateTypes": ["minor", "major"],
