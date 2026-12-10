@@ -10,6 +10,7 @@
 #include <common/send_args.h>
 #include <generictracer/k_tracer_defs.h>
 #include <generictracer/protocol_mongo.h>
+#include <maps/msg_buffers.h>
 #include <maps/ongoing_tcp_req.h>
 
 typedef struct tcp_send_snapshot {
@@ -84,6 +85,11 @@ static __always_inline tcp_send_snapshot_t *tcp_complete_send(u64 id, int sent_l
     if (!pending) {
         return NULL;
     }
+    connection_info_t conn = pending->info.conn;
+    fixup_connection_info(&conn, true, pending->orig_dport);
+    const egress_key_t key = msg_buffer_key(&conn);
+    bpf_map_delete_elem(&msg_buffers, &key);
+
     tcp_send_snapshot_t *snapshot = NULL;
     if (sent_len > 0) {
         snapshot = tcp_send_snapshot_mem();

@@ -178,6 +178,16 @@ func testREDMetricsPythonMongoLegacy(t *testing.T) {
 			attribute.String("db.collection.name", tc.collection))
 		testCase.Spans = append(testCase.Spans, span)
 	}
+	testCase.Spans = append(testCase.Spans, TestCaseSpan{
+		Name: "getLastError legacydb",
+		Attributes: []attribute.KeyValue{
+			attribute.String("db.system.name", "mongodb"),
+			attribute.String("db.operation.name", "getLastError"),
+			attribute.String("db.namespace", "legacydb"),
+			attribute.String("span.kind", "client"),
+			attribute.Int("server.port", 27017),
+		},
+	})
 	waitForMongoTestComponents(t, testCase.Route, "/"+testCase.Subpath)
 	testREDMetricsForPythonMongoLibrary(t, testCase)
 }

@@ -28,6 +28,7 @@ static tcp_send_snapshot_t pending[2];
 static bool present[2];
 static tcp_req_t request_state;
 static bool request_present;
+static unsigned int cleared_messages;
 
 static void *lookup(void *map, const void *key) {
     if (map == &tcp_send_snapshot_storage) {
@@ -54,6 +55,12 @@ static long update(void *map, const void *key, const void *value, unsigned long 
 }
 
 static long remove_entry(void *map, const void *key) {
+    if (map == &msg_buffers) {
+        const egress_key_t *message = key;
+        assert(message->s_port == 12345 && message->d_port == 27017);
+        cleared_messages++;
+        return 0;
+    }
     assert(map == &pending_tcp_sends);
     const u64 id = *(const u64 *)key;
     assert(id < 2);
@@ -70,7 +77,8 @@ int main(void) {
     const unsigned char header[k_mongo_wire_header_len] = {
         0, 0x40, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0xd4, 7, 0, 0};
     memcpy(wire, header, sizeof(header));
-    const send_args_t args = {.sock_ptr = 123, .orig_dport = 27017};
+    const send_args_t args = {
+        .p_conn.conn = {.s_port = 27017, .d_port = 12345}, .sock_ptr = 123, .orig_dport = 27017};
     assert(tcp_send_needs_completion(&args.p_conn, wire, sizeof(wire)));
     assert(tcp_send_needs_completion(&args.p_conn, wire, 8));
     cached_protocol = k_protocol_type_http;
@@ -116,5 +124,6 @@ int main(void) {
     assert(completed && completed->sent_len == sizeof(wire));
     assert(completed->observed == 200);
     assert(!present[1]);
+    assert(cleared_messages == sizeof(failures) / sizeof(failures[0]) + 3);
     return 0;
 }

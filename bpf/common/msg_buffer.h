@@ -33,4 +33,5 @@ typedef struct msg_buffer {
     // Store the CPU id used to save the buffer in `msg_buffer_mem`. This
     // will then be used as a guard in different execution contexts.
     u32 cpu_id;
+    u32 full_len;
 } msg_buffer_t;

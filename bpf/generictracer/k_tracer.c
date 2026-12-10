@@ -666,8 +666,51 @@ int BPF_KPROBE_GUARDED(obi_kprobe_tcp_sendmsg, struct sock *sk, struct msghdr *m
     return 0;
 }
 
-// This is a backup path kprobe in case tcp_sendmsg doesn't fire, which
-// happens on certain kernels if sk_msg is attached.
+SEC("kprobe/tcp_bpf_sendmsg")
+int BPF_KPROBE_GUARDED(obi_kprobe_tcp_bpf_sendmsg,
+                       struct sock *sk,
+                       struct msghdr *msg,
+                       size_t size) {
+    (void)ctx;
+    const u64 id = bpf_get_current_pid_tgid();
+    if (!valid_pid(id)) {
+        return 0;
+    }
+    bpf_map_delete_elem(&pending_tcp_sends, &id);
+
+    send_args_t s_args = {.size = size, .sock_ptr = (u64)sk};
+    if (!parse_sock_info(sk, &s_args.p_conn.conn)) {
+        return 0;
+    }
+    const u16 orig_dport = s_args.p_conn.conn.d_port;
+    sort_connection_info(&s_args.p_conn.conn);
+    s_args.p_conn.pid = pid_from_pid_tgid(id);
+    s_args.orig_dport = orig_dport;
+    connect_ssl_to_connection(id, &s_args.p_conn, TCP_SEND, orig_dport);
+    if (is_ssl_connection(&s_args.p_conn)) {
+        return 0;
+    }
+
+    unsigned char *buf = iovec_memory();
+    if (!buf) {
+        return 0;
+    }
+    const u32 captured_len = read_msghdr_buf(msg, buf, size);
+    if (!captured_len || !tcp_send_needs_completion(&s_args.p_conn, buf, captured_len)) {
+        return 0;
+    }
+
+    cp_support_established(&s_args.p_conn);
+    setup_connection_to_pid_mapping(id, &s_args.p_conn, orig_dport);
+    const u64 sock_p = (u64)sk;
+    bpf_map_delete_elem(&active_send_args, &id);
+    bpf_map_delete_elem(&active_send_sock_args, &sock_p);
+    tcp_stage_send(id, &s_args, buf, captured_len);
+    return 0;
+}
+
+// Sockets with sk_msg can bypass tcp_sendmsg. Publish any unstaged message
+// here because no tcp_sendmsg return probe follows.
 SEC("kprobe/tcp_rate_check_app_limited")
 int BPF_KPROBE_GUARDED(obi_kprobe_tcp_rate_check_app_limited, struct sock *sk) {
     const u64 id = bpf_get_current_pid_tgid();
@@ -728,9 +771,10 @@ int BPF_KPROBE_GUARDED(obi_kprobe_tcp_rate_check_app_limited, struct sock *sk) {
                 // handle_buf_with_connection logic and then mark it as seen by making
                 // m_buf->pos be the size of the buffer.
                 if (!m_buf->pos) {
-                    const u16 full_len = m_buf->real_size;
-                    const u16 size =
-                        use_fallback ? min(full_len, (u16)k_kprobes_http2_buf_size) : full_len;
+                    const u32 full_len = m_buf->full_len;
+                    const u16 size = use_fallback
+                                         ? min(m_buf->real_size, (u16)k_kprobes_http2_buf_size)
+                                         : m_buf->real_size;
                     m_buf->pos = size;
 
                     // The sock_msg buffer is the only readable copy of this
@@ -741,15 +785,6 @@ int BPF_KPROBE_GUARDED(obi_kprobe_tcp_rate_check_app_limited, struct sock *sk) {
                     }
 
                     if (!ssl) {
-                        if (tcp_send_needs_completion(&s_args.p_conn, buf, size)) {
-                            const u64 sock_p = (u64)sk;
-                            bpf_map_delete_elem(&active_send_args, &id);
-                            bpf_map_delete_elem(&active_send_sock_args, &sock_p);
-                            tcp_stage_send(id, &s_args, buf, size);
-                            bpf_map_delete_elem(&msg_buffers, &e_key);
-                            return 0;
-                        }
-
                         s_args.buffer_read = 1;
                         s_args.size = size;
                         bpf_dbg_printk("msg_buffer: size=%d, buf=[%s]", size, buf);
@@ -784,21 +819,7 @@ int BPF_KPROBE_GUARDED(obi_kprobe_tcp_rate_check_app_limited, struct sock *sk) {
     return 0;
 }
 
-// This is really a fallback for the kprobe to ensure we send a large request if it was
-// delayed. The code under the `if (size < KPROBES_LARGE_RESPONSE_LEN) {` block should do it
-// but it's possible that the kernel sends the data in smaller chunks.
-SEC("kretprobe/tcp_sendmsg")
-int BPF_KRETPROBE_GUARDED(obi_kretprobe_tcp_sendmsg, int sent_len) {
-    (void)ctx;
-    const u64 id = bpf_get_current_pid_tgid();
-
-    if (!valid_pid(id)) {
-        bpf_map_delete_elem(&pending_tcp_sends, &id);
-        return 0;
-    }
-
-    bpf_dbg_printk("=== kretprobe/tcp_sendmsg id=%d, sent_len=%d ===", id, sent_len);
-
+static __always_inline bool tcp_finish_pending_send(void *ctx, u64 id, int sent_len) {
     tcp_send_snapshot_t *completed = tcp_complete_send(id, sent_len);
     if (completed) {
         call_protocol_args_t *args = make_protocol_args(&completed->info,
@@ -815,6 +836,39 @@ int BPF_KRETPROBE_GUARDED(obi_kretprobe_tcp_sendmsg, int sent_len) {
             args->tcp_send_start = completed->observed;
             preempt_guarded_tail_call(ctx, &jump_table, k_tail_handle_buf_with_args);
         }
+        return true;
+    }
+
+    return false;
+}
+
+SEC("kretprobe/tcp_bpf_sendmsg")
+int BPF_KRETPROBE_GUARDED(obi_kretprobe_tcp_bpf_sendmsg, int sent_len) {
+    const u64 id = bpf_get_current_pid_tgid();
+    if (valid_pid(id)) {
+        tcp_finish_pending_send(ctx, id, sent_len);
+    } else {
+        bpf_map_delete_elem(&pending_tcp_sends, &id);
+    }
+    return 0;
+}
+
+// This is really a fallback for the kprobe to ensure we send a large request if it was
+// delayed. The code under the `if (size < KPROBES_LARGE_RESPONSE_LEN) {` block should do it
+// but it's possible that the kernel sends the data in smaller chunks.
+SEC("kretprobe/tcp_sendmsg")
+int BPF_KRETPROBE_GUARDED(obi_kretprobe_tcp_sendmsg, int sent_len) {
+    (void)ctx;
+    const u64 id = bpf_get_current_pid_tgid();
+
+    if (!valid_pid(id)) {
+        bpf_map_delete_elem(&pending_tcp_sends, &id);
+        return 0;
+    }
+
+    bpf_dbg_printk("=== kretprobe/tcp_sendmsg id=%d, sent_len=%d ===", id, sent_len);
+
+    if (tcp_finish_pending_send(ctx, id, sent_len)) {
         return 0;
     }
 

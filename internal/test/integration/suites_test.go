@@ -12,7 +12,9 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go.opentelemetry.io/obi/internal/test/integration/components/docker"
@@ -1080,13 +1082,36 @@ func TestSuite_PythonMongoLegacy(t *testing.T) {
 		{"5.0", "mongo:5.0.31@sha256:54bcd8da3ea5eec561b68c605046c55c6b304387dc4c2bf5b3a5f5064fbb7495"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			compose, err := docker.ComposeSuiteWithOverrides("docker-compose-python-mongo.yml", path.Join(pathOutput, "test-suite-python-mongo-legacy-"+tc.name+".log"), "docker-compose-python-mongo-legacy.yml")
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, compose.Close()) })
-			compose.Env = append(compose.Env, `OTEL_EBPF_OPEN_PORT=8080`, `OTEL_EBPF_EXECUTABLE_PATH=`, `TEST_SERVICE_PORTS=8381:8080`, "LEGACY_MONGO_IMAGE="+tc.image)
-			require.NoError(t, compose.Up())
-			testREDMetricsPythonMongoLegacy(t)
-			runWeaverValidation(t)
+			for _, propagation := range []string{"disabled", "headers"} {
+				t.Run(propagation, func(t *testing.T) {
+					const contextLogLines = 1000
+					compose, err := docker.ComposeSuiteWithOverrides("docker-compose-python-mongo.yml", path.Join(pathOutput, "test-suite-python-mongo-legacy-"+tc.name+"-"+propagation+".log"), "docker-compose-python-mongo-legacy.yml")
+					require.NoError(t, err)
+					t.Cleanup(func() { require.NoError(t, compose.Close()) })
+					compose.Env = append(compose.Env, `OTEL_EBPF_OPEN_PORT=8080`, `OTEL_EBPF_EXECUTABLE_PATH=`, `TEST_SERVICE_PORTS=8381:8080`, "LEGACY_MONGO_IMAGE="+tc.image, "OTEL_EBPF_BPF_CONTEXT_PROPAGATION="+propagation)
+					require.NoError(t, compose.Up())
+					if propagation == "headers" {
+						// Open the fixture's persistent MongoDB connection after socket enrollment is ready.
+						var logs string
+						require.EventuallyWithT(t, func(ct *assert.CollectT) {
+							var err error
+							logs, err = compose.LogsTail(contextLogLines, "obi")
+							require.NoError(ct, err)
+							require.Contains(ct, logs, "tpinjector started")
+						}, testTimeout, time.Second)
+						if strings.Contains(logs, "context propagation is disabled:") {
+							t.Skip("kernel FIONREAD compatibility check disabled context propagation")
+						}
+					}
+					testREDMetricsPythonMongoLegacy(t)
+					if propagation == "headers" {
+						logs, err := compose.LogsTail(contextLogLines, "obi")
+						require.NoError(t, err)
+						require.Positive(t, strings.Count(logs, "MSG SIZE="), "expected MongoDB sends through sk_msg")
+					}
+					runWeaverValidation(t)
+				})
+			}
 		})
 	}
 }
