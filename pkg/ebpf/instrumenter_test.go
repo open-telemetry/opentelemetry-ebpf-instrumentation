@@ -1095,6 +1095,45 @@ func (m *recordingUSDTIPMap) Delete(key any) error {
 	return nil
 }
 
+func TestKprobePairAttachment(t *testing.T) {
+	attachErr := errors.New("attach failed")
+	for _, tc := range []struct {
+		name                  string
+		startErr, endErr      error
+		calls                 []string
+		registered, closedEnd int
+	}{
+		{name: "paired", calls: []string{"return", "entry"}, registered: 2},
+		{name: "return failed", endErr: attachErr, calls: []string{"return"}},
+		{name: "entry failed", startErr: attachErr, calls: []string{"return", "entry"}, closedEnd: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			originalStart, originalEnd := attachKprobe, attachKretprobe
+			t.Cleanup(func() { attachKprobe, attachKretprobe = originalStart, originalEnd })
+			var calls []string
+			retprobe := &countingCloser{}
+			attachKprobe = func(string, *ebpf.Program) (io.Closer, error) {
+				calls = append(calls, "entry")
+				return &countingCloser{}, tc.startErr
+			}
+			attachKretprobe = func(string, *ebpf.Program) (io.Closer, error) {
+				calls = append(calls, "return")
+				return retprobe, tc.endErr
+			}
+			i := &instrumenter{}
+			err := i.kprobe("tcp_bpf_sendmsg", ebpfcommon.ProbeDesc{Start: &ebpf.Program{}, End: &ebpf.Program{}})
+			if tc.startErr != nil || tc.endErr != nil {
+				require.ErrorIs(t, err, attachErr)
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, tc.calls, calls)
+			assert.Len(t, i.closables, tc.registered)
+			assert.EqualValues(t, tc.closedEnd, retprobe.closes.Load())
+		})
+	}
+}
+
 type countingCloser struct {
 	closes atomic.Int32
 }
