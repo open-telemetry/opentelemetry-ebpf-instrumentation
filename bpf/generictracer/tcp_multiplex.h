@@ -111,10 +111,10 @@ tcp_multiplex_emit_cont(const tcp_req_t *req, const call_protocol_args_t *args, 
     cont->tp = req->tp;
     cont->record_start = req->start_monotime_ns;
     cont->observed = bpf_ktime_get_ns();
-    cont->len = args->bytes_len;
+    cont->len = args->full_len;
     cont->large_len = large_len;
 
-    u32 len = cont->len;
+    u32 len = args->bytes_len;
     bpf_clamp_umax(len, sizeof(cont->buf));
 
     const long read_err = bpf_probe_read(cont->buf, len, (const void *)args->u_buf);

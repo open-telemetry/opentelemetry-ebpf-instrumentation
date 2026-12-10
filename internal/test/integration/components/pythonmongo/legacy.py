@@ -15,6 +15,9 @@ from bson import BSON, decode_all
 # https://www.mongodb.com/docs/manual/reference/command/hello/#mongodb-data-hello.maxMessageSizeBytes
 DEFAULT_MAX_MESSAGE_SIZE = 48_000_000
 
+# Keep setup writes below the capture limit while exercising large replies.
+SPLIT_WRITE_CHUNK_SIZE = 4096
+
 
 class LegacyMongo:
     def __init__(self):
@@ -27,7 +30,10 @@ class LegacyMongo:
         request_id = next(self.ids)
         wire = struct.pack("<iiii", len(body) + 16, request_id, 0, opcode) + body
         if split:
-            for chunk in (wire[:8], wire[8:16], wire[16:]):
+            chunks = [wire[:8], wire[8:16]]
+            chunks.extend(wire[pos:pos + SPLIT_WRITE_CHUNK_SIZE]
+                          for pos in range(16, len(wire), SPLIT_WRITE_CHUNK_SIZE))
+            for chunk in chunks:
                 self.sock.sendall(chunk)
                 time.sleep(0.02)
         else:
@@ -37,7 +43,8 @@ class LegacyMongo:
     def read(self, size):
         data = bytearray()
         while len(data) < size:
-            chunk = self.sock.recv(min(size - len(data), 1024))
+            # Request the whole body so large replies cross the BPF iovec capture limit.
+            chunk = self.sock.recv(size - len(data), socket.MSG_WAITALL)
             if not chunk:
                 raise RuntimeError("MongoDB closed the legacy connection")
             data.extend(chunk)
@@ -74,7 +81,7 @@ class LegacyMongo:
         namespace = b"legacydb.legacyitems\0"
         self.send(2006, struct.pack("<i", 0) + namespace + struct.pack("<i", 0) + BSON.encode({}))
         self.command({"getLastError": 1})
-        documents = b"".join(BSON.encode({"_id": i, "value": "x" * 2048}) for i in range(3))
+        documents = b"".join(BSON.encode({"_id": i, "value": "x" * (16 * 1024)}) for i in range(3))
         self.send(2002, struct.pack("<i", 0) + namespace + documents, split=True)
         self.command({"getLastError": 1})
         self.send(2001, struct.pack("<i", 0) + namespace + struct.pack("<i", 0)

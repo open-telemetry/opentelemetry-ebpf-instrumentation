@@ -62,6 +62,7 @@ static __always_inline call_protocol_args_t *make_protocol_args(const pid_connec
 
     args->ssl = ssl;
     args->bytes_len = bytes_len;
+    args->full_len = bytes_len;
     args->direction = direction;
     args->orig_dport = orig_dport;
     args->sock_ptr = (u64)sk;
@@ -81,7 +82,8 @@ static __always_inline call_protocol_args_t *make_protocol_args(const pid_connec
     return args;
 }
 
-// user_buf is the user buffer that u_buf holds a truncated copy of, or NULL.
+// user_len is the full operation length, even when a scatter/gather receive
+// has no contiguous user_buf behind the captured prefix in u_buf.
 static __always_inline void handle_user_buf_with_connection(void *ctx,
                                                             pid_connection_info_t *pid_conn,
                                                             void *u_buf,
@@ -103,6 +105,10 @@ static __always_inline void handle_user_buf_with_connection(void *ctx,
                                                     sk);
     if (!args) {
         return;
+    }
+
+    if (user_len > (u32)bytes_len) {
+        args->full_len = user_len;
     }
 
     if (user_buf && user_len > (u32)bytes_len) {

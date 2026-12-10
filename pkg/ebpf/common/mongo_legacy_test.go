@@ -337,6 +337,41 @@ func TestMongoLegacyDispatcherContinuations(t *testing.T) {
 	assert.Equal(t, "items", span.Path)
 }
 
+func TestMongoLegacyDispatcherLargeReceive(t *testing.T) {
+	for _, continuation := range []bool{false, true} {
+		t.Run(strconv.FormatBool(continuation), func(t *testing.T) {
+			ctx, cfg, filter := newTraceDispatcherTestContext()
+			t.Cleanup(ctx.Close)
+			ctx.tcpMultiplex.protocols = []tcpMultiplexProtocol{mongoLegacyProtocol}
+			queries := append(legacyMongoQuery(t, 1, "shop.items", 0, bson.D{}), legacyMongoQuery(t, 2, "shop.items", 0, bson.D{})...)
+			largeReply := legacyMongoReply(t, 11, 1, 0, 0, bson.D{{Key: "payload", Value: strings.Repeat("x", 16*1024)}})
+			var initialReply []byte
+			if !continuation {
+				initialReply = largeReply
+			}
+			record := newTCPTestRecord(directionSend, 100, 150, queries, initialReply)
+			record.MongoLegacy = true
+			span, ignored, err := ReadBPFTraceAsSpan(ctx, cfg, &ringbuf.Record{RawSample: record.raw()}, filter)
+			require.NoError(t, err)
+			if continuation {
+				require.True(t, ignored)
+				span, ignored, err = ReadBPFTraceAsSpan(ctx, cfg, &ringbuf.Record{RawSample: record.continuation(150, largeReply)}, filter)
+				require.NoError(t, err)
+			}
+			require.False(t, ignored)
+			assert.Equal(t, "items", span.Path)
+			assert.Equal(t, int64(150), span.End)
+
+			reply := legacyMongoReply(t, 12, 2, 0, 0)
+			span, ignored, err = ReadBPFTraceAsSpan(ctx, cfg, &ringbuf.Record{RawSample: record.continuation(200, reply)}, filter)
+			require.NoError(t, err)
+			require.False(t, ignored)
+			assert.Equal(t, "items", span.Path)
+			assert.Equal(t, int64(200), span.End)
+		})
+	}
+}
+
 func TestMongoLegacyDispatcherLateHeader(t *testing.T) {
 	ctx, cfg, filter := newTraceDispatcherTestContext()
 	t.Cleanup(ctx.Close)

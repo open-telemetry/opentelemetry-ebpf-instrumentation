@@ -124,6 +124,7 @@ static void check_split(u32 split, bool large_buffers) {
     call_protocol_args_t args = {
         .u_buf = (u64)request,
         .bytes_len = split,
+        .full_len = split,
         .direction = TCP_SEND,
     };
     is_postgres(&args.pid_conn.conn, request, split, &args.protocol_type);
@@ -143,7 +144,7 @@ static void check_split(u32 split, bool large_buffers) {
     tcp_capture_first(&req, &args);
 
     args.u_buf = (u64)(request + split);
-    args.bytes_len = sizeof(request) - split;
+    args.bytes_len = args.full_len = sizeof(request) - split;
     bpf_ktime_ns_value = 110;
     tcp_capture_append(&req, &args);
     assert(req.mongo_legacy);
@@ -160,7 +161,7 @@ static void check_split(u32 split, bool large_buffers) {
 
     args.direction = TCP_RECV;
     args.u_buf = (u64)reply;
-    args.bytes_len = 13;
+    args.bytes_len = args.full_len = 13;
     bpf_ktime_ns_value = 120;
     tcp_capture_response(&req, &args);
     assert(emitted.tcp.flags == k_event_type_tcp_multiplex);
@@ -168,7 +169,7 @@ static void check_split(u32 split, bool large_buffers) {
     assert(emitted.tcp.resp_len == args.bytes_len);
 
     args.u_buf = (u64)(reply + args.bytes_len);
-    args.bytes_len = sizeof(reply) - args.bytes_len;
+    args.bytes_len = args.full_len = sizeof(reply) - args.bytes_len;
     bpf_ktime_ns_value = 130;
     tcp_capture_response(&req, &args);
     assert(continuation_count == 1);
@@ -176,11 +177,60 @@ static void check_split(u32 split, bool large_buffers) {
     assert(!memcmp(continuation.buf, reply + 13, continuation.len));
 }
 
+static void check_large_receive(bool continuation_record) {
+    unsigned char request[81] = {81, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0xd4, 7, 0, 0};
+    unsigned char captured[k_iovec_max_len] = {};
+    const u32 received_len = 2 * sizeof(captured);
+    pid_connection_info_t pid_conn = {};
+    cache_present = operations_present = false;
+    continuation_count = 0;
+    postgres_max_captured_bytes = tcp_max_captured_bytes = 0;
+    memset(&emitted, 0, sizeof(emitted));
+
+    call_protocol_args_t args = {
+        .pid_conn = pid_conn,
+        .u_buf = (u64)request,
+        .bytes_len = sizeof(request),
+        .full_len = sizeof(request),
+        .direction = TCP_SEND,
+    };
+    tcp_req_t req = {
+        .flags = k_event_type_tcp_request,
+        .direction = TCP_SEND,
+        .mongo_legacy = true,
+        .start_monotime_ns = 100,
+        .len = sizeof(request),
+        .req_len = sizeof(request),
+    };
+    memcpy(req.buf, request, sizeof(request));
+    tcp_capture_first(&req, &args);
+    if (continuation_record) {
+        assert(emit_tcp_request(&req, 0));
+        req.end_monotime_ns = 110;
+    }
+
+    args.u_buf = (u64)captured;
+    args.bytes_len = sizeof(captured);
+    args.full_len = received_len;
+    args.direction = TCP_RECV;
+    bpf_ktime_ns_value = 200;
+    tcp_capture_response(&req, &args);
+    if (continuation_record) {
+        assert(continuation_count == 1);
+        assert(continuation.len == received_len);
+    } else {
+        assert(emitted.header.response_len == received_len);
+        assert(emitted.tcp.resp_len == sizeof(req.rbuf));
+    }
+}
+
 int main(void) {
     bpf_map_lookup_elem_hook = lookup;
     bpf_map_update_elem_hook = update;
     bpf_map_delete_elem_hook = remove_entry;
     bpf_ringbuf_output_hook = output;
+    check_large_receive(false);
+    check_large_receive(true);
     for (u32 split = 1; split < k_mongo_wire_header_len; ++split) {
         check_split(split, false);
         check_split(split, true);

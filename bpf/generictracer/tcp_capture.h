@@ -136,7 +136,7 @@ static __always_inline void tcp_capture_first(tcp_req_t *req, call_protocol_args
     const u32 large = tcp_captured_bytes(req, args->direction);
     const tcp_io_range_t op = {
         .timestamp = req->start_monotime_ns,
-        .len = req->req_len,
+        .len = args->full_len,
         .inline_len = req->len,
         .large_len = large,
     };
@@ -147,7 +147,7 @@ static __always_inline void tcp_capture_first(tcp_req_t *req, call_protocol_args
 // Append same-direction bytes and record where this operation lands in each buffer.
 static __always_inline void tcp_capture_append(tcp_req_t *req, call_protocol_args_t *args) {
     const u32 len = args->bytes_len;
-    tcp_io_range_t op = {.len = len};
+    tcp_io_range_t op = {.len = args->full_len};
 
     u32 off = req->len;
     if (off > 0 && off < sizeof(req->buf)) {
@@ -251,8 +251,8 @@ static __always_inline void tcp_capture_response(tcp_req_t *req, call_protocol_a
     const bool is_response = packet_type == PACKET_TYPE_RESPONSE;
     const bool response_already_captured = is_mssql && is_response;
 
-    u32 response_len = args->bytes_len;
-    u32 inline_len = response_len;
+    u32 response_len = args->full_len;
+    u32 inline_len = args->bytes_len;
     bpf_clamp_umax(inline_len, k_tcp_res_len);
     req->end_monotime_ns = bpf_ktime_get_ns();
 
