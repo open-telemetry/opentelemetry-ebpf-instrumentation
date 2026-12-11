@@ -26,6 +26,7 @@ import (
 	gpueventbpf "go.opentelemetry.io/obi/pkg/internal/ebpf/gpuevent"
 	logenricherbpf "go.opentelemetry.io/obi/pkg/internal/ebpf/logenricher"
 	loggerbpf "go.opentelemetry.io/obi/pkg/internal/ebpf/logger"
+	processeventsbpf "go.opentelemetry.io/obi/pkg/internal/ebpf/processevents"
 	tpinjectorbpf "go.opentelemetry.io/obi/pkg/internal/ebpf/tpinjector"
 	"go.opentelemetry.io/obi/pkg/internal/ebpf/uprobe"
 	watcherbpf "go.opentelemetry.io/obi/pkg/internal/ebpf/watcher"
@@ -162,6 +163,18 @@ func forEachCombination(t *testing.T, prefix string, loadFn func() (*ebpf.Collec
 
 // the valid_pid() paths the loader can pick (ebpfcommon.PIDFilterConstants)
 var pidNamespaceModes = []any{uint32(ebpfcommon.PIDNamespaceInit), uint32(ebpfcommon.PIDNamespacePod)}
+
+func TestBPFVerifierProcessEvents(t *testing.T) {
+	if err := rlimit.RemoveMemlock(); err != nil {
+		t.Skipf("cannot remove memlock limit (insufficient privileges?): %v", err)
+	}
+
+	forEachCombination(t, "processevents/Bpf", processeventsbpf.LoadBpf, []constOption{
+		{"pid_ns_mode", pidNamespaceModes},
+		{"namespace_relative_start_time", []any{false, true}},
+		{"capture_arguments", []any{false, true}},
+	})
+}
 
 func TestBPFVerifierHTTPSampling(t *testing.T) {
 	if err := rlimit.RemoveMemlock(); err != nil {
