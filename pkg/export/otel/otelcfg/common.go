@@ -300,6 +300,14 @@ func getPodUID(s any) string {
 	return ""
 }
 
+// podUIDChanged returns whether the cached pod UID must be replaced by the
+// incoming one. An empty incoming pod UID means "unknown", not "changed": e.g.
+// the final event of a terminated process is decorated after its pod has been
+// removed from the kube store, and must keep using the existing reporter.
+func podUIDChanged(cached, incoming string) bool {
+	return incoming != "" && cached != incoming
+}
+
 // NewReporterPool creates a ReporterPool instance given a cache length,
 // an eviction callback to be invoked each time an element is removed
 // from the cache, and a constructor function that will specify how to
@@ -342,7 +350,7 @@ func (rp *ReporterPool[K, T]) For(service K) (T, error) {
 	// tracers group traces belonging to the same service in the same slice.
 	svcUID := service.GetUID()
 	podUID := getPodUID(service)
-	if rp.lastServiceUID == emptyUID || svcUID != rp.lastServiceUID || (rp.lastReporter != nil && rp.lastReporter.podUID != podUID) {
+	if rp.lastServiceUID == emptyUID || svcUID != rp.lastServiceUID || (rp.lastReporter != nil && podUIDChanged(rp.lastReporter.podUID, podUID)) {
 		lm, err := rp.get(svcUID, podUID, service)
 		if err != nil {
 			var t T
@@ -411,7 +419,7 @@ func (rp *ReporterPool[K, T]) expireOldReporters() {
 
 func (rp *ReporterPool[K, T]) get(uid svc.UID, podUID string, service K) (*expirable[T], error) {
 	if e, ok := rp.pool.Get(uid); ok {
-		if e.podUID == podUID {
+		if !podUIDChanged(e.podUID, podUID) {
 			return e, nil
 		}
 		// Pod UID changed (e.g. StatefulSet pod recreation with same name).
