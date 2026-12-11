@@ -165,12 +165,18 @@ Probes that can run at or after this transition read the port with `parse_full_s
 
 #### `network.tcp.handshake.role` of connections OBI did not see open
 
-The `inet_sock_set_state` tracepoint writes the role to the `sock_role` map when a socket reaches `ESTABLISHED`: `client` from `SYN_SENT`, `server` from `SYN_RECV`. A `tcp_destroy_sock` tracepoint deletes it. `obi_stat_tcp_rtt_seconds` reads it at close, and `obi_stat_tcp_io_bytes_total` at the first send or receive of the connection. A TCP Fast Open socket can read data before it is established; the tracepoint then also writes the role into its io entry, and bytes a read of the map exported before that keep `unknown`. The role is `unknown` when the socket has no entry:
+The `inet_sock_set_state` tracepoint writes the role to the `sock_role` map when a socket reaches `ESTABLISHED`: `client` from `SYN_SENT`, `server` from `SYN_RECV`. A `tcp_destroy_sock` tracepoint deletes it. `obi_stat_tcp_rtt_seconds` reads it at close, `obi_stat_tcp_io_bytes_total` at the first send or receive of the connection, and `obi_stat_tcp_retransmits_total` at each retransmission. A TCP Fast Open socket can read data before it is established; the tracepoint then also writes the role into its io entry, and bytes a read of the map exported before that keep `unknown`. The role is `unknown` when the socket has no entry:
 
 - The connection was established before OBI started, for example a long-lived connection pool after an OBI restart. The handshake is over, so the role cannot be recovered.
 - The entry was evicted. `sock_role` is an LRU map of 65,536 sockets by default, scaled by `ebpf.maps_config.global_scale_factor`, and shared by all these metrics.
 
-`obi_stat_tcp_successful_connections_total` takes the role from the transition itself, and `obi_stat_tcp_failed_connections_total` does the same for attempts that fail during the handshake, so neither depends on the map for those.
+`obi_stat_tcp_successful_connections_total` takes the role from the transition itself, and `obi_stat_tcp_failed_connections_total` does the same for attempts that fail during the handshake, so neither depends on the map for those. `obi_stat_tcp_retransmits_total` reports a SYN resent in `SYN_SENT` as `client`, because the map has no entry for the socket yet.
+
+A simultaneous open, including a socket that connects to itself, moves from `SYN_SENT` to `SYN_RECV` before it is established, so all these metrics report it as `server`, except a SYN resent before the crossing SYN arrives, which is `client`.
+
+#### `obi_stat_tcp_retransmits_total` scope
+
+The metric counts the resends that `tcp_retransmit_skb` makes from the retransmit queue: data, FIN, and the SYN of a client. The retransmission timer and a tail loss probe resend one segment, but the resends that follow, in fast recovery or in loss recovery after a timeout, can carry several segments each, so the metric counts resends, not segments. On kernel 6.17 and newer the tracepoint also fires when a resend fails, for example while the original packet is still in the host queue, and these attempts are counted too. A server resends its SYN-ACK from a request socket through `tcp_rtx_synack`, which fires the `tcp_retransmit_synack` tracepoint instead, so these resends are not counted. Pure ACKs are never retransmitted.
 
 #### `obi_stat_tcp_resets_total` scope and cause
 
