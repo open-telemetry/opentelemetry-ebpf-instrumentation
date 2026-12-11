@@ -255,6 +255,42 @@ func newTestReceiverConfig(t *testing.T) *receiverConfig {
 	return cfg
 }
 
+func TestReceiverConfigV2ProcessEventsUseLogsConsumer(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		settings         map[string]any
+		enabled          bool
+		includeArguments bool
+	}{
+		{name: "omitted"},
+		{name: "disabled", settings: map[string]any{"enabled": false, "include_arguments": false}},
+		{name: "enabled", settings: map[string]any{"enabled": true}, enabled: true},
+		{name: "arguments", settings: map[string]any{"enabled": true, "include_arguments": true}, enabled: true, includeArguments: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := newTestReceiverConfig(t)
+			settings := map[string]any{
+				"version": "2.0",
+				"policy":  map[string]any{"default_action": "exclude"},
+				"rules": []any{map[string]any{
+					"action": "include",
+					"match":  map[string]any{"process": map[string]any{"exe_path_glob": []any{"/usr/bin/worker"}}},
+				}},
+			}
+			if tc.settings != nil {
+				settings["process_events"] = tc.settings
+			}
+			require.NoError(t, confmap.NewFromStringMap(settings).Unmarshal(cfg))
+			require.Equal(t, tc.enabled, cfg.runtime.ProcessEvents.Enabled)
+			require.Equal(t, tc.includeArguments, cfg.runtime.ProcessEvents.IncludeArguments)
+			require.Len(t, cfg.runtime.Discovery.Instrument, 1)
+			require.Empty(t, cfg.runtime.Logs.Endpoint)
+			require.NotNil(t, cfg.runtime.Logs.LogsExport)
+			require.NoError(t, cfg.Validate())
+		})
+	}
+}
+
 func TestReceiverConfigV2ExceptionsUseLogsConsumer(t *testing.T) {
 	cfg := newTestReceiverConfig(t)
 	require.NoError(t, confmap.NewFromStringMap(map[string]any{
