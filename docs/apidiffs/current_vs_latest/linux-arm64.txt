@@ -1,4 +1,4 @@
-Baseline: v1.0.0
+Baseline: v1.0.1
 Candidate: current
 Platform: linux/arm64
 
@@ -109,12 +109,16 @@ Compatible changes:
   candidate: func (*RegexSelector).GetJobTracesConfig() *JobTracesConfig
 - go.opentelemetry.io/obi/pkg/appolly/services: (*go.opentelemetry.io/obi/pkg/appolly/services.SamplerConfig).TraceIDRatio: added
   candidate: func (*SamplerConfig).TraceIDRatio() (ratio float64, parentBased bool)
+- go.opentelemetry.io/obi/pkg/appolly/services: CompileGlob: added
+  candidate: func CompileGlob(pattern string) (GlobAttr, error)
 - go.opentelemetry.io/obi/pkg/appolly/services: CriteriaUpdate: added
   candidate: type CriteriaUpdate struct{Context context.Context; Include []Selector; Exclude []Selector; SamplerConfig *SamplerConfig; result chan error}
 - go.opentelemetry.io/obi/pkg/appolly/services: CriteriaUpdates: added
   candidate: type CriteriaUpdates struct{mu sync.RWMutex; include []Selector; exclude []Selector; sampler *SamplerConfig; requests chan CriteriaUpdate; changed chan struct{}; done chan struct{}; stopOnce sync.Once}
 - go.opentelemetry.io/obi/pkg/appolly/services: DiscoveryConfig.InferGoServiceNamespace: added
   candidate: field InferGoServiceNamespace bool
+- go.opentelemetry.io/obi/pkg/appolly/services: DiscoveryConfig.InferJavaServiceNamespace: added
+  candidate: field InferJavaServiceNamespace bool
 - go.opentelemetry.io/obi/pkg/appolly/services: ExceptionsConfig: added
   candidate: type ExceptionsConfig struct{Enabled bool "yaml:\"enabled\""; Go GoExceptionsConfig "yaml:\"go\""; Python PythonExceptionsConfig "yaml:\"python,omitempty\""}
 - go.opentelemetry.io/obi/pkg/appolly/services: ExceptionsOverride: added
@@ -235,6 +239,8 @@ Compatible changes:
   candidate: type ExceptionPayloadDecoder func(payload []byte, event *go.opentelemetry.io/obi/pkg/exceptions.Event) error
 - go.opentelemetry.io/obi/pkg/ebpf/common: ForkedProcessTracker: added
   candidate: type ForkedProcessTracker interface{AllowForkedChild(child go.opentelemetry.io/obi/pkg/appolly/app/request.PidInfo, parent go.opentelemetry.io/obi/pkg/appolly/app/request.PidInfo, at time.Duration); EndForkedChild(child go.opentelemetry.io/obi/pkg/appolly/app/request.PidInfo, at time.Duration)}
+- go.opentelemetry.io/obi/pkg/ebpf/common: ForwardRingbufBatchWithDrainContext: added
+  candidate: func ForwardRingbufBatchWithDrainContext[T any](cfg *go.opentelemetry.io/obi/pkg/config.EBPFTracer, shutdownTimeout time.Duration, ringbuffer *github.com/cilium/ebpf.Map, parse ContextRecordParserFunc[iter.Seq[T]], filter BatchFilterFunc[T], logger *log/slog.Logger, metrics go.opentelemetry.io/obi/pkg/export/imetrics.Reporter, closers ...io.Closer) func(context.Context, *go.opentelemetry.io/obi/pkg/pipe/msg.Queue[[]T])
 - go.opentelemetry.io/obi/pkg/ebpf/common: ForwardRingbufWithDrainContext: added
   candidate: func ForwardRingbufWithDrainContext[T any](cfg *go.opentelemetry.io/obi/pkg/config.EBPFTracer, shutdownTimeout time.Duration, ringbuffer *github.com/cilium/ebpf.Map, parse ContextRecordParserFunc[T], filter BatchFilterFunc[T], logger *log/slog.Logger, metrics go.opentelemetry.io/obi/pkg/export/imetrics.Reporter, closers ...io.Closer) func(context.Context, *go.opentelemetry.io/obi/pkg/pipe/msg.Queue[[]T])
 - go.opentelemetry.io/obi/pkg/ebpf/common: GoSymbolRegistry: added
@@ -253,6 +259,8 @@ Compatible changes:
   candidate: type PIDBitmap struct{mu sync.Mutex; words []uint64}
 - go.opentelemetry.io/obi/pkg/ebpf/common: PIDBitmapWords: added
   candidate: const PIDBitmapWords uint32 = 65536
+- go.opentelemetry.io/obi/pkg/ebpf/common: PIDNamespaceKnown: added
+  candidate: func PIDNamespaceKnown() bool
 - go.opentelemetry.io/obi/pkg/ebpf/common: PIDSamplers: added
   candidate: type PIDSamplers struct{pidEntries}
 - go.opentelemetry.io/obi/pkg/ebpf/common: ProcessEvent: added
@@ -501,10 +509,18 @@ Compatible changes:
   candidate: func (*Record).CrossesZones() bool
 - go.opentelemetry.io/obi/pkg/internal/netolly/ebpf: (*go.opentelemetry.io/obi/pkg/internal/netolly/ebpf.Record).SetEndpoints: added
   candidate: func (*Record).SetEndpoints(src go.opentelemetry.io/obi/pkg/internal/pipe.IPAddr, dst go.opentelemetry.io/obi/pkg/internal/pipe.IPAddr, srcPort uint16, dstPort uint16)
+- go.opentelemetry.io/obi/pkg/internal/pipe: CommonAttrs.SrcCgroupID: added
+  candidate: field SrcCgroupID uint64
+- go.opentelemetry.io/obi/pkg/internal/pipe: CommonAttrs.SrcPID: added
+  candidate: field SrcPID uint32
+- go.opentelemetry.io/obi/pkg/internal/pipe: CommonAttrs.SrcStartNs: added
+  candidate: field SrcStartNs uint64
 - go.opentelemetry.io/obi/pkg/internal/statsolly/ebpf: Stat.TCPReset: added
   candidate: field TCPReset *TCPReset
 - go.opentelemetry.io/obi/pkg/internal/statsolly/ebpf: TCPIo.Role: added
   candidate: field Role uint8
+- go.opentelemetry.io/obi/pkg/kube: (*go.opentelemetry.io/obi/pkg/kube.Store).PodContainerByContainerID: added
+  candidate: func (*Store).PodContainerByContainerID(cid string) (*go.opentelemetry.io/obi/pkg/internal/kube.CachedObjMeta, string)
 - go.opentelemetry.io/obi/pkg/kube: MetadataConfig.MetaCacheTLS: added
   candidate: field MetaCacheTLS go.opentelemetry.io/obi/pkg/kube/kubecache.ClientTLSConfig
 - go.opentelemetry.io/obi/pkg/kube/kubecache: ClientTLSConfig: added
@@ -517,10 +533,14 @@ Compatible changes:
   candidate: func (*ObjectMeta).GetSelector() map[string]string
 - go.opentelemetry.io/obi/pkg/kube/kubecache/informer: (*go.opentelemetry.io/obi/pkg/kube/kubecache/informer.PodInfo).GetFinished: added
   candidate: func (*PodInfo).GetFinished() bool
+- go.opentelemetry.io/obi/pkg/kube/kubecache/informer: (*go.opentelemetry.io/obi/pkg/kube/kubecache/informer.PodInfo).GetHostNetwork: added
+  candidate: func (*PodInfo).GetHostNetwork() bool
 - go.opentelemetry.io/obi/pkg/kube/kubecache/informer: ObjectMeta.Selector: added
   candidate: field Selector map[string]string
 - go.opentelemetry.io/obi/pkg/kube/kubecache/informer: PodInfo.Finished: added
   candidate: field Finished bool
+- go.opentelemetry.io/obi/pkg/kube/kubecache/informer: PodInfo.HostNetwork: added
+  candidate: field HostNetwork bool
 - go.opentelemetry.io/obi/pkg/metadata: CloudMetadataConfig: added
   candidate: type CloudMetadataConfig struct{DetectionEnabled bool "yaml:\"-\" env:\"-\""; ClusterName string "yaml:\"cluster_name\" env:\"OTEL_EBPF_CLUSTER_NAME\""; Region string "yaml:\"region\" env:\"OTEL_EBPF_CLOUD_REGION\""; RefreshInterval time.Duration "yaml:\"refresh_interval\" env:\"OTEL_EBPF_CLOUD_META_REFRESH_INTERVAL\" validate:\"gt=0\""; Route53 Route53MetadataConfig "yaml:\"route53\""}
 - go.opentelemetry.io/obi/pkg/metadata: MetadataProvider: added
@@ -623,9 +643,27 @@ Compatible changes:
   candidate: const SourceGCE Source = "gce"
 
 Incompatible changes:
-- go.opentelemetry.io/obi/pkg/internal/statsolly/ebpf: TCPIo.Bytes: changed from uint32 to uint64
-  released: field Bytes uint32
-  candidate: field Bytes uint64
+- go.opentelemetry.io/obi/pkg/appolly/services: (*go.opentelemetry.io/obi/pkg/appolly/services.ExportModes).UnmarshalYAML: changed from func(*gopkg.in/yaml.v3.Node) error to func(func(interface{}) error) error
+  released: func (*ExportModes).UnmarshalYAML(value *gopkg.in/yaml.v3.Node) error
+  candidate: func (*ExportModes).UnmarshalYAML(unmarshal func(any) error) error
+- go.opentelemetry.io/obi/pkg/appolly/services: (*go.opentelemetry.io/obi/pkg/appolly/services.GlobAttr).UnmarshalYAML: changed from func(*gopkg.in/yaml.v3.Node) error to func(func(interface{}) error) error
+  released: func (*GlobAttr).UnmarshalYAML(value *gopkg.in/yaml.v3.Node) error
+  candidate: func (*GlobAttr).UnmarshalYAML(unmarshal func(any) error) error
+- go.opentelemetry.io/obi/pkg/appolly/services: (*go.opentelemetry.io/obi/pkg/appolly/services.IntEnum).UnmarshalYAML: changed from func(*gopkg.in/yaml.v3.Node) error to func(func(interface{}) error) error
+  released: func (*IntEnum).UnmarshalYAML(value *gopkg.in/yaml.v3.Node) error
+  candidate: func (*IntEnum).UnmarshalYAML(unmarshal func(any) error) error
+- go.opentelemetry.io/obi/pkg/appolly/services: (*go.opentelemetry.io/obi/pkg/appolly/services.RegexpAttr).UnmarshalYAML: changed from func(*gopkg.in/yaml.v3.Node) error to func(func(interface{}) error) error
+  released: func (*RegexpAttr).UnmarshalYAML(value *gopkg.in/yaml.v3.Node) error
+  candidate: func (*RegexpAttr).UnmarshalYAML(unmarshal func(any) error) error
+- go.opentelemetry.io/obi/pkg/config: (*go.opentelemetry.io/obi/pkg/config.HTTPParsingMatch).UnmarshalYAML: changed from func(*gopkg.in/yaml.v3.Node) error to func(func(interface{}) error) error
+  released: func (*HTTPParsingMatch).UnmarshalYAML(value *gopkg.in/yaml.v3.Node) error
+  candidate: func (*HTTPParsingMatch).UnmarshalYAML(unmarshal func(any) error) error
+- go.opentelemetry.io/obi/pkg/export: (*go.opentelemetry.io/obi/pkg/export.Features).UnmarshalYAML: changed from func(*gopkg.in/yaml.v3.Node) error to func(func(interface{}) error) error
+  released: func (*Features).UnmarshalYAML(value *gopkg.in/yaml.v3.Node) error
+  candidate: func (*Features).UnmarshalYAML(unmarshal func(any) error) error
+- go.opentelemetry.io/obi/pkg/internal/pipe/cidr: (*go.opentelemetry.io/obi/pkg/internal/pipe/cidr.Definitions).UnmarshalYAML: changed from func(*gopkg.in/yaml.v3.Node) error to func(func(interface{}) error) error
+  released: func (*Definitions).UnmarshalYAML(value *gopkg.in/yaml.v3.Node) error
+  candidate: func (*Definitions).UnmarshalYAML(unmarshal func(any) error) error
 
 Unresolved changes:
 - go.opentelemetry.io/obi/pkg/export: FeatureAll: value changed from 18446744073709551615 to 18446744073709158399

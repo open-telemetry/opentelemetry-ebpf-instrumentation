@@ -6,7 +6,9 @@ package ebpfcommon
 import (
 	"context"
 	"io"
+	"iter"
 	"log/slog"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -156,6 +158,65 @@ func TestForwardRingbuf_DrainsPendingRecordsOnCancel(t *testing.T) {
 	}
 	assert.True(t, reader.isClosed.Load())
 	assert.True(t, closable.closed.Load())
+}
+
+func TestForwardRingbufBatch_DrainsAndBatchesIndividualItems(t *testing.T) {
+	reader := replacePendingRingBuf(2)
+	out := msg.NewQueue[[]int](msg.ChannelBufferLen(10))
+	sub := out.Subscribe()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := runUntilDone(func() {
+		ForwardRingbufBatchWithDrainContext(&config.EBPFTracer{BatchLength: 2}, testShutdownTimeout, nil,
+			func(ctx context.Context, _ *ringbuf.Record) (iter.Seq[int], bool, error) {
+				if err := ctx.Err(); err != nil {
+					return nil, false, err
+				}
+				return slices.Values([]int{1, 2, 3}), false, nil
+			},
+			nil,
+			slog.New(slog.NewTextHandler(io.Discard, nil)), nil,
+		)(ctx, out)
+	})
+	cancel()
+	assert.Equal(t, []int{1, 2}, testutil.ReadChannel(t, sub, testTimeout))
+	assert.Equal(t, []int{3, 1}, testutil.ReadChannel(t, sub, testTimeout))
+	assert.Equal(t, []int{2, 3}, testutil.ReadChannel(t, sub, testTimeout))
+	select {
+	case <-done:
+	case <-time.After(drainDeadline):
+		t.Fatal("forwarder did not finish")
+	}
+	assert.True(t, reader.isClosed.Load())
+}
+
+func TestForwardRingbufBatch_BoundsLargeSequenceDrain(t *testing.T) {
+	reader := replacePendingRingBuf(1)
+	out := msg.NewQueue[[]int](msg.ChannelBufferLen(0))
+	out.Subscribe()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var stopped atomic.Bool
+	done := runUntilDone(func() {
+		ForwardRingbufBatchWithDrainContext(&config.EBPFTracer{BatchLength: 2}, time.Second, nil,
+			func(_ context.Context, _ *ringbuf.Record) (iter.Seq[int], bool, error) {
+				return func(yield func(int) bool) {
+					defer stopped.Store(true)
+					for yield(1) {
+					}
+				}, false, nil
+			}, nil,
+			slog.New(slog.NewTextHandler(io.Discard, nil)), nil,
+		)(ctx, out)
+	})
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(drainDeadline):
+		t.Fatal("forwarder did not finish")
+	}
+	require.Eventually(t, stopped.Load, testTimeout, time.Millisecond)
+	assert.True(t, reader.isClosed.Load())
 }
 
 func TestForwardRingbuf_DrainIsBoundedWhenDownstreamBlocks(t *testing.T) {
