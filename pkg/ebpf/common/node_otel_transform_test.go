@@ -321,3 +321,18 @@ func TestNodeConsumerChildPreservesTrace(t *testing.T) {
 		})
 	}
 }
+
+func TestNodeConsumerDescendantSampling(t *testing.T) {
+	for _, flags := range []uint8{0, 1} {
+		t.Run(strconv.FormatUint(uint64(flags), 10), func(t *testing.T) {
+			ev := NodeSpanEvent{HasParentCtx: 1, ParentFlags: flags, EndKtime: 1000}
+			ev.ParentTraceId[0] = 1
+			payload := `{"name":"child","tid":"01000000000000000000000000000000","sid":"eee19b7ec3c1b174","psid":"b7ad6b7169203331","rootTrace":true,"durNs":"100"}`
+			span, ignore, err := ReadNodeSpanEventIntoSpan(nodeSpanRecordBytes(t, &ev, payload))
+			require.NoError(t, err)
+			require.False(t, ignore)
+			assert.Equal(t, flags, span.TraceFlags)
+			assert.Equal(t, "b7ad6b7169203331", span.ParentSpanID.String())
+		})
+	}
+}

@@ -392,7 +392,11 @@
         debug('dropping span: core payload exceeds transport limit');
         return;
       }
-      emit(payload, this._rootTrace);
+      if (this._rootTrace) {
+        contextManager.with(ROOT_CONTEXT.setValue(SPAN_KEY, this), () => emit(payload, true));
+      } else {
+        emit(payload, false);
+      }
     }
   }
 

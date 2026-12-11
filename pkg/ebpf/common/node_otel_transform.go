@@ -39,6 +39,9 @@ func readNodeManualSpan(rec *nodeSpanRecord, event *NodeSpanEvent, spanID trace.
 		traceFlags = event.ParentFlags
 	} else if tid, err := parseTraceID(rec.TraceID); err == nil {
 		traceID = tid
+		if rec.RootTrace && event.HasParentCtx != 0 && traceID == trace.TraceID(event.ParentTraceId) {
+			traceFlags = event.ParentFlags
+		}
 	}
 	// Preserve bridge parents and consumer traces. Re-anchoring an external
 	// parent onto a request trace would point at a span in a different trace.

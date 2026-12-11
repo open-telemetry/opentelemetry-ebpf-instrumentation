@@ -58,6 +58,7 @@ const (
 )
 
 type javaHTTP1TestObjects struct {
+	Samplers       *ebpf.Map     `ebpf:"pid_samplers"`
 	NodeContext    *ebpf.Map     `ebpf:"node_manual_ctx_shadow"`
 	RustCaps       *ebpf.Map     `ebpf:"rust_capabilities"`
 	RustThreads    *ebpf.Map     `ebpf:"rust_threads"`
@@ -128,6 +129,7 @@ func loadJavaHTTP1ReservationsWithLoops(t *testing.T, enabled, useBPFLoop bool) 
 	var objs javaHTTP1TestObjects
 	require.NoError(t, spec.LoadAndAssign(&objs, nil))
 	t.Cleanup(func() {
+		objs.Samplers.Close()
 		objs.NodeContext.Close()
 		objs.RustCaps.Close()
 		objs.RustThreads.Close()
