@@ -17,6 +17,8 @@
   if (!orig.socketDestroy) {
     orig.socketDestroy = net.Socket.prototype._destroy;
   }
+  if (!orig.socketEnd) orig.socketEnd = net.Socket.prototype.end;
+  net.Socket.prototype.end = orig.socketEnd;
   net.Server.prototype.emit = orig.serverEmit;
   net.Socket.prototype.connect = orig.socketConnect;
   net.Socket.prototype.write = orig.socketWrite;
@@ -188,7 +190,7 @@
       return result;
     };
 
-    // Preserve a write's context when a pending connect retries it later.
+    // Refresh the scope captured when the application queued each write.
     if (orig.socketWriteGeneric) {
       net.Socket.prototype._writeGeneric = function (...args) {
         const context = globalThis[Symbol.for('otel-ebpf-instrumentation.span-context')];
@@ -199,8 +201,21 @@
       };
     }
 
+    const queueWrite = (socket, write, args) => {
+      const context = globalThis[Symbol.for('otel-ebpf-instrumentation.span-context')];
+      if (context && !socket.destroyed && !socket.writableEnded) {
+        return context.queueSocketWrite(socket, write, args);
+      }
+      return Reflect.apply(write, socket, args);
+    };
+    net.Socket.prototype.end = function (...args) {
+      if (args[0] == null || typeof args[0] === 'function') {
+        return Reflect.apply(orig.socketEnd, this, args);
+      }
+      return queueWrite(this, orig.socketEnd, args);
+    };
     net.Socket.prototype.write = function (data, ...rest) {
-      const doWrite = () => orig.socketWrite.apply(this, [data, ...rest]);
+      const doWrite = () => queueWrite(this, orig.socketWrite, [data, ...rest]);
 
       // skip ipc writes
       if (

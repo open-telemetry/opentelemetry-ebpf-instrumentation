@@ -335,8 +335,11 @@ func (i *NodeInjector) agentCode() string {
 	if redisEnabled || i.cfg.NodeJS.ManualSpans {
 		code += ";\n" + _spanContextCode
 	}
+	code += fmt.Sprintf(";\nglobalThis[Symbol.for('otel-ebpf-instrumentation.span-context')]?.configure(%t);", redisEnabled || i.cfg.NodeJS.ManualSpans)
 	if redisEnabled {
 		code += ";\n" + _redisPubSubCode
+	} else {
+		code += ";\nglobalThis[Symbol.for('otel-ebpf-instrumentation.redis-pubsub')]?.disable();"
 	}
 	if i.cfg.NodeJS.ManualSpans {
 		code += ";\n" + _spanBridgeCode

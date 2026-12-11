@@ -47,10 +47,13 @@ func TestRedisPubSubInjectionRequiresRedisTraces(t *testing.T) {
 	code := (&NodeInjector{cfg: &cfg}).agentCode()
 	require.Contains(t, code, _redisPubSubCode)
 	require.Contains(t, code, _spanContextCode)
+	require.Contains(t, code, "?.configure(true)")
 	require.NotContains(t, code, _spanBridgeCode)
 	require.Less(t, strings.Index(code, _spanContextCode), strings.Index(code, _redisPubSubCode))
 	cfg.Traces.Instrumentations = nil
 	code = (&NodeInjector{cfg: &cfg}).agentCode()
 	require.NotContains(t, code, _redisPubSubCode)
 	require.NotContains(t, code, _spanContextCode)
+	require.Contains(t, code, "?.configure(false)")
+	require.Contains(t, code, "?.disable()")
 }
