@@ -530,6 +530,7 @@ func TestMainClassFromArgs(t *testing.T) {
 		{name: "module without main class", args: []string{"-m", "com.acme.orders"}},
 		{name: "argument file", args: []string{"@launch.args", "com.acme.Main"}},
 		{name: "jar launch", args: []string{"-jar", "orders.jar"}},
+		{name: "module description", args: []string{"--describe-module", "com.acme.orders"}},
 		{name: "no main class", args: []string{"-version"}},
 	}
 

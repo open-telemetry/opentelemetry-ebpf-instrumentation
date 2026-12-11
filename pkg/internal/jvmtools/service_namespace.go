@@ -37,15 +37,6 @@ var launcherPackages = []string{
 	"org.springframework.boot.loader",
 }
 
-// Java launcher options whose value is passed as the next argument.
-var javaOptionsWithValue = []string{
-	"-cp", "-classpath", "--class-path",
-	"-p", "--module-path", "--upgrade-module-path",
-	"--add-modules", "--limit-modules", "--enable-native-access",
-	"--add-reads", "--add-exports", "--add-opens", "--patch-module",
-	"--source",
-}
-
 type mavenCoordinates struct {
 	groupID    string
 	artifactID string
@@ -111,7 +102,7 @@ func mainClassFromArgs(args []string) string {
 			return ""
 		case strings.HasPrefix(arg, "--module="):
 			return moduleMainClass(strings.TrimPrefix(arg, "--module="))
-		case slices.Contains(javaOptionsWithValue, arg):
+		case IsLauncherValueOption(arg):
 			i++
 		case arg == "-jar" || strings.HasPrefix(arg, "@"):
 			// Argument files hide the rest of the launch, so the main class is unknown.
