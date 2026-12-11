@@ -283,7 +283,7 @@ func scrapeIo(ct *assert.CollectT, url string) []promtest.ScrapedMetric {
 	return io
 }
 
-func fakeIoRecordWithAddrs(src, dst string, bytes uint64) *ebpf.Stat {
+func fakeIoRecordWithAddrs(src, dst string, bytes uint32) *ebpf.Stat {
 	record := fakeIoRecord(40000, 443, uint8(ebpf.CodeDirectionTransmit), bytes)
 	copy(record.CommonAttrs.SrcAddr[:], net.ParseIP(src).To16())
 	copy(record.CommonAttrs.DstAddr[:], net.ParseIP(dst).To16())
@@ -337,7 +337,7 @@ func fakeRetransmitRecord(srcPort, dstPort uint16) *ebpf.Stat {
 	}
 }
 
-func fakeIoRecord(srcPort, dstPort uint16, direction uint8, bytes uint64) *ebpf.Stat {
+func fakeIoRecord(srcPort, dstPort uint16, direction uint8, bytes uint32) *ebpf.Stat {
 	return &ebpf.Stat{
 		TCPIo: &ebpf.TCPIo{
 			Direction: direction,

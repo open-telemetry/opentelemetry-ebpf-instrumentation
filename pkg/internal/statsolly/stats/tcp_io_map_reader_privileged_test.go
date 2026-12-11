@@ -103,7 +103,7 @@ func TestSweeperExportsTheLastSweepWhenShutdownStarts(t *testing.T) {
 	assert.Equal(t, pending, <-output)
 	got := <-output
 	require.Len(t, got, 1)
-	assert.Equal(t, uint64(300), got[0].TCPIo.Bytes)
+	assert.Equal(t, uint32(300), got[0].TCPIo.Bytes)
 	<-done
 	_, ok := <-output
 	assert.False(t, ok)
@@ -130,7 +130,7 @@ func TestSweeperWaitsForTheProbesToDetachBeforeTheLastSweep(t *testing.T) {
 
 	got := <-output
 	require.Len(t, got, 1)
-	assert.Equal(t, uint64(450), got[0].TCPIo.Bytes)
+	assert.Equal(t, uint32(450), got[0].TCPIo.Bytes)
 	<-done
 }
 
@@ -157,7 +157,7 @@ func TestSweeperWaitsForAProbeDetachLongerThanTheDrainBudget(t *testing.T) {
 
 	got := <-output
 	require.Len(t, got, 1)
-	assert.Equal(t, uint64(450), got[0].TCPIo.Bytes)
+	assert.Equal(t, uint32(450), got[0].TCPIo.Bytes)
 	<-done
 }
 
@@ -174,7 +174,7 @@ func TestSweeperRunsTheLastSweepWhenTheProbesDoNotDetach(t *testing.T) {
 
 	got := <-output
 	require.Len(t, got, 1)
-	assert.Equal(t, uint64(300), got[0].TCPIo.Bytes)
+	assert.Equal(t, uint32(300), got[0].TCPIo.Bytes)
 }
 
 func TestSweeperSkipsTheLastSweepWithoutAShutdownTimeout(t *testing.T) {
@@ -220,7 +220,7 @@ func TestSweeperDeliversASweepBlockedWhenShutdownStarts(t *testing.T) {
 	// the last sweep reads the same total, so only the blocked send can deliver these bytes
 	got := <-output
 	require.Len(t, got, 1)
-	assert.Equal(t, uint64(300), got[0].TCPIo.Bytes)
+	assert.Equal(t, uint32(300), got[0].TCPIo.Bytes)
 	<-done
 }
 

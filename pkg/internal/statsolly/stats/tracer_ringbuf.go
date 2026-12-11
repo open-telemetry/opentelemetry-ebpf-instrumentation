@@ -7,7 +7,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"log/slog"
+	"slices"
 	"time"
 
 	ciliumebpf "github.com/cilium/ebpf"
@@ -36,13 +38,13 @@ type RingBufTracer struct {
 // NewRingBufTracer exports the tcp io close events through ioTotals, which the TCPIoSweeper
 // shares, so the bytes a sweep already exported are not exported again.
 func NewRingBufTracer(statsMap *ciliumebpf.Map, cfg *config.EBPFTracer, shutdownTimeout time.Duration, ioTotals *TCPIoTotals) *RingBufTracer {
-	parse := func(_ context.Context, record *ringbuf.Record) (*ebpf.Stat, bool, error) {
+	parse := func(_ context.Context, record *ringbuf.Record) (iter.Seq[*ebpf.Stat], bool, error) {
 		return parseStat(ioTotals, record)
 	}
 	return &RingBufTracer{
 		statsMap: statsMap,
 		cfg:      cfg,
-		forward:  ebpfcommon.ForwardRingbufWithDrainContext(cfg, shutdownTimeout, statsMap, parse, nil, rtlog(), nil),
+		forward:  ebpfcommon.ForwardRingbufBatchWithDrainContext(cfg, shutdownTimeout, statsMap, parse, nil, rtlog(), nil),
 	}
 }
 
@@ -53,40 +55,39 @@ func (m *RingBufTracer) TraceLoop(out *msg.Queue[[]*ebpf.Stat]) swarm.RunFunc {
 	}
 }
 
-func parseStat(ioTotals *TCPIoTotals, record *ringbuf.Record) (*ebpf.Stat, bool, error) {
-	stat, err := handleStatEvent(ioTotals, record)
+func parseStat(ioTotals *TCPIoTotals, record *ringbuf.Record) (iter.Seq[*ebpf.Stat], bool, error) {
+	stats, err := handleStatEvent(ioTotals, record)
 	if err != nil {
 		return nil, false, err
 	}
-	// sweeps already exported every byte of this closed socket
-	if stat.TCPIo != nil && stat.TCPIo.Bytes == 0 {
-		return nil, true, nil
-	}
-	return &stat, false, nil
+	return stats, stats == nil, nil
 }
 
-func handleStatEvent(ioTotals *TCPIoTotals, record *ringbuf.Record) (ebpf.Stat, error) {
+func handleStatEvent(ioTotals *TCPIoTotals, record *ringbuf.Record) (iter.Seq[*ebpf.Stat], error) {
 	if record == nil || len(record.RawSample) == 0 {
-		return ebpf.Stat{}, errors.New("empty stats event")
+		return nil, errors.New("empty stats event")
 	}
 
 	eventType := ebpf.StatType(record.RawSample[0])
+	var stat ebpf.Stat
+	var err error
 	switch eventType {
 	case ebpf.StatTypeTCPRtt:
-		return readTCPRttIntoStat(record)
+		stat, err = readTCPRttIntoStat(record)
 	case ebpf.StatTypeTCPFailedConnection:
-		return readTCPFailedConnectionsIntoStat(record)
+		stat, err = readTCPFailedConnectionsIntoStat(record)
 	case ebpf.StatTypeTCPSuccessfulConnection:
-		return readTCPSuccessfulConnectionsIntoStat(record)
+		stat, err = readTCPSuccessfulConnectionsIntoStat(record)
 	case ebpf.StatTypeTCPRetransmit:
-		return readTCPRetransmitIntoStat(record)
+		stat, err = readTCPRetransmitIntoStat(record)
 	case ebpf.StatTypeTCPIo:
 		return readTCPIoIntoStat(ioTotals, record)
 	case ebpf.StatTypeTCPReset:
-		return readTCPResetIntoStat(record)
+		stat, err = readTCPResetIntoStat(record)
 	default:
-		return ebpf.Stat{}, fmt.Errorf("unknown stats event [type %d]", uint8(eventType))
+		return nil, fmt.Errorf("unknown stats event [type %d]", uint8(eventType))
 	}
+	return slices.Values([]*ebpf.Stat{&stat}), err
 }
 
 func connToCommonAttrs(conn ebpf.Conn) pipe.CommonAttrs {
@@ -157,21 +158,20 @@ func readTCPRetransmitIntoStat(record *ringbuf.Record) (ebpf.Stat, error) {
 	}, nil
 }
 
-func readTCPIoIntoStat(ioTotals *TCPIoTotals, record *ringbuf.Record) (ebpf.Stat, error) {
+func readTCPIoIntoStat(ioTotals *TCPIoTotals, record *ringbuf.Record) (iter.Seq[*ebpf.Stat], error) {
 	event, err := ebpfcommon.ReinterpretCast[ebpf.StatsTCPIo](record.RawSample)
 	if err != nil {
-		return ebpf.Stat{}, err
+		return nil, err
 	}
 	key := tcpIoKey{sockPtr: event.SockPtr, startNs: event.StartNs, direction: event.Direction}
-	return ebpf.Stat{
+	return tcpIoStats(ebpf.Stat{
 		Type: ebpf.StatTypeTCPIo,
 		TCPIo: &ebpf.TCPIo{
 			Direction: event.Direction,
 			Role:      event.Role,
-			Bytes:     ioTotals.closeDelta(key, event.Bytes),
 		},
 		CommonAttrs: tcpIoCommonAttrs(event.Conn, event.CgroupID, event.PID, event.StartNs),
-	}, nil
+	}, ioTotals.closeDelta(key, event.Bytes)), nil
 }
 
 func tcpIoCommonAttrs(conn ebpf.Conn, cgroupID uint64, pid uint32, startNs uint64) pipe.CommonAttrs {
