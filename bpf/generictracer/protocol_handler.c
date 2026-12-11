@@ -72,7 +72,7 @@ static __always_inline int handle_buf_with_args(void *ctx, bool use_bpf_loop) {
     job_fetch_see_buffer(&args->pid_conn, args->lw_thread);
 
     if (args->protocols.tcp && args->protocol_type == k_protocol_type_unknown &&
-        tcp_should_capture_mongo_legacy(args)) {
+        !already_tracked_http2(&args->pid_conn) && tcp_should_capture_mongo_legacy(args)) {
         preempt_guarded_tail_call_static(ctx, &jump_table, k_tail_protocol_tcp);
         return 0;
     }
