@@ -202,6 +202,86 @@ func TestParseHTTP2Request(t *testing.T) {
 	assert.Equal(t, []byte("hello world"), body)
 }
 
+func TestParseHTTP2RequestAuthority(t *testing.T) {
+	tests := []struct {
+		name      string
+		authority string
+		spanHost  string
+		continued bool
+	}{
+		{
+			name:      "authority overrides span host",
+			authority: "api.typesafe.ai",
+			spanHost:  "10.0.0.1",
+		},
+		{
+			name:      "authority with port",
+			authority: "api.example.com:8443",
+			spanHost:  "10.0.0.1",
+		},
+		{
+			name:     "missing authority falls back to span host",
+			spanHost: "api.example.com",
+		},
+		{
+			name:      "authority across continued header blocks",
+			authority: "api.typesafe.ai",
+			spanHost:  "10.0.0.1",
+			continued: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fields := []hpack.HeaderField{
+				{Name: ":method", Value: http.MethodPost},
+				{Name: ":path", Value: "/v1/systemone"},
+				{Name: "content-type", Value: "application/json"},
+			}
+			if tt.authority != "" {
+				fields = append(fields, hpack.HeaderField{Name: ":authority", Value: tt.authority})
+			}
+			headerBlock := encodeHTTP2HeaderBlock(t, fields...)
+
+			payload := makeHTTP2Payload(t, true, func(framer *http2.Framer) {
+				if !tt.continued {
+					require.NoError(t, framer.WriteHeaders(http2.HeadersFrameParam{
+						StreamID:      1,
+						BlockFragment: headerBlock,
+						EndHeaders:    true,
+					}))
+				} else {
+					split := len(headerBlock) / 2
+					require.NoError(t, framer.WriteHeaders(http2.HeadersFrameParam{
+						StreamID:      1,
+						BlockFragment: headerBlock[:split],
+						EndHeaders:    false,
+					}))
+					require.NoError(t, framer.WriteContinuation(1, true, headerBlock[split:]))
+				}
+				require.NoError(t, framer.WriteData(1, true, []byte("body")))
+			})
+			buffer := largeBufferFromChunks(payload, 3, len(payload)-2)
+			span := &request.Span{
+				Method: http.MethodPost,
+				Host:   tt.spanHost,
+				Path:   "/v1/systemone",
+			}
+
+			req, ok := parseHTTP2Request(buffer, span)
+			require.True(t, ok)
+			require.NotNil(t, req)
+
+			wantHost := tt.authority
+			if wantHost == "" {
+				wantHost = tt.spanHost
+			}
+			assert.Equal(t, wantHost, req.Host)
+			assert.Equal(t, wantHost, req.URL.Host)
+		})
+	}
+}
+
 func TestParseHTTP2RequestRejectsPayloadWithoutBody(t *testing.T) {
 	headerBlock := encodeHTTP2HeaderBlock(t,
 		hpack.HeaderField{Name: ":method", Value: http.MethodGet},
@@ -370,7 +450,7 @@ func TestExtractHTTP2DecodesContinuedHeaders(t *testing.T) {
 		require.NoError(t, framer.WriteData(1, true, []byte("body")))
 	})
 
-	body, header, ok := extractHTTP2(largebuf.NewLargeBufferFrom(payload))
+	body, header, _, ok := extractHTTP2(largebuf.NewLargeBufferFrom(payload))
 
 	require.True(t, ok)
 	assert.Equal(t, []byte("body"), body)
@@ -393,7 +473,7 @@ func TestExtractHTTP2ResetsDecoderBetweenHeaderBlocks(t *testing.T) {
 		require.NoError(t, framer.WriteData(3, true, []byte("body")))
 	})
 
-	body, header, ok := extractHTTP2(largebuf.NewLargeBufferFrom(payload))
+	body, header, _, ok := extractHTTP2(largebuf.NewLargeBufferFrom(payload))
 
 	require.True(t, ok)
 	assert.Equal(t, []byte("body"), body)
@@ -405,7 +485,7 @@ func TestExtractHTTP2ReturnsCapturedBodyAtEOF(t *testing.T) {
 		require.NoError(t, framer.WriteData(1, false, []byte("partial body")))
 	})
 
-	body, _, ok := extractHTTP2(largebuf.NewLargeBufferFrom(payload))
+	body, _, _, ok := extractHTTP2(largebuf.NewLargeBufferFrom(payload))
 
 	require.True(t, ok)
 	assert.Equal(t, []byte("partial body"), body)
@@ -417,7 +497,7 @@ func TestExtractHTTP2StopsAtEndStream(t *testing.T) {
 		require.NoError(t, framer.WriteData(3, true, []byte("another stream")))
 	})
 
-	body, _, ok := extractHTTP2(largebuf.NewLargeBufferFrom(payload))
+	body, _, _, ok := extractHTTP2(largebuf.NewLargeBufferFrom(payload))
 
 	require.True(t, ok)
 	assert.Equal(t, []byte("complete body"), body)
@@ -433,7 +513,7 @@ func TestExtractHTTP2IgnoresNonPayloadFrames(t *testing.T) {
 		require.NoError(t, framer.WriteData(1, true, []byte("body")))
 	})
 
-	body, _, ok := extractHTTP2(largebuf.NewLargeBufferFrom(payload))
+	body, _, _, ok := extractHTTP2(largebuf.NewLargeBufferFrom(payload))
 
 	require.True(t, ok)
 	assert.Equal(t, []byte("body"), body)
@@ -446,7 +526,7 @@ func TestExtractHTTP2FrameSizeLimit(t *testing.T) {
 			require.NoError(t, framer.WriteData(1, true, wantBody))
 		})
 
-		body, _, ok := extractHTTP2(largebuf.NewLargeBufferFrom(payload))
+		body, _, _, ok := extractHTTP2(largebuf.NewLargeBufferFrom(payload))
 
 		require.True(t, ok)
 		assert.True(t, bytes.Equal(wantBody, body))
@@ -459,7 +539,7 @@ func TestExtractHTTP2FrameSizeLimit(t *testing.T) {
 			0x00, 0x00, 0x00, 0x01,
 		}
 
-		body, header, ok := extractHTTP2(largebuf.NewLargeBufferFrom(payload))
+		body, header, _, ok := extractHTTP2(largebuf.NewLargeBufferFrom(payload))
 
 		assert.False(t, ok)
 		assert.Empty(t, body)
@@ -477,7 +557,7 @@ func TestExtractHTTP2IgnoresInvalidHPACKHeaders(t *testing.T) {
 		require.NoError(t, framer.WriteData(1, true, []byte("body")))
 	})
 
-	body, header, ok := extractHTTP2(largebuf.NewLargeBufferFrom(payload))
+	body, header, _, ok := extractHTTP2(largebuf.NewLargeBufferFrom(payload))
 
 	require.True(t, ok)
 	assert.Equal(t, []byte("body"), body)
@@ -496,7 +576,7 @@ func TestExtractHTTP2HandlesMissingContinuation(t *testing.T) {
 		}))
 	})
 
-	body, header, ok := extractHTTP2(largebuf.NewLargeBufferFrom(payload))
+	body, header, _, ok := extractHTTP2(largebuf.NewLargeBufferFrom(payload))
 
 	assert.False(t, ok)
 	assert.Empty(t, body)
@@ -511,7 +591,7 @@ func TestExtractHTTP2_CapturedResponseBuffer(t *testing.T) {
 	buffer.AppendChunk(chunk0)
 	buffer.AppendChunk(chunk1)
 
-	body, header, ok := extractHTTP2(buffer)
+	body, header, _, ok := extractHTTP2(buffer)
 	require.True(t, ok)
 
 	// DATA frame length is 0x0002bf = 703 bytes, reassembled across both chunks.
