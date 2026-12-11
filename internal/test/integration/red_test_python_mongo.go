@@ -157,6 +157,7 @@ func testREDMetricsPythonMongoLegacy(t *testing.T) {
 		{"find", "legacyitems"},
 		{"getMore", "legacyitems"},
 		{"count", "legacyitems"},
+		{"count", "querywrappeditems"},
 		{"find", "largesenditems"},
 		{"find", "aftersenditems"},
 		{"find", "splitheaderitems"},
@@ -178,6 +179,16 @@ func testREDMetricsPythonMongoLegacy(t *testing.T) {
 			attribute.String("db.collection.name", tc.collection))
 		testCase.Spans = append(testCase.Spans, span)
 	}
+	testCase.Spans = append(testCase.Spans, TestCaseSpan{
+		Name: "aggregate admin",
+		Attributes: []attribute.KeyValue{
+			attribute.String("db.system.name", "mongodb"),
+			attribute.String("db.operation.name", "aggregate"),
+			attribute.String("db.namespace", "admin"),
+			attribute.String("span.kind", "client"),
+			attribute.Int("server.port", 27017),
+		},
+	})
 	testCase.Spans = append(testCase.Spans, TestCaseSpan{
 		Name: "getLastError legacydb",
 		Attributes: []attribute.KeyValue{

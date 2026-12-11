@@ -209,9 +209,9 @@ func parseMongoLegacyRequest(h msgHeader, body []byte) (mongoLegacyRequest, erro
 }
 
 func mongoLegacyCommand(r mongoLegacyRequest, doc bson.D) (mongoLegacyRequest, error) {
-	if wrapped, ok := findInBson(doc, "$query"); ok {
+	if len(doc) > 0 && (doc[0].Key == "$query" || doc[0].Key == "query") {
 		var valid bool
-		doc, valid = wrapped.(bson.D)
+		doc, valid = doc[0].Value.(bson.D)
 		if !valid {
 			return r, errMongoLegacyFrame
 		}

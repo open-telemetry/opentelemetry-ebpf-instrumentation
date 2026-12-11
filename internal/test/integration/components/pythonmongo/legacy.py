@@ -91,8 +91,8 @@ class LegacyMongo:
         body += struct.pack("<ii", 0, batch_size) + BSON.encode(query)
         return self.reply(self.send(2004, body, split_at, retry))
 
-    def command(self, command):
-        _, docs = self.query("legacydb.$cmd", command, batch_size=-1)
+    def command(self, command, database="legacydb"):
+        _, docs = self.query(f"{database}.$cmd", command, batch_size=-1)
         if len(docs) != 1 or docs[0].get("ok") != 1 or docs[0].get("err"):
             raise RuntimeError(f"Legacy MongoDB command failed: {docs}")
         return docs[0]
@@ -127,7 +127,13 @@ class LegacyMongo:
         self.query("legacydb.aftersplititems", {})
         self.query("legacydb.shortsenditems", {"$comment": "x" * (4 * 1024 * 1024)}, retry=True)
         self.query("legacydb.afterretryitems", {})
-        self.command({"count": "legacyitems"})
+        self.command({"count": "legacyitems", "query": {"updated": True}})
+        self.command({"query": {"count": "querywrappeditems"}})
+        self.command({
+            "aggregate": 1,
+            "pipeline": [{"$currentOp": {}}, {"$limit": 1}, {"$project": {"_id": 1}}],
+            "cursor": {},
+        }, database="admin")
         cursor, _ = self.query("legacydb.legacyitems", {})
         if cursor == 0:
             raise RuntimeError("Expected a cursor to kill")

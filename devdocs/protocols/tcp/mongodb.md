@@ -15,8 +15,10 @@ removed them in 5.1 except for `OP_QUERY` connection handshakes.
 | `OP_GET_MORE` | `getMore` on the named collection |
 
 OBI derives the database and collection from the legacy namespace, splitting at
-the first dot. Commands wrapped in `$query` are supported. Connection handshakes
-and heartbeat commands, including both `isMaster` and `ismaster`, are ignored.
+the first dot. Commands wrapped in `$query` or `query` are supported. Collectionless
+commands such as `{aggregate: 1}` retain the database and omit the collection.
+Connection handshakes and heartbeat commands, including both `isMaster` and
+`ismaster`, are ignored.
 Authentication and user-management errors retain only the error code and code
 name, as on the `OP_MSG` path.
 

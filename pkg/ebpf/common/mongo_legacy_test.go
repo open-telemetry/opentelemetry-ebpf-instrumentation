@@ -80,11 +80,11 @@ func TestMongoLegacyRequests(t *testing.T) {
 }
 
 func TestMongoLegacyCommands(t *testing.T) {
-	for _, wrapped := range []bool{false, true} {
-		t.Run(strconv.FormatBool(wrapped), func(t *testing.T) {
+	for _, wrapper := range []string{"", "$query", "query"} {
+		t.Run("wrapper="+wrapper, func(t *testing.T) {
 			doc := bson.D{{Key: "find", Value: "items"}}
-			if wrapped {
-				doc = bson.D{{Key: "$query", Value: doc}, {Key: "$readPreference", Value: bson.D{{Key: "mode", Value: "secondary"}}}}
+			if wrapper != "" {
+				doc = bson.D{{Key: wrapper, Value: doc}, {Key: "$readPreference", Value: bson.D{{Key: "mode", Value: "secondary"}}}}
 			}
 			wire := legacyMongoQuery(t, 1, "shop.$cmd", 0, doc)
 			h, err := mongoLegacyHeader(wire)
@@ -103,6 +103,65 @@ func TestMongoLegacyCommands(t *testing.T) {
 		require.NoError(t, err)
 		_, err = parseMongoLegacyRequest(h, wire[16:])
 		assert.ErrorIs(t, err, errMongoHeartbeatIgnored, name)
+	}
+}
+
+func TestMongoLegacyCollectionlessAggregate(t *testing.T) {
+	for _, wrapper := range []string{"", "$query", "query"} {
+		for _, value := range []any{int32(1), int64(1), float64(1)} {
+			doc := bson.D{{Key: "aggregate", Value: value}, {Key: "pipeline", Value: bson.A{
+				bson.D{{Key: "$currentOp", Value: bson.D{}}},
+			}}, {Key: "cursor", Value: bson.D{}}}
+			if wrapper != "" {
+				doc = bson.D{{Key: wrapper, Value: doc}}
+			}
+			conn := &mongoLegacyConnection{}
+			wire := legacyMongoQuery(t, 1, "admin.$cmd", 0, doc)
+			require.Empty(t, legacyMongoObserve(conn, directionSend, 100, wire))
+			reply := legacyMongoReply(t, 2, 1, 0, 0, bson.D{{Key: "ok", Value: 1.0}})
+			spans := legacyMongoObserve(conn, directionRecv, 200, reply)
+			require.Len(t, spans, 1, "wrapper=%q value=%T", wrapper, value)
+			assert.Equal(t, "aggregate", spans[0].Method)
+			assert.Equal(t, "admin", spans[0].DBNamespace)
+			assert.Empty(t, spans[0].Path)
+		}
+	}
+}
+
+func TestMongoLegacyCommandQueryFilter(t *testing.T) {
+	for _, filterKey := range []string{"query", "$query"} {
+		doc := bson.D{{Key: "count", Value: "items"}, {Key: filterKey, Value: bson.D{{Key: "privateField", Value: "private"}}}}
+		wire := legacyMongoQuery(t, 1, "shop.$cmd", 0, doc)
+		h, err := mongoLegacyHeader(wire)
+		require.NoError(t, err)
+		r, err := parseMongoLegacyRequest(h, wire[msgHeaderSize:])
+		require.NoError(t, err)
+		assert.True(t, r.command)
+		assert.Equal(t, "count", r.info.OpName)
+		assert.Equal(t, "items", r.info.Collection)
+		assert.Equal(t, "shop", r.info.DB)
+	}
+}
+
+func TestMongoLegacyInvalidCommandWrapper(t *testing.T) {
+	for _, wrapper := range []string{"$query", "query"} {
+		for _, value := range []any{nil, int32(1), "items", bson.D{}} {
+			wire := legacyMongoQuery(t, 1, "shop.$cmd", 0, bson.D{{Key: wrapper, Value: value}})
+			h, err := mongoLegacyHeader(wire)
+			require.NoError(t, err)
+			_, err = parseMongoLegacyRequest(h, wire[msgHeaderSize:])
+			assert.ErrorIs(t, err, errMongoLegacyFrame, "wrapper=%q value=%T", wrapper, value)
+		}
+	}
+}
+
+func TestMongoLegacyInvalidAggregateTarget(t *testing.T) {
+	for _, value := range []any{int32(0), int64(2), float64(1.5), true, bson.D{}, bson.A{}} {
+		wire := legacyMongoQuery(t, 1, "admin.$cmd", 0, bson.D{{Key: "aggregate", Value: value}})
+		h, err := mongoLegacyHeader(wire)
+		require.NoError(t, err)
+		_, err = parseMongoLegacyRequest(h, wire[msgHeaderSize:])
+		assert.ErrorIs(t, err, errMongoNonStringCollectionType, "value=%v", value)
 	}
 }
 
