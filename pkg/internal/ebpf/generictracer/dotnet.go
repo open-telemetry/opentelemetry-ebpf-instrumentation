@@ -35,6 +35,26 @@ import (
 	"go.opentelemetry.io/obi/pkg/pipe/msg"
 )
 
+// Allow ten startup attempts for a diagnostic socket to appear. An absent
+// socket can also mean diagnostics were disabled for the process lifetime.
+const maximumDotnetMissingSockets = 10
+
+type dotnetSessionRetry struct {
+	missingSockets int
+}
+
+func (r *dotnetSessionRetry) retry(err error) bool {
+	if errors.Is(err, dotnet.ErrUnsupportedTracing) {
+		return false
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		r.missingSockets++
+		return r.missingSockets < maximumDotnetMissingSockets
+	}
+	r.missingSockets = 0
+	return true
+}
+
 type dotnetTarget struct {
 	file    *exec.FileInfo
 	cancel  context.CancelFunc
@@ -95,15 +115,17 @@ func (c *dotnetController) allow(pid app.PID, ns uint32, file *exec.FileInfo) {
 	target := &dotnetTarget{file: file, cancel: cancel, done: make(chan struct{})}
 	c.targets[pid] = target
 	c.workers.Go(func() {
+		defer cancel()
 		defer func() {
 			c.mu.Lock()
-			if c.targets[pid] == target {
+			defer c.mu.Unlock()
+			// Keep completed setup failures so duplicate discovery notifications
+			// cannot restart an unsupported or unavailable attachment.
+			if c.targets[pid] == target && ctx.Err() != nil {
 				delete(c.targets, pid)
 			}
-			c.mu.Unlock()
 			close(target.done)
 		}()
-		defer cancel()
 		if previous != nil {
 			select {
 			case <-previous.done:
@@ -128,6 +150,7 @@ func (c *dotnetController) collect(ctx context.Context, pid app.PID, ns uint32, 
 	}
 	defer process.Close()
 	warned := false
+	var retry dotnetSessionRetry
 	for ctx.Err() == nil && process.Alive() == nil {
 		err = c.collectSession(ctx, process, ns, file)
 		if ctx.Err() != nil {
@@ -137,7 +160,7 @@ func (c *dotnetController) collect(ctx context.Context, pid app.PID, ns uint32, 
 			c.tracer.log.Warn(".NET async tracing unavailable; using generic tracing", "pid", pid, "error", err)
 			warned = true
 		}
-		if errors.Is(err, dotnet.ErrUnsupportedTracing) {
+		if !retry.retry(err) {
 			return
 		}
 		timer := time.NewTimer(time.Second)
@@ -309,6 +332,11 @@ func (c *dotnetController) block(pid app.PID, file *exec.FileInfo) {
 	if target := c.targets[pid]; target != nil && (file == nil || target.file == file) {
 		target.cancel()
 		target.blocked = true
+		select {
+		case <-target.done:
+			delete(c.targets, pid)
+		default:
+		}
 	}
 }
 
@@ -318,4 +346,7 @@ func (c *dotnetController) close() {
 	c.cancel()
 	c.mu.Unlock()
 	c.workers.Wait()
+	c.mu.Lock()
+	clear(c.targets)
+	c.mu.Unlock()
 }

@@ -224,7 +224,9 @@ tracer_provider:
 - The diagnostic port must be enabled and accessible. OBI must be able to open
   the mapped CoreCLR library through `/proc`. If the diagnostic socket is
   unavailable or the runtime layout is unsupported, OBI uses generic
-  instrumentation.
+  instrumentation. After ten consecutive attempts with no diagnostic socket,
+  OBI stops retrying for that attachment. A missing socket during startup is
+  retried once per second.
 - Each process uses a 16 MiB EventPipe buffer. Event loss or more than 8,192
   incomplete HTTP Activities ends the session and triggers reconnection.
   Incomplete Activities and events during reconnection are not exported.
