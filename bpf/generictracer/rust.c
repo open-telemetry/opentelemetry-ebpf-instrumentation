@@ -295,7 +295,7 @@ int GUARDED_PROG(obi_rust_hyper_receive_ret, struct pt_regs *, ctx) {
 SEC("uprobe/rust:hyper_drop")
 int GUARDED_PROG(obi_rust_hyper_drop, struct pt_regs *, ctx) {
     const u64 id = bpf_get_current_pid_tgid();
-    bpf_dbg_printk("=== uprobe/hyper_drop ret id=%llx ===", id);
+    bpf_dbg_printk("=== uprobe/hyper_drop id=%llx ===", id);
 
     const rust_hyper_offsets_t *offsets = rust_hyper_config(id);
     if (offsets) {
@@ -388,6 +388,7 @@ int GUARDED_PROG(obi_rust_hyper_list_receive, struct pt_regs *, ctx) {
 SEC("uprobe/rust:hyper_channel_drop")
 int GUARDED_PROG(obi_rust_hyper_channel_drop, struct pt_regs *, ctx) {
     const u64 id = bpf_get_current_pid_tgid();
+    bpf_dbg_printk("=== uprobe/hyper_channel_drop id=%llx ===", id);
     const rust_hyper_offsets_t *offsets = rust_hyper_config(id);
 
     if (offsets) {
