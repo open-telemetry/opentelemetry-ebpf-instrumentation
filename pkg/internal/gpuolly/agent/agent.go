@@ -73,8 +73,7 @@ func Run(ctx context.Context, ctxInfo *global.ContextInfo, cfg *obi.Config) erro
 			snapshot.Store(gpuolly.SourceNVML, monotonic.Apply(gpuolly.Convert(&s, ctxInfo.GPUProcesses.Get)))
 		}
 		nvml.Run(ctx, runner, handle, func() {
-			// The helper counts the Xid errors since it started, so a restart starts them over.
-			monotonic.StartOver(attributes.HWGPUXidErrors.Section)
+			resetHelperCounters(monotonic)
 			// The previous sample is no longer current.
 			handle(sample.Sample{})
 		})
@@ -87,6 +86,12 @@ func Run(ctx context.Context, ctxInfo *global.ContextInfo, cfg *obi.Config) erro
 	})
 
 	return g.Wait()
+}
+
+func resetHelperCounters(m *gpuolly.Monotonic) {
+	m.StartOver(attributes.HWGPUXidErrors.Section)
+	m.StartOver(attributes.HWGPUIO.Section)
+	m.StartOver(attributes.HWGPUInterconnectIO.Section)
 }
 
 // sampleSysfs keeps the readings of the AMD and Intel GPUs up to date until ctx is done.

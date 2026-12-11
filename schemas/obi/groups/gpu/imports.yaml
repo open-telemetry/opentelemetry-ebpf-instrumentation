@@ -6,6 +6,7 @@ file_format: definition/2
 
 imports:
   metrics:
+    - hw.gpu.io
     - hw.gpu.utilization
     - hw.gpu.memory.usage
     - hw.gpu.memory.limit

@@ -31,6 +31,10 @@ const (
 
 	// NVML_FI_DEV_MEMORY_TEMP, read through the field values call.
 	fieldMemoryTemperature = 82
+	fieldNVLinkCount       = 91
+	fieldNVLinkTX          = 138
+	fieldNVLinkRX          = 139
+	allLinks               = math.MaxUint32
 
 	eventTypeXidCriticalError = 0x8
 )
@@ -39,6 +43,7 @@ const (
 const (
 	valueTypeDouble           = 0
 	valueTypeUnsignedInt      = 1
+	valueTypeUnsignedLong     = 2
 	valueTypeUnsignedLongLong = 3
 	valueTypeSignedInt        = 5
 
@@ -75,9 +80,18 @@ var throttleReasons = []struct {
 }
 
 type device struct {
-	handle uintptr
-	uuid   string
-	name   string
+	previous, current uintptr
+	sampled           time.Time
+	gpmGauges         []sample.Value
+	handle            uintptr
+	uuid              string
+	name              string
+
+	// The bytes moved since the helper opened the GPU.
+	pcieTX, pcieRX     transfer
+	nvlinkTX, nvlinkRX counter
+	links              bool
+	noNVLinks          bool
 }
 
 type xidKey struct {
@@ -164,6 +178,8 @@ func (c *collector) openMissing() {
 		if c.eventSet != 0 {
 			c.lib.RegisterEvents(dev.handle, eventTypeXidCriticalError, c.eventSet)
 		}
+		c.initGPM(&dev)
+		c.readTransfers(&dev)
 		c.devices = append(c.devices, dev)
 	}
 	c.missing = missing
@@ -189,13 +205,19 @@ func (c *collector) openDevice(index uint32) (device, error) {
 	return dev, nil
 }
 
-func (c *collector) sample() sample.Sample {
+// poll reads what NVML does not keep until the next sample.
+func (c *collector) poll() {
 	c.pollUtilization()
+	c.pollTransfers()
+}
+
+func (c *collector) sample() sample.Sample {
+	c.poll()
 	c.countXidErrors()
 
 	out := sample.Sample{DriverVersion: c.driverVersion, DeviceErrors: slices.Clone(c.deviceErrors)}
-	for _, dev := range c.devices {
-		out.Devices = append(out.Devices, c.sampleDevice(dev))
+	for i := range c.devices {
+		out.Devices = append(out.Devices, c.sampleDevice(&c.devices[i]))
 	}
 
 	clear(c.usage)
@@ -209,7 +231,7 @@ func (c *collector) sample() sample.Sample {
 	return out
 }
 
-func (c *collector) sampleDevice(dev device) sample.Device {
+func (c *collector) sampleDevice(dev *device) sample.Device {
 	lib, h := c.lib, dev.handle
 	out := sample.Device{UUID: dev.uuid, Name: dev.name, Processes: c.processes(h)}
 	add := appender(&out.Values)
@@ -246,6 +268,14 @@ func (c *collector) sampleDevice(dev device) sample.Device {
 	temperatureCode := lib.Temperature(h, temperatureSensorGPU, &temperature)
 	add("hw.temperature", "die", scaled(temperatureCode, &temperature, unchanged))
 	add("hw.temperature", "mem", c.memoryTemperature(h))
+	c.sampleGPM(dev)
+	out.Values = append(out.Values, dev.gpmGauges...)
+	add("hw.gpu.io", "transmit", dev.pcieTX.total())
+	add("hw.gpu.io", "receive", dev.pcieRX.total())
+	if dev.links {
+		add("hw.gpu.interconnect.io", "transmit", dev.nvlinkTX.total())
+		add("hw.gpu.interconnect.io", "receive", dev.nvlinkRX.total())
+	}
 	add("hw.temperature.limit", "high.degraded", scaled(lib.TemperatureThreshold(h, temperatureThresholdSlowdown, &slowdown), &slowdown, unchanged))
 	add("hw.temperature.limit", "high.critical", scaled(lib.TemperatureThreshold(h, temperatureThresholdShutdown, &shutdown), &shutdown, unchanged))
 	add("hw.gpu.speed", "graphics", scaled(lib.ClockInfo(h, clockGraphics, &graphicsClock), &graphicsClock, fromMHz))
@@ -308,20 +338,31 @@ func (c *collector) memory(h uintptr) (used, reserved, total *float64) {
 // memoryTemperature returns nil for GPUs that do not report it, such as most GPUs with GDDR memory.
 func (c *collector) memoryTemperature(h uintptr) *float64 {
 	field := nvmlFieldValue{fieldID: fieldMemoryTemperature}
-	if c.lib.FieldValues(h, 1, &field) != nvmlSuccess || field.nvmlReturn != nvmlSuccess {
+	if c.lib.FieldValues(h, 1, &field) != nvmlSuccess {
 		return nil
 	}
 
+	return field.number()
+}
+
+func (field nvmlFieldValue) number() *float64 {
+	if field.nvmlReturn != nvmlSuccess {
+		return nil
+	}
 	// nvmlValue_t is a union whose member the value type selects.
 	switch field.valueType {
 	case valueTypeUnsignedInt:
 		return new(float64(uint32(field.value)))
 	case valueTypeSignedInt:
 		return new(float64(int32(uint32(field.value))))
-	case valueTypeUnsignedLongLong:
+	case valueTypeUnsignedLong, valueTypeUnsignedLongLong:
 		return new(float64(field.value))
 	case valueTypeDouble:
-		return new(math.Float64frombits(field.value))
+		value := math.Float64frombits(field.value)
+		if math.IsNaN(value) || math.IsInf(value, 0) {
+			return nil
+		}
+		return &value
 	default:
 		return nil
 	}
@@ -482,13 +523,17 @@ func appender(values *[]sample.Value) func(metric, kind string, value *float64) 
 }
 
 // scaled returns the value that an NVML call wrote, converted to the unit of
-// its metric, or nil when the call failed.
-func scaled[T uint32 | uint64](code int32, value *T, factor float64) *float64 {
+// its metric, or nil for a failed call, a negative result, or a non-finite result.
+func scaled[T uint32 | uint64 | float64](code int32, value *T, factor float64) *float64 {
 	if code != nvmlSuccess {
 		return nil
 	}
 
-	return new(float64(*value) * factor)
+	v := float64(*value) * factor
+	if v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+		return nil
+	}
+	return &v
 }
 
 // state reports whether a condition holds as 1 or 0.

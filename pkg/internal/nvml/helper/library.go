@@ -77,11 +77,31 @@ type nvmlProcessUtilization struct {
 
 type nvmlFieldValue struct {
 	fieldID    uint32
-	_          uint32
+	scopeID    uint32
 	_          [2]int64
 	valueType  uint32
 	nvmlReturn int32
 	value      uint64
+}
+
+type nvmlGpmSupport struct {
+	version, isSupportedDevice uint32
+}
+
+type nvmlGpmMetric struct {
+	metricID                  uint32
+	nvmlReturn                int32
+	value                     float64
+	shortName, longName, unit uintptr
+}
+
+// Drivers share version 1 but differ in their metric array size. Reserve the full R595 array.
+const gpmMetricMax = 477
+
+type nvmlGpmMetricsGet struct {
+	version, numMetrics uint32
+	sample1, sample2    uintptr
+	metrics             [gpmMetricMax]nvmlGpmMetric
 }
 
 type nvmlEventData struct {
@@ -101,6 +121,12 @@ type library struct {
 	DeviceCount  func(count *uint32) int32                            `nvml:"nvmlDeviceGetCount_v2" required:"true"`
 	DeviceHandle func(index uint32, device *uintptr) int32            `nvml:"nvmlDeviceGetHandleByIndex_v2" required:"true"`
 	DeviceUUID   func(device uintptr, buf *byte, length uint32) int32 `nvml:"nvmlDeviceGetUUID" required:"true"`
+
+	GpmQueryDeviceSupport func(uintptr, *nvmlGpmSupport) int32 `nvml:"nvmlGpmQueryDeviceSupport"`
+	GpmSampleAlloc        func(*uintptr) int32                 `nvml:"nvmlGpmSampleAlloc"`
+	GpmSampleFree         func(uintptr) int32                  `nvml:"nvmlGpmSampleFree"`
+	GpmSampleGet          func(uintptr, uintptr) int32         `nvml:"nvmlGpmSampleGet"`
+	GpmMetricsGet         func(*nvmlGpmMetricsGet) int32       `nvml:"nvmlGpmMetricsGet"`
 
 	DriverVersion        func(buf *byte, length uint32) int32                                                     `nvml:"nvmlSystemGetDriverVersion"`
 	DeviceName           func(device uintptr, buf *byte, length uint32) int32                                     `nvml:"nvmlDeviceGetName"`

@@ -367,6 +367,13 @@ conventions and move to the upstream definition once there is one.
 | `hw.gpu.memory.usage`                  | updowncounter | By      | | NVIDIA, AMD |
 | `hw.gpu.memory.limit`                  | updowncounter | By      | | NVIDIA, AMD |
 | `hw.gpu.memory.utilization`            | gauge         | 1       | | NVIDIA, AMD |
+| `hw.gpu.sm.utilization`                | gauge         | 1       | | NVIDIA |
+| `hw.gpu.sm.occupancy`                  | gauge         | 1       | | NVIDIA |
+| `hw.gpu.context_switch.utilization`    | gauge         | 1       | | NVIDIA (Hopper or newer, driver R575 or newer) |
+| `hw.gpu.pipe.utilization`              | gauge         | 1       | `hw.gpu.pipe`: `tensor`, `fp64`, `fp32`, `fp16` | NVIDIA |
+| `hw.gpu.memory.bandwidth.utilization`  | gauge         | 1       | | NVIDIA |
+| `hw.gpu.io`                            | counter       | By      | `network.io.direction`: `transmit`, `receive` | NVIDIA |
+| `hw.gpu.interconnect.io`               | counter       | By      | `network.io.direction`: `transmit`, `receive` | NVIDIA |
 | `hw.gpu.memory.controller.utilization` | gauge         | 1       | | NVIDIA, AMD |
 | `hw.gpu.memory.reserved`               | updowncounter | By      | | NVIDIA |
 | `hw.gpu.memory.remapped_rows`          | gauge         | {row}   | `error.type`: `corrected`, `uncorrected` | NVIDIA |
@@ -396,6 +403,30 @@ Notes on what the values mean:
   that merges several GPUs does not go backwards, and an exporter that reports
   a counter as a difference does not lose its baseline. The gauges of that GPU
   are no longer reported.
+- SM utilization, occupancy, pipeline utilization and memory bandwidth utilization
+  use NVML GPM on supported Hopper or newer GPUs with driver R520 or newer.
+  These ratios average activity between samples more than 100 ms apart. The
+  helper takes a baseline when it opens the GPU. With the default 30-second
+  interval, the first ratio covers those first 30 seconds and appears at the
+  end of that interval. On older GPUs such as the L4, use dcgm-exporter with
+  a counters file containing only the required `DCGM_FI_PROF_*` fields.
+- `hw.gpu.context_switch.utilization` is the fraction of the GPM sample
+  window that graphics engine 0 spent switching between contexts.
+- For `hw.gpu.pipe.utilization`, the `fp16`, `fp32`, and `fp64` labels
+  measure non-tensor math at each precision. Tensor Core operations,
+  including FP16 tensor operations, appear under `tensor`.
+- Exporters report the latest GPM ratio. If the helper completes several
+  sampling windows between exports, only the last window reaches the
+  exporter. If several exports occur within one window, they can report the
+  same ratio.
+- PCIe byte counters require NVML GPM. For each direction, OBI multiplies the
+  average transfer rate reported by NVML by the time the helper measures
+  between completed sample reads. OBI adds that byte estimate to the counter.
+  Each PCIe counter first appears when GPM reports a valid rate for that
+  direction over a completed sampling window.
+- Interconnect byte counters cover
+  payload across all NVLink links on GPUs that report at least one link, read
+  at every poll so that a 32-bit total that wraps around still adds up.
 - `hw.gpu.memory.controller.utilization` is the fraction of the last sample
   period during which the GPU memory was being read or written, which
   `nvidia-smi` shows as memory utilization. `hw.gpu.memory.utilization` is the
@@ -419,8 +450,7 @@ Notes on what the values mean:
 - `hw.gpu.clock.throttled` reports `1` for each reason that currently limits
   the clocks of the GPU and `0` for the others.
 - `process.gpu.utilization` is the average utilization of the process since
-  the previous reading. The other utilization metrics are what the GPU
-  reports when it is read.
+  the previous reading.
 
 Every metric carries `hw.id` and `hw.name`. For NVIDIA, `hw.id` is the NVML
 identifier of the GPU, such as `GPU-4dd8a2f9-1c57-6a0b-9d3e-2f5b7c8e9a10`. It
