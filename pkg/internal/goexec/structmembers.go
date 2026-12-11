@@ -33,7 +33,10 @@ var (
 	http2ZeroFortyFive  = version.Must(version.NewVersion("0.45.0"))
 	mongoOneThirteenOne = version.Must(version.NewVersion("1.13.1"))
 	pqOneElevenZero     = version.Must(version.NewVersion("1.11.0"))
-	otelEmbeddedSDKMin  = version.Must(version.NewVersion("1.35.0"))
+
+	// Starting in 1.48, the embedded SDK calls ContextWithSpan before the start
+	// hook. The deferred span-context write needs those calls in the opposite order.
+	otelEmbeddedSDKVersions = version.MustConstraints(version.NewConstraint(">= 1.35.0, < 1.48.0"))
 )
 
 type activationModule struct {
@@ -49,6 +52,7 @@ var goAutoSDKActivationModules = [...]activationModule{
 			"v1.1.0": "h1:cH53jehLUN6UFLY71z+NDOiNJqDdPRaXzTel0sJySYA=",
 			"v1.2.0": "h1:YpRtUFjvhSymycLS2T81lT6IGhcUP+LUPtv0iv1N8bM=",
 			"v1.2.1": "h1:jXsnJ4Lmnqd11kwkBV2LgLoFMZKizbCi5fNZ/ipaZ64=",
+			"v1.2.2": "h1:ErNn7NW2t1F9CFBLb9iyPMyLRbcEd07l5m/StCe9AEE=",
 		},
 	},
 	{
@@ -69,6 +73,7 @@ var goAutoSDKActivationModules = [...]activationModule{
 			"v1.45.0": "h1:pdrWmLHofpubmArBv1LgFSv1Z0Ie/ppdZzu+kUN5EeU=",
 			"v1.46.0": "h1:FHt5/CDyVxi/8IM1CH7VE/rRgq3kLHa2mSTVMO8AWyc=",
 			"v1.47.0": "h1:j7ALJ/zgkS7Z6aeJW09p8VC9804bC+PpeTfCD4XPnOM=",
+			"v1.48.0": "h1:+B+p9J2Mt8jNFzbQddQzBt5dcwIzjYZVeRE1pPaTI6Y=",
 		},
 	},
 	{
@@ -89,6 +94,7 @@ var goAutoSDKActivationModules = [...]activationModule{
 			"v1.45.0": "h1:l/mP6Uv7oNO7/TblbhpbgMidxhq1uO/rPsikOyVhxag=",
 			"v1.46.0": "h1:OULy7ccdJnZtJ0UDYFOIGaCmiWzJ8Vi2G/Rsu60qs1c=",
 			"v1.47.0": "h1:JOjX/Oci8K94QHddo+bbfya/Ai/nf6/dt9ZfrFNWSrM=",
+			"v1.48.0": "h1:iHfNaHEbGEuR+KbEI9A53POz65oqZN4Et+QcRma2iGk=",
 		},
 	},
 }
@@ -987,7 +993,7 @@ func setGoAutoSDKActivationSupport(
 	fieldOffsets[EmbeddedSDKActivationSupported] = uint64(0)
 	traceVersion, err := version.NewVersion(modules.versions["go.opentelemetry.io/otel/trace"])
 	if goAutoSDKActivationArchitectureSupported(elfFile) &&
-		err == nil && !traceVersion.LessThan(otelEmbeddedSDKMin) &&
+		err == nil && otelEmbeddedSDKVersions.Check(traceVersion) &&
 		activationModulesSupported(modules, goAutoSDKActivationModules[1:]) {
 		fieldOffsets[EmbeddedSDKActivationSupported] = uint64(1)
 	}

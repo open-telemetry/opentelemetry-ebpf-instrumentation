@@ -20,14 +20,14 @@ import (
 	"go.opentelemetry.io/obi/internal/rustabi"
 )
 
-const supportedMinorCount = 4
-
 var stableRelease = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 
 type releaseConfig struct {
 	Toolchains []string `json:"toolchains"`
 	Targets    []string `json:"targets"`
 	Rustls     []string `json:"rustls"`
+	Hyper      []string `json:"hyper"`
+	Tokio      []string `json:"tokio"`
 }
 
 type fixtureCase struct {
@@ -40,6 +40,8 @@ type fixtureCase struct {
 func (v releaseConfig) validate() error {
 	versions := slices.Clone(v.Toolchains)
 	versions = append(versions, v.Rustls...)
+	versions = append(versions, v.Hyper...)
+	versions = append(versions, v.Tokio...)
 	for _, version := range versions {
 		if !stableRelease.MatchString(version) {
 			return fmt.Errorf("invalid configured release %q", version)
@@ -53,12 +55,7 @@ func (v releaseConfig) validate() error {
 	return nil
 }
 
-func minorOf(version string) string {
-	return version[:strings.LastIndexByte(version, '.')]
-}
-
-// latestMinorReleases retains every stable patch in the newest supported minors.
-func latestMinorReleases(versions []string) []string {
+func stableReleases(versions []string) []string {
 	var releases []*goversion.Version
 	for _, text := range versions {
 		if !stableRelease.MatchString(text) {
@@ -70,20 +67,8 @@ func latestMinorReleases(versions []string) []string {
 		}
 	}
 	slices.SortFunc(releases, func(a, b *goversion.Version) int { return a.Compare(b) })
-	first, minors, previousMinor := len(releases), 0, ""
-	for first > 0 {
-		minor := minorOf(releases[first-1].String())
-		if minor != previousMinor {
-			if minors == supportedMinorCount {
-				break
-			}
-			minors++
-			previousMinor = minor
-		}
-		first--
-	}
-	result := make([]string, 0, len(releases)-first)
-	for _, version := range releases[first:] {
+	result := make([]string, 0, len(releases))
+	for _, version := range releases {
 		result = append(result, version.String())
 	}
 	return slices.Compact(result)
@@ -97,14 +82,19 @@ func latestToolchains(tags string) ([]string, error) {
 			versions = append(versions, strings.TrimPrefix(fields[1], "refs/tags/"))
 		}
 	}
-	latest := latestMinorReleases(versions)
+	latest := stableReleases(versions)
 	if len(latest) == 0 {
 		return nil, errors.New("rust release tags contain no stable compiler releases")
 	}
 	return latest[len(latest)-1:], nil
 }
 
-func registryReleases(reader io.Reader) ([]string, error) {
+func registryReleases(reader io.Reader, configured []string) ([]string, error) {
+	configured = stableReleases(configured)
+	if len(configured) == 0 {
+		return nil, errors.New("no configured stable library releases")
+	}
+
 	var versions []string
 	decoder := json.NewDecoder(reader)
 	for {
@@ -123,14 +113,16 @@ func registryReleases(reader io.Reader) ([]string, error) {
 			versions = append(versions, release.Version)
 		}
 	}
-	latest := latestMinorReleases(versions)
-	if len(latest) == 0 {
+	available := stableReleases(versions)
+	if len(available) == 0 {
 		return nil, errors.New("registry index contains no stable releases")
 	}
-	return latest, nil
+	// Keep the existing support floor and recorded releases, including any since yanked.
+	releases := stableReleases(append(available, configured...))
+	return releases[slices.Index(releases, configured[0]):], nil
 }
 
-func discoverLibrary(ctx context.Context, name string) ([]string, error) {
+func discoverLibrary(ctx context.Context, name string, configured []string) ([]string, error) {
 	if len(name) < 4 {
 		return nil, fmt.Errorf("unsupported registry name %q", name)
 	}
@@ -148,7 +140,7 @@ func discoverLibrary(ctx context.Context, name string) ([]string, error) {
 	if response.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("read %s releases: %s", name, response.Status)
 	}
-	return registryReleases(response.Body)
+	return registryReleases(response.Body, configured)
 }
 
 func rustlsCases(releases []string) []fixtureCase {
@@ -179,4 +171,17 @@ func selectCases(cases []fixtureCase, names []string) ([]fixtureCase, error) {
 		selected = append(selected, cases[index])
 	}
 	return selected, nil
+}
+
+func (v releaseConfig) cases() []fixtureCase {
+	cases := rustlsCases(v.Rustls)
+	for _, library := range []struct {
+		name     string
+		versions []string
+	}{{"hyper", v.Hyper}, {"tokio", v.Tokio}} {
+		for _, version := range library.versions {
+			cases = append(cases, fixtureCase{Name: library.name + "-" + version + "-default", Library: library.name, Version: version, Variant: "default"})
+		}
+	}
+	return cases
 }

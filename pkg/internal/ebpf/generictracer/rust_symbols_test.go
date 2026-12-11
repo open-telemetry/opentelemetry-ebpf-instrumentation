@@ -63,3 +63,64 @@ func TestRustSymbolSelection(t *testing.T) {
 		assert.False(t, ok, name)
 	}
 }
+
+func TestRustHyperQueueSymbols(t *testing.T) {
+	const channel = "http::request::Request<http_body_util::combinators::BoxBody<bytes::bytes::Bytes, hyper::error::Error>>, http::response::Response<hyper::body::incoming::Incoming>"
+	for name, want := range map[string]rustProbeKind{
+		"<hyper::client::dispatch::Sender<" + channel + ">>::try_send":                        rustHyperSend,
+		"<hyper::client::dispatch::Sender<" + channel + ">>::send":                            rustHyperSend,
+		"<hyper::client::dispatch::Receiver<" + channel + ">>::poll_recv":                     rustHyperReceive,
+		"<hyper::client::dispatch::Receiver<" + channel + "> as core::ops::drop::Drop>::drop": rustHyperDrop,
+		"core::ptr::drop_glue::<hyper::client::dispatch::Receiver<" + channel + ">>":          rustHyperDrop,
+		"core::ptr::drop_in_place::<hyper::client::dispatch::Receiver<" + channel + ">>":      rustHyperDrop,
+	} {
+		got, ok := rustSymbolKind(name)
+		assert.True(t, ok, name)
+		assert.Equal(t, want, got)
+		assert.Equal(t, channel, rustHyperChannel(name))
+	}
+	for _, name := range []string{
+		"<hyper::client::dispatch::UnboundedSender<" + channel + ">>::try_send",
+		"<hyper::client::dispatch::Receiver<" + channel + ">>::try_recv",
+		"<hyper::client::dispatch::Sender<u64, u64>>::send",
+		"<hyper::client::dispatch::Sender<http::request::Request<Missing",
+	} {
+		_, ok := rustSymbolKind(name)
+		assert.False(t, ok, name)
+	}
+}
+
+func TestRustHyperFallbackSymbols(t *testing.T) {
+	const body = "http_body_util::combinators::BoxBody<bytes::bytes::Bytes, hyper::error::Error>"
+	const channel = "http::request::Request<" + body + ">, http::response::Response<hyper::body::incoming::Incoming>"
+	const envelope = "hyper::client::dispatch::Envelope<" + channel + ">"
+	for name, want := range map[string]rustProbeKind{
+		"<tokio::sync::mpsc::unbounded::UnboundedReceiver<" + envelope + ">>::poll_recv":                                                                                                       rustHyperUnboundedReceive,
+		"<tokio::sync::mpsc::chan::Rx<" + envelope + ", tokio::sync::mpsc::unbounded::Semaphore>>::recv":                                                                                       rustHyperChannelReceive,
+		"<tokio::sync::mpsc::list::Rx<" + envelope + ">>::pop":                                                                                                                                 rustHyperListReceive,
+		"<hyper::proto::h1::dispatch::Dispatcher<hyper::proto::h1::dispatch::Client<" + body + ">, " + body + ", reqwest::connect::sealed::Conn, hyper::proto::h1::role::Client>>::poll_write": rustHyperWrite,
+		"<hyper::proto::h1::dispatch::Client<" + body + "> as hyper::proto::h1::dispatch::Dispatch>::poll_msg":                                                                                 rustHyperPollMessage,
+		"<tokio::sync::mpsc::chan::Rx<" + envelope + ", tokio::sync::mpsc::unbounded::Semaphore> as core::ops::drop::Drop>::drop":                                                              rustHyperChannelDrop,
+	} {
+		actual, ok := rustSymbolKind(name)
+		assert.True(t, ok, name)
+		assert.Equal(t, want, actual, name)
+		assert.Equal(t, channel, rustHyperChannel(name), name)
+	}
+	for _, name := range []string{
+		"<tokio::sync::mpsc::chan::Rx<" + envelope + ", tokio::sync::mpsc::bounded::Semaphore>>::recv",
+		"<tokio::sync::mpsc::list::Rx<u64>>::pop",
+		"<tokio::sync::mpsc::chan::Rx<" + envelope + ", tokio::sync::mpsc::unbounded::Semaphore>>::recv_many",
+		"<tokio::sync::mpsc::unbounded::UnboundedReceiver<" + envelope + ">>::try_recv",
+		"<hyper::proto::h1::dispatch::Dispatcher<hyper::proto::h1::dispatch::Server<S>, B, I, hyper::proto::h1::role::Server>>::poll_write",
+		"<hyper::proto::h1::dispatch::Client<" + body + "> as hyper::proto::h1::dispatch::Dispatch>::poll_msg::{closure#0}",
+	} {
+		_, ok := rustSymbolKind(name)
+		assert.False(t, ok, name)
+	}
+}
+
+func TestRustHyperChannelFunctionType(t *testing.T) {
+	const channel = "http::request::Request<app::Body<fn() -> bytes::Bytes>>, http::response::Response<hyper::body::Incoming>"
+	assert.Equal(t, channel, rustHyperChannel("<hyper::client::dispatch::Sender<"+channel+">>::send"))
+}

@@ -1,10 +1,16 @@
 file_format: definition/2
 metrics:
   - name: rpc.client.call.duration
+    annotations:
+      obi:
+        upstream_omits:
+          rpc.status_code: OBI v1 reports rpc.response.status_code
+        upstream_extras:
+          rpc.response.status_code: the status key used by existing OBI v1 consumers
     brief: OBI-emitted rpc.client.call.duration
     instrument: histogram
     unit: "s"
-    stability: release_candidate
+    stability: stable
     requirement_level: recommended
     attributes:
       - ref: error.type
@@ -26,10 +32,16 @@ metrics:
           conditionally_required: if the port was observed on the connection
 
   - name: rpc.server.call.duration
+    annotations:
+      obi:
+        upstream_omits:
+          rpc.status_code: OBI v1 reports rpc.response.status_code
+        upstream_extras:
+          rpc.response.status_code: the status key used by existing OBI v1 consumers
     brief: OBI-emitted rpc.server.call.duration
     instrument: histogram
     unit: "s"
-    stability: release_candidate
+    stability: stable
     requirement_level: recommended
     attributes:
       - ref: error.type

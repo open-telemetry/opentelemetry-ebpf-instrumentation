@@ -79,7 +79,7 @@ through language-specific library instrumentation documented later in this file.
 
 | Protocol | Versions | Methods or operations | Secure | Context propagation | Limitations |
 |:---------|:---------|:----------------------|:------:|:-------------------:|:------------|
-| HTTP | `1.0/1.1` | All | Yes | Yes | Without a runtime-specific injector, generic TLS inject uses TCP option kind 25 only between OBI instances. L7 proxies may drop it. Header inject works for plaintext. Java 11+ `HttpClient.send()` and `sendAsync()` support HTTPS HTTP/1.1 header injection through the OBI Java agent on compatible JDKs. See [Java HttpClient propagation](devdocs/java-httpclient-propagation.md). On kernels with `bpf_loop` support, incoming request headers are scanned up to 16 KiB across fragments. An application `traceparent` beyond the first 1 to 4 KiB of an outgoing request is not detected, so OBI adds a second one. See [HTTP/1 header scan window](devdocs/context-propagation.md#http1-header-scan-window). |
+| HTTP | `1.0/1.1` | All | Yes | Yes | Without a runtime-specific injector, generic TLS inject uses TCP option kind 25 only between OBI instances. L7 proxies may drop it. Header inject works for plaintext. Java 11+ `HttpClient.send()` and `sendAsync()` support HTTPS HTTP/1.1 header injection through the OBI Java agent on compatible JDKs. Apache HttpClient 4.3 and later 4.x releases support synchronous `execute()` with JSSE HTTPS HTTP/1.1 on the tested JDK 8/11/17/21 builds through the same agent and reservation gates. See [Java HttpClient propagation](devdocs/java-httpclient-propagation.md). On kernels with `bpf_loop` support, incoming request headers are scanned up to 16 KiB across fragments. An application `traceparent` beyond the first 1 to 4 KiB of an outgoing request is not detected, so OBI adds a second one. See [HTTP/1 header scan window](devdocs/context-propagation.md#http1-header-scan-window). |
 | HTTP | `2.0` | All | Yes | Yes | Network-level HPACK inject/extract on plaintext HTTP/2. Generic TLS cannot inject; extract still works if a peer injected. Huffman-encoded `traceparent` extract requires kernel `5.17+`. Go library instrumentation covers TLS inject via uprobes. On the generic path, about six streams that share one read or write are captured; extra streams are dropped instead of being reported with wrong values. See [devdocs/grpc-context-propagation.md](devdocs/grpc-context-propagation.md). |
 | gRPC | `1.0+` | All | Yes | Yes | Same HPACK path as HTTP/2. Long-lived connections started before OBI may use `*` for method names. Generic TLS cannot inject. Huffman extract requires kernel `5.17+`. Message body capture is not supported. |
 | MySQL | All | All | Yes | No | Prepared statements created before OBI started may miss query text. Connections opened before OBI started have no `db.namespace` until they next change database, and Go `database/sql` spans have none |
@@ -122,6 +122,7 @@ The following runtime and server baselines are currently documented or enforced 
 |:------------------|:---------|
 | Go applications | Go `1.17+` for library-level instrumentation |
 | Java applications | JDK `8+`; a JVM started with `-Xrs` or `-XX:+DisableAttachMechanism` is not instrumented by the injected agent unless it also sets `-XX:+StartAttachListener` (see [devdocs/runtimes/jvm.md](devdocs/runtimes/jvm.md)) |
+| .NET applications | ASP.NET Core and HttpClient on Linux `amd64`, .NET `7.0` through `10.0` for HTTP/1.1 tracing and HTTP/1.1 RED metrics over HTTP and HTTPS; runtime metrics require .NET `8+`. See [.NET instrumentation](#net-instrumentation) for scope and validation coverage. |
 | Node.js async-hooks context propagation | Node.js `12.17+`, excluding `13.0`–`13.9` |
 | Node.js manual span capture | Opt-in; Node.js `14.0+` because the span bridge uses nullish coalescing; Node.js inspector must be reachable; the application must not register an OpenTelemetry SDK. See [devdocs/nodejs-manual-spans.md](devdocs/nodejs-manual-spans.md) |
 | Python asyncio context propagation | GIL-enabled, 64-bit CPython `3.9` through `3.14`, using the default asyncio loop or `uvloop`; free-threaded builds are unsupported |
@@ -135,6 +136,38 @@ deterministic container-level precedence rule for that process tree.
 
 Additional language families may be instrumented through network-level tracing, but are not listed here unless the
 repository documents a concrete runtime or library compatibility baseline.
+
+### .NET Instrumentation
+
+OBI supports ASP.NET Core (Kestrel) and HttpClient applications on Linux `amd64`
+with .NET `7.0`, `8.0`, `9.0`, and `10.0` for the features below.
+
+| Feature | .NET versions | Validated scope |
+|:--------|:--------------|:--------------------|
+| HTTP/1.1 RED metrics over HTTP and HTTPS | `7.0`, `8.0`, `9.0`, `10.0` | Successful requests and HTTP 500 counts and duration; HTTP route templates for plaintext requests |
+| HTTP/1.1 request tracing and context propagation | `7.0`, `8.0`, `9.0`, `10.0` | Server/client parentage across asynchronous calls, concurrent requests, and retries, with header injection enabled and disabled |
+| Runtime metrics (experimental) | `8.0`, `9.0`, `10.0` | Prometheus and OTLP output compared with managed reference values |
+
+Request tracing and RED metrics use the generic tracer. The
+[runtime requirements](#runtime-requirements) and
+[protocol limitations](#protocol-instrumentation) apply, including TLS capture
+and context propagation restrictions. The qualified asynchronous propagation
+path requires an incoming `traceparent` that ASP.NET Core propagates through
+HttpClient. Validation supplied this header on plaintext HTTP/1.1 requests and
+verified a single outgoing `traceparent` with correct server/client span parentage.
+This does not establish asynchronous correlation without an incoming
+context, HTTPS header injection, or HTTP/2 propagation support for .NET.
+
+Application validation used ASP.NET runtime versions `7.0.20`, `8.0.27`,
+`9.0.23`, and `10.0.16` on Linux `amd64`. It does not
+establish a .NET-specific version guarantee for other runtime versions,
+architectures, networking libraries, or Mono. .NET Framework applications
+running on Windows are outside OBI's Linux-only platform support.
+
+Runtime metrics have separate requirements: the collector accepts .NET `8+`
+on Linux with diagnostic IPC enabled and accessible to OBI. Versions below 8
+are skipped, and compatibility with versions after 10 is not guaranteed.
+See the [.NET runtime metrics reference](devdocs/runtimes/dotnet.md#requirements-and-limitations).
 
 ### Go Library Instrumentation
 
@@ -174,8 +207,8 @@ All three canonical, unreplaced modules must be present in the inspected executa
 | `go.opentelemetry.io/otel/trace` | `>= v1.33.0` |
 
 Each OBI release recognizes module versions that were available and validated when that release was built. The current
-allowlist recognizes `go.opentelemetry.io/auto/sdk` `v1.1.0`, `v1.2.0`, and `v1.2.1`, plus the exact `.0` releases of
-`go.opentelemetry.io/otel` and `go.opentelemetry.io/otel/trace` from `v1.33.0` through `v1.46.0`. A module version
+allowlist recognizes `go.opentelemetry.io/auto/sdk` `v1.1.0`, `v1.2.0`, `v1.2.1`, and `v1.2.2`, plus the exact `.0` releases of
+`go.opentelemetry.io/otel` and `go.opentelemetry.io/otel/trace` from `v1.33.0` through `v1.48.0`. A module version
 released later requires a newer OBI release that recognizes its canonical checksum.
 
 OBI checks the modules independently. A missing module or checksum, a noncanonical checksum, any replacement of one
@@ -212,7 +245,8 @@ allowlist.
 OBI also activates the Auto SDK embedded in `go.opentelemetry.io/otel/trace` for
 provider lookups from empty contexts and non-recording local or remote span contexts.
 It accepts canonical, unreplaced `otel` and `otel/trace` modules at the exact `.0`
-releases from `v1.35.0` through `v1.46.0`; the external `auto/sdk` module is optional.
+releases from `v1.35.0` through `v1.47.0`. The external `auto/sdk` module is optional.
+In `otel/trace` v1.48.0 the embedded SDK changed its hook order, so OBI skips embedded activation for that version.
 Activation requires the embedded capture symbols and offsets, `amd64` or `arm64`,
 and the same user-memory write permissions and payload limits described above.
 CI covers Go `1.26` and `1.27`, both architectures, and both SDK activation orders.
@@ -259,7 +293,7 @@ OBI currently documents the following asynchronous or runtime-specific context p
 | Java thread pool | Java | JDK `8+` | Parent lookup walks up to 3 thread-nesting levels | Stable |
 | Java virtual threads | Java | JDK `21+` | Log enrichment is skipped for requests handled on virtual threads | Stable |
 | Python asyncio | Python | GIL-enabled, 64-bit CPython `3.9` through `3.14` | Free-threaded builds are unsupported; `asyncio.start_server()` is not correlated under uvloop; mutated contexts and cancelled `to_thread` tasks may lose correlation | Stable |
-| Tokio tasks | Rust | rustc `1.97+`; Tokio `1.51`–`1.54` | Off by default; enable with `capture.runtimes.rust.enabled` (Config v2). Requires retained task symbols. See [Rust runtime](devdocs/rust.md) | Experimental |
+| Tokio tasks and Hyper HTTP handoff | Rust | rustc `1.97+`; Tokio `1.51`–`1.54`; Hyper `1.10`–`1.13` | Off by default; enable with `capture.runtimes.rust.enabled` (Config v2). Requires retained task symbols. See [Rust runtime](devdocs/rust.md) | Experimental |
 | Rustls plaintext | Rust | rustc `1.97+`; recorded Rustls `0.20`–`0.23` layouts | Uses the same Rust opt-in. Requires retained Rustls symbols and unambiguous library layouts. HTTP/1 and HTTP/2 capture; no HTTPS header insertion. See [Rustls capture](devdocs/rust.md#rustls-plaintext-capture) | Experimental |
 
 ## Payload Capture

@@ -3,7 +3,11 @@ services:
     build:
       context: ../../..
       dockerfile: internal/test/integration/components/dotnet_httpclient_traceparent/Dockerfile
-    image: hatest-dotnet-httpclient-traceparent
+      args:
+        DOTNET_VERSION: ${DOTNET_VERSION:-8.0}
+        DOTNET_SDK_IMAGE: ${DOTNET_SDK_IMAGE:-mcr.microsoft.com/dotnet/sdk:8.0@sha256:ebecce75fb42c4c14db108f88054d20a93b0b9e6dfbacad56c8f744c342cf9ef}
+        DOTNET_ASPNET_IMAGE: ${DOTNET_ASPNET_IMAGE:-mcr.microsoft.com/dotnet/aspnet:8.0@sha256:93154e00cb227f2fad30724455ecd1e77f46afc9a0273590af652ac220664e54}
+    image: hatest-dotnet-httpclient-traceparent-${DOTNET_VERSION:-8.0}
     environment:
       OTEL_SERVICE_NAME: dotnet-httpclient
       DOWNSTREAM_URL: http://downstream:8086

@@ -1,9 +1,6 @@
-# Cloud resource entities OBI's contrib detectors populate. The EC2 / Azure VM /
-# GCP detectors (pkg/metadata) set cloud.* and the GCE-specific gcp.gce.*
-# keys; which appear depends on the environment, so importing the whole entity
-# keeps live-check tolerant of the detector's output without
-# --include-unreferenced. Every attribute in these two entities is one a
-# detector actually emits.
+# The EC2, Azure VM and GCP detectors in pkg/metadata set cloud.* attributes
+# on target.info. The GCP detector also sets gcp.gce.* attributes, so import
+# the GCE instance entity for live-check.
 #
 # The host.* / os.* keys the detectors emit (host.id/name/type, host.image.id,
 # os.type, os.version) are enumerated individually on the target.info carriers
@@ -26,5 +23,4 @@ file_format: definition/2
 
 imports:
   entities:
-    - cloud
-    - gcp.gce
+    - gcp.gce.instance

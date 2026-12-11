@@ -42,6 +42,7 @@ const (
 	GroupStatsGeoIP
 )
 
+// Has reports whether any bit of groups is set, not whether all of them are.
 func (e *AttrGroups) Has(groups AttrGroups) bool {
 	return *e&groups != 0
 }
@@ -396,6 +397,16 @@ func getDefinitions(
 		extraGroupAttributes[GroupServerInfo],
 	)
 
+	httpServerInfo := NewAttrReportGroup(
+		false,
+		nil,
+		map[attr.Name]Default{
+			attr.ServerAddr: false,
+			attr.ServerPort: false,
+		},
+		extraGroupAttributes[GroupServerInfo],
+	)
+
 	httpClientInfo := NewAttrReportGroup(
 		false,
 		nil,
@@ -455,20 +466,20 @@ func getDefinitions(
 			SubGroups: []*AttrReportGroup{&networkInterZone, &networkInterZoneCIDR, &networkGeoIP, &networkInterZoneKube},
 		},
 		HTTPServerDuration.Section: {
-			SubGroups: []*AttrReportGroup{&appAttributes, &httpCommon, &httpRoutes, &serverInfo},
+			SubGroups: []*AttrReportGroup{&appAttributes, &httpCommon, &httpRoutes, &httpServerInfo},
 			Attributes: map[attr.Name]Default{
 				attr.HTTPUrlPath: false,
 				attr.ClientAddr:  false,
 			},
 		},
 		HTTPServerRequestSize.Section: {
-			SubGroups: []*AttrReportGroup{&appAttributes, &httpCommon, &httpRoutes, &serverInfo},
+			SubGroups: []*AttrReportGroup{&appAttributes, &httpCommon, &httpRoutes, &httpServerInfo},
 			Attributes: map[attr.Name]Default{
 				attr.NetworkProtocolVersion: true,
 			},
 		},
 		HTTPServerResponseSize.Section: {
-			SubGroups: []*AttrReportGroup{&appAttributes, &httpCommon, &httpRoutes, &serverInfo},
+			SubGroups: []*AttrReportGroup{&appAttributes, &httpCommon, &httpRoutes, &httpServerInfo},
 			Attributes: map[attr.Name]Default{
 				attr.NetworkProtocolVersion: true,
 			},
@@ -1164,6 +1175,8 @@ func DBResponseErrorAttr(optionalAttrs map[attr.Name]struct{}, description strin
 	return []attribute.KeyValue{attribute.Key(attr.DBResponseError).String(description)}
 }
 
+// AppendUniqueNames returns base followed by extra, keeping only the first
+// occurrence of each name, in order.
 func AppendUniqueNames(base []attr.Name, extra []attr.Name) []attr.Name {
 	seen := make(map[attr.Name]struct{}, len(base)+len(extra))
 	out := make([]attr.Name, 0, len(base)+len(extra))

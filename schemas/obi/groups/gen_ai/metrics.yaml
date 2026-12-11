@@ -28,6 +28,10 @@ metrics:
           conditionally_required: if `server.address` is set
 
   - name: gen_ai.client.token.usage
+    annotations:
+      obi:
+        upstream: none
+        upstream_reason: OBI v1 retains a single histogram with a token-type dimension. GenAI now defines separate input and output metrics.
     brief: OBI-emitted gen_ai.client.token.usage
     instrument: histogram
     unit: "{token}"

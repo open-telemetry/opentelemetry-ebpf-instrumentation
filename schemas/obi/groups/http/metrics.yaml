@@ -142,9 +142,9 @@ metrics:
       - ref: network.protocol.version
         requirement_level: recommended
       - ref: server.address
-        requirement_level: recommended
+        requirement_level: opt_in
       - ref: server.port
-        requirement_level: recommended
+        requirement_level: opt_in
       - ref: url.scheme
         requirement_level:
           conditionally_required: if the front end reported a scheme, and the params frame carrying it was captured whole
@@ -194,9 +194,9 @@ metrics:
       - ref: network.protocol.version
         requirement_level: opt_in
       - ref: server.address
-        requirement_level: recommended
+        requirement_level: opt_in
       - ref: server.port
-        requirement_level: recommended
+        requirement_level: opt_in
       - ref: url.scheme
         requirement_level:
           conditionally_required: if the front end reported a scheme, and the params frame carrying it was captured whole
@@ -227,9 +227,9 @@ metrics:
       - ref: network.protocol.version
         requirement_level: recommended
       - ref: server.address
-        requirement_level: recommended
+        requirement_level: opt_in
       - ref: server.port
-        requirement_level: recommended
+        requirement_level: opt_in
       - ref: url.scheme
         requirement_level:
           conditionally_required: if the front end reported a scheme, and the params frame carrying it was captured whole

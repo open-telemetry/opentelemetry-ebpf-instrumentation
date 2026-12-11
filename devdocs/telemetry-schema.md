@@ -110,6 +110,28 @@ published, immutable schema.
 The release owner drains this list into the release notes at release prep, and leaves the
 section empty once drained.
 
+- OBI uses the core semantic conventions v1.45.0 and GenAI conventions v0.1.0.
+  The RPC client and server call-duration histograms and `rpc.system.name` are now stable.
+  Existing queries can keep using `rpc.response.status_code`, `messaging.system` and
+  the existing GenAI token attributes. The Go SDK reports `telemetry.sdk.version=v1.48.0`.
+- **Security fix in the OBI v1 minor release.** The Go SDK v1.48.0 update changes
+  how OTLP trace and metric exporters resolve conflicting environment settings.
+  Previously, `OTEL_EXPORTER_OTLP_INSECURE=true` could send telemetry and
+  authentication headers in plaintext even with an `https://` endpoint.
+  Now the scheme in `OTEL_EXPORTER_OTLP_ENDPOINT` selects the transport.
+  An `https://` endpoint uses TLS and an `http://` endpoint uses plaintext.
+  The same rule applies to signal-specific `OTEL_EXPORTER_OTLP_{TRACES,METRICS}_{ENDPOINT,INSECURE}`
+  variables. Explicit SDK options still take precedence.
+  Before upgrading, change any `http://` endpoint that relied on `INSECURE=false`
+  to `https://` to keep using TLS. An `https://` endpoint pointing to a
+  plaintext-only collector will stop exporting. Enable TLS on the collector or
+  set an explicit `http://` URL if plaintext is intentional. With plaintext,
+  telemetry and headers are unencrypted in transit.
+  The OBI SIG accepted this breaking transport fix for a minor release under
+  the [OpenTelemetry security exception](https://opentelemetry.io/docs/specs/otel/versioning-and-stability/#security-related-changes).
+  See the [versioning decision](https://github.com/open-telemetry/opentelemetry-specification/pull/5357)
+  and [Go exporter fix](https://github.com/open-telemetry/opentelemetry-go/pull/9273).
+
 - Parsed HTTP spans accept `http` and `https` from the full-parser URL; other or missing
   schemes fall back to the captured TLS flag. `url.scheme` on HTTP client and server spans
   and their corresponding HTTP metrics changes when the parsed URL has a non-HTTP(S) scheme;
@@ -190,6 +212,14 @@ section empty once drained.
 - MongoDB legacy `OP_QUERY` and `OP_GET_MORE` requests now add client spans and
   `db.client.operation.duration` series, with `OP_REPLY` used for duration and outcome.
   Replyless legacy writes and cursor kills are skipped. See [MongoDB](protocols/tcp/mongodb.md).
+- `server.address` and `server.port` are now opt-in on `http.server.request.duration`,
+  `http.server.request.body.size`, and `http.server.response.body.size`. By default, OTLP
+  aggregates these histograms across server addresses and ports, and Prometheus omits the
+  `server_address` and `server_port` labels. To restore the previous dimensions in both
+  exporters, include `server.address` and `server.port` for `"http.server.*"` under
+   `attributes.select` (`extensions.obi.capture.attributes.select` in Config v2).
+   When creating an `include` list, also list every default dimension you want to retain:
+   an include-only selection replaces the defaults rather than extending them.
 - HTTP server spans and metrics now derive `server.address` from the captured HTTP request
   host, without its port, instead of the resolved service name. When the request host is
   unavailable, the OTLP attribute is omitted and the Prometheus label is empty.
@@ -263,6 +293,15 @@ section empty once drained.
   flows where either peer has no known zone, such as traffic to external addresses. Those
   series, with an empty `src.zone` or `dst.zone`, disappear; their bytes are still in
   `obi.network.flow.bytes`.
+- On Kubernetes, `obi.stat.tcp.io` (`obi_stat_tcp_io_bytes_total` in Prometheus) from pods with
+  `hostNetwork: true`, OBI included, carries the pod's `k8s.src.*` and `service.*` values
+  instead of the node's, or instead of none when the socket's source address matches no object:
+  a CNI gateway address towards a pod on the same node, a loopback address (kube-apiserver to
+  etcd) or a link-local one (node-local DNS). Those series move to the pod, and with
+  `drop_external` the ones that had no labels are now exported; attribute keys are
+  unchanged, and the other stat metrics and network flows still report the node. See "Kubernetes
+  source of hostNetwork pods" in [metrics.md](metrics.md). With an external `k8s-cache`, it
+  needs a `k8s-cache` of the same release.
 
 ## Hosting notes
 

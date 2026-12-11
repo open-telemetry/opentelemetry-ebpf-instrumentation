@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pelletier/go-toml/v2"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 
@@ -22,7 +23,7 @@ import (
 func testBuilder(tb testing.TB) cargoBuilder {
 	tb.Helper()
 	root := tb.TempDir()
-	for _, path := range []string{versionsPath, dependenciesPath, fixturePath + "/Cargo.toml", fixturePath + "/library.rs"} {
+	for _, path := range []string{versionsPath, dependenciesPath, fixturePath + "/Cargo.toml", fixturePath + "/library.rs", offsetsDir + "/hyper/Cargo.toml", offsetsDir + "/hyper/library.rs", offsetsDir + "/tokio/Cargo.toml", offsetsDir + "/tokio/library.rs"} {
 		require.NoError(tb, copyFile(filepath.Join("../..", path), filepath.Join(root, path)))
 	}
 	return cargoBuilder{root: root, work: tb.TempDir(), offline: true, log: io.Discard}
@@ -176,4 +177,59 @@ printf '# refreshed\n' > "${manifest%/*}/Cargo.lock"
 	lock, err := os.ReadFile(filepath.Join(filepath.Dir(manifest), "Cargo.lock"))
 	require.NoError(t, err)
 	require.Equal(t, "# refreshed\n", string(lock))
+}
+
+func TestHandoffFixturesUseIndependentSnapshots(t *testing.T) {
+	builder := testBuilder(t)
+	t.Setenv("PATH", t.TempDir())
+	var versions releaseConfig
+	require.NoError(t, readJSON(filepath.Join(builder.root, versionsPath), &versions))
+	libraries := map[string]bool{}
+	for _, c := range versions.cases() {
+		if c.Library == "rustls" {
+			continue
+		}
+		libraries[c.Library] = true
+		t.Run(c.Name, func(t *testing.T) {
+			manifest, err := builder.prepare(t.Context(), c, "1.100.1", prepareOptions{})
+			require.NoError(t, err)
+			data, err := os.ReadFile(manifest)
+			require.NoError(t, err)
+			require.Contains(t, string(data), c.Library+" = { version = \"="+c.Version+"\"")
+			require.Contains(t, string(data), "name = \""+c.Library+"-offsets\"")
+			require.NotContains(t, string(data), "reqwest")
+			require.NotContains(t, string(data), "rustls")
+		})
+	}
+	require.Contains(t, libraries, "hyper", "Hyper snapshot cases must not be empty")
+	require.Contains(t, libraries, "tokio", "Tokio snapshot cases must not be empty")
+}
+
+func TestIntegrationFixturesHaveHandoffOffsets(t *testing.T) {
+	database, err := rustabi.Load(filepath.Join("../..", offsetsPath))
+	require.NoError(t, err)
+	for _, fixture := range []string{"rusttokiotest", "rust-hyper-handoff"} {
+		t.Run(fixture, func(t *testing.T) {
+			path := filepath.Join("../../internal/test/integration/components", fixture, "Cargo.lock")
+			data, err := os.ReadFile(path)
+			require.NoError(t, err)
+			var lock struct {
+				Packages []struct{ Name, Version string } `toml:"package"`
+			}
+			require.NoError(t, toml.Unmarshal(data, &lock))
+			crates := map[string][]string{}
+			for _, pkg := range lock.Packages {
+				if pkg.Name == "hyper" || pkg.Name == "tokio" {
+					crates[pkg.Name] = append(crates[pkg.Name], pkg.Version)
+				}
+			}
+			for _, arch := range []string{"amd64", "arm64"} {
+				t.Run(arch, func(t *testing.T) {
+					layout, err := rustabi.SelectHyperLayouts(rustabi.Build{Arch: arch, Rustc: "1.99.0", Crates: crates}, database)
+					require.NoError(t, err, "fixture dependency updates require recorded Hyper and Tokio offsets")
+					require.NotNil(t, layout)
+				})
+			}
+		})
+	}
 }

@@ -37,6 +37,17 @@ static __always_inline int handle_buf_with_args(void *ctx, bool use_bpf_loop) {
         return 0;
     }
 
+    if (g_bpf_java_http1_enabled && args->protocols.http && args->ssl &&
+        args->direction == TCP_SEND) {
+        http_info_t *writing = bpf_map_lookup_elem(&ongoing_http, &args->pid_conn);
+        if (writing && writing->type == k_event_type_http_client &&
+            writing->java_http1_request_id && still_reading(writing) &&
+            !java_http1_request_id(&args->pid_conn)) {
+            // An active Java write scope owns these bytes before any protocol sniffing.
+            return append_http1_request_buffer(ctx, args, writing);
+        }
+    }
+
     if (http1_header_scan_enabled(args, use_bpf_loop)) {
         http1_header_scan_t *scan = bpf_map_lookup_elem(&http1_header_scans, &args->pid_conn);
         http_info_t *info = scan ? bpf_map_lookup_elem(&ongoing_http, &args->pid_conn) : NULL;

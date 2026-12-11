@@ -1,0 +1,17 @@
+# Copyright The OpenTelemetry Authors
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "rust-hyper-handoff"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+axum = "=0.8.9"
+reqwest = { version = "=0.13.4", default-features = false, features = ["json", "query"] }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "=1.54.1", features = ["full"] }
+
+[profile.release]
+debug = 0
+strip = "debuginfo"

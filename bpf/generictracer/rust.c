@@ -6,9 +6,15 @@
 #include <bpfcore/vmlinux.h>
 #include <bpfcore/bpf_tracing.h>
 
-#include <common/rust_task.h>
 #include <common/preempt_guard.h>
+#include <common/rust_abi.h>
+#include <common/rust_task.h>
+
+#include <generictracer/maps/rust_hyper.h>
+#include <generictracer/rust_hyper.h>
+
 #include <pid/valid_pid.h>
+
 #include <shared/obi_ctx.h>
 
 // Returns the worker's poll state, creating it the first time the worker runs a task.
@@ -83,7 +89,7 @@ int GUARDED_PROG(obi_rust_task_poll, struct pt_regs *, ctx) {
 }
 
 // Leave the polled task and restore the enclosing task's context. At the outermost
-// return, clear the worker spawn state before another task runs.
+// return, clear worker scopes whose return probes may have been skipped by unwinding.
 SEC("uretprobe/rust:tokio_poll")
 int GUARDED_PROG(obi_rust_task_poll_ret, struct pt_regs *, ctx) {
     (void)ctx;
@@ -102,6 +108,16 @@ int GUARDED_PROG(obi_rust_task_poll_ret, struct pt_regs *, ctx) {
 
     if (!thread->depth) {
         thread->spawn_depth = 0;
+        if (thread->hyper_handoff) {
+            if (thread->hyper_write_depth) {
+                bpf_dbg_printk("hyp reset writer depth=%u", thread->hyper_write_depth);
+            }
+            thread->hyper_write_depth = 0;
+            thread->hyper_write_task_depth = 0;
+            thread->hyper_handoff = 0;
+            bpf_map_delete_elem(&rust_hyper_sends, &id);
+            bpf_map_delete_elem(&rust_hyper_receives, &id);
+        }
     }
 
     rust_publish_polled_context(id, thread);
@@ -207,6 +223,176 @@ int GUARDED_PROG(obi_rust_task_dealloc, struct pt_regs *, ctx) {
     if (rust_process_instrumented(id)) {
         bpf_dbg_printk("rust task dealloc task=%llx", key.addr);
         bpf_map_delete_elem(&rust_task_context, &key);
+    }
+
+    return 0;
+}
+
+/**
+Rust Hyper support. This sort of complements the Tokio support for handling
+handoff between workers when the HTTP client is shared among multiple Tokio
+workers.
+*/
+
+// Save context before the sole HTTP sender can publish its next queued request.
+SEC("uprobe/rust:hyper_send")
+int GUARDED_PROG(obi_rust_hyper_send, struct pt_regs *, ctx) {
+    const u64 id = bpf_get_current_pid_tgid();
+
+    bpf_dbg_printk("=== uprobe/hyper_send id=%llx ===", id);
+
+    const rust_hyper_offsets_t *offsets = rust_hyper_config(id);
+
+    if (offsets) {
+        const u64 self = rust_sret_arg1(ctx);
+        rust_hyper_send_begin(id, self, offsets);
+    }
+
+    return 0;
+}
+
+// Remove the provisional snapshot if Hyper rejected the send before reserving a slot.
+SEC("uretprobe/rust:hyper_send")
+int GUARDED_PROG(obi_rust_hyper_send_ret, struct pt_regs *, ctx) {
+    (void)ctx;
+    const u64 id = bpf_get_current_pid_tgid();
+    bpf_dbg_printk("=== uprobe/hyper_send ret id=%llx ===", id);
+
+    rust_hyper_send_end(id);
+    return 0;
+}
+
+// Snapshot the receive position during normal Hyper dispatch.
+SEC("uprobe/rust:hyper_receive")
+int GUARDED_PROG(obi_rust_hyper_receive, struct pt_regs *, ctx) {
+    const u64 id = bpf_get_current_pid_tgid();
+    bpf_dbg_printk("=== uprobe/hyper_receive id=%llx ===", id);
+
+    const rust_hyper_offsets_t *offsets = rust_hyper_config(id);
+    if (offsets) {
+        const u64 self = rust_sret_arg1(ctx);
+        rust_hyper_receive_begin(id, self, offsets->receiver_pointer, offsets);
+    }
+
+    return 0;
+}
+
+// A bumped counter identifies the consumed request without inspecting its generic payload.
+// Tokio queue keeps a counter of how many messages the receiver has consumed.
+SEC("uretprobe/rust:hyper_receive")
+int GUARDED_PROG(obi_rust_hyper_receive_ret, struct pt_regs *, ctx) {
+    (void)ctx;
+    const u64 id = bpf_get_current_pid_tgid();
+    bpf_dbg_printk("=== uprobe/hyper_receive ret id=%llx ===", id);
+
+    rust_hyper_receive_end(id);
+    rust_refresh_thread_context(id);
+
+    return 0;
+}
+
+// Retire the channel HTTP identity before the allocation can be reused.
+SEC("uprobe/rust:hyper_drop")
+int GUARDED_PROG(obi_rust_hyper_drop, struct pt_regs *, ctx) {
+    const u64 id = bpf_get_current_pid_tgid();
+    bpf_dbg_printk("=== uprobe/hyper_drop id=%llx ===", id);
+
+    const rust_hyper_offsets_t *offsets = rust_hyper_config(id);
+    if (offsets) {
+        // Param 1 here, since drop returns (), there's no return buffer taking up a register
+        rust_hyper_drop(id, PT_REGS_PARM1(ctx), offsets->receiver_pointer);
+    }
+
+    return 0;
+}
+
+// poll_msg or poll_write brackets request dispatch when Hyper poll_recv was inlined.
+SEC("uprobe/rust:hyper_write")
+int GUARDED_PROG(obi_rust_hyper_write, struct pt_regs *, ctx) {
+    (void)ctx;
+    const u64 id = bpf_get_current_pid_tgid();
+    bpf_dbg_printk("=== uprobe/hyper_write id=%llx ===", id);
+
+    if (rust_hyper_config(id)) {
+        rust_hyper_write_begin(id);
+    }
+
+    return 0;
+}
+
+// Stop accepting lower queue reads as requests when the writer yields or finishes.
+SEC("uretprobe/rust:hyper_write")
+int GUARDED_PROG(obi_rust_hyper_write_ret, struct pt_regs *, ctx) {
+    (void)ctx;
+    const u64 id = bpf_get_current_pid_tgid();
+    bpf_dbg_printk("=== uprobe/hyper_write ret id=%llx ===", id);
+
+    rust_hyper_write_end(id);
+
+    return 0;
+}
+
+// First receive fallback: Tokio's public unbounded receiver of Hyper envelopes.
+SEC("uprobe/rust:hyper_unbounded_receive")
+int GUARDED_PROG(obi_rust_hyper_unbounded_receive, struct pt_regs *, ctx) {
+    const u64 id = bpf_get_current_pid_tgid();
+    const rust_hyper_offsets_t *offsets = rust_hyper_config(id);
+
+    bpf_dbg_printk("=== uprobe/hyper_unbounded_receive id=%llx ===", id);
+
+    if (offsets && rust_hyper_receiving_request(id)) {
+        const u64 self = rust_sret_arg1(ctx);
+        rust_hyper_receive_begin(id, self, offsets->unbounded_receiver_pointer, offsets);
+    }
+
+    return 0;
+}
+
+// Second receive fallback: the channel receiver retained in optimized reqwest builds.
+SEC("uprobe/rust:hyper_channel_receive")
+int GUARDED_PROG(obi_rust_hyper_channel_receive, struct pt_regs *, ctx) {
+    const u64 id = bpf_get_current_pid_tgid();
+    const rust_hyper_offsets_t *offsets = rust_hyper_config(id);
+
+    bpf_dbg_printk("=== uprobe/hyper_channel_receive id=%llx ===", id);
+
+    if (offsets && rust_hyper_receiving_request(id)) {
+        const u64 self = rust_sret_arg1(ctx);
+
+        rust_hyper_receive_begin(id, self, offsets->channel_receiver_pointer, offsets);
+    }
+
+    return 0;
+}
+
+// Last receive fallback: the queue pop, using only list bookkeeping, never its payload.
+SEC("uprobe/rust:hyper_list_receive")
+int GUARDED_PROG(obi_rust_hyper_list_receive, struct pt_regs *, ctx) {
+    const u64 id = bpf_get_current_pid_tgid();
+    const rust_hyper_offsets_t *offsets = rust_hyper_config(id);
+
+    bpf_dbg_printk("=== uprobe/hyper_list_receive id=%llx ===", id);
+
+    if (!offsets || !rust_hyper_receiving_request(id)) {
+        return 0;
+    }
+
+    const u64 self = rust_sret_arg1(ctx);
+    const u64 sender = rust_sret_arg2(ctx);
+
+    rust_hyper_list_receive_begin(id, self, sender, offsets);
+    return 0;
+}
+
+// Tokio receiver destruction retires the channel if Hyper's drop hook was inlined.
+SEC("uprobe/rust:hyper_channel_drop")
+int GUARDED_PROG(obi_rust_hyper_channel_drop, struct pt_regs *, ctx) {
+    const u64 id = bpf_get_current_pid_tgid();
+    bpf_dbg_printk("=== uprobe/hyper_channel_drop id=%llx ===", id);
+    const rust_hyper_offsets_t *offsets = rust_hyper_config(id);
+
+    if (offsets) {
+        rust_hyper_drop(id, PT_REGS_PARM1(ctx), offsets->channel_receiver_pointer);
     }
 
     return 0;

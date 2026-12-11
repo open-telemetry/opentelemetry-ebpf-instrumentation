@@ -55,7 +55,7 @@ func parseOptions(args []string, stderr io.Writer) (options, error) {
 	flags.BoolVar(&opts.list, "list-cases", false, "print configured toolchains and fixture cases as JSON")
 	flags.StringVar(&opts.binary, "binary", "", "inspect an existing Rust executable containing DWARF")
 	flags.StringVar(&opts.output, "output", offsetsPath, "offset database")
-	flags.StringVar(&opts.variant, "variant", "", "known Rustls feature variant for -binary (otherwise unclassified)")
+	flags.StringVar(&opts.variant, "variant", "", "known library feature variant for -binary (otherwise unclassified)")
 	flags.StringVar(&opts.work, "work-dir", "", "directory for Cargo builds")
 	flags.Func("toolchains", "comma-separated compiler releases", func(s string) error {
 		opts.toolchains = strings.Split(s, ",")
@@ -71,7 +71,7 @@ func parseOptions(args []string, stderr io.Writer) (options, error) {
 	})
 	flags.BoolVar(&opts.offline, "offline", false, "use installed compilers and cached Cargo dependencies")
 	flags.DurationVar(&opts.maxDuration, "max-duration", 0, "stop after this duration, preserving completed measurements (0 means unlimited)")
-	flags.BoolVar(&opts.cleanBuilds, "clean-builds", false, "discard Rustls build artifacts and generated fixture directories to bound disk use")
+	flags.BoolVar(&opts.cleanBuilds, "clean-builds", false, "discard library build artifacts and generated fixture directories to bound disk use")
 	flags.BoolVar(&opts.force, "force", false, "remeasure recorded fixtures and replace their offsets")
 	flags.BoolVar(&opts.refreshLocks, "refresh-locks", false, "refresh dependency snapshots")
 	if err := flags.Parse(args); err != nil {
@@ -118,7 +118,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return json.NewEncoder(stdout).Encode(struct {
 			releaseConfig
 			Cases []fixtureCase `json:"cases"`
-		}{versions, rustlsCases(versions.Rustls)})
+		}{versions, versions.cases()})
 	}
 	if opts.work == "" {
 		opts.work, err = os.MkdirTemp("", "obi-rust-offsets-")

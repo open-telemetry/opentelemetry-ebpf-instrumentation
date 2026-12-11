@@ -22,7 +22,7 @@ import (
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/otel/attribute"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-	semconv "go.opentelemetry.io/otel/semconv/v1.41.0"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 	"go.opentelemetry.io/otel/trace"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app/request"
@@ -35,6 +35,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/export/otel/idgen"
 	"go.opentelemetry.io/obi/pkg/export/otel/otelcfg"
 	"go.opentelemetry.io/obi/pkg/export/otel/tracesgen"
+	obiconv "go.opentelemetry.io/obi/pkg/internal/semconv"
 	"go.opentelemetry.io/obi/pkg/internal/sqlprune"
 	"go.opentelemetry.io/obi/pkg/metadata"
 	"go.opentelemetry.io/obi/pkg/pipe/global"
@@ -542,7 +543,7 @@ func TestGenerateTracesAttributes(t *testing.T) {
 		ensureTraceStrAttr(t, attrs, attribute.Key(attr.DBOperation), "SELECT")
 		ensureTraceStrAttr(t, attrs, attribute.Key(attr.DBCollectionName), "credentials")
 		ensureTraceStrAttr(t, attrs, attribute.Key(attr.DBSystemName), "other_sql")
-		ensureTraceStrAttr(t, attrs, semconv.ServicePeerNameKey, "postgresql")
+		ensureTraceStrAttr(t, attrs, attr.ServicePeerName.OTEL(), "postgresql")
 		ensureTraceAttrNotExists(t, attrs, attribute.Key(attr.DBQueryText))
 	})
 
@@ -565,7 +566,7 @@ func TestGenerateTracesAttributes(t *testing.T) {
 		ensureTraceStrAttr(t, attrs, attribute.Key(attr.DBOperation), "SELECT")
 		ensureTraceStrAttr(t, attrs, attribute.Key(attr.DBCollectionName), "credentials")
 		ensureTraceStrAttr(t, attrs, attribute.Key(attr.DBSystemName), "other_sql")
-		ensureTraceAttrNotExists(t, attrs, semconv.ServicePeerNameKey)
+		ensureTraceAttrNotExists(t, attrs, attr.ServicePeerName.OTEL())
 	})
 
 	t.Run("test SQL trace generation, unknown attribute", func(t *testing.T) {
@@ -708,7 +709,7 @@ func TestGenerateTracesAttributes(t *testing.T) {
 		attrs = kafkaAttrs(&groupOnly)
 		ensureTraceStrAttr(t, attrs, semconv.MessagingConsumerGroupNameKey, "my-group")
 		ensureTraceAttrNotExists(t, attrs, semconv.MessagingDestinationPartitionIDKey)
-		ensureTraceAttrNotExists(t, attrs, semconv.MessagingKafkaOffsetKey)
+		ensureTraceAttrNotExists(t, attrs, attr.MessagingKafkaOffset.OTEL())
 
 		// producers have no group, and a consumer whose group is unknown must not emit an empty one
 		producer := request.Span{
@@ -830,7 +831,7 @@ func TestGenerateTracesAttributes(t *testing.T) {
 		attrs := spans.At(0).Attributes()
 		ensureTraceStrAttr(t, attrs, semconv.RPCMethodKey, "routeguide.RouteGuide/GetFeature")
 		ensureTraceAttrNotExists(t, attrs, semconv.RPCMethodOriginalKey)
-		ensureTraceStrAttr(t, attrs, semconv.RPCResponseStatusCodeKey, "OK")
+		ensureTraceStrAttr(t, attrs, attr.RPCResponseStatusCode.OTEL(), "OK")
 		assert.Equal(t, "routeguide.RouteGuide/GetFeature", spans.At(0).Name())
 	})
 
@@ -868,7 +869,7 @@ func TestGenerateTracesAttributes(t *testing.T) {
 			attrs := spans.At(0).Attributes()
 			ensureTraceStrAttr(t, attrs, semconv.RPCMethodKey, "routeguide.RouteGuide/Unknown")
 			ensureTraceAttrNotExists(t, attrs, semconv.RPCMethodOriginalKey)
-			ensureTraceStrAttr(t, attrs, semconv.RPCResponseStatusCodeKey, "UNIMPLEMENTED")
+			ensureTraceStrAttr(t, attrs, attr.RPCResponseStatusCode.OTEL(), "UNIMPLEMENTED")
 			assert.Equal(t, "routeguide.RouteGuide/Unknown", spans.At(0).Name())
 		}
 	})
@@ -883,7 +884,7 @@ func TestGenerateTracesAttributes(t *testing.T) {
 		spans := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans()
 		attrs := spans.At(0).Attributes()
 		ensureTraceStrAttr(t, attrs, semconv.RPCMethodKey, "routeguide.RouteGuide/GetFeature")
-		ensureTraceAttrNotExists(t, attrs, semconv.RPCResponseStatusCodeKey)
+		ensureTraceAttrNotExists(t, attrs, attr.RPCResponseStatusCode.OTEL())
 	})
 
 	t.Run("test gRPC client trace generation omits invalid status", func(t *testing.T) {
@@ -893,7 +894,7 @@ func TestGenerateTracesAttributes(t *testing.T) {
 
 		spans := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans()
 		attrs := spans.At(0).Attributes()
-		ensureTraceAttrNotExists(t, attrs, semconv.RPCResponseStatusCodeKey)
+		ensureTraceAttrNotExists(t, attrs, attr.RPCResponseStatusCode.OTEL())
 	})
 
 	t.Run("test Elasticsearch trace generation omits empty error.type", func(t *testing.T) {
@@ -937,8 +938,8 @@ func TestGenerateTracesAttributes(t *testing.T) {
 
 		spans := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans()
 		attrs := spans.At(0).Attributes()
-		ensureTraceStrAttr(t, attrs, semconv.GenAIProviderNameKey, "openai")
-		ensureTraceStrAttr(t, attrs, semconv.GenAIOperationNameKey, request.OtherOperationName)
+		ensureTraceStrAttr(t, attrs, attr.GenAIProviderName.OTEL(), "openai")
+		ensureTraceStrAttr(t, attrs, attr.GenAIOperationName.OTEL(), request.OtherOperationName)
 	})
 
 	t.Run("test OpenAI ChatKit trace generation", func(t *testing.T) {
@@ -959,8 +960,8 @@ func TestGenerateTracesAttributes(t *testing.T) {
 
 		spans := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans()
 		attrs := spans.At(0).Attributes()
-		ensureTraceStrAttr(t, attrs, semconv.GenAIOperationNameKey, request.ChatKitSessionOperationName)
-		ensureTraceStrAttr(t, attrs, semconv.GenAIConversationIDKey, "cksess_68")
+		ensureTraceStrAttr(t, attrs, attr.GenAIOperationName.OTEL(), request.ChatKitSessionOperationName)
+		ensureTraceStrAttr(t, attrs, obiconv.GenAIConversationIDKey, "cksess_68")
 	})
 
 	t.Run("test Mongo trace generation", func(t *testing.T) {
@@ -1153,7 +1154,7 @@ func TestGenerateTracesAttributes(t *testing.T) {
 		ensureTraceStrAttr(t, attrs, attribute.Key(attr.DBOperation), "GET")
 		ensureTraceStrAttr(t, attrs, attribute.Key(attr.DBSystemName), "memcached")
 		ensureTraceStrAttr(t, attrs, attribute.Key(attr.DBResponseStatusCode), "SERVER_ERROR")
-		ensureTraceAttrNotExists(t, attrs, semconv.ServicePeerNameKey)
+		ensureTraceAttrNotExists(t, attrs, attr.ServicePeerName.OTEL())
 		ensureTraceAttrNotExists(t, attrs, attribute.Key(attr.DBResponseError))
 		assert.Equal(t, ptrace.StatusCodeError, spans.At(0).Status().Code())
 		assert.Empty(t, spans.At(0).Status().Message())
@@ -1440,14 +1441,14 @@ func TestGenerateTracesAttributes(t *testing.T) {
 		require.Equal(t, 1, traces.ResourceSpans().Len())
 		spanAttrs := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
 
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIProviderNameKey, "openai")
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIOperationNameKey, "response")
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIResponseIDKey, "resp_abc123")
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIRequestModelKey, "gpt-5-mini")
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIResponseModelKey, "gpt-5-mini-2025-08-07")
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAIInputMessagesKey)
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAIOutputMessagesKey)
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAISystemInstructionsKey)
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIProviderName.OTEL(), "openai")
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIOperationName.OTEL(), "response")
+		ensureTraceStrAttr(t, spanAttrs, obiconv.GenAIResponseIDKey, "resp_abc123")
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIRequestModel.OTEL(), "gpt-5-mini")
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIResponseModel.OTEL(), "gpt-5-mini-2025-08-07")
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIInput.OTEL())
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIOutput.OTEL())
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIInstructions.OTEL())
 	})
 
 	t.Run("OpenAI Decisions questions are opt-in", func(t *testing.T) {
@@ -1530,20 +1531,20 @@ func TestGenerateTracesAttributes(t *testing.T) {
 		withoutOptIn := tracesgen.TraceAttributesSelector(&span, map[attr.Name]struct{}{})
 		traces := tracesgen.GenerateTracesWithAttributes(cache, &span.Service, []attribute.KeyValue{}, hostID, groupFromSpanAndAttributes(&span, withoutOptIn), reporterName)
 		spanAttrs := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAIInputMessagesKey)
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIInput.OTEL())
 		ensureTraceAttrNotExists(t, spanAttrs, attribute.Key("openai.request.questions"))
 
 		withOptIn := tracesgen.TraceAttributesSelector(&span, map[attr.Name]struct{}{attr.GenAIInput: {}})
 		traces = tracesgen.GenerateTracesWithAttributes(cache, &span.Service, []attribute.KeyValue{}, hostID, groupFromSpanAndAttributes(&span, withOptIn), reporterName)
 		spanAttrs = traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIInputMessagesKey, `[{"role":"developer","parts":[{"type":"text","content":"Assess the customer report."}]},{"role":"user","parts":[{"type":"text","content":"Check the charges."},{"type":"input_json","data":{"order":{"charges":[49,49]}}},{"type":"text","content":"Are they duplicates?"}]}]`)
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIInput.OTEL(), `[{"role":"developer","parts":[{"type":"text","content":"Assess the customer report."}]},{"role":"user","parts":[{"type":"text","content":"Check the charges."},{"type":"input_json","data":{"order":{"charges":[49,49]}}},{"type":"text","content":"Are they duplicates?"}]}]`)
 		ensureTraceAttrNotExists(t, spanAttrs, attribute.Key("openai.request.questions"))
 
 		span.GenAI = nil
 		withoutCapture := tracesgen.TraceAttributesSelector(&span, map[attr.Name]struct{}{attr.GenAIInput: {}})
 		traces = tracesgen.GenerateTracesWithAttributes(cache, &span.Service, []attribute.KeyValue{}, hostID, groupFromSpanAndAttributes(&span, withoutCapture), reporterName)
 		spanAttrs = traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAIInputMessagesKey)
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIInput.OTEL())
 	})
 
 	t.Run("OpenAI questions are not emitted for unrelated operations", func(t *testing.T) {
@@ -1590,9 +1591,9 @@ func TestGenerateTracesAttributes(t *testing.T) {
 		traces := tracesgen.GenerateTracesWithAttributes(cache, &span.Service, []attribute.KeyValue{}, hostID, groupFromSpanAndAttributes(&span, tAttrs), reporterName)
 
 		spanAttrs := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIInputMessagesKey, `[{"role":"user","parts":[{"type":"text","content":"How do I check if a Python object is an instance of a class?"}]}]`)
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAIOutputMessagesKey)
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAISystemInstructionsKey)
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIInput.OTEL(), `[{"role":"user","parts":[{"type":"text","content":"How do I check if a Python object is an instance of a class?"}]}]`)
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIOutput.OTEL())
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIInstructions.OTEL())
 	})
 
 	t.Run("OpenAI span - optional GenAIOutput enabled", func(t *testing.T) {
@@ -1608,9 +1609,9 @@ func TestGenerateTracesAttributes(t *testing.T) {
 		traces := tracesgen.GenerateTracesWithAttributes(cache, &span.Service, []attribute.KeyValue{}, hostID, groupFromSpanAndAttributes(&span, tAttrs), reporterName)
 
 		spanAttrs := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIOutputMessagesKey, `[{"role":"assistant","parts":[{"type":"text","content":"Arrr!"}],"finish_reason":"completed"}]`)
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAIInputMessagesKey)
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAISystemInstructionsKey)
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIOutput.OTEL(), `[{"role":"assistant","parts":[{"type":"text","content":"Arrr!"}],"finish_reason":"completed"}]`)
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIInput.OTEL())
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIInstructions.OTEL())
 	})
 
 	t.Run("OpenAI span - optional GenAIInstructions enabled", func(t *testing.T) {
@@ -1628,9 +1629,9 @@ func TestGenerateTracesAttributes(t *testing.T) {
 		traces := tracesgen.GenerateTracesWithAttributes(cache, &span.Service, []attribute.KeyValue{}, hostID, groupFromSpanAndAttributes(&span, tAttrs), reporterName)
 
 		spanAttrs := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAISystemInstructionsKey, `[{"type":"text","content":"You are a coding assistant that talks like a pirate."}]`)
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAIInputMessagesKey)
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAIOutputMessagesKey)
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIInstructions.OTEL(), `[{"type":"text","content":"You are a coding assistant that talks like a pirate."}]`)
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIInput.OTEL())
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIOutput.OTEL())
 	})
 
 	t.Run("OpenAI span - instructions not emitted when empty even if attr enabled", func(t *testing.T) {
@@ -1645,7 +1646,7 @@ func TestGenerateTracesAttributes(t *testing.T) {
 		traces := tracesgen.GenerateTracesWithAttributes(cache, &span.Service, []attribute.KeyValue{}, hostID, groupFromSpanAndAttributes(&span, tAttrs), reporterName)
 
 		spanAttrs := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAISystemInstructionsKey)
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIInstructions.OTEL())
 	})
 
 	t.Run("OpenAI span - all optional attributes enabled", func(t *testing.T) {
@@ -1675,9 +1676,9 @@ func TestGenerateTracesAttributes(t *testing.T) {
 		traces := tracesgen.GenerateTracesWithAttributes(cache, &span.Service, []attribute.KeyValue{}, hostID, groupFromSpanAndAttributes(&span, tAttrs), reporterName)
 
 		spanAttrs := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIInputMessagesKey, `[{"role":"user","parts":[{"type":"text","content":"How do I check if a Python object is an instance of a class?"}]}]`)
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIOutputMessagesKey, `[{"role":"assistant","parts":[{"type":"text","content":"Arrr!"}],"finish_reason":"completed"}]`)
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAISystemInstructionsKey, `[{"type":"text","content":"You are a coding assistant that talks like a pirate."}]`)
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIInput.OTEL(), `[{"role":"user","parts":[{"type":"text","content":"How do I check if a Python object is an instance of a class?"}]}]`)
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIOutput.OTEL(), `[{"role":"assistant","parts":[{"type":"text","content":"Arrr!"}],"finish_reason":"completed"}]`)
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIInstructions.OTEL(), `[{"type":"text","content":"You are a coding assistant that talks like a pirate."}]`)
 	})
 
 	t.Run("OpenAI span - optional GenAIMetadata enabled", func(t *testing.T) {
@@ -1773,13 +1774,13 @@ func TestGenerateTracesAttributes(t *testing.T) {
 		traces := tracesgen.GenerateTracesWithAttributes(cache, &span.Service, []attribute.KeyValue{}, hostID, groupFromSpanAndAttributes(&span, tAttrs), reporterName)
 
 		spanAttrs := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIProviderNameKey, "openai")
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIOperationNameKey, "chat")
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIResponseIDKey, "chatcmpl-DBTg5Ms2mJhaAhZ56Wq8QSf2djw3S")
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIRequestModelKey, "gpt-4o-mini")
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIResponseModelKey, "gpt-4o-mini-2024-07-18")
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIProviderName.OTEL(), "openai")
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIOperationName.OTEL(), "chat")
+		ensureTraceStrAttr(t, spanAttrs, obiconv.GenAIResponseIDKey, "chatcmpl-DBTg5Ms2mJhaAhZ56Wq8QSf2djw3S")
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIRequestModel.OTEL(), "gpt-4o-mini")
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIResponseModel.OTEL(), "gpt-4o-mini-2024-07-18")
 		// input/output messages come through the optional attrs
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIOutputMessagesKey, `[{"role":"assistant","parts":[{"type":"text","content":"I now can give a great answer"}],"finish_reason":"stop"}]`)
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIOutput.OTEL(), `[{"role":"assistant","parts":[{"type":"text","content":"I now can give a great answer"}],"finish_reason":"stop"}]`)
 	})
 
 	t.Run("OpenAI span - temperature from request when response temperature is zero", func(t *testing.T) {
@@ -1797,7 +1798,7 @@ func TestGenerateTracesAttributes(t *testing.T) {
 		traces := tracesgen.GenerateTracesWithAttributes(cache, &span.Service, []attribute.KeyValue{}, hostID, groupFromSpanAndAttributes(&span, tAttrs), reporterName)
 
 		spanAttrs := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
-		v, ok := spanAttrs.Get(string(semconv.GenAIRequestTemperatureKey))
+		v, ok := spanAttrs.Get(string(obiconv.GenAIRequestTemperatureKey))
 		require.True(t, ok, "gen_ai.request.temperature should be present")
 		assert.InDelta(t, 0.7, v.Double(), 0.001)
 	})
@@ -1819,9 +1820,9 @@ func TestGenerateTracesAttributes(t *testing.T) {
 		traces := tracesgen.GenerateTracesWithAttributes(cache, &span.Service, []attribute.KeyValue{}, hostID, groupFromSpanAndAttributes(&span, tAttrs), reporterName)
 
 		spanAttrs := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAIProviderNameKey)
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAIOperationNameKey)
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAIInputMessagesKey)
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIProviderName.OTEL())
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIOperationName.OTEL())
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIInput.OTEL())
 	})
 
 	t.Run("OpenAI span - finish_reasons, max_tokens, presence_penalty, n, stream, reasoning", func(t *testing.T) {
@@ -1851,10 +1852,10 @@ func TestGenerateTracesAttributes(t *testing.T) {
 		traces := tracesgen.GenerateTracesWithAttributes(cache, &span.Service, []attribute.KeyValue{}, hostID, groupFromSpanAndAttributes(&span, tAttrs), reporterName)
 
 		spanAttrs := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
-		ensureTraceStrSliceAttr(t, spanAttrs, semconv.GenAIResponseFinishReasonsKey, []string{"stop"})
-		ensureTraceIntAttr(t, spanAttrs, semconv.GenAIRequestMaxTokensKey, 2048)
-		ensureTraceFloatAttr(t, spanAttrs, semconv.GenAIRequestPresencePenaltyKey, 0.5)
-		ensureTraceIntAttr(t, spanAttrs, semconv.GenAIRequestChoiceCountKey, 3)
+		ensureTraceStrSliceAttr(t, spanAttrs, obiconv.GenAIResponseFinishReasonsKey, []string{"stop"})
+		ensureTraceIntAttr(t, spanAttrs, obiconv.GenAIRequestMaxTokensKey, 2048)
+		ensureTraceFloatAttr(t, spanAttrs, obiconv.GenAIRequestPresencePenaltyKey, 0.5)
+		ensureTraceIntAttr(t, spanAttrs, obiconv.GenAIRequestChoiceCountKey, 3)
 		ensureTraceBoolAttr(t, spanAttrs, attribute.Key("gen_ai.request.stream"), true)
 		ensureTraceIntAttr(t, spanAttrs, attribute.Key("gen_ai.usage.reasoning.output_tokens"), 20)
 	})
@@ -1876,8 +1877,8 @@ func TestGenerateTracesAttributes(t *testing.T) {
 		traces := tracesgen.GenerateTracesWithAttributes(cache, &span.Service, []attribute.KeyValue{}, hostID, groupFromSpanAndAttributes(&span, tAttrs), reporterName)
 
 		spanAttrs := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
-		ensureTraceIntAttr(t, spanAttrs, semconv.GenAIEmbeddingsDimensionCountKey, 256)
-		ensureTraceStrSliceAttr(t, spanAttrs, semconv.GenAIRequestEncodingFormatsKey, []string{"float"})
+		ensureTraceIntAttr(t, spanAttrs, obiconv.GenAIEmbeddingsDimensionCountKey, 256)
+		ensureTraceStrSliceAttr(t, spanAttrs, obiconv.GenAIRequestEncodingFormatsKey, []string{"float"})
 		ensureTraceAttrNotExists(t, spanAttrs, attribute.Key("gen_ai.request.embedding.dimensions"))
 	})
 
@@ -1911,23 +1912,23 @@ func TestGenerateTracesAttributes(t *testing.T) {
 		traces := tracesgen.GenerateTracesWithAttributes(cache, &span.Service, []attribute.KeyValue{}, hostID, groupFromSpanAndAttributes(&span, tAttrs), reporterName)
 
 		spanAttrs := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIProviderNameKey, "anthropic")
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIOperationNameKey, "message")
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIResponseIDKey, "msg_01QCj5VkxPS3NQUtrt5Npjcr")
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIRequestModelKey, "claude-sonnet-4-6")
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIResponseModelKey, "claude-sonnet-4-6")
-		ensureTraceIntAttr(t, spanAttrs, semconv.GenAIRequestMaxTokensKey, 1024)
-		ensureTraceFloatAttr(t, spanAttrs, semconv.GenAIRequestTemperatureKey, 0.7)
-		ensureTraceFloatAttr(t, spanAttrs, semconv.GenAIRequestTopPKey, 0.9)
-		ensureTraceFloatAttr(t, spanAttrs, semconv.GenAIRequestTopKKey, 40.0)
-		ensureTraceStrSliceAttr(t, spanAttrs, semconv.GenAIRequestStopSequencesKey, []string{"\n\nHuman:"})
-		ensureTraceStrSliceAttr(t, spanAttrs, semconv.GenAIResponseFinishReasonsKey, []string{"end_turn"})
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIProviderName.OTEL(), "anthropic")
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIOperationName.OTEL(), "message")
+		ensureTraceStrAttr(t, spanAttrs, obiconv.GenAIResponseIDKey, "msg_01QCj5VkxPS3NQUtrt5Npjcr")
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIRequestModel.OTEL(), "claude-sonnet-4-6")
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIResponseModel.OTEL(), "claude-sonnet-4-6")
+		ensureTraceIntAttr(t, spanAttrs, obiconv.GenAIRequestMaxTokensKey, 1024)
+		ensureTraceFloatAttr(t, spanAttrs, obiconv.GenAIRequestTemperatureKey, 0.7)
+		ensureTraceFloatAttr(t, spanAttrs, obiconv.GenAIRequestTopPKey, 0.9)
+		ensureTraceFloatAttr(t, spanAttrs, obiconv.GenAIRequestTopKKey, 40.0)
+		ensureTraceStrSliceAttr(t, spanAttrs, obiconv.GenAIRequestStopSequencesKey, []string{"\n\nHuman:"})
+		ensureTraceStrSliceAttr(t, spanAttrs, obiconv.GenAIResponseFinishReasonsKey, []string{"end_turn"})
 		ensureTraceBoolAttr(t, spanAttrs, attribute.Key("gen_ai.request.stream"), false)
 		ensureTraceIntAttr(t, spanAttrs, attribute.Key("gen_ai.usage.cache_creation.input_tokens"), 100)
 		ensureTraceIntAttr(t, spanAttrs, attribute.Key("gen_ai.usage.cache_read.input_tokens"), 50)
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAIInputMessagesKey)
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAIOutputMessagesKey)
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAISystemInstructionsKey)
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIInput.OTEL())
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIOutput.OTEL())
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIInstructions.OTEL())
 	})
 
 	t.Run("Anthropic span - optional attributes and error request id", func(t *testing.T) {
@@ -1965,12 +1966,12 @@ func TestGenerateTracesAttributes(t *testing.T) {
 
 		topSpan := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0)
 		spanAttrs := topSpan.Attributes()
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIProviderNameKey, "anthropic")
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIResponseIDKey, "req_011CZLkWqu2dABS8vFB9G6Lz")
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIInputMessagesKey, `[{"role":"user","parts":[{"type":"text","content":"Explain quantum computing in simple terms"}]}]`)
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIOutputMessagesKey, `[{"role":"","parts":[{"type":"text","content":"Quantum computing uses superposition."}]}]`)
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAISystemInstructionsKey, `[{"type":"text","content":"Be concise."}]`)
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIToolDefinitionsKey, `[{"type":"function","name":"calculator","description":"Performs arithmetic"}]`)
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIProviderName.OTEL(), "anthropic")
+		ensureTraceStrAttr(t, spanAttrs, obiconv.GenAIResponseIDKey, "req_011CZLkWqu2dABS8vFB9G6Lz")
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIInput.OTEL(), `[{"role":"user","parts":[{"type":"text","content":"Explain quantum computing in simple terms"}]}]`)
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIOutput.OTEL(), `[{"role":"","parts":[{"type":"text","content":"Quantum computing uses superposition."}]}]`)
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIInstructions.OTEL(), `[{"type":"text","content":"Be concise."}]`)
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAITools.OTEL(), `[{"type":"function","name":"calculator","description":"Performs arithmetic"}]`)
 		ensureTraceStrAttr(t, spanAttrs, semconv.ErrorTypeKey, "authentication_error")
 		assert.Empty(t, topSpan.Status().Message())
 		ensureTraceAttrNotExists(t, spanAttrs, attribute.Key("error.message"))
@@ -1995,10 +1996,10 @@ func TestGenerateTracesAttributes(t *testing.T) {
 		traces := tracesgen.GenerateTracesWithAttributes(cache, &span.Service, []attribute.KeyValue{}, hostID, groupFromSpanAndAttributes(&span, tAttrs), reporterName)
 
 		spanAttrs := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAIProviderNameKey)
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAIOperationNameKey)
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAIInputMessagesKey)
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAIOutputMessagesKey)
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIProviderName.OTEL())
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIOperationName.OTEL())
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIInput.OTEL())
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIOutput.OTEL())
 	})
 
 	makeGeminiSpan := func(ai *request.VendorGemini) request.Span {
@@ -2032,14 +2033,14 @@ func TestGenerateTracesAttributes(t *testing.T) {
 		traces := tracesgen.GenerateTracesWithAttributes(cache, &span.Service, []attribute.KeyValue{}, hostID, groupFromSpanAndAttributes(&span, tAttrs), reporterName)
 
 		spanAttrs := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIProviderNameKey, "gcp.gemini")
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIOperationNameKey, "generate_content")
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIResponseIDKey, "resp_abc123def456")
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIRequestModelKey, "gemini-2.0-flash")
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIResponseModelKey, "gemini-2.0-flash")
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAIInputMessagesKey)
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAIOutputMessagesKey)
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAISystemInstructionsKey)
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIProviderName.OTEL(), "gcp.gemini")
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIOperationName.OTEL(), "generate_content")
+		ensureTraceStrAttr(t, spanAttrs, obiconv.GenAIResponseIDKey, "resp_abc123def456")
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIRequestModel.OTEL(), "gemini-2.0-flash")
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIResponseModel.OTEL(), "gemini-2.0-flash")
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIInput.OTEL())
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIOutput.OTEL())
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIInstructions.OTEL())
 	})
 
 	t.Run("Gemini span - dynamic operation name", func(t *testing.T) {
@@ -2059,8 +2060,8 @@ func TestGenerateTracesAttributes(t *testing.T) {
 		traces := tracesgen.GenerateTracesWithAttributes(cache, &span.Service, []attribute.KeyValue{}, hostID, groupFromSpanAndAttributes(&span, tAttrs), reporterName)
 
 		spanAttrs := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIOperationNameKey, "embed_content")
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIRequestModelKey, "text-embedding-004")
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIOperationName.OTEL(), "embed_content")
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIRequestModel.OTEL(), "text-embedding-004")
 	})
 
 	t.Run("Gemini span - optional attributes and error", func(t *testing.T) {
@@ -2109,13 +2110,13 @@ func TestGenerateTracesAttributes(t *testing.T) {
 
 		topSpan := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0)
 		spanAttrs := topSpan.Attributes()
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIProviderNameKey, "gcp.gemini")
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIOperationNameKey, "generate_content")
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIResponseIDKey, "resp_sys789")
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIInputMessagesKey, `[{"role":"user","parts":[{"type":"text","content":"Explain eBPF"}]}]`)
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIOutputMessagesKey, `[{"role":"model","parts":[{"type":"text","content":"eBPF runs sandboxed programs in the kernel."}],"finish_reason":"STOP"}]`)
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAISystemInstructionsKey, `[{"type":"text","content":"Be concise."}]`)
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIToolDefinitionsKey, `[{"type":"function","name":"get_weather"}]`)
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIProviderName.OTEL(), "gcp.gemini")
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIOperationName.OTEL(), "generate_content")
+		ensureTraceStrAttr(t, spanAttrs, obiconv.GenAIResponseIDKey, "resp_sys789")
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIInput.OTEL(), `[{"role":"user","parts":[{"type":"text","content":"Explain eBPF"}]}]`)
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIOutput.OTEL(), `[{"role":"model","parts":[{"type":"text","content":"eBPF runs sandboxed programs in the kernel."}],"finish_reason":"STOP"}]`)
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIInstructions.OTEL(), `[{"type":"text","content":"Be concise."}]`)
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAITools.OTEL(), `[{"type":"function","name":"get_weather"}]`)
 		ensureTraceStrAttr(t, spanAttrs, semconv.ErrorTypeKey, "NOT_FOUND")
 		assert.Empty(t, topSpan.Status().Message())
 		ensureTraceAttrNotExists(t, spanAttrs, attribute.Key("error.message"))
@@ -2140,10 +2141,10 @@ func TestGenerateTracesAttributes(t *testing.T) {
 		traces := tracesgen.GenerateTracesWithAttributes(cache, &span.Service, []attribute.KeyValue{}, hostID, groupFromSpanAndAttributes(&span, tAttrs), reporterName)
 
 		spanAttrs := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAIProviderNameKey)
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAIOperationNameKey)
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAIInputMessagesKey)
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAIOutputMessagesKey)
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIProviderName.OTEL())
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIOperationName.OTEL())
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIInput.OTEL())
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIOutput.OTEL())
 	})
 
 	makeQwenSpan := func(ai *request.VendorOpenAI) request.Span {
@@ -2175,11 +2176,11 @@ func TestGenerateTracesAttributes(t *testing.T) {
 		traces := tracesgen.GenerateTracesWithAttributes(cache, &span.Service, []attribute.KeyValue{}, hostID, groupFromSpanAndAttributes(&span, tAttrs), reporterName)
 
 		spanAttrs := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIProviderNameKey, "qwen")
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIOperationNameKey, "chat")
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIResponseIDKey, "chatcmpl-qwen123")
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIRequestModelKey, "qwen-plus")
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIResponseModelKey, "qwen-plus")
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIProviderName.OTEL(), "qwen")
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIOperationName.OTEL(), "chat")
+		ensureTraceStrAttr(t, spanAttrs, obiconv.GenAIResponseIDKey, "chatcmpl-qwen123")
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIRequestModel.OTEL(), "qwen-plus")
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIResponseModel.OTEL(), "qwen-plus")
 	})
 
 	t.Run("Qwen span - optional attributes", func(t *testing.T) {
@@ -2207,10 +2208,10 @@ func TestGenerateTracesAttributes(t *testing.T) {
 		traces := tracesgen.GenerateTracesWithAttributes(cache, &span.Service, []attribute.KeyValue{}, hostID, groupFromSpanAndAttributes(&span, tAttrs), reporterName)
 
 		spanAttrs := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIProviderNameKey, "qwen")
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIInputMessagesKey, `[{"role":"user","parts":[{"type":"text","content":"Explain eBPF"}]}]`)
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIOutputMessagesKey, `{"text":"eBPF runs in the kernel."}`)
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAISystemInstructionsKey, `[{"type":"text","content":"Be concise"}]`)
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIProviderName.OTEL(), "qwen")
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIInput.OTEL(), `[{"role":"user","parts":[{"type":"text","content":"Explain eBPF"}]}]`)
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIOutput.OTEL(), `{"text":"eBPF runs in the kernel."}`)
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIInstructions.OTEL(), `[{"type":"text","content":"Be concise"}]`)
 	})
 
 	t.Run("Qwen span - nil Qwen means no GenAI attrs", func(t *testing.T) {
@@ -2231,10 +2232,10 @@ func TestGenerateTracesAttributes(t *testing.T) {
 		traces := tracesgen.GenerateTracesWithAttributes(cache, &span.Service, []attribute.KeyValue{}, hostID, groupFromSpanAndAttributes(&span, tAttrs), reporterName)
 
 		spanAttrs := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAIProviderNameKey)
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAIOperationNameKey)
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAIInputMessagesKey)
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAIOutputMessagesKey)
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIProviderName.OTEL())
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIOperationName.OTEL())
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIInput.OTEL())
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIOutput.OTEL())
 	})
 
 	makeBedrockSpan := func(ai *request.VendorBedrock) request.Span {
@@ -2262,13 +2263,13 @@ func TestGenerateTracesAttributes(t *testing.T) {
 		traces := tracesgen.GenerateTracesWithAttributes(cache, &span.Service, []attribute.KeyValue{}, hostID, groupFromSpanAndAttributes(&span, tAttrs), reporterName)
 
 		spanAttrs := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIProviderNameKey, "aws.bedrock")
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIOperationNameKey, "invoke_model")
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIRequestModelKey, "anthropic.claude-3-5-sonnet-20241022-v1:0")
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIResponseModelKey, "anthropic.claude-3-5-sonnet-20241022-v1:0")
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAIInputMessagesKey)
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAIOutputMessagesKey)
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAISystemInstructionsKey)
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIProviderName.OTEL(), "aws.bedrock")
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIOperationName.OTEL(), "invoke_model")
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIRequestModel.OTEL(), "anthropic.claude-3-5-sonnet-20241022-v1:0")
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIResponseModel.OTEL(), "anthropic.claude-3-5-sonnet-20241022-v1:0")
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIInput.OTEL())
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIOutput.OTEL())
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIInstructions.OTEL())
 	})
 
 	t.Run("Bedrock span - optional attributes and error", func(t *testing.T) {
@@ -2303,12 +2304,12 @@ func TestGenerateTracesAttributes(t *testing.T) {
 
 		topSpan := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0)
 		spanAttrs := topSpan.Attributes()
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIProviderNameKey, "aws.bedrock")
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIOperationNameKey, "invoke_model")
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIInputMessagesKey, `[{"role":"user","parts":[{"type":"text","content":"Explain eBPF"}]}]`)
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIOutputMessagesKey, `[{"role":"assistant","parts":[{"type":"text","content":"eBPF runs sandboxed programs in the kernel."}],"finish_reason":"end_turn"}]`)
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAISystemInstructionsKey, `[{"type":"text","content":"Be concise."}]`)
-		ensureTraceStrAttr(t, spanAttrs, semconv.GenAIToolDefinitionsKey, `[{"type":"function","name":"get_weather","description":"Get weather"}]`)
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIProviderName.OTEL(), "aws.bedrock")
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIOperationName.OTEL(), "invoke_model")
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIInput.OTEL(), `[{"role":"user","parts":[{"type":"text","content":"Explain eBPF"}]}]`)
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIOutput.OTEL(), `[{"role":"assistant","parts":[{"type":"text","content":"eBPF runs sandboxed programs in the kernel."}],"finish_reason":"end_turn"}]`)
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAIInstructions.OTEL(), `[{"type":"text","content":"Be concise."}]`)
+		ensureTraceStrAttr(t, spanAttrs, attr.GenAITools.OTEL(), `[{"type":"function","name":"get_weather","description":"Get weather"}]`)
 		ensureTraceStrAttr(t, spanAttrs, semconv.ErrorTypeKey, "ValidationException")
 		assert.Empty(t, topSpan.Status().Message())
 		ensureTraceAttrNotExists(t, spanAttrs, attribute.Key("error.message"))
@@ -2333,10 +2334,10 @@ func TestGenerateTracesAttributes(t *testing.T) {
 		traces := tracesgen.GenerateTracesWithAttributes(cache, &span.Service, []attribute.KeyValue{}, hostID, groupFromSpanAndAttributes(&span, tAttrs), reporterName)
 
 		spanAttrs := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAIProviderNameKey)
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAIOperationNameKey)
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAIInputMessagesKey)
-		ensureTraceAttrNotExists(t, spanAttrs, semconv.GenAIOutputMessagesKey)
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIProviderName.OTEL())
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIOperationName.OTEL())
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIInput.OTEL())
+		ensureTraceAttrNotExists(t, spanAttrs, attr.GenAIOutput.OTEL())
 	})
 
 	t.Run("test HTTP server span with extracted headers", func(t *testing.T) {
