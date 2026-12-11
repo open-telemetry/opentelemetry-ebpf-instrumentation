@@ -122,6 +122,7 @@ The following runtime and server baselines are currently documented or enforced 
 |:------------------|:---------|
 | Go applications | Go `1.17+` for library-level instrumentation |
 | Java applications | JDK `8+`; a JVM started with `-Xrs` or `-XX:+DisableAttachMechanism` is not instrumented by the injected agent unless it also sets `-XX:+StartAttachListener` (see [devdocs/runtimes/jvm.md](devdocs/runtimes/jvm.md)) |
+| .NET applications | ASP.NET Core and HttpClient on Linux `amd64`, .NET `7.0` through `10.0` for HTTP/1.1 tracing and HTTP/1.1 RED metrics over HTTP and HTTPS; runtime metrics require .NET `8+`. See [.NET instrumentation](#net-instrumentation) for scope and validation coverage. |
 | Node.js async-hooks context propagation | Node.js `12.17+`, excluding `13.0`–`13.9` |
 | Node.js manual span capture | Opt-in; Node.js `14.0+` because the span bridge uses nullish coalescing; Node.js inspector must be reachable; the application must not register an OpenTelemetry SDK. See [devdocs/nodejs-manual-spans.md](devdocs/nodejs-manual-spans.md) |
 | Python asyncio context propagation | GIL-enabled, 64-bit CPython `3.9` through `3.14`, using the default asyncio loop or `uvloop`; free-threaded builds are unsupported |
@@ -135,6 +136,38 @@ deterministic container-level precedence rule for that process tree.
 
 Additional language families may be instrumented through network-level tracing, but are not listed here unless the
 repository documents a concrete runtime or library compatibility baseline.
+
+### .NET Instrumentation
+
+OBI supports ASP.NET Core (Kestrel) and HttpClient applications on Linux `amd64`
+with .NET `7.0`, `8.0`, `9.0`, and `10.0` for the features below.
+
+| Feature | .NET versions | Validated scope |
+|:--------|:--------------|:--------------------|
+| HTTP/1.1 RED metrics over HTTP and HTTPS | `7.0`, `8.0`, `9.0`, `10.0` | Successful requests and HTTP 500 counts and duration; HTTP route templates for plaintext requests |
+| HTTP/1.1 request tracing and context propagation | `7.0`, `8.0`, `9.0`, `10.0` | Server/client parentage across asynchronous calls, concurrent requests, and retries, with header injection enabled and disabled |
+| Runtime metrics (experimental) | `8.0`, `9.0`, `10.0` | Prometheus and OTLP output compared with managed reference values |
+
+Request tracing and RED metrics use the generic tracer. The
+[runtime requirements](#runtime-requirements) and
+[protocol limitations](#protocol-instrumentation) apply, including TLS capture
+and context propagation restrictions. The qualified asynchronous propagation
+path requires an incoming `traceparent` that ASP.NET Core propagates through
+HttpClient. Validation supplied this header on plaintext HTTP/1.1 requests and
+verified a single outgoing `traceparent` with correct server/client span parentage.
+This does not establish asynchronous correlation without an incoming
+context, HTTPS header injection, or HTTP/2 propagation support for .NET.
+
+Application validation used ASP.NET runtime versions `7.0.20`, `8.0.27`,
+`9.0.23`, and `10.0.16` on Linux `amd64`. It does not
+establish a .NET-specific version guarantee for other runtime versions,
+architectures, networking libraries, or Mono. .NET Framework applications
+running on Windows are outside OBI's Linux-only platform support.
+
+Runtime metrics have separate requirements: the collector accepts .NET `8+`
+on Linux with diagnostic IPC enabled and accessible to OBI. Versions below 8
+are skipped, and compatibility with versions after 10 is not guaranteed.
+See the [.NET runtime metrics reference](devdocs/runtimes/dotnet.md#requirements-and-limitations).
 
 ### Go Library Instrumentation
 
