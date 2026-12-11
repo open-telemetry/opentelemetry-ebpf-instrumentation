@@ -105,96 +105,48 @@ func TestBuildLockWaitObservesCancellation(t *testing.T) {
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
-func TestPrunePreservesOtherLibraries(t *testing.T) {
-	builder := cargoBuilder{root: t.TempDir()}
-	path := filepath.Join(builder.root, "offsets.json")
-	measured, err := rustabi.Inspect("../../internal/rustabi/testdata/hyper/hyper.elf")
+func TestUpdatePreservesEarlierMeasurements(t *testing.T) {
+	builder := testBuilder(t)
+	fakeRustc(t, "1.100.1", "20ddd01716a87c0fcf06ae4752d85a4abc15bcdf")
+	fakeCargo(t, "exit 11\n")
+	var versions releaseConfig
+	require.NoError(t, readJSON(filepath.Join(builder.root, versionsPath), &versions))
+	versions.Toolchains = []string{"1.100.1"}
+	opts := options{output: filepath.Join(builder.root, offsetsPath)}
+	require.NoError(t, copyFile(filepath.Join("../..", offsetsPath), opts.output))
+	database, err := rustabi.Load(opts.output)
 	require.NoError(t, err)
-	measured.Variant = "default"
-	var database rustabi.Database
-	require.NoError(t, database.Add(measured))
-	require.NoError(t, database.Write(path))
-	snapshotPath := filepath.Join(builder.root, dependenciesPath)
-	snapshots := map[string]dependencySnapshot{
-		"hyper-1.9.0-default":    {Manifest: "hyper", Lock: []string{"hyper dependencies"}},
-		"tokio-1.52.1-default":   {Manifest: "tokio", Lock: []string{"tokio dependencies"}},
-		"rustls-0.23.47-minimal": {Manifest: "obsolete", Lock: []string{"obsolete dependencies"}},
-	}
-	require.NoError(t, rustabi.WriteJSON(snapshotPath, snapshots))
-	cases := []fixtureCase{{Name: "rustls-0.23.48-minimal", Library: "rustls", Version: "0.23.48", Variant: "minimal"}}
-	require.NoError(t, builder.prune(t.Context(), path, nil, cases))
-	retained, err := rustabi.Load(path)
+	snapshots, err := readSnapshots(builder.root)
 	require.NoError(t, err)
-	require.Equal(t, database, retained, "a Rustls update must preserve Hyper and Tokio measurements")
-	var remainingSnapshots map[string]dependencySnapshot
-	require.NoError(t, readJSON(snapshotPath, &remainingSnapshots))
-	delete(snapshots, "rustls-0.23.47-minimal")
-	require.Equal(t, snapshots, remainingSnapshots, "a Rustls update must preserve Hyper and Tokio dependency snapshots")
-}
-
-func TestPruneRemovesObsoleteTypeRecords(t *testing.T) {
-	builder := cargoBuilder{root: t.TempDir()}
-	path := filepath.Join(builder.root, "offsets.json")
-	active := map[string]bool{
-		amd64Target + "/rustls-0.23.47-minimal": true,
-		arm64Target + "/rustls-0.23.47-minimal": true,
-		amd64Target + "/rustls-0.20.0-minimal":  true,
-	}
-	database := rustabi.Database{Profiles: []rustabi.Profile{{Arch: "amd64", Rustc: "1.95.0", CompilerCommit: "compiler-only"}}}
-	for _, tc := range []struct {
-		arch, compiler, version string
-		keep                    bool
-	}{
-		{"amd64", "1.100.0", "0.23.47", true},
-		{"arm64", "1.100.0", "0.23.47", true},
-		{"amd64", "1.97.0", "0.20.0", true},
-		{"amd64", "1.96.0", "0.23.47", true},
-		{"amd64", "1.100.0", "0.19.0", false},
-		{"arm64", "1.97.0", "0.20.0", false},
-		{"riscv64", "1.100.0", "0.23.47", false},
+	for _, c := range []fixtureCase{
+		{Name: "rustls-0.19.0-minimal", Library: "rustls", Version: "0.19.0", Variant: "minimal"},
+		{Name: "hyper-1.9.0-default", Library: "hyper", Version: "1.9.0", Variant: "default"},
+		{Name: "tokio-1.50.0-default", Library: "tokio", Version: "1.50.0", Variant: "default"},
 	} {
-		offset := uint32(8)
-		if !tc.keep {
-			offset = 16
+		for _, arch := range []string{"amd64", "arm64"} {
+			require.NoError(t, database.Add(rustabi.Measurement{
+				Compiler: rustabi.Profile{Arch: arch, Rustc: "1.97.1"}, Variant: c.Variant,
+				Types: []rustabi.TypeOffsets{{Library: c.Library, Version: c.Version, Type: "older-type", Fields: map[string]uint32{"pointer": 8}}},
+			}))
 		}
-		measured := rustabi.Measurement{
-			Compiler: rustabi.Profile{Arch: tc.arch, Rustc: tc.compiler}, Variant: "minimal",
-			Types: []rustabi.TypeOffsets{{Library: "rustls", Version: tc.version, Type: "reader", Fields: map[string]uint32{"buffer": offset}}},
-		}
-		require.NoError(t, database.Add(measured))
+		snapshots[c.Name] = dependencySnapshot{Manifest: "older fixture", Lock: []string{"older dependency graph"}}
 	}
-	require.NoError(t, database.Write(path))
-	profiles := slices.Clone(database.Profiles)
+	require.NoError(t, database.Write(opts.output))
 	snapshotPath := filepath.Join(builder.root, dependenciesPath)
-	snapshots := map[string]dependencySnapshot{
-		"rustls-0.23.47-minimal": {Manifest: "current", Lock: []string{"current dependencies"}},
-		"rustls-0.20.0-minimal":  {Manifest: "oldest supported", Lock: []string{"supported dependencies"}},
-		"rustls-0.19.0-minimal":  {Manifest: "obsolete", Lock: []string{"obsolete dependencies"}},
-	}
 	require.NoError(t, rustabi.WriteJSON(snapshotPath, snapshots))
-	cases := []fixtureCase{
-		{Name: "rustls-0.23.47-minimal", Library: "rustls", Version: "0.23.47", Variant: "minimal"},
-		{Name: "rustls-0.20.0-minimal", Library: "rustls", Version: "0.20.0", Variant: "minimal"},
-	}
-	require.NoError(t, builder.prune(t.Context(), path, active, cases))
-	database, err := rustabi.Load(path)
+	before, err := rustabi.Load(opts.output)
 	require.NoError(t, err)
-	require.ElementsMatch(t, profiles, database.Profiles)
-	require.Equal(t, []rustabi.TypeLayout{{Type: "reader", Fields: map[string]uint32{"buffer": 8}}}, database.Types)
-	remaining := map[string]bool{}
-	for _, entry := range database.Libraries {
-		for _, version := range entry.Versions {
-			for _, index := range entry.Builds {
-				profile := database.Profiles[index]
-				remaining[measurementKey(targetForArch(profile.Arch), entry.Library+"-"+version+"-"+entry.Variant)] = true
-			}
-		}
-	}
-	require.Equal(t, active, remaining)
-	var remainingSnapshots map[string]dependencySnapshot
-	require.NoError(t, readJSON(snapshotPath, &remainingSnapshots))
-	delete(snapshots, "rustls-0.19.0-minimal")
-	require.Equal(t, snapshots, remainingSnapshots)
+
+	require.NoError(t, builder.update(t.Context(), versions, opts))
+	after, err := rustabi.Load(opts.output)
+	require.NoError(t, err)
+	require.Equal(t, before, after, "updates must preserve offsets even outside the configured release lists")
+	retainedSnapshots, err := readSnapshots(builder.root)
+	require.NoError(t, err)
+	require.Equal(t, snapshots, retainedSnapshots)
+	var savedVersions releaseConfig
+	require.NoError(t, readJSON(filepath.Join(builder.root, versionsPath), &savedVersions))
+	require.Equal(t, versions, savedVersions)
 }
 
 type cancelOnMeasurement struct{ cancel context.CancelFunc }

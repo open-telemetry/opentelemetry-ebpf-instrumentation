@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pelletier/go-toml/v2"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 
@@ -202,4 +203,33 @@ func TestHandoffFixturesUseIndependentSnapshots(t *testing.T) {
 	}
 	require.Contains(t, libraries, "hyper", "Hyper snapshot cases must not be empty")
 	require.Contains(t, libraries, "tokio", "Tokio snapshot cases must not be empty")
+}
+
+func TestIntegrationFixturesHaveHandoffOffsets(t *testing.T) {
+	database, err := rustabi.Load(filepath.Join("../..", offsetsPath))
+	require.NoError(t, err)
+	for _, fixture := range []string{"rusttokiotest", "rust-hyper-handoff"} {
+		t.Run(fixture, func(t *testing.T) {
+			path := filepath.Join("../../internal/test/integration/components", fixture, "Cargo.lock")
+			data, err := os.ReadFile(path)
+			require.NoError(t, err)
+			var lock struct {
+				Packages []struct{ Name, Version string } `toml:"package"`
+			}
+			require.NoError(t, toml.Unmarshal(data, &lock))
+			crates := map[string][]string{}
+			for _, pkg := range lock.Packages {
+				if pkg.Name == "hyper" || pkg.Name == "tokio" {
+					crates[pkg.Name] = append(crates[pkg.Name], pkg.Version)
+				}
+			}
+			for _, arch := range []string{"amd64", "arm64"} {
+				t.Run(arch, func(t *testing.T) {
+					layout, err := rustabi.SelectHyperLayouts(rustabi.Build{Arch: arch, Rustc: "1.99.0", Crates: crates}, database)
+					require.NoError(t, err, "fixture dependency updates require recorded Hyper and Tokio offsets")
+					require.NotNil(t, layout)
+				})
+			}
+		})
+	}
 }

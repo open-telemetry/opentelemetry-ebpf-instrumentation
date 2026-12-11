@@ -184,7 +184,7 @@ target with its build tools installed.
 The CI update has a four-hour generation budget and saves completed measurements
 and Cargo dependencies even after failure. A later run on the same checked-in
 baseline restores that checkpoint and skips completed cases; incomplete updates
-do not open a PR or prune the database. Logs include measurement timings.
+do not open a PR. Logs include measurement timings.
 `-clean-builds` bounds disk use by removing previous Rustls build products and
 each generated fixture directory after its target measurements finish, including
 already measured cases and failed or cancelled measurements. Dependency snapshots and saved
