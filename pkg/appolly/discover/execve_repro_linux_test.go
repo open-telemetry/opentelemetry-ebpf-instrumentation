@@ -42,7 +42,7 @@ func TestExecveDiscovery(t *testing.T) {
 	child.expect(t, 'L')
 	pid := app.PID(child.cmd.Process.Pid)
 	oldPids := processPidsFunc
-	processPidsFunc = func() ([]int32, error) { return []int32{int32(pid)}, nil }
+	processPidsFunc = func() ([]app.PID, error) { return []app.PID{pid}, nil }
 	t.Cleanup(func() { processPidsFunc = oldPids })
 	beforeDev, beforeIno, err := FindINodeForPID(pid)
 	require.NoError(t, err)

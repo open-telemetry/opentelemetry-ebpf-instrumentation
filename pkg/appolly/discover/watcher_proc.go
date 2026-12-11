@@ -16,8 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shirou/gopsutil/v4/net"
-	"github.com/shirou/gopsutil/v4/process"
+	"github.com/prometheus/procfs"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app"
 	"go.opentelemetry.io/obi/pkg/appolly/app/svc"
@@ -462,11 +461,10 @@ func (pa *pollAccounter) snapshot(fetchedProcs map[app.PID]ProcessAttrs, forceRe
 }
 
 func ExecutableReady(pid app.PID) (string, bool) {
-	proc, err := process.NewProcess(int32(pid))
-	if err != nil {
+	if _, err := procfs.NewProc(int(pid)); err != nil {
 		return "", false
 	}
-	exePath, err := proc.Exe()
+	exePath, err := procs.ExePath(pid)
 	if err != nil {
 		return exePath, errors.Is(err, os.ErrNotExist)
 	}
@@ -645,7 +643,7 @@ func (r *procStatReader) processAge(pid app.PID) time.Duration {
 }
 
 // overridden in tests
-var processPidsFunc = process.Pids
+var processPidsFunc = procs.PIDs
 
 // fetchProcessInfo returns a map with the PIDs of all the running processes as a key,
 // and the open ports for the given process as a value
@@ -658,33 +656,33 @@ func fetchProcessInfo(scanPorts bool) (map[app.PID]ProcessAttrs, error) {
 	}
 
 	for _, pid := range pids {
-		startTime, _ := procs.StartTime(app.PID(pid))
-		dev, ino, _ := FindINodeForPID(app.PID(pid))
+		startTime, _ := procs.StartTime(pid)
+		dev, ino, _ := FindINodeForPID(pid)
 		executable := cacheKey{Dev: dev, Ino: ino}
 		if !scanPorts {
-			processes[app.PID(pid)] = ProcessAttrs{pid: app.PID(pid), startTime: startTime, executable: executable, detectedType: svc.InstrumentableUnknown, openPorts: []uint32{}, processAge: processAgeFunc(app.PID(pid))}
+			processes[pid] = ProcessAttrs{pid: pid, startTime: startTime, executable: executable, detectedType: svc.InstrumentableUnknown, openPorts: []uint32{}, processAge: processAgeFunc(pid)}
 			continue
 		}
-		openPorts, err := processPorts(context.Background(), app.PID(pid))
+		openPorts, err := processPorts(context.Background(), pid)
 		if err != nil {
 			log.Debug("can't get connections for process. Skipping", "pid", pid, "error", err)
 			continue
 		}
-		processes[app.PID(pid)] = ProcessAttrs{pid: app.PID(pid), startTime: startTime, executable: executable, detectedType: svc.InstrumentableUnknown, openPorts: openPorts, processAge: time.Duration(0)}
+		processes[pid] = ProcessAttrs{pid: pid, startTime: startTime, executable: executable, detectedType: svc.InstrumentableUnknown, openPorts: openPorts, processAge: time.Duration(0)}
 	}
 	return processes, nil
 }
 
 // Replaceable for tests with synthetic processes.
-var processPorts = func(ctx context.Context, pid app.PID) ([]uint32, error) {
-	conns, err := net.ConnectionsPidWithContext(ctx, "inet", int32(pid))
+var processPorts = func(_ context.Context, pid app.PID) ([]uint32, error) {
+	sockets, err := procs.Sockets(pid)
 	if err != nil {
 		return nil, err
 	}
 	var ports []uint32
 	// TODO: Cap the size of this array, leaking client ephemeral ports will cause this to grow very long.
-	for _, conn := range conns {
-		ports = append(ports, conn.Laddr.Port)
+	for _, socket := range sockets {
+		ports = append(ports, uint32(socket.LocalPort))
 	}
 	return ports, nil
 }

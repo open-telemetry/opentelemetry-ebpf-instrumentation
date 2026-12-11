@@ -28,6 +28,7 @@ import (
 
 	"github.com/mitchellh/copystructure"
 	"go.yaml.in/yaml/v3"
+	legacyyaml "gopkg.in/yaml.v3"
 
 	otelconfx "go.opentelemetry.io/contrib/otelconf/x"
 )
@@ -579,6 +580,18 @@ func parseYAML(data []byte) (*yaml.Node, error) {
 
 func decode(node *yaml.Node, dst any) error {
 	if err := node.Decode(dst); err != nil {
+		return fmt.Errorf("decoding config v2 YAML: %w", err)
+	}
+	return nil
+}
+
+// decodeLegacy decodes runtime config types, whose custom unmarshalers take gopkg.in/yaml.v3 nodes that go.yaml.in/yaml/v3 never calls.
+func decodeLegacy(node *yaml.Node, dst any) error {
+	data, err := yaml.Marshal(node)
+	if err != nil {
+		return fmt.Errorf("encoding config v2 YAML: %w", err)
+	}
+	if err := legacyyaml.Unmarshal(data, dst); err != nil {
 		return fmt.Errorf("decoding config v2 YAML: %w", err)
 	}
 	return nil

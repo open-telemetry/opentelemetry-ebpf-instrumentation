@@ -381,7 +381,7 @@ func TestPortsFetchRequired(t *testing.T) {
 func TestWatcherStartupPortScans(t *testing.T) {
 	originalPIDs, originalPorts, originalAge := processPidsFunc, processPorts, processAgeFunc
 	t.Cleanup(func() { processPidsFunc, processPorts, processAgeFunc = originalPIDs, originalPorts, originalAge })
-	processPidsFunc = func() ([]int32, error) { return []int32{42}, nil }
+	processPidsFunc = func() ([]app.PID, error) { return []app.PID{42}, nil }
 	processAgeFunc = func(app.PID) time.Duration { return time.Second }
 
 	const metadataOnly = "discovery:\n  min_process_age: 5s\n  instrument:\n    - k8s_namespace: production\n"
@@ -575,8 +575,8 @@ func TestMinProcessAge(t *testing.T) {
 		return time.Duration(count * 1000000 * 1000)
 	}
 
-	processPidsFunc = func() ([]int32, error) {
-		return []int32{1, 2, 3}, nil
+	processPidsFunc = func() ([]app.PID, error) {
+		return []app.PID{1, 2, 3}, nil
 	}
 
 	userConfig := bytes.NewBufferString("channel_buffer_len: 33")
