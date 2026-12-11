@@ -522,7 +522,7 @@
       "name": {
         "versions": {
           "oldest": "2.0.1",
-          "newest": "2.10.1"
+          "newest": "2.11.0"
         },
         "offsets": [
           {
@@ -536,7 +536,7 @@
       "Database": {
         "versions": {
           "oldest": "2.0.1",
-          "newest": "2.10.1"
+          "newest": "2.11.0"
         },
         "offsets": [
           {
@@ -548,7 +548,7 @@
       "Name": {
         "versions": {
           "oldest": "2.0.1",
-          "newest": "2.10.1"
+          "newest": "2.11.0"
         },
         "offsets": [
           {
@@ -570,7 +570,7 @@
       "Describer": {
         "versions": {
           "oldest": "2.0.1",
-          "newest": "2.10.1"
+          "newest": "2.11.0"
         },
         "offsets": [
           {
@@ -588,7 +588,7 @@
       "connection": {
         "versions": {
           "oldest": "2.0.1",
-          "newest": "2.10.1"
+          "newest": "2.11.0"
         },
         "offsets": [
           {
@@ -602,7 +602,7 @@
       "addr": {
         "versions": {
           "oldest": "2.0.1",
-          "newest": "2.10.1"
+          "newest": "2.11.0"
         },
         "offsets": [
           {
