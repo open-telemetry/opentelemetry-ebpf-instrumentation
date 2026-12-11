@@ -109,12 +109,26 @@ app.MapGet("/work", async (HttpRequest request, IHttpClientFactory factory) =>
     string? outgoing = null;
     string? operationTrace = null, operationSpan = null;
     int operationThread = 0;
+    void LogContext(string phase)
+    {
+        if (id.StartsWith("logs-"))
+        {
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                caseId = id,
+                phase,
+                expectedTrace = Activity.Current?.TraceId.ToString(),
+                expectedSpan = Activity.Current?.SpanId.ToString()
+            }));
+        }
+    }
     async Task Operation()
     {
         await Task.Delay(40);
         operationTrace = Activity.Current?.TraceId.ToString();
         operationSpan = Activity.Current?.SpanId.ToString();
         operationThread = Environment.CurrentManagedThreadId;
+        LogContext("before");
         if (transport == "redis")
         {
             using var socket = new TcpClient();
@@ -123,6 +137,7 @@ app.MapGet("/work", async (HttpRequest request, IHttpClientFactory factory) =>
             var ack = new byte[5];
             await socket.GetStream().ReadAsync(ack.AsMemory(), CancellationToken.None);
             outgoing = "redis";
+            LogContext("after");
             return;
         }
         if (transport is "grpc" or "grpctls")
@@ -151,6 +166,7 @@ app.MapGet("/work", async (HttpRequest request, IHttpClientFactory factory) =>
         message.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
         using var response = await factory.CreateClient(id.StartsWith("noheaders") ? "noheaders" : "normal").SendAsync(message);
         outgoing = await response.Content.ReadAsStringAsync();
+        LogContext("after");
     }
     if (handoff == "taskrun")
     {

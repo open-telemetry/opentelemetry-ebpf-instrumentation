@@ -13,9 +13,11 @@ import (
 	goruntime "runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -108,6 +110,7 @@ func TestDotnetAsyncContext(t *testing.T) {
 					}
 				}
 			}
+			t.Run("logs", func(t *testing.T) { testDotnetLogContext(t, runtime.version) })
 			for _, transport := range []string{"grpc", "grpctls"} {
 				t.Run(transport+"/failed", func(t *testing.T) {
 					observation := callDotnetAsync(t, "grpc-error-"+createParentID(), transport, "taskrun", "")
@@ -225,6 +228,67 @@ func assertDotnetAsyncTrace(t *testing.T, observation dotnetAsyncObservation, tr
 				require.True(ct, ok)
 				require.Equal(ct, "OK", status.Value)
 			}
+		}
+	}, time.Minute, time.Second)
+}
+
+func testDotnetLogContext(t *testing.T, version int) {
+	cl, err := client.New(client.FromEnv)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, cl.Close()) })
+	containerID := testContainerID(t, cl, fmt.Sprintf("hatest-dotnet-async-%d", version))
+	require.NotEmpty(t, containerID)
+	var mu sync.Mutex
+	expected := map[string]dotnetAsyncObservation{}
+	for _, handoff := range []string{"await", "taskrun", "suppress", "channel"} {
+		t.Run(handoff, func(t *testing.T) {
+			for _, transport := range []string{"h1", "redis"} {
+				t.Run(transport, func(t *testing.T) {
+					for index := range 4 {
+						t.Run(strconv.Itoa(index), func(t *testing.T) {
+							t.Parallel()
+							id := "logs-" + createParentID()
+							observation := callDotnetAsync(t, id, transport, handoff, "")
+							mu.Lock()
+							expected[id] = observation
+							mu.Unlock()
+						})
+					}
+				})
+			}
+		})
+	}
+	require.Len(t, expected, 32)
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		seen := map[string]map[string]bool{}
+		for _, line := range containerLogs(ct, cl, containerID) {
+			var entry struct {
+				ID            string `json:"caseId"`
+				Phase         string `json:"phase"`
+				ExpectedTrace string `json:"expectedTrace"`
+				ExpectedSpan  string `json:"expectedSpan"`
+				Trace         string `json:"trace_id"`
+				Span          string `json:"span_id"`
+			}
+			if json.Unmarshal([]byte(line), &entry) != nil {
+				continue
+			}
+			observation, ok := expected[entry.ID]
+			if !ok {
+				continue
+			}
+			require.Equal(ct, observation.OperationTrace, entry.ExpectedTrace)
+			require.Equal(ct, observation.OperationSpan, entry.ExpectedSpan)
+			require.Equal(ct, entry.ExpectedTrace, entry.Trace, "%s/%s trace", entry.ID, entry.Phase)
+			require.Equal(ct, entry.ExpectedSpan, entry.Span, "%s/%s span", entry.ID, entry.Phase)
+			if seen[entry.ID] == nil {
+				seen[entry.ID] = map[string]bool{}
+			}
+			seen[entry.ID][entry.Phase] = true
+		}
+		for id := range expected {
+			require.True(ct, seen[id]["before"], "%s before log missing", id)
+			require.True(ct, seen[id]["after"], "%s after log missing", id)
 		}
 	}, time.Minute, time.Second)
 }

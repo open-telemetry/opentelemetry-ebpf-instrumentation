@@ -198,7 +198,21 @@ func (c *dotnetController) collectSession(ctx context.Context, process *procs.Pr
 	}
 	pid := uint32(process.PID())
 	generation := ebpfcommon.NewRuntimeMetricGeneration()
-	defer func() { _ = c.tracer.bpfObjects.DotnetProcesses.Delete(pid) }()
+	activated := false
+	defer func() {
+		// Detach first, then clear shared entries while generic writers are still
+		// excluded by dotnet_processes. Only then enable the generic fallback.
+		for _, closer := range links {
+			_ = closer.Close()
+		}
+		links = nil
+		if activated && c.tracer.traceCtxMapEnabled {
+			if err := clearDotnetTraceContext(c.tracer.bpfObjects.DotnetThreads, c.tracer.bpfObjects.TracesCtxV1, generation); err != nil {
+				c.tracer.log.Warn("unable to clear .NET trace context", "pid", pid, "error", err)
+			}
+		}
+		_ = c.tracer.bpfObjects.DotnetProcesses.Delete(pid)
+	}()
 	return dotnet.CollectTraces(ctx, process, file.ServiceAttrs().EnvVars["TMPDIR"], 10*time.Second, func(reader io.Reader, namespacePID uint64) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -207,6 +221,7 @@ func (c *dotnetController) collectSession(ctx context.Context, process *procs.Pr
 		if err := c.tracer.bpfObjects.DotnetProcesses.Put(pid, generation); err != nil {
 			return err
 		}
+		activated = true
 		c.tracer.log.Info("enabled .NET async tracing", "pid", pid)
 		return dotnet.ReadHTTPSpans(reader, namespacePID, func(span request.Span) error {
 			if span.RequestStart < activation {
@@ -218,6 +233,41 @@ func (c *dotnetController) collectSession(ctx context.Context, process *procs.Pr
 			return ctx.Err()
 		})
 	})
+}
+
+func clearDotnetTraceContext(threads, contexts *ebpf.Map, generation uint64) error {
+	// Thread keys use host PIDs, which may differ from the PID visible to OBI.
+	var id uint64
+	var thread BpfDotnetThreadActivityT
+	var hostPID uint32
+	activity := threads.Iterate()
+	for activity.Next(&id, &thread) {
+		if thread.Generation == generation {
+			hostPID = uint32(id >> 32)
+			break
+		}
+	}
+	if err := activity.Err(); err != nil || hostPID == 0 {
+		return err
+	}
+	var keys []uint64
+	var value BpfObiCtxInfoT
+	entries := contexts.Iterate()
+	for entries.Next(&id, &value) {
+		if uint32(id>>32) == hostPID {
+			keys = append(keys, id)
+		}
+	}
+	if err := entries.Err(); err != nil {
+		return err
+	}
+	var firstError error
+	for _, key := range keys {
+		if err := contexts.Delete(key); err != nil && !errors.Is(err, ebpf.ErrKeyNotExist) && firstError == nil {
+			firstError = err
+		}
+	}
+	return firstError
 }
 
 func openDotnetLibrary(process *procs.ProcessHandle) (*os.File, error) {

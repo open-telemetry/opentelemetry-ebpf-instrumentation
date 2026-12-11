@@ -85,7 +85,7 @@ jobs:
       - name: Load native context probes
         run: |
           go test -c -tags=privileged_tests -o /tmp/dotnet-probes.test ./pkg/internal/ebpf/generictracer
-          sudo /tmp/dotnet-probes.test -test.run '^TestDotnetContextProgramsLoad$' -test.v
+          sudo /tmp/dotnet-probes.test -test.run '^Test(DotnetContextProgramsLoad|ClearDotnetTraceContext)$' -test.v
       - name: Check propagation on .NET 6–10
         run: go test -v -count=1 -run '^TestDotnetAsyncContext$' -timeout 25m ./internal/test/integration
       - name: Upload runtime logs
