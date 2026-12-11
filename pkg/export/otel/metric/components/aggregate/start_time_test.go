@@ -274,6 +274,61 @@ func TestCumulativeStartTimeResetsAfterRemove(t *testing.T) {
 			t.Fatalf("recreated /a = (%+v, ok=%v), want value=30 start=%v", dp2, ok, t4)
 		}
 	})
+
+	t.Run("PrecomputedLastValue", func(t *testing.T) {
+		advance := withFakeClock(t, t0)
+		measure, remove, collect := Builder[int64]{
+			Temporality: sdkmetricdata.CumulativeTemporality,
+		}.PrecomputedLastValue()
+
+		// First interval starts at instrument creation (t0), not the callback time (t1).
+		advance(time.Minute)
+		measure(ctx, 10, attrsA)
+
+		var agg sdkmetricdata.Aggregation
+		c1 := advance(time.Millisecond)
+		collect(&agg)
+		dp1, ok := findGaugePoint[int64](t, agg, "/a")
+		if !ok || !dp1.StartTime.Equal(t0) || !dp1.Time.Equal(c1) || dp1.Value != 10 {
+			t.Fatalf("first /a = (%+v, ok=%v), want value=10 start=%v time=%v", dp1, ok, t0, c1)
+		}
+
+		// Subsequent collection without remove preserves t0 despite clear(values).
+		advance(time.Minute)
+		measure(ctx, 20, attrsA)
+		c2 := advance(time.Millisecond)
+		collect(&agg)
+		dp2, ok := findGaugePoint[int64](t, agg, "/a")
+		if !ok || !dp2.StartTime.Equal(t0) || dp2.Value != 20 {
+			t.Fatalf("second /a = (%+v, ok=%v), want value=20 start=%v", dp2, ok, t0)
+		}
+
+		// A brand new series observed on a later cycle uses the previous collection timestamp (c2).
+		advance(time.Minute)
+		measure(ctx, 25, attrsA)
+		measure(ctx, 7, attrsB)
+		c3 := advance(time.Millisecond)
+		collect(&agg)
+		dpA3, ok := findGaugePoint[int64](t, agg, "/a")
+		if !ok || !dpA3.StartTime.Equal(t0) || dpA3.Value != 25 {
+			t.Fatalf("third /a = (%+v, ok=%v), want value=25 start=%v", dpA3, ok, t0)
+		}
+		dpB3, ok := findGaugePoint[int64](t, agg, "/b")
+		if !ok || !dpB3.StartTime.Equal(c2) || dpB3.Value != 7 {
+			t.Fatalf("new /b = (%+v, ok=%v), want value=7 start=%v", dpB3, ok, c2)
+		}
+
+		// Recreated series after remove also uses the previous collection timestamp (c3).
+		remove(ctx, attrsA)
+		advance(5 * time.Minute)
+		measure(ctx, 30, attrsA)
+		advance(time.Millisecond)
+		collect(&agg)
+		dpA4, ok := findGaugePoint[int64](t, agg, "/a")
+		if !ok || !dpA4.StartTime.Equal(c3) || dpA4.Value != 30 {
+			t.Fatalf("recreated /a = (%+v, ok=%v), want value=30 start=%v", dpA4, ok, c3)
+		}
+	})
 }
 
 func TestDeltaStartTimeAdvancesPerCycle(t *testing.T) {
@@ -384,6 +439,132 @@ func TestPrecomputedSumChurnBoundsState(t *testing.T) {
 				t.Fatalf("cycle %d: /steady = (%+v, ok=%v), want value=1 start=%v time=%v", i, dp, ok, prevEnd, cycleEnd)
 			}
 			prevEnd = cycleEnd
+		}
+	})
+}
+
+func TestPrecomputedLastValueChurnBoundsState(t *testing.T) {
+	t0 := time.Unix(1_700_000_000, 0).UTC()
+	ctx := context.Background()
+	steady := attribute.NewSet(attribute.String("route", "/steady"))
+
+	t.Run("Cumulative", func(t *testing.T) {
+		advance := withFakeClock(t, t0)
+		s := newPrecomputedLastValue[int64](sdkmetricdata.CumulativeTemporality, 0, Builder[int64]{}.resFunc())
+
+		prevCollect := t0
+		var agg sdkmetricdata.Aggregation
+		for i := range 50 {
+			advance(time.Minute)
+			churn := attribute.NewSet(attribute.String("route", fmt.Sprintf("/churn-%d", i)))
+			s.measure(ctx, int64(i+1), steady, nil)
+			s.measure(ctx, 1, churn, nil)
+
+			collectTime := advance(time.Minute)
+			s.cumulative(&agg)
+
+			if got := len(s.starts); got != 2 {
+				t.Fatalf("cycle %d: len(starts) = %d, want 2", i, got)
+			}
+			dpSteady, ok := findGaugePoint[int64](t, agg, "/steady")
+			if !ok || !dpSteady.StartTime.Equal(t0) {
+				t.Fatalf("cycle %d: /steady = (%+v, ok=%v), want start=%v", i, dpSteady, ok, t0)
+			}
+			dpChurn, ok := findGaugePoint[int64](t, agg, fmt.Sprintf("/churn-%d", i))
+			if !ok || !dpChurn.StartTime.Equal(prevCollect) {
+				t.Fatalf("cycle %d: /churn-%d = (%+v, ok=%v), want start=%v", i, i, dpChurn, ok, prevCollect)
+			}
+			prevCollect = collectTime
+		}
+
+		// Omitting transient attribute sets drops them cleanly; re-observing gets the previous collection timestamp.
+		advance(time.Minute)
+		s.measure(ctx, 99, steady, nil)
+		omittedCollect := advance(time.Millisecond)
+		s.cumulative(&agg)
+		if got := len(s.starts); got != 1 {
+			t.Fatalf("after omitting churn: len(starts) = %d, want 1", got)
+		}
+
+		advance(time.Minute)
+		reobserved := attribute.NewSet(attribute.String("route", "/churn-0"))
+		s.measure(ctx, 7, steady, nil)
+		s.measure(ctx, 3, reobserved, nil)
+		advance(time.Millisecond)
+		s.cumulative(&agg)
+		dpReobs, ok := findGaugePoint[int64](t, agg, "/churn-0")
+		if !ok || !dpReobs.StartTime.Equal(omittedCollect) {
+			t.Fatalf("reobserved /churn-0 = (%+v, ok=%v), want start=%v", dpReobs, ok, omittedCollect)
+		}
+
+		// An empty collection cycle clears starts and advances s.start so later series start at emptyCollect.
+		advance(time.Minute)
+		emptyCollect := advance(time.Millisecond)
+		if n := s.cumulative(&agg); n != 0 {
+			t.Fatalf("empty cycle collected %d points, want 0", n)
+		}
+		if got := len(s.starts); got != 0 {
+			t.Fatalf("after empty cycle: len(starts) = %d, want 0", got)
+		}
+
+		advance(time.Minute)
+		s.measure(ctx, 42, steady, nil)
+		advance(time.Millisecond)
+		s.cumulative(&agg)
+		dpAfterEmpty, ok := findGaugePoint[int64](t, agg, "/steady")
+		if !ok || !dpAfterEmpty.StartTime.Equal(emptyCollect) || dpAfterEmpty.Value != 42 {
+			t.Fatalf("after empty cycle /steady = (%+v, ok=%v), want value=42 start=%v", dpAfterEmpty, ok, emptyCollect)
+		}
+	})
+
+	t.Run("Delta", func(t *testing.T) {
+		advance := withFakeClock(t, t0)
+		s := newPrecomputedLastValue[int64](sdkmetricdata.DeltaTemporality, 0, Builder[int64]{}.resFunc())
+		if s.starts != nil {
+			t.Fatalf("delta precomputedLastValue allocated starts map")
+		}
+
+		prevEnd := t0
+		var agg sdkmetricdata.Aggregation
+		for i := range 50 {
+			churn := attribute.NewSet(attribute.String("route", fmt.Sprintf("/churn-%d", i)))
+			s.measure(ctx, int64(i+1), steady, nil)
+			s.measure(ctx, 1, churn, nil)
+
+			cycleEnd := advance(time.Minute)
+			s.delta(&agg)
+
+			if s.starts != nil {
+				t.Fatalf("cycle %d: delta precomputedLastValue retains starts map", i)
+			}
+			dpSteady, ok := findGaugePoint[int64](t, agg, "/steady")
+			if !ok || dpSteady.Value != int64(i+1) || !dpSteady.StartTime.Equal(prevEnd) || !dpSteady.Time.Equal(cycleEnd) {
+				t.Fatalf("cycle %d: /steady = (%+v, ok=%v), want value=%d start=%v time=%v", i, dpSteady, ok, i+1, prevEnd, cycleEnd)
+			}
+			dpChurn, ok := findGaugePoint[int64](t, agg, fmt.Sprintf("/churn-%d", i))
+			if !ok || dpChurn.Value != 1 || !dpChurn.StartTime.Equal(prevEnd) || !dpChurn.Time.Equal(cycleEnd) {
+				t.Fatalf("cycle %d: /churn-%d = (%+v, ok=%v), want value=1 start=%v time=%v", i, i, dpChurn, ok, prevEnd, cycleEnd)
+			}
+			prevEnd = cycleEnd
+		}
+
+		// Omit transient series in one cycle, then re-observe it in the next; delta uses [prevEnd, cycleEnd].
+		s.measure(ctx, 99, steady, nil)
+		omittedEnd := advance(time.Minute)
+		s.delta(&agg)
+		dpOmitted, ok := findGaugePoint[int64](t, agg, "/steady")
+		if !ok || !dpOmitted.StartTime.Equal(prevEnd) || !dpOmitted.Time.Equal(omittedEnd) {
+			t.Fatalf("omitted cycle /steady = (%+v, ok=%v), want start=%v time=%v", dpOmitted, ok, prevEnd, omittedEnd)
+		}
+
+		reobserved := attribute.NewSet(attribute.String("route", "/churn-0"))
+		s.measure(ctx, 7, steady, nil)
+		s.measure(ctx, 3, reobserved, nil)
+		reobsEnd := advance(time.Minute)
+		s.delta(&agg)
+		dpReobs, ok := findGaugePoint[int64](t, agg, "/churn-0")
+		if !ok || dpReobs.Value != 3 || !dpReobs.StartTime.Equal(omittedEnd) || !dpReobs.Time.Equal(reobsEnd) {
+			t.Fatalf("reobserved /churn-0 = (%+v, ok=%v), want value=3 start=%v time=%v", dpReobs, ok, omittedEnd, reobsEnd)
 		}
 	})
 }

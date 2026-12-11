@@ -510,6 +510,153 @@ func TestObservableCounterOmittedSeriesResetsStartTime(t *testing.T) {
 	}
 }
 
+func TestObservableGaugeLifecycleStartTime(t *testing.T) {
+	setupGauge := func(t *testing.T, reader Reader) (func() metricdata.ResourceMetrics, *atomic.Bool, *atomic.Bool, time.Time, *atomic.Int64) {
+		t.Helper()
+		meter := NewMeterProvider(WithReader(reader)).Meter("observable-gauge-lifecycle")
+		beforeCreate := time.Now()
+		obsGauge, err := meter.Int64ObservableGauge("async_gauge")
+		if err != nil {
+			t.Fatalf("create observable gauge: %v", err)
+		}
+
+		steadyAttrs := attribute.NewSet(attribute.String("route", "/steady"))
+		transientAttrs := attribute.NewSet(attribute.String("route", "/transient"))
+		lateAttrs := attribute.NewSet(attribute.String("route", "/late"))
+		includeTransient := &atomic.Bool{}
+		includeTransient.Store(true)
+		includeLate := &atomic.Bool{}
+		lastCallbackTime := &atomic.Int64{}
+
+		_, err = meter.RegisterCallback(func(_ context.Context, o api.Observer) error {
+			lastCallbackTime.Store(time.Now().UnixNano())
+			o.ObserveInt64(obsGauge, 10, api.WithAttributeSet(steadyAttrs))
+			if includeTransient.Load() {
+				o.ObserveInt64(obsGauge, 5, api.WithAttributeSet(transientAttrs))
+			}
+			if includeLate.Load() {
+				o.ObserveInt64(obsGauge, 2, api.WithAttributeSet(lateAttrs))
+			}
+			return nil
+		}, obsGauge)
+		if err != nil {
+			t.Fatalf("register callback: %v", err)
+		}
+
+		collect := func() metricdata.ResourceMetrics {
+			t.Helper()
+			var rm metricdata.ResourceMetrics
+			if err := reader.(*ManualReader).Collect(t.Context(), &rm); err != nil {
+				t.Fatalf("collect: %v", err)
+			}
+			return rm
+		}
+		return collect, includeTransient, includeLate, beforeCreate, lastCallbackTime
+	}
+
+	findPoint := func(t *testing.T, data metricdata.ResourceMetrics, route string) metricdata.DataPoint[int64] {
+		t.Helper()
+		for _, dp := range findMetricByName(t, data, "async_gauge").Data.(metricdata.Gauge[int64]).DataPoints {
+			if val, ok := dp.Attributes.Value("route"); ok && val.AsString() == route {
+				return dp
+			}
+		}
+		t.Fatalf("route %q not found", route)
+		return metricdata.DataPoint[int64]{}
+	}
+
+	t.Run("Cumulative", func(t *testing.T) {
+		collect, includeTransient, includeLate, beforeCreate, lastCallbackTime := setupGauge(t, NewManualReader())
+
+		time.Sleep(5 * time.Millisecond)
+		first := collect()
+		firstCallback := time.Unix(0, lastCallbackTime.Load())
+		firstSteady := findPoint(t, first, "/steady")
+		firstTransient := findPoint(t, first, "/transient")
+		if firstSteady.StartTime.Before(beforeCreate) || !firstSteady.StartTime.Before(firstCallback) {
+			t.Errorf("first /steady StartTime = %v, want in [%v, %v)", firstSteady.StartTime, beforeCreate, firstCallback)
+		}
+		if !firstTransient.StartTime.Equal(firstSteady.StartTime) {
+			t.Errorf("first /transient StartTime = %v, want %v", firstTransient.StartTime, firstSteady.StartTime)
+		}
+
+		// Cycle 2 omits /transient so its start time is discarded.
+		includeTransient.Store(false)
+		time.Sleep(2 * time.Millisecond)
+		omitted := collect()
+		omittedSteady := findPoint(t, omitted, "/steady")
+		if !omittedSteady.StartTime.Equal(firstSteady.StartTime) {
+			t.Errorf("cycle 2 /steady StartTime = %v, want %v", omittedSteady.StartTime, firstSteady.StartTime)
+		}
+
+		// Cycle 3 re-observes /transient and introduces /late; both use cycle 2's collection timestamp.
+		time.Sleep(5 * time.Millisecond)
+		includeTransient.Store(true)
+		includeLate.Store(true)
+		third := collect()
+		thirdSteady := findPoint(t, third, "/steady")
+		thirdTransient := findPoint(t, third, "/transient")
+		thirdLate := findPoint(t, third, "/late")
+
+		if !thirdSteady.StartTime.Equal(firstSteady.StartTime) {
+			t.Errorf("retained /steady StartTime changed: first=%v third=%v", firstSteady.StartTime, thirdSteady.StartTime)
+		}
+		if !thirdTransient.StartTime.Equal(omittedSteady.Time) {
+			t.Errorf("re-observed /transient StartTime = %v, want previous collection %v", thirdTransient.StartTime, omittedSteady.Time)
+		}
+		if !thirdLate.StartTime.Equal(omittedSteady.Time) {
+			t.Errorf("late /late StartTime = %v, want previous collection %v", thirdLate.StartTime, omittedSteady.Time)
+		}
+	})
+
+	t.Run("Delta", func(t *testing.T) {
+		reader := NewManualReader(WithTemporalitySelector(func(InstrumentKind) metricdata.Temporality {
+			return metricdata.DeltaTemporality
+		}))
+		collect, includeTransient, includeLate, beforeCreate, lastCallbackTime := setupGauge(t, reader)
+
+		time.Sleep(5 * time.Millisecond)
+		first := collect()
+		firstCallback := time.Unix(0, lastCallbackTime.Load())
+		firstSteady := findPoint(t, first, "/steady")
+		firstTransient := findPoint(t, first, "/transient")
+		if firstSteady.StartTime.Before(beforeCreate) || !firstSteady.StartTime.Before(firstCallback) {
+			t.Errorf("cycle 1 /steady StartTime = %v, want in [%v, %v)", firstSteady.StartTime, beforeCreate, firstCallback)
+		}
+		if !firstTransient.StartTime.Equal(firstSteady.StartTime) {
+			t.Errorf("cycle 1 /transient StartTime = %v, want %v", firstTransient.StartTime, firstSteady.StartTime)
+		}
+
+		// Cycle 2 omits /transient; retained /steady advances start to cycle 1 collection time.
+		includeTransient.Store(false)
+		time.Sleep(2 * time.Millisecond)
+		second := collect()
+		secondSteady := findPoint(t, second, "/steady")
+		if !secondSteady.StartTime.Equal(firstSteady.Time) {
+			t.Errorf("cycle 2 /steady StartTime = %v, want cycle 1 collection %v", secondSteady.StartTime, firstSteady.Time)
+		}
+
+		// Cycle 3 re-observes /transient and introduces /late; all points start at cycle 2 collection time.
+		time.Sleep(5 * time.Millisecond)
+		includeTransient.Store(true)
+		includeLate.Store(true)
+		third := collect()
+		thirdSteady := findPoint(t, third, "/steady")
+		thirdTransient := findPoint(t, third, "/transient")
+		thirdLate := findPoint(t, third, "/late")
+
+		for name, dp := range map[string]metricdata.DataPoint[int64]{
+			"/steady":    thirdSteady,
+			"/transient": thirdTransient,
+			"/late":      thirdLate,
+		} {
+			if !dp.StartTime.Equal(secondSteady.Time) {
+				t.Errorf("cycle 3 %s StartTime = %v, want cycle 2 collection %v", name, dp.StartTime, secondSteady.Time)
+			}
+		}
+	})
+}
+
 func findMetricByName(t *testing.T, data metricdata.ResourceMetrics, name string) metricdata.Metrics {
 	t.Helper()
 	for _, scope := range data.ScopeMetrics {
