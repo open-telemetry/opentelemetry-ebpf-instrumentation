@@ -32,6 +32,7 @@ func RuntimeToV2(cfg *obi.Config) (*schema.Document, *schema.Extension) {
 	ext := &schema.Extension{
 		Version: schema.SupportedVersion,
 		Capture: schema.Capture{
+			ProcessEvents:   captureProcessEvents(cfg),
 			Attributes:      captureAttributes(cfg),
 			Policy:          capturePolicy(cfg),
 			Instrumentation: captureInstrumentation(cfg),
@@ -75,7 +76,7 @@ func capturePolicy(cfg *obi.Config) schema.CapturePolicy {
 }
 
 func defaultPolicyAction(cfg *obi.Config) schema.CaptureAction {
-	if cfg.Enabled(obi.FeatureAppO11y) {
+	if cfg.Enabled(obi.FeatureAppO11y) || cfg.ProcessEvents.Enabled {
 		return schema.CaptureActionExclude
 	}
 	return schema.CaptureActionInclude
@@ -790,6 +791,13 @@ func correlation(cfg *obi.Config) *schema.Correlation {
 				ChannelLen: cfg.EBPF.LogEnricher.AsyncWriterChannelLen,
 			},
 		},
+	}
+}
+
+func captureProcessEvents(cfg *obi.Config) schema.ProcessEvents {
+	return schema.ProcessEvents{
+		Enabled:          cfg.ProcessEvents.Enabled,
+		IncludeArguments: cfg.ProcessEvents.IncludeArguments,
 	}
 }
 
