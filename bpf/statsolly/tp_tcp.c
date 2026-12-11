@@ -171,7 +171,7 @@ int obi_stats_tp_inet_sock_set_state_tcp_failed_connection(
     se->conn = conn;
 
     const u8 *role_ptr = bpf_map_lookup_elem(&sock_role, &sk);
-    se->role = failed_connection_role(args->oldstate, role_ptr ? *role_ptr : role_unknown);
+    se->role = handshake_role(args->oldstate, role_ptr ? *role_ptr : role_unknown);
 
     bpf_ringbuf_submit(se, stats_events_flags());
 

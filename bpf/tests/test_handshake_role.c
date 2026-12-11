@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Run from repo root:
-//   make -C bpf/tests test_failed_connection_role && bpf/tests/test_failed_connection_role
+//   make -C bpf/tests test_handshake_role && bpf/tests/test_handshake_role
 // Run from bpf/tests:
-//   make test_failed_connection_role && ./test_failed_connection_role
+//   make test_handshake_role && ./test_handshake_role
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -26,18 +26,18 @@ static void assert_true(bool condition, const char *message) {
 // sock_role keeps an entry until the socket is freed, so a socket reused with connect(AF_UNSPEC)
 // can still hold the role of its previous connection when the next handshake fails.
 static void test_handshake_states_ignore_a_stored_role(void) {
-    assert_true(failed_connection_role(TCP_SYN_SENT, role_server) == role_client,
+    assert_true(handshake_role(TCP_SYN_SENT, role_server) == role_client,
                 "a failed connect is a client, whatever the previous connection was");
-    assert_true(failed_connection_role(TCP_SYN_RECV, role_client) == role_server,
+    assert_true(handshake_role(TCP_SYN_RECV, role_client) == role_server,
                 "a failed accepted child is a server, whatever the previous connection was");
 }
 
 static void test_established_states_use_the_stored_role(void) {
-    assert_true(failed_connection_role(TCP_ESTABLISHED, role_client) == role_client,
+    assert_true(handshake_role(TCP_ESTABLISHED, role_client) == role_client,
                 "a reset client connection keeps its role");
-    assert_true(failed_connection_role(TCP_CLOSE_WAIT, role_server) == role_server,
+    assert_true(handshake_role(TCP_CLOSE_WAIT, role_server) == role_server,
                 "a reset server connection keeps its role");
-    assert_true(failed_connection_role(TCP_ESTABLISHED, role_unknown) == role_unknown,
+    assert_true(handshake_role(TCP_ESTABLISHED, role_unknown) == role_unknown,
                 "a connection established before OBI started has no role");
 }
 
