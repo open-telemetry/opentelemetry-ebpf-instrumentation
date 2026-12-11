@@ -329,7 +329,7 @@ func fakeSuccessfulConnRecord(srcPort, dstPort uint16, role uint8) *ebpf.Stat {
 
 func fakeRetransmitRecord(srcPort, dstPort uint16) *ebpf.Stat {
 	return &ebpf.Stat{
-		TCPRetransmit: true,
+		TCPRetransmit: &ebpf.TCPRetransmit{},
 		CommonAttrs: pipe.CommonAttrs{
 			SrcPort: srcPort,
 			DstPort: dstPort,

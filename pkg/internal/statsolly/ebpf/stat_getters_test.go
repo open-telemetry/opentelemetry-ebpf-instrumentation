@@ -28,7 +28,7 @@ func TestTCPResetCauseIsOmittedWhenNotInferred(t *testing.T) {
 		{name: "application", stat: resetStat(CodeResetCauseApplication), want: "application"},
 		{name: "timeout", stat: resetStat(CodeResetCauseTimeout), want: "timeout"},
 		{name: "not inferred", stat: resetStat(CodeResetCauseUnknown)},
-		{name: "not a reset", stat: &Stat{Type: StatTypeTCPRetransmit, TCPRetransmit: true}},
+		{name: "not a reset", stat: &Stat{Type: StatTypeTCPRetransmit, TCPRetransmit: &TCPRetransmit{}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.want == "" {

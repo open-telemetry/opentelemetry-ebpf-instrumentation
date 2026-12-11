@@ -284,7 +284,7 @@ func (me *statMetricsExporter) Do(ctx context.Context) {
 				tcpSuccessfulConnections.Add(ctx, 1, metric2.WithAttributeSet(attrs))
 				reported = reported || reportsDstName(attrs)
 			}
-			if me.tcpRetransmits != nil && v.TCPRetransmit {
+			if me.tcpRetransmits != nil && v.TCPRetransmit != nil {
 				tcpRetransmits, attrs := me.tcpRetransmits.ForRecord(v)
 				tcpRetransmits.Add(ctx, 1, metric2.WithAttributeSet(attrs))
 				reported = reported || reportsDstName(attrs)

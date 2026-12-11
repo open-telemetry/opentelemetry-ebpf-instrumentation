@@ -151,9 +151,11 @@ func readTCPRetransmitIntoStat(record *ringbuf.Record) (ebpf.Stat, error) {
 		return ebpf.Stat{}, err
 	}
 	return ebpf.Stat{
-		Type:          ebpf.StatTypeTCPRetransmit,
-		TCPRetransmit: true,
-		CommonAttrs:   connToCommonAttrs(event.Conn),
+		Type: ebpf.StatTypeTCPRetransmit,
+		TCPRetransmit: &ebpf.TCPRetransmit{
+			Role: event.Role,
+		},
+		CommonAttrs: connToCommonAttrs(event.Conn),
 	}, nil
 }
 

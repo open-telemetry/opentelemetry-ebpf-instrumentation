@@ -298,7 +298,7 @@ func TestStatMetrics_FinalExportOnShutdown(t *testing.T) {
 	require.NoError(t, err)
 
 	runUntilInputCloses(t, exporter.Do, func() {
-		input.Send([]*statsebpf.Stat{{TCPRetransmit: true}})
+		input.Send([]*statsebpf.Stat{{TCPRetransmit: &statsebpf.TCPRetransmit{}}})
 		input.Close()
 	})
 
