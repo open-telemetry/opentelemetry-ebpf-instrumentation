@@ -68,7 +68,9 @@ func TestAgentCodeGatesRuntimeMetrics(t *testing.T) {
 		"CTX_HOOK_ENABLED placeholder missing or duplicated in fdextractor.js")
 
 	off := &NodeInjector{cfg: &obi.Config{}}
-	require.Equal(t, _extractorCode, off.agentCode())
+	require.Contains(t, off.agentCode(), _extractorCode)
+	require.Contains(t, off.agentCode(), "?.configure(false)")
+	require.Contains(t, off.agentCode(), "?.disable()")
 
 	metricsOnly := &NodeInjector{cfg: &obi.Config{
 		Metrics: perapp.GlobalMetricsConfig{Features: export.FeatureApplicationRuntime},

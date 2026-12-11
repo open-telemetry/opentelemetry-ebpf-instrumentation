@@ -57,6 +57,10 @@ spans are enabled, spans created by listeners also inherit it. The previous
 context is restored when dispatch exits. OBI does not infer publisher context
 or inherit an old HTTP context from the subscription socket.
 
+Buffered socket writes retain their consumer parent when the batch belongs to
+one span. If Node.js combines writes from different spans into one native write,
+OBI omits the ambiguous consumer parent and preserves the application's batching.
+
 Injection finds the clients' CommonJS dispatch modules already in `require.cache`
 and patches copies loaded later. Bundled clients that do not expose those
 modules are not covered. This uses the existing Node.js injection and tracing

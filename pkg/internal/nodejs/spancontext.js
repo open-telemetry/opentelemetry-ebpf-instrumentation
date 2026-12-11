@@ -59,12 +59,13 @@
   const ROOT_CONTEXT = new Context();
   const spans = new WeakSet();
   const writeCallbacks = new WeakMap();
+  const writeScopes = new WeakMap();
   const als = new AsyncLocalStorage();
 
   const activeSpan = (ctx) => {
     if (!ctx || typeof ctx.getValue !== 'function') return undefined;
     const s = ctx.getValue(SPAN_KEY);
-    return spans.has(s) && (!s._contextEnabled || s._contextEnabled()) ? s : undefined;
+    return enabled && spans.has(s) && (!s._contextEnabled || s._contextEnabled()) ? s : undefined;
   };
 
   const contextManager = {
@@ -77,6 +78,7 @@
       // Consumer and manual spans share the same scope and restore its caller.
       const innerSpan = activeSpan(ctx);
       const outerSpan = activeSpan(outer);
+      if (innerSpan) enableHook(innerSpan._contextOwner || 'manual');
       return als.run(ctx, () => {
         if (innerSpan) emitOverride(innerSpan);
         else if (outerSpan) emitPop();
@@ -114,6 +116,9 @@
   // Runs after fdextractor's request refresh. Reapply the span inherited by
   // this callback; pop on exit so an unrelated callback cannot inherit it.
   let mspanHook;
+  let enabled = true;
+  const owners = new Set();
+  let hookEnabled = false;
   let hookDepth = 0;
   let hookFailed = false;
   const failHook = (err) => {
@@ -130,41 +135,54 @@
     }
     debug('context hook failed; disabling it', err);
   };
-  try {
-    mspanHook = createHook({
-      before() {
-        if (hookFailed) return;
-        hookDepth++;
-        try {
-          const span = activeSpan(als.getStore());
-          if (span) {
-            emitOverride(span);
-            overrideEmitted = true;
+  const disableHook = () => {
+    if (mspanHook) mspanHook.disable();
+    hookEnabled = false;
+    hookDepth = 0;
+    if (overrideEmitted) emitPop();
+    als.disable();
+  };
+  const enableHook = (owner) => {
+    if (!enabled) return;
+    owners.add(owner);
+    if (hookFailed || hookEnabled) return;
+    try {
+      if (!mspanHook) mspanHook = createHook({
+        before() {
+          if (hookFailed) return;
+          hookDepth++;
+          try {
+            const span = activeSpan(als.getStore());
+            if (span) {
+              emitOverride(span);
+              overrideEmitted = true;
+            }
+          } catch (err) {
+            // never let the hook throw into the app
+            failHook(err);
           }
-        } catch (err) {
-          // never let the hook throw into the app
-          failHook(err);
-        }
-      },
-      after() {
-        if (hookFailed) return;
-        if (hookDepth > 0) hookDepth--;
-        try {
-          if (hookDepth === 0 && overrideEmitted) {
-            emitPop();
-            overrideEmitted = false;
+        },
+        after() {
+          if (hookFailed) return;
+          if (hookDepth > 0) hookDepth--;
+          try {
+            if (hookDepth === 0 && overrideEmitted) {
+              emitPop();
+              overrideEmitted = false;
+            }
+          } catch (err) {
+            // never let the hook throw into the app
+            failHook(err);
           }
-        } catch (err) {
-          // never let the hook throw into the app
-          failHook(err);
-        }
-      },
-    });
-    mspanHook.enable();
-  } catch (err) {
-    hookFailed = true;
-    debug('failed to install context hook', err);
-  }
+        },
+      });
+      mspanHook.enable();
+      hookEnabled = true;
+    } catch (err) {
+      hookFailed = true;
+      debug('failed to install context hook', err);
+    }
+  };
 
   globalThis[key] = {
     ROOT_CONTEXT, contextManager, emitPop,
@@ -174,13 +192,47 @@
       if (span) emitOverride(span);
       else if (overrideEmitted) emitPop();
     },
+    queueSocketWrite(socket, write, args) {
+      const ctx = contextManager.active();
+      let queue = writeScopes.get(socket);
+      if (!queue && !activeSpan(ctx)) return Reflect.apply(write, socket, args);
+      if (!queue) {
+        // Earlier buffered writes may predate the first instrumented scope.
+        queue = {entries: (socket.writableBuffer || []).map(() => ({ctx: ROOT_CONTEXT})), pending: 0};
+        writeScopes.set(socket, queue);
+      }
+      const entry = {ctx};
+      queue.entries.push(entry);
+      try {
+        return Reflect.apply(write, socket, args);
+      } catch (err) {
+        const index = queue.entries.indexOf(entry);
+        if (index >= 0) queue.entries.splice(index, 1);
+        if (queue.entries.length === 0 && queue.pending === 0) writeScopes.delete(socket);
+        throw err;
+      }
+    },
     writeSocket(socket, write, args) {
       const callback = args[SOCKET_WRITE_CALLBACK];
-      const ctx = writeCallbacks.get(callback) || contextManager.active();
+      let ctx = writeCallbacks.get(callback);
+      if (!ctx) {
+        const queue = writeScopes.get(socket);
+        const count = args[0] ? args[1].length : 1;
+        const entries = queue ? queue.entries.splice(0, count) : [];
+        ctx = entries.length ? entries[0].ctx : contextManager.active();
+        const parent = activeSpan(ctx);
+        if (entries.some(entry => activeSpan(entry.ctx) !== parent)) ctx = ROOT_CONTEXT;
+      }
       if (typeof callback === 'function' && !writeCallbacks.has(callback)) {
+        const queue = writeScopes.get(socket);
+        if (queue) queue.pending++;
         const wrapped = function (...values) {
           writeCallbacks.delete(wrapped);
-          return contextManager.with(ctx, callback, this, ...values);
+          try {
+            return Reflect.apply(callback, this, values);
+          } finally {
+            if (queue && --queue.pending === 0 && queue.entries.length === 0) writeScopes.delete(socket);
+          }
         };
         writeCallbacks.set(wrapped, ctx);
         args[SOCKET_WRITE_CALLBACK] = wrapped;
@@ -190,17 +242,30 @@
         return Reflect.apply(write, socket, args);
       });
     },
-    withRootSpan(spanContext, fn) {
+    withRootSpan(spanContext, fn, contextEnabled) {
       const span = {
         _spanContext: spanContext,
         _rootTrace: true,
+        _contextOwner: 'redis',
+        _contextEnabled: contextEnabled,
         spanContext() { return spanContext; },
       };
       spans.add(span);
       return contextManager.with(ROOT_CONTEXT.setValue(SPAN_KEY, span), fn);
     },
+    configure(value) {
+      enabled = value;
+      if (!enabled) {
+        owners.clear();
+        disableHook();
+      }
+    },
+    deactivate(owner) {
+      owners.delete(owner);
+      if (owners.size === 0) disableHook();
+    },
     rehook() {
-      if (!mspanHook || hookFailed) return;
+      if (!hookEnabled || hookFailed) return;
       mspanHook.disable();
       mspanHook.enable();
     },
