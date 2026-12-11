@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	"go.opentelemetry.io/obi/internal/dwarfutil"
@@ -88,14 +89,6 @@ func rustDwarfField(t dwarf.Type, path ...string) (uint32, dwarf.Type, error) {
 	return uint32(offset), leaf, nil
 }
 
-const (
-	readerType   = "rustls::conn::connection::Reader"
-	commonType   = "rustls::common_state::CommonState"
-	deframerType = "rustls::msgs::deframer::buffers::DeframerVecBuffer"
-	clientType   = "rustls::conn::ConnectionCommon<rustls::client::client_conn::ClientConnectionData>"
-	serverType   = "rustls::conn::ConnectionCommon<rustls::server::server_conn::ServerConnectionData>"
-)
-
 type measuredField struct {
 	paths []string
 	size  int64
@@ -111,33 +104,24 @@ type typeMeasurement struct {
 // The pointer and usize fields are eight bytes on both supported architectures.
 const rustWordSize = 8
 
-var (
-	readerMeasurement = typeMeasurement{"rustls", readerType, []string{"rustls::conn::Reader"}, "", map[string]measuredField{
-		"buffer": {[]string{"received_plaintext"}, rustWordSize},
-	}}
-	commonMeasurement = typeMeasurement{"rustls", commonType, []string{"rustls::conn::CommonState"}, "", map[string]measuredField{
-		"plaintext": {[]string{"received_plaintext"}, 0},
-		"sendable":  {[]string{"sendable_tls"}, 0},
-		"decrypter": {[]string{"record_layer.message_decrypter.pointer"}, rustWordSize},
-		"encrypter": {[]string{"record_layer.message_encrypter.pointer"}, rustWordSize},
-	}}
-	deframerMeasurement = typeMeasurement{"rustls", deframerType, []string{"rustls::msgs::deframer::DeframerVecBuffer"}, "", map[string]measuredField{
-		"ptr":  {[]string{"buf.buf.inner.ptr.pointer"}, rustWordSize},
-		"used": {[]string{"used"}, rustWordSize},
-	}}
-	clientMeasurement = connectionMeasurement(clientType)
-	serverMeasurement = connectionMeasurement(serverType)
-)
-
-func connectionMeasurement(name string) typeMeasurement {
-	return typeMeasurement{"rustls", name, nil, "core", map[string]measuredField{
-		"common": {[]string{"core.common_state", "common_state"}, 0},
-	}}
-}
-
-// Aliases account for namespace moves between Rustls releases.
+// Aliases account for namespace moves and fixed-shape generic library handles.
+// A wildcard measures every matching instantiation and requires their offsets to agree.
 func (r *layoutReader) entries(spec typeMeasurement) []dwarf.Offset {
 	for _, name := range append([]string{spec.name}, spec.aliases...) {
+		if prefix, suffix, wildcard := strings.Cut(name, "*"); wildcard {
+			var offsets []dwarf.Offset
+			for actual, entries := range r.typeEntryOffsets {
+				if strings.HasPrefix(actual, prefix) && strings.HasSuffix(actual, suffix) {
+					offsets = append(offsets, entries...)
+				}
+			}
+
+			if len(offsets) > 0 {
+				slices.Sort(offsets)
+				return offsets
+			}
+		}
+
 		if entries := r.typeEntryOffsets[name]; len(entries) > 0 {
 			return entries
 		}

@@ -259,7 +259,7 @@ OBI currently documents the following asynchronous or runtime-specific context p
 | Java thread pool | Java | JDK `8+` | Parent lookup walks up to 3 thread-nesting levels | Stable |
 | Java virtual threads | Java | JDK `21+` | Log enrichment is skipped for requests handled on virtual threads | Stable |
 | Python asyncio | Python | GIL-enabled, 64-bit CPython `3.9` through `3.14` | Free-threaded builds are unsupported; `asyncio.start_server()` is not correlated under uvloop; mutated contexts and cancelled `to_thread` tasks may lose correlation | Stable |
-| Tokio tasks | Rust | rustc `1.97+`; Tokio `1.51`–`1.54` | Off by default; enable with `capture.runtimes.rust.enabled` (Config v2). Requires retained task symbols. See [Rust runtime](devdocs/rust.md) | Experimental |
+| Tokio tasks and Hyper HTTP handoff | Rust | rustc `1.97+`; Tokio `1.51`–`1.54`; Hyper `1.10`–`1.13` | Off by default; enable with `capture.runtimes.rust.enabled` (Config v2). Requires retained task symbols. See [Rust runtime](devdocs/rust.md) | Experimental |
 | Rustls plaintext | Rust | rustc `1.97+`; recorded Rustls `0.20`–`0.23` layouts | Uses the same Rust opt-in. Requires retained Rustls symbols and unambiguous library layouts. HTTP/1 and HTTP/2 capture; no HTTPS header insertion. See [Rustls capture](devdocs/rust.md#rustls-plaintext-capture) | Experimental |
 
 ## Payload Capture

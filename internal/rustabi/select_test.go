@@ -28,7 +28,7 @@ func TestSelectRustlsIndependentOfHTTPStack(t *testing.T) {
 	build.Crates["http"] = []string{"9.0.0"}
 	build.Crates["hyper"] = []string{"9.0.0"}
 	build.Crates["bytes"] = []string{"9.0.0"}
-	config, err := SelectLayouts(build, database)
+	config, err := SelectRustlsLayouts(build, database)
 	require.NoError(t, err)
 	require.Equal(t, &Layouts{ReaderBuffer: 0, TLSCommon: 0, TLSPlaintext: 80, TLSSendable: 136, TLSDecrypter: 32, TLSEncrypter: 16, TLSDeframerPointer: 8, TLSDeframerUsed: 24, RustlsEnabled: 1, TLSExternalDeframer: 1}, config)
 }
@@ -41,13 +41,13 @@ func TestMissingOffsetsPreserveCompilerSupport(t *testing.T) {
 	} {
 		d, b := database, build
 		change(&d, &b)
-		config, err := SelectLayouts(b, d)
+		config, err := SelectRustlsLayouts(b, d)
 		require.Error(t, err)
 		require.Equal(t, &Layouts{}, config)
 		require.NoError(t, d.CheckCompiler(b))
 	}
 	build.Rustc = "1.96.0"
-	config, err := SelectLayouts(build, database)
+	config, err := SelectRustlsLayouts(build, database)
 	require.ErrorIs(t, err, ErrUnsupportedCompiler)
 	require.Nil(t, config)
 }
@@ -73,7 +73,7 @@ func TestSelectMultipleRustlsVersionsMustAgree(t *testing.T) {
 		}
 		addFeatureVariants(t, &database, other)
 		build.Crates["rustls"] = []string{"0.23.47", fixtureRustlsVersion}
-		config, err := SelectLayouts(build, database)
+		config, err := SelectRustlsLayouts(build, database)
 		if conflict {
 			require.ErrorContains(t, err, "conflicting recorded offsets")
 			require.Zero(t, config.RustlsEnabled)
@@ -91,7 +91,7 @@ func TestSelectRequiresCompleteUnambiguousFeatureCoverage(t *testing.T) {
 	var database Database
 	measured.Variant = "minimal"
 	require.NoError(t, database.Add(measured))
-	config, err := SelectLayouts(build, database)
+	config, err := SelectRustlsLayouts(build, database)
 	require.ErrorContains(t, err, `variant "tls12"`)
 	require.Zero(t, config.RustlsEnabled)
 	measured.Variant = "tls12"
@@ -101,7 +101,7 @@ func TestSelectRequiresCompleteUnambiguousFeatureCoverage(t *testing.T) {
 		}
 	}
 	require.NoError(t, database.Add(measured))
-	config, err = SelectLayouts(build, database)
+	config, err = SelectRustlsLayouts(build, database)
 	require.ErrorIs(t, err, ErrAmbiguousRustlsFeatures)
 	require.Zero(t, config.RustlsEnabled)
 	require.NoError(t, database.CheckCompiler(build))
@@ -118,7 +118,7 @@ func TestSelectRejectsInvalidFields(t *testing.T) {
 				change(record.Fields)
 			}
 		}
-		config, err := SelectLayouts(build, database)
+		config, err := SelectRustlsLayouts(build, database)
 		require.ErrorContains(t, err, "missing or invalid recorded")
 		require.Zero(t, config.RustlsEnabled)
 	}
@@ -126,7 +126,7 @@ func TestSelectRejectsInvalidFields(t *testing.T) {
 
 func TestCompilerOnlyTrackingNeedsNoLibraryOffsets(t *testing.T) {
 	database := Database{Profiles: []Profile{{Arch: "amd64", Rustc: "1.99.1"}}}
-	config, err := SelectLayouts(Build{Arch: "amd64", Rustc: "1.99.0"}, database)
+	config, err := SelectRustlsLayouts(Build{Arch: "amd64", Rustc: "1.99.0"}, database)
 	require.NoError(t, err)
 	require.Equal(t, &Layouts{}, config)
 }
@@ -169,7 +169,7 @@ func TestRecordedRustlsPatchCoverage(t *testing.T) {
 						require.NoError(t, err, "%s/%s/%s/%s", arch, compiler, version, variant)
 					}
 				}
-				config, err := SelectLayouts(build, database)
+				config, err := SelectRustlsLayouts(build, database)
 				if err != nil {
 					require.ErrorIs(t, err, ErrAmbiguousRustlsFeatures)
 					require.Zero(t, config.RustlsEnabled)
@@ -226,11 +226,11 @@ func TestEmbeddedDatabaseContainsOnlyUniqueLayouts(t *testing.T) {
 
 func TestSelectRustlsOffsetsIndependentOfCompiler(t *testing.T) {
 	database, build := measuredDatabase(t)
-	expected, err := SelectLayouts(build, database)
+	expected, err := SelectRustlsLayouts(build, database)
 	require.NoError(t, err)
 	for _, version := range []string{"1.97.0", "1.98.0", "1.99.0", "1.100.999", "1.101.0"} {
 		build.Rustc, build.CompilerCommit = version, "unmeasured compiler"
-		actual, err := SelectLayouts(build, database)
+		actual, err := SelectRustlsLayouts(build, database)
 		require.NoError(t, err, version)
 		require.Equal(t, expected, actual)
 	}
@@ -261,7 +261,7 @@ func TestHasRustlsOffsetsChecksRecordedMeasurement(t *testing.T) {
 			addFeatureVariants(t, &database, measured)
 			require.True(t, database.HasRustlsOffsets("amd64", fixtureRustlsVersion, "minimal"))
 			build := Build{Arch: measured.Compiler.Arch, Rustc: measured.Compiler.Rustc, Crates: CrateVersions{"rustls": {fixtureRustlsVersion}}}
-			layouts, err := SelectLayouts(build, database)
+			layouts, err := SelectRustlsLayouts(build, database)
 			require.ErrorContains(t, err, readerType)
 			require.Zero(t, layouts.RustlsEnabled)
 		})

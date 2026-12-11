@@ -31,7 +31,6 @@ import (
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/link"
 	"github.com/prometheus/procfs"
-	"golang.org/x/sys/unix"
 
 	"go.opentelemetry.io/otel/attribute"
 
@@ -58,20 +57,13 @@ type runtimeMetricTargetKey struct {
 	ns  uint32
 }
 
-type executableIdentity = BpfGoExecutableKeyT
-
-// Linux's internal dev_t reserves its lower 20 bits for the minor number.
-const linuxMinorDeviceBits = 20
+type executableIdentity = BpfExecutableKeyT
 
 var goH2WriteFailStepForTest uint8
 
-func kernelDeviceNumber(dev uint64) uint64 {
-	return uint64(unix.Major(dev))<<linuxMinorDeviceBits | uint64(unix.Minor(dev))
-}
-
 func goOffsetsMapKey(fileInfo *exec.FileInfo) executableIdentity {
 	return executableIdentity{
-		Dev: kernelDeviceNumber(fileInfo.Dev()),
+		Dev: procs.KernelDeviceNumber(fileInfo.Dev()),
 		Ino: fileInfo.Ino(),
 	}
 }
@@ -835,7 +827,7 @@ func (p *Tracer) markGoOffsetsStale(dev, ino uint64) {
 	if p == nil {
 		return
 	}
-	identity := executableIdentity{Dev: kernelDeviceNumber(dev), Ino: ino}
+	identity := executableIdentity{Dev: procs.KernelDeviceNumber(dev), Ino: ino}
 	p.goOffsetsMu.Lock()
 	if p.staleGoOffsets == nil {
 		p.staleGoOffsets = map[executableIdentity]struct{}{}

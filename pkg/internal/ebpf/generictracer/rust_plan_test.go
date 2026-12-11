@@ -243,10 +243,14 @@ func TestRustlsIncompleteCaptureClosesLinks(t *testing.T) {
 		{name: "vectored write survives scalar attachment failure", failed: []rustProbeKind{rustlsWrite}, keepTLS: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			tokio := []rustProbeKind{rustTaskPoll, rustTaskDealloc}
-			var symbols rustProbeSymbols
-			for _, kind := range append(slices.Clone(tokio), rustlsClientLegacyProcess, rustlsServerLegacyProcess,
-				rustlsFlush, rustlsRead, rustlsWrite, rustlsWriteVectored) {
+			independent := []rustProbeKind{rustTaskPoll, rustTaskDealloc, rustHyperSend, rustHyperReceive, rustHyperDrop}
+			symbols := rustProbeSymbols{hyperChannels: map[string]rustProbeSet{
+				"request": {rustHyperSend: {100}, rustHyperReceive: {101}, rustHyperDrop: {102}},
+			}}
+			for _, kind := range []rustProbeKind{
+				rustTaskPoll, rustTaskDealloc, rustlsClientLegacyProcess, rustlsServerLegacyProcess,
+				rustlsFlush, rustlsRead, rustlsWrite, rustlsWriteVectored,
+			} {
 				if !slices.Contains(test.missing, kind) {
 					symbols.addresses[kind] = []uint64{uint64(kind) + 1}
 				}
@@ -276,9 +280,10 @@ func TestRustlsIncompleteCaptureClosesLinks(t *testing.T) {
 			}
 			require.True(t, features["task-poll"])
 			require.True(t, features["task-dealloc"])
+			require.True(t, features["hyper:request"])
 			var retained []io.Closer
 			for kind, probes := range created {
-				keep := slices.Contains(tokio, kind) || (test.keepTLS && !slices.Contains(test.failed, kind))
+				keep := slices.Contains(independent, kind) || (test.keepTLS && !slices.Contains(test.failed, kind))
 				for _, probe := range probes {
 					if keep {
 						require.Zero(t, probe.closes, "keep usable probes attached: %v", kind)
@@ -296,5 +301,96 @@ func TestRustlsIncompleteCaptureClosesLinks(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRustHyperQueuePlan(t *testing.T) {
+	symbols := rustProbeSymbols{hyperChannels: map[string]rustProbeSet{
+		"paired":       {rustHyperSend: {1}, rustHyperReceive: {2}, rustHyperDrop: {3}},
+		"no_cleanup":   {rustHyperSend: {4}, rustHyperReceive: {5}},
+		"receive_only": {rustHyperReceive: {6}, rustHyperDrop: {7}},
+	}}
+	groups := planRustProbes(symbols, BpfRustlsConfigT{})
+	require.Len(t, groups, 1)
+	require.Equal(t, "hyper:paired", groups[0].alternatives[0].feature)
+	require.Equal(t, []rustProbeAlternative{{feature: "hyper:paired", probes: rustProbeSet{rustHyperSend: {1}, rustHyperReceive: {2}, rustHyperDrop: {3}}}}, groups[0].alternatives)
+}
+
+func TestRustHyperPartialAttachment(t *testing.T) {
+	symbols := rustProbeSymbols{hyperChannels: map[string]rustProbeSet{
+		"request": {rustHyperSend: {1}, rustHyperReceive: {2}, rustHyperDrop: {5}},
+	}}
+	symbols.addresses[rustTaskPoll] = []uint64{3}
+	symbols.addresses[rustTaskDealloc] = []uint64{4}
+	symbols.addresses[rustlsFlush] = []uint64{6}
+	symbols.addresses[rustlsRead] = []uint64{7}
+	symbols.addresses[rustlsWrite] = []uint64{8}
+	partial := &rustTestLink{}
+	var retained []*rustTestLink
+	links, features, err := attachRustGroups(planRustProbes(symbols, BpfRustlsConfigT{Enabled: 1}), func(probes rustProbeSet) ([]io.Closer, error) {
+		if len(probes[rustHyperSend]) > 0 {
+			return []io.Closer{partial}, errors.New("sender unavailable")
+		}
+		link := &rustTestLink{}
+		retained = append(retained, link)
+		return []io.Closer{link}, nil
+	})
+	require.True(t, partial.closed)
+	require.True(t, features["task-poll"])
+	require.True(t, features["task-dealloc"])
+	require.False(t, features["hyper:request"])
+	require.Empty(t, missingRustlsFeatures(features))
+	require.Len(t, links, len(retained))
+	for _, link := range retained {
+		require.False(t, link.closed, "a failed Hyper hook must not close Tokio or Rustls probes")
+	}
+	require.Error(t, err)
+}
+
+func TestRustHyperReceiveFallbacks(t *testing.T) {
+	for _, receive := range []rustProbeKind{rustHyperUnboundedReceive, rustHyperChannelReceive, rustHyperListReceive} {
+		for _, scope := range []rustProbeKind{rustHyperPollMessage, rustHyperWrite} {
+			for _, cleanup := range []rustProbeKind{rustHyperDrop, rustHyperChannelDrop} {
+				hooks := rustProbeSet{rustHyperSend: {1}, receive: {2}, scope: {3}, cleanup: {4}}
+				symbols := rustProbeSymbols{hyperChannels: map[string]rustProbeSet{"request": hooks}}
+				groups := planRustProbes(symbols, BpfRustlsConfigT{})
+				require.Len(t, groups, 1)
+				require.Equal(t, []rustProbeAlternative{{feature: "hyper:request", probes: hooks}}, groups[0].alternatives)
+				delete(hooks, scope)
+				require.Empty(t, planRustProbes(symbols, BpfRustlsConfigT{}), "lower receives require a normal-dispatch scope")
+				hooks[scope] = []uint64{3}
+				delete(hooks, cleanup)
+				require.Empty(t, planRustProbes(symbols, BpfRustlsConfigT{}), "channel reuse requires cleanup")
+			}
+		}
+	}
+}
+
+func TestRustHyperReceiveAttachmentFallback(t *testing.T) {
+	hooks := rustProbeSet{
+		rustHyperSend: {1}, rustHyperDrop: {2}, rustHyperWrite: {3},
+		rustHyperReceive: {4}, rustHyperUnboundedReceive: {5}, rustHyperChannelReceive: {6}, rustHyperListReceive: {7},
+	}
+	symbols := rustProbeSymbols{hyperChannels: map[string]rustProbeSet{"request": hooks}}
+	for index, selected := range []rustProbeKind{rustHyperReceive, rustHyperUnboundedReceive, rustHyperChannelReceive, rustHyperListReceive} {
+		var failed []*rustTestLink
+		calls := 0
+		links, features, err := attachRustGroups(planRustProbes(symbols, BpfRustlsConfigT{}), func(alternative rustProbeSet) ([]io.Closer, error) {
+			calls++
+			link := &rustTestLink{}
+			if len(alternative[selected]) == 0 {
+				failed = append(failed, link)
+				return []io.Closer{link}, errors.New("hook unavailable")
+			}
+			return []io.Closer{link}, nil
+		})
+		require.NoError(t, err)
+		require.True(t, features["hyper:request"])
+		require.Equal(t, index+1, calls, "stop after the first complete path")
+		require.Len(t, links, 1)
+		for _, link := range failed {
+			require.True(t, link.closed, "remove partial probes before falling back")
+		}
+		require.False(t, links[0].(*rustTestLink).closed)
 	}
 }
