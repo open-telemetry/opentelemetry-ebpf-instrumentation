@@ -801,6 +801,56 @@ func TestSetGoAutoSDKActivationSupportClearsInvalidState(t *testing.T) {
 	assert.Equal(t, uint64(0), offsets[AutoSDKActivationSupported])
 }
 
+func TestSetInternalAutoSDKActivationSupportRequiresReviewedModules(t *testing.T) {
+	const root = "go.opentelemetry.io/otel"
+	const trace = "go.opentelemetry.io/otel/trace"
+	const rootVersion = "v1.49.0"
+	const traceVersion = "v1.49.0"
+
+	modules := moduleVersions{
+		versions: map[string]string{root: rootVersion, trace: traceVersion},
+		sums: map[string]string{
+			root:  "test-root-digest",
+			trace: "test-trace-digest",
+		},
+		replacements: map[string]struct{}{},
+	}
+	elfFile := &elf.File{FileHeader: elf.FileHeader{
+		Class:   elf.ELFCLASS64,
+		Machine: elf.EM_X86_64,
+	}}
+	fieldOffsets := FieldOffsets{}
+	setGoAutoSDKActivationSupport(fieldOffsets, modules, elfFile)
+	assert.Equal(t, uint64(0), fieldOffsets[InternalAutoSDKActivationSupported])
+
+	original := goInternalAutoSDKActivationModules
+	goInternalAutoSDKActivationModules = [...]activationModule{
+		{path: root, sums: map[string]string{rootVersion: "test-root-digest"}},
+		{path: trace, sums: map[string]string{traceVersion: "test-trace-digest"}},
+	}
+	t.Cleanup(func() { goInternalAutoSDKActivationModules = original })
+
+	setGoAutoSDKActivationSupport(fieldOffsets, modules, elfFile)
+	assert.Equal(t, uint64(1), fieldOffsets[InternalAutoSDKActivationSupported])
+	assert.Equal(t, uint64(0), fieldOffsets[AutoSDKActivationSupported])
+	assert.Equal(t, uint64(0), fieldOffsets[EmbeddedSDKActivationSupported])
+
+	for _, dependency := range []string{root, trace} {
+		t.Run(dependency, func(t *testing.T) {
+			sum := modules.sums[dependency]
+			delete(modules.sums, dependency)
+			setGoAutoSDKActivationSupport(fieldOffsets, modules, elfFile)
+			assert.Equal(t, uint64(0), fieldOffsets[InternalAutoSDKActivationSupported])
+
+			modules.sums[dependency] = sum
+			modules.replacements[dependency] = struct{}{}
+			setGoAutoSDKActivationSupport(fieldOffsets, modules, elfFile)
+			assert.Equal(t, uint64(0), fieldOffsets[InternalAutoSDKActivationSupported])
+			delete(modules.replacements, dependency)
+		})
+	}
+}
+
 func TestSetGoAutoSDKActivationSupportRequiresSupportedArchitecture(t *testing.T) {
 	modules := goAutoSDKActivationTestModules()
 	tests := []struct {

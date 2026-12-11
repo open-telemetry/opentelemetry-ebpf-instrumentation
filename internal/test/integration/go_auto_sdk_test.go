@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -33,12 +34,14 @@ const (
 )
 
 type goAutoSDKVersion struct {
-	version    string
-	dockerfile string
-	image      string
-	buildArgs  map[string]*string
-	embedded   bool
-	order      []string
+	version             string
+	dockerfile          string
+	image               string
+	buildArgs           map[string]*string
+	internal            bool
+	verifyDeferredWrite bool
+	embedded            bool
+	order               []string
 }
 
 func TestGoAutoSDKActivation(t *testing.T) {
@@ -62,6 +65,38 @@ func TestGoAutoSDKActivation(t *testing.T) {
 		},
 	}
 
+	runGoAutoSDKActivation(t, network, versions)
+}
+
+func TestGoInternalSDKActivation(t *testing.T) {
+	otelVersion := os.Getenv("OBI_TEST_OTEL_GO_VERSION")
+	if otelVersion == "" {
+		t.Skip("set OBI_TEST_OTEL_GO_VERSION to an OTel Go version with the internal Auto SDK")
+	}
+	if KernelLockdownMode() {
+		t.Skip("Go Auto SDK activation requires bpf_probe_write_user")
+	}
+
+	network := setupDockerNetwork(t)
+	setupContainerJaeger(t, network)
+
+	// Cold-page faults depend on the allocator and host kernel.
+	verifyDeferredWrite := os.Getenv("OBI_TEST_GO_DEFERRED_WRITE") == "1"
+	var versions []goAutoSDKVersion
+	for _, stripped := range []string{"false", "true"} {
+		mode := "internal"
+		if stripped == "true" {
+			mode += "-stripped"
+		}
+		versions = append(versions, goAutoSDKVersion{
+			version:             mode,
+			dockerfile:          "internal/test/integration/components/goautosdk/Dockerfile-internal",
+			image:               "hatest-goautosdk-" + mode,
+			buildArgs:           map[string]*string{"OTEL_VERSION": &otelVersion, "STRIPPED": &stripped},
+			internal:            true,
+			verifyDeferredWrite: verifyDeferredWrite,
+		})
+	}
 	runGoAutoSDKActivation(t, network, versions)
 }
 
@@ -101,6 +136,9 @@ func runGoAutoSDKActivation(t *testing.T, network dockertest.Network, versions [
 		t.Run("otel-"+version.version, func(t *testing.T) {
 			service := "goautosdk-" + strings.ReplaceAll(version.version, ".", "-")
 			setupGoAutoSDKServer(t, network, version, service)
+			if version.internal {
+				ti.DoHTTPGet(t, "http://localhost:"+goAutoSDKPort+"/activation", http.StatusServiceUnavailable)
+			}
 
 			o := obi{
 				Env: []string{
@@ -110,7 +148,7 @@ func runGoAutoSDKActivation(t *testing.T, network dockertest.Network, versions [
 				SecurityConfigSuffix: "_none",
 				Logs:                 createLogOutput(t, "go-auto-sdk-"+version.version),
 			}
-			o.instrument(t, network, "obi-config-go-auto-sdk.yml")
+			obiContainer := o.instrument(t, network, "obi-config-go-auto-sdk.yml")
 
 			waitForGoAutoSDKInstrumentation(t)
 			for index, sdk := range version.order {
@@ -132,6 +170,11 @@ func runGoAutoSDKActivation(t *testing.T, network dockertest.Network, versions [
 			t.Run("page boundary span contexts", func(t *testing.T) {
 				testGoAutoSDKPageBoundarySpans(t, version.version, service)
 			})
+			if version.verifyDeferredWrite {
+				t.Run("deferred span context write", func(t *testing.T) {
+					testGoAutoSDKDeferredWrite(t, obiContainer, service)
+				})
+			}
 			t.Run("oversized payload cleanup", func(t *testing.T) {
 				testGoAutoSDKOversizedPayload(t, version.version, service)
 			})
@@ -158,15 +201,19 @@ func setupGoAutoSDKServer(
 	if version.embedded {
 		sdk = "embedded"
 	}
+	env := []string{
+		"OTEL_TEST_VERSION=" + version.version,
+		"OTEL_TEST_SDK=" + sdk,
+		"OTEL_SERVICE_NAME=" + service,
+	}
+	if version.verifyDeferredWrite {
+		env = append(env, "GODEBUG=disablethp=1")
+	}
 	server, err := dockerPool.Run(
 		t.Context(),
 		version.image,
 		dockertest.WithName(fmt.Sprintf("goautosdk-%s-%d", strings.ReplaceAll(version.version, ".", "-"), time.Now().UnixNano())),
-		dockertest.WithEnv([]string{
-			"OTEL_TEST_VERSION=" + version.version,
-			"OTEL_TEST_SDK=" + sdk,
-			"OTEL_SERVICE_NAME=" + service,
-		}),
+		dockertest.WithEnv(env),
 		dockertest.WithPortBindings(portBindings(goAutoSDKPort+"/tcp", goAutoSDKPort)),
 		dockertest.WithContainerConfig(func(config *container.Config) {
 			config.ExposedPorts = exposedPorts(goAutoSDKPort + "/tcp")
@@ -317,6 +364,55 @@ func testGoAutoSDKPageBoundarySpans(t *testing.T, version, service string) {
 	parent, ok := trace.ParentOf(&children[0])
 	require.True(t, ok)
 	assert.Equal(t, roots[0].SpanID, parent.SpanID)
+}
+
+func testGoAutoSDKDeferredWrite(t *testing.T, obiContainer, service string) {
+	t.Helper()
+
+	requestStart := time.Now()
+	resp, err := http.Get("http://localhost:" + goAutoSDKPort + "/deferred-write")
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	type candidate struct {
+		Operation string
+		TraceID   string
+		SpanID    string
+	}
+	var candidates map[string]candidate
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&candidates))
+	require.NotEmpty(t, candidates)
+
+	const marker = "go auto SDK deferred context span="
+	options := client.ContainerLogsOptions{
+		ShowStdout: true,
+		ShowStderr: true,
+		Since:      requestStart.Format(time.RFC3339Nano),
+	}
+	var matched candidate
+	var matchedAddress string
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		for _, line := range containerLogsWithOptions(ct, dockerPool.Client(), obiContainer, options) {
+			_, value, found := strings.Cut(line, marker)
+			if !found {
+				continue
+			}
+			address, _, _ := strings.Cut(value, " ")
+			if c, ok := candidates[address]; ok {
+				matched = c
+				matchedAddress = address
+				return
+			}
+		}
+		require.Fail(ct, "could not match a deferred write with a valid fixture span context")
+	}, testTimeout, 100*time.Millisecond)
+
+	trace := waitForGoAutoSDKTrace(t, service, matched.Operation)
+	spans := trace.FindByOperationName(matched.Operation, "internal")
+	require.Len(t, spans, 1)
+	assert.Equal(t, matched.TraceID, spans[0].TraceID)
+	assert.Equal(t, matched.SpanID, spans[0].SpanID)
+	t.Logf("observed a deferred write and matching exported span for address %s", matchedAddress)
 }
 
 func testGoAutoSDKOversizedPayload(t *testing.T, version, service string) {

@@ -331,6 +331,7 @@ type Tracer struct {
 	goRuntimeGCGoalSourceByExecutable map[executableIdentity]goRuntimeGCGoalSource
 	currentBinary                     executableIdentity
 	goAutoSDKActivationByExecutable   map[executableIdentity]bool
+	internalAutoSDKByExecutable       map[executableIdentity]bool
 	embeddedSDKActivationByExecutable map[executableIdentity]bool
 	goOffsetsMu                       sync.Mutex
 	staleGoOffsets                    map[executableIdentity]struct{}
@@ -882,6 +883,7 @@ func (p *Tracer) deleteGoOffsets(identity executableIdentity) {
 func (p *Tracer) clearExecutableState(identity executableIdentity) {
 	delete(p.goChannelOffsetsByExecutable, identity)
 	delete(p.goAutoSDKActivationByExecutable, identity)
+	delete(p.internalAutoSDKByExecutable, identity)
 	delete(p.embeddedSDKActivationByExecutable, identity)
 	delete(p.goRuntimeMetricMaskByExecutable, identity)
 	delete(p.goRuntimeGCGoalSourceByExecutable, identity)
@@ -969,6 +971,12 @@ func setGoAutoSDKSpanContextOffsets(offTable *BpfOffTableT, offsets *goexec.Offs
 		if value, ok := offsets.Field[field].(uint64); ok {
 			offTable.Table[field] = value
 		}
+	}
+	// The private probes for the global SDK share BPF slots. Select the
+	// verified internal layout even if the legacy SDK is also linked.
+	if offsets.SupportsInternalAutoSDKActivation() {
+		offTable.Table[goexec.AutoSDKSpanContextPos] = offsets.Field[goexec.InternalAutoSDKSpanContextPos].(uint64)
+		offTable.Table[goexec.AutoSDKActivationSupported] = 1
 	}
 }
 
@@ -1611,9 +1619,14 @@ func (p *Tracer) recordGoAutoSDKActivationSupport(fileInfo *exec.FileInfo, offse
 	if p.goAutoSDKActivationByExecutable == nil {
 		p.goAutoSDKActivationByExecutable = map[executableIdentity]bool{}
 	}
+	if p.internalAutoSDKByExecutable == nil {
+		p.internalAutoSDKByExecutable = map[executableIdentity]bool{}
+	}
 
 	identity := goOffsetsMapKey(fileInfo)
-	p.goAutoSDKActivationByExecutable[identity] = offsets.SupportsGoAutoSDKActivation()
+	internal := offsets.SupportsInternalAutoSDKActivation()
+	p.goAutoSDKActivationByExecutable[identity] = !internal && offsets.SupportsGoAutoSDKActivation()
+	p.internalAutoSDKByExecutable[identity] = internal
 	if p.embeddedSDKActivationByExecutable == nil {
 		p.embeddedSDKActivationByExecutable = map[executableIdentity]bool{}
 	}
@@ -1870,10 +1883,22 @@ var goRuntimeMetricProbeSymbols = []string{
 	goRuntimeMetricGCGoalSymbol,
 }
 
+const (
+	goAutoSDKPackage         = "go.opentelemetry.io/auto/sdk"
+	goInternalAutoSDKPackage = "go.opentelemetry.io/otel/internal/autosdk"
+)
+
 var goAutoSDKActivationProbeSymbols = []string{
-	"go.opentelemetry.io/auto/sdk.(*tracer).start",
+	goAutoSDKPackage + ".(*tracer).start",
 	"context.WithValue",
-	"go.opentelemetry.io/auto/sdk.(*span).ended",
+	goAutoSDKPackage + ".(*span).ended",
+	"go.opentelemetry.io/otel/internal/global.(*tracer).newSpan",
+}
+
+var goInternalAutoSDKActivationProbeSymbols = []string{
+	goInternalAutoSDKPackage + ".(*tracer).start",
+	goInternalAutoSDKPackage + ".(*span).started",
+	goInternalAutoSDKPackage + ".(*span).ended",
 	"go.opentelemetry.io/otel/internal/global.(*tracer).newSpan",
 }
 
@@ -1886,9 +1911,16 @@ var embeddedSDKActivationProbeSymbols = []string{
 
 var goAutoSDKActivationPrerequisiteSymbols = []string{
 	"go.opentelemetry.io/otel/internal/global.(*tracer).Start",
-	"go.opentelemetry.io/auto/sdk.(*tracer).Start",
+	goAutoSDKPackage + ".(*tracer).Start",
 	"go.opentelemetry.io/otel/internal/global.(*nonRecordingSpan).End",
-	"go.opentelemetry.io/auto/sdk.(*span).End",
+	goAutoSDKPackage + ".(*span).End",
+}
+
+var goInternalAutoSDKActivationPrerequisiteSymbols = []string{
+	"go.opentelemetry.io/otel/internal/global.(*tracer).Start",
+	goInternalAutoSDKPackage + ".(*tracer).Start",
+	"go.opentelemetry.io/otel/internal/global.(*nonRecordingSpan).End",
+	goInternalAutoSDKPackage + ".(*span).End",
 }
 
 var goHTTP2FlushProbeSymbols = []string{
@@ -1928,7 +1960,9 @@ func GoRuntimeMetricProbeSymbols() []string {
 
 // GoAutoSDKActivationProbeSymbols returns the symbols in activation-safe attachment order.
 func GoAutoSDKActivationProbeSymbols() []string {
-	return append(append([]string(nil), goAutoSDKActivationProbeSymbols...), embeddedSDKActivationProbeSymbols...)
+	symbols := append([]string(nil), goAutoSDKActivationProbeSymbols...)
+	symbols = append(symbols, embeddedSDKActivationProbeSymbols...)
+	return append(symbols, goInternalAutoSDKActivationProbeSymbols...)
 }
 
 // GoHTTP2FlushProbeSymbols returns the symbols needed by the atomic pre-flush probe groups.
@@ -2199,38 +2233,38 @@ func (p *Tracer) GoProbes() map[string][]*ebpfcommon.ProbeDesc {
 			Start: p.bpfObjects.ObiUprobeTracerStartGlobal,
 			End:   p.bpfObjects.ObiUprobeTracerStartReturns,
 		}},
-		"go.opentelemetry.io/auto/sdk.(*tracer).Start": {{
+		goAutoSDKPackage + ".(*tracer).Start": {{
 			Start: p.bpfObjects.ObiUprobeTracerStart,
 			End:   p.bpfObjects.ObiUprobeTracerStartReturns,
 		}},
 		"go.opentelemetry.io/otel/internal/global.(*nonRecordingSpan).End": {{
 			Start: p.bpfObjects.ObiUprobeNonRecordingSpanEnd,
 		}},
-		"go.opentelemetry.io/auto/sdk.(*span).End": {{
+		goAutoSDKPackage + ".(*span).End": {{
 			Start: p.bpfObjects.ObiUprobeNonRecordingSpanEnd,
 		}},
 		"go.opentelemetry.io/otel/internal/global.(*nonRecordingSpan).SetStatus": {{
 			Start: p.bpfObjects.ObiUprobeSetStatus,
 		}},
-		"go.opentelemetry.io/auto/sdk.(*span).SetStatus": {{
+		goAutoSDKPackage + ".(*span).SetStatus": {{
 			Start: p.bpfObjects.ObiUprobeSetStatus,
 		}},
 		"go.opentelemetry.io/otel/internal/global.(*nonRecordingSpan).SetAttributes": {{
 			Start: p.bpfObjects.ObiUprobeSetAttributes,
 		}},
-		"go.opentelemetry.io/auto/sdk.(*span).SetAttributes": {{
+		goAutoSDKPackage + ".(*span).SetAttributes": {{
 			Start: p.bpfObjects.ObiUprobeSetAttributes,
 		}},
 		"go.opentelemetry.io/otel/internal/global.(*nonRecordingSpan).SetName": {{
 			Start: p.bpfObjects.ObiUprobeSetName,
 		}},
-		"go.opentelemetry.io/auto/sdk.(*span).SetName": {{
+		goAutoSDKPackage + ".(*span).SetName": {{
 			Start: p.bpfObjects.ObiUprobeSetName,
 		}},
 		"go.opentelemetry.io/otel/internal/global.(*nonRecordingSpan).RecordError": {{
 			Start: p.bpfObjects.ObiUprobeRecordError,
 		}},
-		"go.opentelemetry.io/auto/sdk.(*span).RecordError": {{
+		goAutoSDKPackage + ".(*span).RecordError": {{
 			Start: p.bpfObjects.ObiUprobeRecordError,
 		}},
 		// Go MongoDB
@@ -2315,6 +2349,17 @@ func (p *Tracer) GoProbes() map[string][]*ebpfcommon.ProbeDesc {
 		"go.mongodb.org/mongo-driver/v2/mongo.(*Collection).Distinct": {{
 			Start: p.bpfObjects.ObiUprobeMongoOpDistinct,
 		}},
+	}
+
+	for _, method := range []string{
+		".(*tracer).Start",
+		".(*span).End",
+		".(*span).SetStatus",
+		".(*span).SetAttributes",
+		".(*span).SetName",
+		".(*span).RecordError",
+	} {
+		m[goInternalAutoSDKPackage+method] = m[goAutoSDKPackage+method]
 	}
 
 	if p.runtimeMetricsEnabled {
@@ -2549,30 +2594,43 @@ func (p *Tracer) GoProbeGroups() []ebpfcommon.GoProbeGroup {
 	}
 
 	if p.goAutoSDKActivationProbesEnabled() {
+		name := "go_auto_sdk_activation"
+		symbols := goAutoSDKActivationProbeSymbols
+		prerequisites := goAutoSDKActivationPrerequisiteSymbols
+		start := p.bpfObjects.ObiUprobeAutoSdkTracerStart
+		deferred := p.bpfObjects.ObiUprobeAutoSdkContextWithValue
+		if p.internalAutoSDKByExecutable[p.currentBinary] {
+			name = "go_internal_auto_sdk_activation"
+			symbols = goInternalAutoSDKActivationProbeSymbols
+			prerequisites = goInternalAutoSDKActivationPrerequisiteSymbols
+			start = p.bpfObjects.ObiUprobeInternalAutoSdkTracerStart
+			deferred = p.bpfObjects.ObiUprobeInternalAutoSdkSpanStarted
+		}
+
 		groups = append(groups, ebpfcommon.GoProbeGroup{
-			Name:        "go_auto_sdk_activation",
-			RequiresAll: append([]string(nil), goAutoSDKActivationPrerequisiteSymbols...),
+			Name:        name,
+			RequiresAll: append([]string(nil), prerequisites...),
 			Probes: []ebpfcommon.GoProbe{
 				{
-					Symbol: goAutoSDKActivationProbeSymbols[0],
+					Symbol: symbols[0],
 					Probe: &ebpfcommon.ProbeDesc{
-						Start: p.bpfObjects.ObiUprobeAutoSdkTracerStart,
+						Start: start,
 					},
 				},
 				{
-					Symbol: goAutoSDKActivationProbeSymbols[1],
+					Symbol: symbols[1],
 					Probe: &ebpfcommon.ProbeDesc{
-						Start: p.bpfObjects.ObiUprobeAutoSdkContextWithValue,
+						Start: deferred,
 					},
 				},
 				{
-					Symbol: goAutoSDKActivationProbeSymbols[2],
+					Symbol: symbols[2],
 					Probe: &ebpfcommon.ProbeDesc{
 						Start: p.bpfObjects.ObiUprobeAutoSdkSpanEnded,
 					},
 				},
 				{
-					Symbol: goAutoSDKActivationProbeSymbols[3],
+					Symbol: symbols[3],
 					Probe: &ebpfcommon.ProbeDesc{
 						Start: p.bpfObjects.ObiUprobeTracerNewSpan,
 					},
@@ -2761,7 +2819,8 @@ func (p *Tracer) goAutoSDKActivationProbesEnabled() bool {
 		return false
 	}
 
-	return p.goAutoSDKActivationByExecutable[p.currentBinary] && p.supportsContextPropagation()
+	return (p.goAutoSDKActivationByExecutable[p.currentBinary] || p.internalAutoSDKByExecutable[p.currentBinary]) &&
+		p.supportsContextPropagation()
 }
 
 func (p *Tracer) goChannelLinkProbesEnabled() bool {

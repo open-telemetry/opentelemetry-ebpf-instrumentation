@@ -522,8 +522,8 @@ type obi struct {
 	Logs                 io.Writer
 }
 
-// instrument starts the OBI container to instrument the target application.
-func (o obi) instrument(t *testing.T, net dockertest.Network, configFile string) {
+// instrument starts the OBI container and returns its ID.
+func (o obi) instrument(t *testing.T, net dockertest.Network, configFile string) string {
 	t.Helper()
 
 	t.Log("Starting OBI container with PID namespace sharing...")
@@ -611,6 +611,7 @@ func (o obi) instrument(t *testing.T, net dockertest.Network, configFile string)
 		}
 	})
 	t.Log("OBI container started")
+	return created.ID
 }
 
 func createLogOutput(t *testing.T, testCase string) io.Writer {

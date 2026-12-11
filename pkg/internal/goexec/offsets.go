@@ -63,6 +63,12 @@ func (o *Offsets) SupportsGoAutoSDKActivation() bool {
 	return o.supportsGoSDKActivation(AutoSDKActivationSupported, AutoSDKSpanContextPos)
 }
 
+// SupportsInternalAutoSDKActivation reports whether the internal global SDK
+// can be activated with the verified module versions and field offsets.
+func (o *Offsets) SupportsInternalAutoSDKActivation() bool {
+	return o.supportsGoSDKActivation(InternalAutoSDKActivationSupported, InternalAutoSDKSpanContextPos)
+}
+
 func (o *Offsets) SupportsEmbeddedSDKActivation() bool {
 	return o.supportsGoSDKActivation(EmbeddedSDKActivationSupported, EmbeddedSDKSpanContextPos)
 }

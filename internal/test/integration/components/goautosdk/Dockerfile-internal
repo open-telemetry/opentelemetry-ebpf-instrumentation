@@ -1,0 +1,22 @@
+# Build the root-module Auto SDK activation fixture.
+FROM golang:1.27.3@sha256:2920bb124f1a2e12a1d39f0cab756ae0068441ee1da7655dec7f5e374944095b AS builder
+
+ARG TARGETARCH
+ARG OTEL_VERSION
+ARG STRIPPED=false
+ENV CGO_ENABLED=0 GOARCH=$TARGETARCH GOTOOLCHAIN=local
+WORKDIR /src
+
+COPY internal/test/integration/components/goautosdk/main.go internal/test/integration/components/goautosdk/external.go ./
+RUN go mod init goautosdk && \
+    go get "go.opentelemetry.io/otel@${OTEL_VERSION}" "go.opentelemetry.io/otel/trace@${OTEL_VERSION}"
+RUN if [ "$STRIPPED" = true ]; then \
+      go build -ldflags="-s -w" -o goautosdk .; \
+    else \
+      go build -o goautosdk .; \
+    fi
+
+FROM debian:bookworm-slim@sha256:74d56e3931e0d5a1dd51f8c8a2466d21de84a271cd3b5a733b803aa91abf4421
+COPY --from=builder /src/goautosdk /goautosdk
+USER 0:0
+CMD ["/goautosdk"]

@@ -104,3 +104,20 @@ func TestOffsetsSupportsEmbeddedSDKActivation(t *testing.T) {
 		offsets.Field[field] = value
 	}
 }
+
+func TestOffsetsSupportsInternalAutoSDKActivation(t *testing.T) {
+	offsets := &Offsets{Field: FieldOffsets{
+		SpanContextTraceIDPos:              uint64(0),
+		SpanContextSpanIDPos:               uint64(16),
+		SpanContextTraceFlagsPos:           uint64(24),
+		InternalAutoSDKSpanContextPos:      uint64(80),
+		InternalAutoSDKActivationSupported: uint64(1),
+	}}
+	assert.True(t, offsets.SupportsInternalAutoSDKActivation())
+	assert.False(t, offsets.SupportsGoAutoSDKActivation())
+	assert.False(t, offsets.SupportsEmbeddedSDKActivation())
+
+	delete(offsets.Field, InternalAutoSDKSpanContextPos)
+	offsets.Field[AutoSDKSpanContextPos] = uint64(80)
+	assert.False(t, offsets.SupportsInternalAutoSDKActivation())
+}
