@@ -63,7 +63,7 @@ func TestRunForwardsRecordsDrainedAfterTheSignal(t *testing.T) {
 
 	drained := testutil.ReadChannel(t, exportedStats, 5*time.Second)
 	require.Len(t, drained, 1)
-	require.True(t, drained[0].TCPRetransmit)
+	require.NotNil(t, drained[0].TCPRetransmit)
 
 	select {
 	case err := <-runDone:

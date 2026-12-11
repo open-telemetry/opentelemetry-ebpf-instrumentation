@@ -84,7 +84,7 @@ func TestSweeperExportsTheLastSweepWhenShutdownStarts(t *testing.T) {
 	out := msg.NewQueue[[]*ebpf.Stat](msg.ChannelBufferLen(1))
 	output := out.Subscribe()
 	// a full queue makes the last send wait: on the cancelled context it would be dropped
-	pending := []*ebpf.Stat{{Type: ebpf.StatTypeTCPRetransmit, TCPRetransmit: true}}
+	pending := []*ebpf.Stat{{Type: ebpf.StatTypeTCPRetransmit, TCPRetransmit: &ebpf.TCPRetransmit{}}}
 	out.SendCtx(t.Context(), pending)
 	ctx, signal := context.WithCancel(t.Context())
 	signal()
@@ -197,7 +197,7 @@ func TestSweeperDeliversASweepBlockedWhenShutdownStarts(t *testing.T) {
 	out := msg.NewQueue[[]*ebpf.Stat](msg.ChannelBufferLen(1))
 	output := out.Subscribe()
 	// a full queue blocks the send of the periodic sweep, after it recorded its totals
-	pending := []*ebpf.Stat{{Type: ebpf.StatTypeTCPRetransmit, TCPRetransmit: true}}
+	pending := []*ebpf.Stat{{Type: ebpf.StatTypeTCPRetransmit, TCPRetransmit: &ebpf.TCPRetransmit{}}}
 	out.SendCtx(t.Context(), pending)
 	ctx, signal := context.WithCancel(t.Context())
 
