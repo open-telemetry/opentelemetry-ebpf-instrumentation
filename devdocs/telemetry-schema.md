@@ -110,6 +110,28 @@ published, immutable schema.
 The release owner drains this list into the release notes at release prep, and leaves the
 section empty once drained.
 
+- OBI uses the core semantic conventions v1.45.0 and GenAI conventions v0.1.0.
+  The RPC client and server call-duration histograms and `rpc.system.name` are now stable.
+  Existing queries can keep using `rpc.response.status_code`, `messaging.system` and
+  the existing GenAI token attributes. The Go SDK reports `telemetry.sdk.version=v1.48.0`.
+- **Security fix in the OBI v1 minor release.** The Go SDK v1.48.0 update changes
+  how OTLP trace and metric exporters resolve conflicting environment settings.
+  Previously, `OTEL_EXPORTER_OTLP_INSECURE=true` could send telemetry and
+  authentication headers in plaintext even with an `https://` endpoint.
+  Now the scheme in `OTEL_EXPORTER_OTLP_ENDPOINT` selects the transport.
+  An `https://` endpoint uses TLS and an `http://` endpoint uses plaintext.
+  The same rule applies to signal-specific `OTEL_EXPORTER_OTLP_{TRACES,METRICS}_{ENDPOINT,INSECURE}`
+  variables. Explicit SDK options still take precedence.
+  Before upgrading, change any `http://` endpoint that relied on `INSECURE=false`
+  to `https://` to keep using TLS. An `https://` endpoint pointing to a
+  plaintext-only collector will stop exporting. Enable TLS on the collector or
+  set an explicit `http://` URL if plaintext is intentional. With plaintext,
+  telemetry and headers are unencrypted in transit.
+  The OBI SIG accepted this breaking transport fix for a minor release under
+  the [OpenTelemetry security exception](https://opentelemetry.io/docs/specs/otel/versioning-and-stability/#security-related-changes).
+  See the [versioning decision](https://github.com/open-telemetry/opentelemetry-specification/pull/5357)
+  and [Go exporter fix](https://github.com/open-telemetry/opentelemetry-go/pull/9273).
+
 - Parsed HTTP spans accept `http` and `https` from the full-parser URL; other or missing
   schemes fall back to the captured TLS flag. `url.scheme` on HTTP client and server spans
   and their corresponding HTTP metrics changes when the parsed URL has a non-HTTP(S) scheme;

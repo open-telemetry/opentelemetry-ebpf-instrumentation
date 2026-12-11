@@ -13,8 +13,6 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// upstreamSemconvSchemaURLPrefix uniquely identifies the upstream OpenTelemetry
-// semantic conventions registry among `schemas/obi/manifest.yaml` dependencies.
 const upstreamSemconvSchemaURLPrefix = "https://opentelemetry.io/schemas/"
 
 // TestSemconvVersionMatchesManifest guards against drift between the Go-side
@@ -37,12 +35,11 @@ func TestSemconvVersionMatchesManifest(t *testing.T) {
 	require.NoError(t, yaml.Unmarshal(raw, &manifest), "failed to parse manifest YAML")
 	require.NotEmpty(t, manifest.Dependencies, "manifest has no dependencies entry")
 
-	// Locate the upstream semconv dependency by schema_url prefix rather than
-	// assuming a position in the list — keeps the test robust if other
-	// registries get added as dependencies later.
+	// Core semconv has a single version segment after the prefix. GenAI shares
+	// the prefix and adds a registry name before its version.
 	depIdx := -1
 	for i, d := range manifest.Dependencies {
-		if strings.HasPrefix(d.SchemaURL, upstreamSemconvSchemaURLPrefix) {
+		if version, ok := strings.CutPrefix(d.SchemaURL, upstreamSemconvSchemaURLPrefix); ok && !strings.Contains(version, "/") {
 			depIdx = i
 			break
 		}

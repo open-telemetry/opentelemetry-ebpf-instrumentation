@@ -10,11 +10,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.opentelemetry.io/otel/attribute"
-	semconv "go.opentelemetry.io/otel/semconv/v1.41.0"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 	trace2 "go.opentelemetry.io/otel/trace"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app/request"
 	attr "go.opentelemetry.io/obi/pkg/export/attributes/names"
+	obiconv "go.opentelemetry.io/obi/pkg/internal/semconv"
 )
 
 func TestSNSAttributes(t *testing.T) {
@@ -44,7 +45,7 @@ func TestSNSAttributes(t *testing.T) {
 			assert.Equal(t, "messaging_system", span.ServiceGraphConnectionType())
 			// These spans describe the HTTP transport; they do not supply message creation context.
 			assert.Equal(t, trace2.SpanKindClient, spanKind(span))
-			assert.Contains(t, attrs, semconv.MessagingSystemAWSSNS)
+			assert.Contains(t, attrs, attr.MessagingSystem.OTEL().String(obiconv.MessagingSystemAWSSNS))
 			_, found := attrValue(attrs, string(semconv.RPCSystemNameKey))
 			assert.False(t, found, "SNS is a messaging span and carries no rpc.system.name")
 			_, found = attrValue(attrs, string(semconv.RPCMethodKey))

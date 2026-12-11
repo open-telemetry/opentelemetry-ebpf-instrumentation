@@ -18,7 +18,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-	semconv "go.opentelemetry.io/otel/semconv/v1.41.0"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 	trace2 "go.opentelemetry.io/otel/trace"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app/request"
@@ -26,6 +26,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/export/attributes"
 	attr "go.opentelemetry.io/obi/pkg/export/attributes/names"
 	"go.opentelemetry.io/obi/pkg/export/instrumentations"
+	obiconv "go.opentelemetry.io/obi/pkg/internal/semconv"
 	"go.opentelemetry.io/obi/pkg/metadata"
 )
 
@@ -1720,7 +1721,7 @@ func TestAerospikeServerSpanOmitsPeerService(t *testing.T) {
 
 			attrs := AttrsToMap(TraceAttributesSelector(span, map[attr.Name]struct{}{attr.ServicePeerName: {}}))
 
-			_, ok := attrs.Get(string(semconv.ServicePeerNameKey))
+			_, ok := attrs.Get(string(attr.ServicePeerName))
 			assert.Equal(t, tc.want, ok)
 		})
 	}
@@ -1777,26 +1778,26 @@ func TestOllamaEmbeddingAttributes(t *testing.T) {
 	}))
 
 	for key, expected := range map[attribute.Key]any{
-		semconv.GenAIProviderNameKey:             "ollama",
-		semconv.GenAIOperationNameKey:            "embeddings",
-		semconv.GenAIRequestModelKey:             "all-minilm:l6-v2",
-		semconv.GenAIResponseModelKey:            "all-minilm:l6-v2",
-		semconv.GenAIUsageInputTokensKey:         int64(8),
-		semconv.GenAIEmbeddingsDimensionCountKey: int64(4),
+		attr.GenAIProviderName.OTEL():            "ollama",
+		attr.GenAIOperationName.OTEL():           "embeddings",
+		attr.GenAIRequestModel.OTEL():            "all-minilm:l6-v2",
+		attr.GenAIResponseModel.OTEL():           "all-minilm:l6-v2",
+		obiconv.GenAIUsageInputTokensKey:         int64(8),
+		obiconv.GenAIEmbeddingsDimensionCountKey: int64(4),
 	} {
 		v, ok := attrs.Get(string(key))
 		require.True(t, ok, "missing %s", key)
 		assert.Equal(t, expected, v.AsRaw(), "attribute %s", key)
 	}
 
-	input, ok := attrs.Get(string(semconv.GenAIInputMessagesKey))
+	input, ok := attrs.Get(string(attr.GenAIInput))
 	require.True(t, ok)
 	assert.Contains(t, input.Str(), "why is the sky blue?")
 
 	for _, key := range []attribute.Key{
-		semconv.GenAIOutputMessagesKey,
-		semconv.GenAIUsageOutputTokensKey,
-		semconv.GenAIResponseFinishReasonsKey,
+		attr.GenAIOutput.OTEL(),
+		obiconv.GenAIUsageOutputTokensKey,
+		obiconv.GenAIResponseFinishReasonsKey,
 		genAIRequestStreamKey,
 	} {
 		_, ok := attrs.Get(string(key))
@@ -1817,9 +1818,9 @@ func TestOllamaChatKeepsOutputWithoutDimensions(t *testing.T) {
 
 	attrs := AttrsToMap(TraceAttributesSelector(span, map[attr.Name]struct{}{attr.GenAIOutput: {}}))
 
-	_, ok := attrs.Get(string(semconv.GenAIOutputMessagesKey))
+	_, ok := attrs.Get(string(attr.GenAIOutput))
 	assert.True(t, ok)
-	_, ok = attrs.Get(string(semconv.GenAIEmbeddingsDimensionCountKey))
+	_, ok = attrs.Get(string(obiconv.GenAIEmbeddingsDimensionCountKey))
 	assert.False(t, ok)
 }
 
@@ -1854,18 +1855,18 @@ func TestCohereChatAttributes(t *testing.T) {
 	attrs := AttrsToMap(TraceAttributesSelector(span, map[attr.Name]struct{}{}))
 
 	for key, expected := range map[attribute.Key]any{
-		semconv.GenAIProviderNameKey:            "cohere",
-		semconv.GenAIOperationNameKey:           "chat",
-		semconv.GenAIResponseIDKey:              "c14c80c3",
-		semconv.GenAIRequestModelKey:            "command-a-03-2025",
-		semconv.GenAIResponseModelKey:           "command-a-03-2025",
-		semconv.GenAIRequestMaxTokensKey:        int64(256),
-		semconv.GenAIRequestTemperatureKey:      0.3,
-		semconv.GenAIRequestTopPKey:             0.75,
-		semconv.GenAIRequestTopKKey:             40.0,
-		semconv.GenAIRequestFrequencyPenaltyKey: 0.1,
-		semconv.GenAIRequestPresencePenaltyKey:  0.2,
-		semconv.GenAIRequestSeedKey:             int64(42),
+		attr.GenAIProviderName.OTEL():           "cohere",
+		attr.GenAIOperationName.OTEL():          "chat",
+		obiconv.GenAIResponseIDKey:              "c14c80c3",
+		attr.GenAIRequestModel.OTEL():           "command-a-03-2025",
+		attr.GenAIResponseModel.OTEL():          "command-a-03-2025",
+		obiconv.GenAIRequestMaxTokensKey:        int64(256),
+		obiconv.GenAIRequestTemperatureKey:      0.3,
+		obiconv.GenAIRequestTopPKey:             0.75,
+		obiconv.GenAIRequestTopKKey:             40.0,
+		obiconv.GenAIRequestFrequencyPenaltyKey: 0.1,
+		obiconv.GenAIRequestPresencePenaltyKey:  0.2,
+		obiconv.GenAIRequestSeedKey:             int64(42),
 		genAIRequestStreamKey:                   true,
 	} {
 		v, ok := attrs.Get(string(key))
@@ -1873,11 +1874,11 @@ func TestCohereChatAttributes(t *testing.T) {
 		assert.Equal(t, expected, v.AsRaw(), "attribute %s", key)
 	}
 
-	reasons, ok := attrs.Get(string(semconv.GenAIResponseFinishReasonsKey))
+	reasons, ok := attrs.Get(string(obiconv.GenAIResponseFinishReasonsKey))
 	require.True(t, ok)
 	assert.Equal(t, []any{"COMPLETE"}, reasons.Slice().AsRaw())
 
-	stops, ok := attrs.Get(string(semconv.GenAIRequestStopSequencesKey))
+	stops, ok := attrs.Get(string(obiconv.GenAIRequestStopSequencesKey))
 	require.True(t, ok)
 	assert.Equal(t, []any{"END"}, stops.Slice().AsRaw())
 }
@@ -1918,12 +1919,12 @@ func TestGenAIResponseModelFallbackIsGuarded(t *testing.T) {
 
 	attrs := AttrsToMap(TraceAttributesSelector(span, map[attr.Name]struct{}{}))
 
-	_, ok := attrs.Get(string(semconv.GenAIResponseModelKey))
+	_, ok := attrs.Get(string(attr.GenAIResponseModel))
 	assert.False(t, ok, "gen_ai.response.model must be absent when neither model was parsed")
 
 	span.GenAI.Qwen.Request.Model = "qwen-max"
 	attrs = AttrsToMap(TraceAttributesSelector(span, map[attr.Name]struct{}{}))
-	model, ok := attrs.Get(string(semconv.GenAIResponseModelKey))
+	model, ok := attrs.Get(string(attr.GenAIResponseModel))
 	require.True(t, ok, "the fallback must still report the request model when one was parsed")
 	assert.Equal(t, "qwen-max", model.Str())
 }
@@ -2516,98 +2517,98 @@ func TestGenAISpanNameMatchesEmittedAttributes(t *testing.T) {
 			name:     "OpenAI chat",
 			subType:  request.HTTPSubtypeOpenAI,
 			genAI:    &request.GenAI{OpenAI: &request.VendorOpenAI{OperationName: request.ChatOperationName, Request: request.OpenAIInput{Model: "gpt-4o"}, ResponseModel: "gpt-4o-2024-08-06"}},
-			target:   semconv.GenAIRequestModelKey,
+			target:   attr.GenAIRequestModel.OTEL(),
 			expected: "chat gpt-4o",
 		},
 		{
 			name:     "OpenAI unrecognized endpoint",
 			subType:  request.HTTPSubtypeOpenAI,
 			genAI:    &request.GenAI{OpenAI: &request.VendorOpenAI{OperationName: request.OtherOperationName, Request: request.OpenAIInput{Model: "gpt-4o"}}},
-			target:   semconv.GenAIRequestModelKey,
+			target:   attr.GenAIRequestModel.OTEL(),
 			expected: "_OTHER gpt-4o",
 		},
 		{
 			name:     "OpenAI-compatible chat",
 			subType:  request.HTTPSubtypeOpenAICompatible,
 			genAI:    &request.GenAI{OpenAICompatible: &request.VendorOpenAI{OperationName: request.ChatOperationName, ProviderName: "litellm", Request: request.OpenAIInput{Model: "gpt-4o-mini"}}},
-			target:   semconv.GenAIRequestModelKey,
+			target:   attr.GenAIRequestModel.OTEL(),
 			expected: "chat gpt-4o-mini",
 		},
 		{
 			name:     "Anthropic messages",
 			subType:  request.HTTPSubtypeAnthropic,
 			genAI:    &request.GenAI{Anthropic: &request.VendorAnthropic{Input: request.AnthropicRequest{Model: "claude-sonnet-4-6"}, Output: request.AnthropicResponse{Type: request.ChatOperationName, Model: "claude-sonnet-4-6"}}},
-			target:   semconv.GenAIRequestModelKey,
+			target:   attr.GenAIRequestModel.OTEL(),
 			expected: "chat claude-sonnet-4-6",
 		},
 		{
 			name:     "Anthropic without request model",
 			subType:  request.HTTPSubtypeAnthropic,
 			genAI:    &request.GenAI{Anthropic: &request.VendorAnthropic{Output: request.AnthropicResponse{Type: request.ChatOperationName, Model: "claude-sonnet-4-6"}}},
-			target:   semconv.GenAIRequestModelKey,
+			target:   attr.GenAIRequestModel.OTEL(),
 			expected: "chat",
 		},
 		{
 			name:     "Gemini without request model",
 			subType:  request.HTTPSubtypeGemini,
 			genAI:    &request.GenAI{Gemini: &request.VendorGemini{Output: request.GeminiResponse{ModelVersion: "gemini-2.0-flash-001"}}},
-			target:   semconv.GenAIRequestModelKey,
+			target:   attr.GenAIRequestModel.OTEL(),
 			expected: "generate_content",
 		},
 		{
 			name:     "Qwen empty operation",
 			subType:  request.HTTPSubtypeQwen,
 			genAI:    &request.GenAI{Qwen: &request.VendorOpenAI{Request: request.OpenAIInput{Model: "qwen-plus"}}},
-			target:   semconv.GenAIRequestModelKey,
+			target:   attr.GenAIRequestModel.OTEL(),
 			expected: "_OTHER qwen-plus",
 		},
 		{
 			name:     "Ollama",
 			subType:  request.HTTPSubtypeOllama,
 			genAI:    &request.GenAI{Ollama: &request.VendorOpenAI{OperationName: request.ChatOperationName, Request: request.OpenAIInput{Model: "llama3.2"}}},
-			target:   semconv.GenAIRequestModelKey,
+			target:   attr.GenAIRequestModel.OTEL(),
 			expected: "chat llama3.2",
 		},
 		{
 			name:     "Cohere",
 			subType:  request.HTTPSubtypeCohere,
 			genAI:    &request.GenAI{Cohere: &request.VendorOpenAI{OperationName: request.ChatOperationName, Request: request.OpenAIInput{Model: "command-a-03-2025"}}},
-			target:   semconv.GenAIRequestModelKey,
+			target:   attr.GenAIRequestModel.OTEL(),
 			expected: "chat command-a-03-2025",
 		},
 		{
 			name:     "Bedrock",
 			subType:  request.HTTPSubtypeAWSBedrock,
 			genAI:    &request.GenAI{Bedrock: &request.VendorBedrock{Model: "amazon.titan-text-premier-v1:0"}},
-			target:   semconv.GenAIRequestModelKey,
+			target:   attr.GenAIRequestModel.OTEL(),
 			expected: "invoke_model amazon.titan-text-premier-v1:0",
 		},
 		{
 			name:     "Embedding",
 			subType:  request.HTTPSubtypeEmbedding,
 			genAI:    &request.GenAI{Embedding: &request.VendorEmbedding{Provider: "voyage", Model: "voyage-3"}},
-			target:   semconv.GenAIRequestModelKey,
+			target:   attr.GenAIRequestModel.OTEL(),
 			expected: "embeddings voyage-3",
 		},
 		{
 			name:     "Rerank without request model",
 			subType:  request.HTTPSubtypeRerank,
 			genAI:    &request.GenAI{Rerank: &request.VendorRerank{Provider: "cohere", Output: request.RerankResponse{Model: "rerank-v3.5"}}},
-			target:   semconv.GenAIRequestModelKey,
+			target:   attr.GenAIRequestModel.OTEL(),
 			expected: "rerank",
 		},
 		{
 			name:     "Retrieval with data source",
 			subType:  request.HTTPSubtypeRetrieval,
 			genAI:    &request.GenAI{Retrieval: &request.VendorRetrieval{Provider: "pinecone", Input: request.RetrievalRequest{Namespace: "docs"}}},
-			target:   semconv.GenAIDataSourceIDKey,
+			target:   obiconv.GenAIDataSourceIDKey,
 			expected: "retrieval docs",
 		},
 		{
 			name:     "Retrieval without data source",
 			subType:  request.HTTPSubtypeRetrieval,
 			genAI:    &request.GenAI{Retrieval: &request.VendorRetrieval{Provider: "qdrant"}},
-			target:   semconv.GenAIDataSourceIDKey,
+			target:   obiconv.GenAIDataSourceIDKey,
 			expected: "retrieval",
 		},
 	} {
@@ -2615,7 +2616,7 @@ func TestGenAISpanNameMatchesEmittedAttributes(t *testing.T) {
 			span := &request.Span{Type: request.EventTypeHTTPClient, SubType: tc.subType, Method: "POST", Route: "/v1/any", GenAI: tc.genAI}
 			selected := AttrsToMap(TraceAttributesSelector(span, defaultAttrs))
 
-			operation, ok := selected.Get(string(semconv.GenAIOperationNameKey))
+			operation, ok := selected.Get(string(attr.GenAIOperationName))
 			require.True(t, ok)
 
 			fromAttributes := operation.Str()

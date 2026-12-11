@@ -1,6 +1,5 @@
-# OBI emits the upstream Node.js event-loop and V8 metrics unchanged — same
-# names, units, instruments and data-point attributes — so they are imported
-# rather than redeclared.
+# OBI imports the upstream Node.js event-loop and V8 metrics it emits unchanged.
+# The local heap limit definition below preserves OBI's per-space dimension.
 file_format: definition/2
 
 imports:
@@ -15,8 +14,23 @@ imports:
     - nodejs.eventloop.delay.p90
     - nodejs.eventloop.delay.p99
     - v8js.gc.duration
-    - v8js.memory.heap.limit
     - v8js.memory.heap.used
     - v8js.memory.heap.space.available_size
     - v8js.memory.heap.space.physical_size
     - v8js.resource.active
+
+# Keep the v1 metric name and per-space dimension for existing dashboards.
+metrics:
+  - name: v8js.memory.heap.limit
+    annotations:
+      obi:
+        upstream_extras:
+          v8js.heap.space.name: OBI retains its per-space measurement under the v1 metric name
+    brief: Total heap memory size pre-allocated for a heap space.
+    requirement_level: recommended
+    instrument: updowncounter
+    unit: By
+    stability: development
+    attributes:
+      - ref: v8js.heap.space.name
+        requirement_level: required

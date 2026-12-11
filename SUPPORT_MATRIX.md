@@ -174,8 +174,8 @@ All three canonical, unreplaced modules must be present in the inspected executa
 | `go.opentelemetry.io/otel/trace` | `>= v1.33.0` |
 
 Each OBI release recognizes module versions that were available and validated when that release was built. The current
-allowlist recognizes `go.opentelemetry.io/auto/sdk` `v1.1.0`, `v1.2.0`, and `v1.2.1`, plus the exact `.0` releases of
-`go.opentelemetry.io/otel` and `go.opentelemetry.io/otel/trace` from `v1.33.0` through `v1.46.0`. A module version
+allowlist recognizes `go.opentelemetry.io/auto/sdk` `v1.1.0`, `v1.2.0`, `v1.2.1`, and `v1.2.2`, plus the exact `.0` releases of
+`go.opentelemetry.io/otel` and `go.opentelemetry.io/otel/trace` from `v1.33.0` through `v1.48.0`. A module version
 released later requires a newer OBI release that recognizes its canonical checksum.
 
 OBI checks the modules independently. A missing module or checksum, a noncanonical checksum, any replacement of one
@@ -212,7 +212,8 @@ allowlist.
 OBI also activates the Auto SDK embedded in `go.opentelemetry.io/otel/trace` for
 provider lookups from empty contexts and non-recording local or remote span contexts.
 It accepts canonical, unreplaced `otel` and `otel/trace` modules at the exact `.0`
-releases from `v1.35.0` through `v1.46.0`; the external `auto/sdk` module is optional.
+releases from `v1.35.0` through `v1.47.0`. The external `auto/sdk` module is optional.
+In `otel/trace` v1.48.0 the embedded SDK changed its hook order, so OBI skips embedded activation for that version.
 Activation requires the embedded capture symbols and offsets, `amd64` or `arm64`,
 and the same user-memory write permissions and payload limits described above.
 CI covers Go `1.26` and `1.27`, both architectures, and both SDK activation orders.

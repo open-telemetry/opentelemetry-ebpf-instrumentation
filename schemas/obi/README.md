@@ -1,9 +1,9 @@
 # OBI semantic-convention registry
 
 This registry (see `manifest.yaml`) extends the upstream OpenTelemetry
-semantic-conventions registry with the signals and attributes OBI emits in
+core and GenAI semantic-convention registries with the signals and attributes OBI emits in
 addition to — or as overrides of — the standard semconv set. Together with the
-upstream dependency it forms the complete contract of what OBI emits
+upstream dependencies it forms the complete contract of what OBI emits.
 
 Every file under `groups/` uses weaver's `definition/2` format: attributes are
 defined under `attributes:`, and spans, metrics and attribute groups reference
@@ -100,13 +100,10 @@ namespace, sets `annotations.obi.upstream`:
 
 - one upstream span type, refinement id or metric name, e.g.
   `upstream: http.client`. A span may also name an upstream attribute group,
-  for conventions upstream defines only as attribute groups, such as messaging
-  in semconv v1.41.0 (`upstream: messaging.kafka`);
-- a list, when the signal also follows further conventions, e.g.
-  `upstream: [messaging.aws.sqs, messaging.attributes]`. The first
-  entry is the signal OBI implements. A per-system span also names the generic
-  span upstream states it in prose, so the system name the generic span
-  requires is checked: `upstream: [rpc.grpc.call.client, rpc.call.client]`;
+  when upstream groups shared attributes across signals;
+- a list, when one OBI signal covers multiple upstream conventions. For
+  example, OBI's SQS client span covers both
+  `messaging.aws.sqs.send.producer` and `messaging.aws.sqs.receive.client`;
 - `none` with an `upstream_reason`, when upstream defines no such signal.
 
 The test fails when:
@@ -139,6 +136,10 @@ The test fails when:
   `annotations.obi.upstream_deviation` reason on the definition;
 - OBI defines an attribute in a namespace upstream owns, outside `obi.`,
   without an `upstream_deviation` reason on the definition.
+
+OBI v1 preserves the OTLP double type of `gen_ai.request.top_k`. GenAI
+v0.1.0 defines it as an integer. The conformance check accepts that specific
+type difference when the local definition records the reason.
 
 The test also fails on an `upstream_omits`, `upstream_relaxes` or `upstream_extras` entry that no
 longer waives or justifies anything, so an entry is removed once OBI or
