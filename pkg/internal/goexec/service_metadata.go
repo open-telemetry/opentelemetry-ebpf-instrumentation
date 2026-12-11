@@ -36,21 +36,21 @@ func goModuleNamespace(path string) string {
 		return ""
 	}
 	host, rest, _ := strings.Cut(path, "/")
-	switch host {
-	case "git.sr.ht":
+	switch {
+	case host == "git.sr.ht":
 		var ok bool
 		rest, ok = strings.CutPrefix(rest, "~")
 		if !ok {
 			return ""
 		}
 		fallthrough
-	case "github.com", "gitlab.com", "bitbucket.org", "codeberg.org", "gitea.com", "gitee.com":
+	case langtools.IsCodeHostingDomain(host):
 		owner, _, hasRepo := strings.Cut(rest, "/")
 		if hasRepo {
 			return owner
 		}
 		return ""
-	case "gopkg.in":
+	case host == "gopkg.in":
 		return ""
 	}
 	return langtools.DomainOrganization(host)

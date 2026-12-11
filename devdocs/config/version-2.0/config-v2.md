@@ -678,7 +678,7 @@ When enabled, OBI fills a missing `service.namespace` from the first of these so
 
 1. `spring.application.group`, read from the same sources as `spring.application.name`: program arguments, system properties, the `SPRING_APPLICATION_GROUP` environment variable, and Spring configuration files.
 2. `build.group` in Spring Boot's `META-INF/build-info.properties`.
-3. The groupId in the launch JAR's `META-INF/maven/<groupId>/<artifactId>/pom.properties`.
+3. The groupId in the launch JAR's `META-INF/maven/<groupId>/<artifactId>/pom.properties`, taken from the entry whose artifactId names the JAR file, so shaded dependencies are ignored.
 4. The package of the main class: the manifest `Start-Class` or `Main-Class`, or the class named on the command line. Launcher and application server packages are ignored.
 
 Sources 2 to 4 yield the organization of the reverse-domain name, for example `com.acme.orders` yields `acme` and `io.github.acme` yields `acme`.

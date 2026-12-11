@@ -174,6 +174,20 @@ func TestResolveServiceVersion(t *testing.T) {
 		assert.Equal(t, "3.0", fileInfo.ServiceAttrs().Metadata[serviceVersion])
 	})
 
+	t.Run("symlinked META-INF in a classes directory is not followed", func(t *testing.T) {
+		root := t.TempDir()
+		outside := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(outside, "build-info.properties"), []byte("build.version=outside\n"), 0o644))
+		classes := filepath.Join(root, "app", "classes")
+		require.NoError(t, os.MkdirAll(classes, 0o755))
+		require.NoError(t, os.Symlink(outside, filepath.Join(classes, "META-INF")))
+		fileInfo := mockJavaProcess(t, root, []string{"-cp", "/app/classes", "com.acme.Main"}, nil)
+
+		require.NoError(t, ResolveServiceMetadata(fileInfo, false))
+
+		assert.Empty(t, fileInfo.ServiceAttrs().Metadata[serviceVersion])
+	})
+
 	t.Run("archive root build info wins over the classes copy", func(t *testing.T) {
 		root := t.TempDir()
 		writeArchive(t, filepath.Join(root, "app", "orders.jar"), map[string]string{
@@ -389,6 +403,14 @@ func TestResolveServiceNamespace(t *testing.T) {
 				"META-INF/maven/com.google.guava/guava/pom.properties":        "",
 				"META-INF/maven/io.github.acme/orders/pom.properties":         "",
 				"META-INF/maven/io.github.other/orders-client/pom.properties": "",
+			},
+			expected: "acme",
+		},
+		{
+			name: "single Maven entry of a dependency falls back to main class",
+			files: map[string]string{
+				"META-INF/maven/com.google.guava/guava/pom.properties": "",
+				manifestResource: "Main-Class: com.acme.orders.Main\r\n\r\n",
 			},
 			expected: "acme",
 		},

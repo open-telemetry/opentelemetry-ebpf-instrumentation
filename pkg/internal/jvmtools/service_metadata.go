@@ -289,9 +289,18 @@ func springPropertyFromResource(name string, data []byte, key string, env map[st
 
 func readClasspathResource(root ScanRoot, name string) ([]byte, bool) {
 	if root.Directory {
-		return readRegularFile(filepath.Join(root.Path, name))
+		return readDirectoryResource(root.Path, name)
 	}
 	return readArchiveResource(root.Path, name)
+}
+
+// readDirectoryResource rejects symlinks in every component of name, because a
+// symlinked parent such as META-INF could point outside the process root.
+func readDirectoryResource(dir, name string) ([]byte, bool) {
+	if langtools.PathHasSymlink(dir, filepath.FromSlash(name)) {
+		return nil, false
+	}
+	return readRegularFile(filepath.Join(dir, name))
 }
 
 func readRegularFile(path string) ([]byte, bool) {
@@ -364,7 +373,7 @@ func readBuildInfo(roots []ScanRoot) []byte {
 		var data []byte
 		var ok bool
 		if root.Directory {
-			data, ok = readRegularFile(filepath.Join(root.Path, buildInfoResource))
+			data, ok = readDirectoryResource(root.Path, buildInfoResource)
 		} else {
 			data, ok = readFirstArchiveEntry(root.Path, buildInfoResource, bootClassesPrefix+buildInfoResource)
 		}

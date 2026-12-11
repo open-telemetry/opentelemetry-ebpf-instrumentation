@@ -19,17 +19,6 @@ const (
 	mavenPOMProperties  = "/pom.properties"
 )
 
-// Reverse-domain prefixes such as com.github.<owner> name a hosting service, so the
-// owner is the label that follows the service domain.
-var codeHostingDomains = []string{
-	"github.com",
-	"gitlab.com",
-	"bitbucket.org",
-	"codeberg.org",
-	"gitea.com",
-	"gitee.com",
-}
-
 // Packages of launchers and application servers whose main class does not belong
 // to the application being run.
 var launcherPackages = []string{
@@ -77,9 +66,6 @@ func mavenGroupID(path string) string {
 		if coordinates, ok := mavenCoordinatesFromEntry(filepath.ToSlash(file.Name)); ok {
 			artifacts = append(artifacts, coordinates)
 		}
-	}
-	if len(artifacts) == 1 {
-		return artifacts[0].groupID
 	}
 	return groupIDMatchingArchive(artifacts, serviceNameFromJar(path))
 }
@@ -172,7 +158,8 @@ func reverseDomainOrganization(name string) string {
 	if _, icann := publicsuffix.PublicSuffix(labels[0]); !icann {
 		return ""
 	}
-	if len(labels) > 2 && slices.Contains(codeHostingDomains, labels[1]+"."+labels[0]) {
+	// Reverse-domain names such as com.github.<owner> place the owner after the hosting domain.
+	if len(labels) > 2 && langtools.IsCodeHostingDomain(labels[1]+"."+labels[0]) {
 		return labels[2]
 	}
 
