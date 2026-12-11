@@ -106,6 +106,12 @@ func (d *httpActivityDecoder) observe(metadata netTraceMetadataHeader, event net
 		return nil
 	}
 	delete(d.pending, key)
+	// grpc-dotnet adds its server tags after the hosting Activity starts.
+	if pair.start.Type == request.EventTypeHTTP && pair.stop.Type == request.EventTypeGRPC {
+		pair.start.Type = pair.stop.Type
+		pair.start.Path = pair.stop.Path
+		pair.start.Method = ""
+	}
 	if pair.stop.End < pair.start.Start || pair.stop.Type != pair.start.Type || pair.stop.ParentSpanID != pair.start.ParentSpanID {
 		return errors.New("inconsistent .NET HTTP activity pair")
 	}
@@ -168,8 +174,26 @@ func projectedHTTPSpan(fields map[string]string, kind request.EventType, timesta
 		return request.Span{}, err
 	}
 	span.TraceFlags = flags[0]
+	grpcMethod, err := projectedActivityTag(fields["Tags"], "grpc.method")
+	if err != nil {
+		return request.Span{}, err
+	}
 	if !start {
-		span.Status = dotnetHTTPStatus(fields["Status"])
+		if kind == request.EventTypeHTTP && grpcMethod != "" {
+			span.Type, span.Path = request.EventTypeGRPC, grpcMethod
+		}
+		if span.Type == request.EventTypeGRPC || span.Type == request.EventTypeGRPCClient {
+			status, err := projectedActivityTag(fields["Tags"], "grpc.status_code")
+			if err != nil {
+				return request.Span{}, err
+			}
+			span.Status, err = strconv.Atoi(status)
+			if err != nil || request.GRPCStatusCodeString(span.Status) == "" {
+				return request.Span{}, errors.New("missing or invalid .NET gRPC status")
+			}
+		} else {
+			span.Status = dotnetHTTPStatus(fields["Status"])
+		}
 		return span, nil
 	}
 	span.Method, span.Path = fields["Method"], fields["Path"]
@@ -186,7 +210,10 @@ func projectedHTTPSpan(fields map[string]string, kind request.EventType, timesta
 		return span, nil
 	}
 	if kind == request.EventTypeGRPCClient {
-		span.Path = fields["DisplayName"]
+		span.Path = grpcMethod
+		if span.Path == "" {
+			span.Path = fields["DisplayName"]
+		}
 		return span, nil
 	}
 	uri, err := url.Parse(fields["Uri"])
@@ -204,6 +231,33 @@ func projectedHTTPSpan(fields map[string]string, kind request.EventType, timesta
 	span.Path, span.FullPath = uri.Path, uri.RequestURI()
 	span.Statement = uri.Scheme + request.SchemeHostSeparator + uri.Host
 	return span, nil
+}
+
+// DiagnosticSource's *Enumerate formats each Activity tag as [key, value],
+// separated by commas. Only fetch the gRPC tags; unrelated tag values may contain
+// that punctuation. Duplicate or unterminated matches are ambiguous.
+func projectedActivityTag(tags, key string) (string, error) {
+	prefix := "[" + key + ", "
+	var value string
+	found := false
+	for tags != "" {
+		position := strings.Index(tags, prefix)
+		if position < 0 {
+			break
+		}
+		boundary := position == 0 || tags[position-1] == ','
+		tags = tags[position+len(prefix):]
+		if !boundary {
+			continue
+		}
+		var ok bool
+		value, tags, ok = strings.Cut(tags, "]")
+		if !ok || found || (tags != "" && tags[0] != ',') {
+			return "", fmt.Errorf("invalid .NET Activity tag %s", key)
+		}
+		found = true
+	}
+	return value, nil
 }
 
 func dotnetHTTPStatus(value string) int {

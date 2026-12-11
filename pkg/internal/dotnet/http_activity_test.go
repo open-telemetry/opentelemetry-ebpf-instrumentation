@@ -129,3 +129,79 @@ func TestDotnetHTTPStatus(t *testing.T) {
 		require.Equal(t, code, dotnetHTTPStatus(name), name)
 	}
 }
+
+func TestGRPCActivityPairing(t *testing.T) {
+	for _, server := range []bool{false, true} {
+		for _, stopFirst := range []bool{false, true} {
+			for _, status := range []int{0, 1, 2, 4, 7, 13, 16} {
+				t.Run(fmt.Sprintf("server=%t/stopFirst=%t/status=%d", server, stopFirst, status), func(t *testing.T) {
+					var spans []request.Span
+					decoder := httpActivityDecoder{pending: map[httpActivityKey]httpActivityPair{}, consume: func(span request.Span) error {
+						spans = append(spans, span)
+						return nil
+					}}
+					for _, start := range []bool{!stopFirst, stopFirst} {
+						fields := activityFields("1111111111111111")
+						source, event, name := "Grpc.Net.Client", "Grpc.Net.Client.GrpcOut", "ActivityStart"
+						fields["DisplayName"] = "not the RPC method"
+						fields["Tags"] = "[grpc.method, /probe.Echo/Call]"
+						if server {
+							source, event, name = "Microsoft.AspNetCore", "Microsoft.AspNetCore.Hosting.HttpRequestIn.Start", "Activity1Start"
+							fields["Method"], fields["Path"], fields["Protocol"] = "POST", "/original", "HTTP/2"
+							delete(fields, "Tags")
+						}
+						timestamp := int64(10)
+						if !start {
+							name = "ActivityStop"
+							if server {
+								event, name = "Microsoft.AspNetCore.Hosting.HttpRequestIn.Stop", "Activity1Stop"
+							}
+							fields["Status"] = "200"
+							fields["Tags"] = fmt.Sprintf("[unrelated, a,b],[grpc.method, /probe.Echo/Call],[grpc.status_code, %d]", status)
+							timestamp = 20
+						}
+						require.NoError(t, decoder.observe(netTraceMetadataHeader{ProviderName: "Microsoft-Diagnostics-DiagnosticSource", EventName: name}, netTraceEventHeader{Timestamp: timestamp}, activityPayload(source, event, fields)))
+					}
+					require.Len(t, spans, 1)
+					kind := request.EventTypeGRPCClient
+					if server {
+						kind = request.EventTypeGRPC
+					}
+					require.Equal(t, kind, spans[0].Type)
+					require.Equal(t, "/probe.Echo/Call", spans[0].Path)
+					require.Equal(t, status, spans[0].Status)
+					require.Equal(t, "3333333333333333", spans[0].ParentSpanID.String())
+					require.EqualValues(t, 10, spans[0].Start)
+					require.EqualValues(t, 20, spans[0].End)
+					require.True(t, request.IgnoreMetrics(&spans[0]))
+				})
+			}
+		}
+	}
+}
+
+func TestGRPCActivityRejectsInvalidStatus(t *testing.T) {
+	for _, status := range []string{"", "invalid", "-1", "17", "200"} {
+		fields := activityFields("1111111111111111")
+		fields["Status"] = "200"
+		fields["Tags"] = "[grpc.method, /probe.Echo/Call],[grpc.status_code, " + status + "]"
+		for _, kind := range []request.EventType{request.EventTypeHTTP, request.EventTypeGRPCClient} {
+			span, err := projectedHTTPSpan(fields, kind, 1, false)
+			require.ErrorContains(t, err, "gRPC status")
+			require.Zero(t, span)
+		}
+	}
+}
+
+func TestProjectedActivityTag(t *testing.T) {
+	for _, tags := range []string{"[grpc.status_code, 7", "[grpc.status_code, 7],[grpc.status_code, 0]", "[grpc.status_code, 7]trailing"} {
+		_, err := projectedActivityTag(tags, "grpc.status_code")
+		require.Error(t, err, tags)
+	}
+	value, err := projectedActivityTag("[other, words,with,punctuation],[grpc.status_code, 7],[later, tag]", "grpc.status_code")
+	require.NoError(t, err)
+	require.Equal(t, "7", value)
+	value, err = projectedActivityTag("[other, grpc.status_code, 7]", "grpc.status_code")
+	require.NoError(t, err)
+	require.Empty(t, value)
+}

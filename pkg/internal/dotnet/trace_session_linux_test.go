@@ -55,7 +55,8 @@ func TestTraceSessionProviders(t *testing.T) {
 			require.Contains(t, arguments, "HttpHandlerDiagnosticListener/System.Net.Http.HttpRequestOut:-\n")
 			require.Contains(t, arguments, "HttpRequestIn.Start@Activity1Start:-"+traceProjection)
 			require.Contains(t, arguments, "HttpRequestOut.Start@Activity2Start:-"+traceProjection)
-			require.Contains(t, arguments, "[AS]Grpc.Net.Client/-Propagate:-TraceId;SpanId;ParentSpanId;Id;DisplayName")
+			require.Contains(t, arguments, "Status=Response.StatusCode;Tags=*Activity.Tags.*Enumerate")
+			require.Contains(t, arguments, "[AS]Grpc.Net.Client/-Propagate:-TraceId;SpanId;ParentSpanId;Id;DisplayName;Tags=Tags.*Enumerate")
 		} else {
 			require.Empty(t, arguments)
 		}
