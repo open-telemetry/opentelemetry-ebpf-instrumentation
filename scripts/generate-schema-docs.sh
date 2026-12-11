@@ -2,7 +2,7 @@
 # Copyright The OpenTelemetry Authors
 # SPDX-License-Identifier: Apache-2.0
 #
-# Render the OBI telemetry reference (attributes + metrics + spans) from the
+# Render the OBI telemetry reference (attributes + metrics + spans + events) from the
 # semantic-convention registry under `schemas/obi/` into `site/docs/`, which is
 # published to GitHub Pages by publish-schemas.yml.
 #
@@ -49,7 +49,7 @@ if ! jq -e '.registry.spans | length > 0' "$resolved" >/dev/null 2>&1; then
 fi
 
 mkdir -p "$TARGET"
-for page in readme attributes metrics spans; do
+for page in readme attributes metrics spans events; do
   case "$page" in
     readme) out="README.md" ;;
     *) out="$page.md" ;;
@@ -57,4 +57,4 @@ for page in readme attributes metrics spans; do
   jq -r --arg page "$page" -f "$JQ_PROGRAM" "$resolved" > "$TARGET/$out"
 done
 
-echo "generate-schema-docs: rendered README.md attributes.md metrics.md spans.md into $TARGET"
+echo "generate-schema-docs: rendered README.md attributes.md metrics.md spans.md events.md into $TARGET"

@@ -26,6 +26,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/resource"
 	"go.opentelemetry.io/otel/trace"
 
+	"go.opentelemetry.io/obi/pkg/appolly/app/svc"
 	"go.opentelemetry.io/obi/pkg/exceptions"
 	"go.opentelemetry.io/obi/pkg/export/attributes"
 	attr "go.opentelemetry.io/obi/pkg/export/attributes/names"
@@ -116,21 +117,7 @@ func (e *exceptionLogEmitter) emit(ctx context.Context, info *global.ContextInfo
 	if !event.Service.Exceptions.Enabled || !event.Service.ExportModes.CanExportLogs() || (event.Type == "" && event.Message == "") {
 		return
 	}
-	attrs := otelcfg.GetAppResourceAttrs(&info.NodeMeta, &event.Service)
-	attrs = append(attrs, otelcfg.ResourceAttrsFromEnv(&event.Service)...)
-	attrs = append(attrs, info.ExtraResourceAttributes...)
-	attrs = otelcfg.FilterResourceAttrs(attrs, selection)
-	res := resource.NewWithAttributes(attr.OBISchemaURL, attrs...)
-	key := res.Equivalent()
-	logger, ok := e.loggers.Get(key)
-	if !ok {
-		// Providers hold resource metadata. The receiver owns the shared processor
-		// and shuts it down once; cache eviction only releases the logger.
-		provider := sdklog.NewLoggerProvider(sdklog.WithResource(res), sdklog.WithProcessor(e.processor),
-			sdklog.WithAttributeCountLimit(-1), sdklog.WithAttributeValueLengthLimit(-1))
-		logger = provider.Logger(reporterName)
-		e.loggers.Add(key, logger)
-	}
+	logger := e.loggerForService(info, selection, &event.Service)
 	var record otellog.Record
 	record.SetEventName("exception")
 	record.SetTimestamp(event.Timestamp)
@@ -156,6 +143,25 @@ func (e *exceptionLogEmitter) emit(ctx context.Context, info *global.ContextInfo
 		})
 	}
 	logger.Emit(trace.ContextWithSpanContext(ctx, spanContext), record)
+}
+
+func (e *exceptionLogEmitter) loggerForService(info *global.ContextInfo, selection attributes.Selection, service *svc.Attrs) otellog.Logger {
+	attrs := otelcfg.GetAppResourceAttrs(&info.NodeMeta, service)
+	attrs = append(attrs, otelcfg.ResourceAttrsFromEnv(service)...)
+	attrs = append(attrs, info.ExtraResourceAttributes...)
+	attrs = otelcfg.FilterResourceAttrs(attrs, selection)
+	res := resource.NewWithAttributes(attr.OBISchemaURL, attrs...)
+	key := res.Equivalent()
+	logger, ok := e.loggers.Get(key)
+	if !ok {
+		// Providers hold resource metadata. The receiver owns the shared processor
+		// and shuts it down once; cache eviction only releases the logger.
+		provider := sdklog.NewLoggerProvider(sdklog.WithResource(res), sdklog.WithProcessor(e.processor),
+			sdklog.WithAttributeCountLimit(-1), sdklog.WithAttributeValueLengthLimit(-1))
+		logger = provider.Logger(reporterName)
+		e.loggers.Add(key, logger)
+	}
+	return logger
 }
 
 func newLogsExporter(ctx context.Context, cfg otelcfg.LogsConfig) (sdklog.Exporter, error) {

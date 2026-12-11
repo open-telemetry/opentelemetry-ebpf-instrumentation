@@ -4,7 +4,9 @@
 package scripts
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -34,6 +36,11 @@ func renderSchemaDocs(t *testing.T, page string) string {
 // renderer selects on provenance rather than name.
 const resolvedRegistry = `{
   "registry": {
+    "attributes": [
+      {"key": "obi.process.start_time", "type": "int", "stability": "development", "brief": "Process start ticks.", "examples": [12345], "provenance": {"path": "/obi-registry/groups/process/events.yaml"}},
+      {"key": "obi.version", "type": "string", "stability": "development", "brief": "OBI build version.", "provenance": {"path": "/obi-registry/groups/obi_internal/registry.yaml"}},
+      {"key": "process.pid", "type": "int", "stability": "development", "brief": "Process identifier.", "provenance": {"source": "https://opentelemetry.io/schemas/1.41.0"}}
+    ],
     "attribute_groups": [
       {
         "id": "registry.obi",
@@ -93,6 +100,35 @@ const resolvedRegistry = `{
         "provenance": {"source": "https://opentelemetry.io/schemas/1.41.0", "path": ".deps/upstream-v1.41.0/model/http/metrics.yaml"}
       }
     ],
+    "events": [
+      {
+        "name": "obi.process.exit",
+        "brief": "The selected process exited.",
+        "stability": "development",
+        "requirement_level": "opt_in",
+        "deprecated": {"reason": "renamed", "renamed_to": "obi.process.new_exit"},
+        "provenance": {"path": "/obi-registry/groups/process/events.yaml"},
+        "attributes": []
+      },
+      {
+        "name": "obi.process.exec",
+        "brief": "A selected process executed a program.",
+        "stability": "development",
+        "requirement_level": "opt_in",
+        "provenance": {"path": "/obi-registry/groups/process/events.yaml"},
+        "attributes": [
+          {"key": "process.pid", "type": "int", "stability": "development", "brief": "Process identifier.", "requirement_level": "required"},
+          {"key": "obi.process.start_time", "type": "int", "stability": "development", "brief": "Process start ticks.", "examples": [12345], "requirement_level": "required"},
+          {"key": "process.command_args", "type": "string[]", "stability": "development", "brief": "Arguments | captured.", "requirement_level": {"conditionally_required": "when arguments capture is enabled"}}
+        ]
+      },
+      {
+        "name": "exception",
+        "brief": "An upstream event.",
+        "stability": "stable",
+        "provenance": {"source": "https://opentelemetry.io/schemas/1.41.0"}
+      }
+    ],
     "spans": [
       {
         "type": "obi.example.client",
@@ -124,6 +160,72 @@ const resolvedRegistry = `{
     ]
   }
 }`
+
+func TestSchemaDocsGeneratorIncludesEvents(t *testing.T) {
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("jq is required")
+	}
+	dir := t.TempDir()
+	oci := filepath.Join(dir, "oci")
+	stub := "#!/bin/sh\ncat <<'REGISTRY'\n" + resolvedRegistry + "\nREGISTRY\nexit 1\n"
+	if err := os.WriteFile(oci, []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", "generate-schema-docs.sh", oci, "fixture", dir)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("documentation generation failed: %v\n%s", err, output)
+	}
+	for page, file := range map[string]string{
+		"readme": "README.md", "attributes": "attributes.md", "metrics": "metrics.md", "spans": "spans.md", "events": "events.md",
+	} {
+		data, err := os.ReadFile(filepath.Join(dir, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(data) != renderSchemaDocs(t, page) {
+			t.Errorf("generated file %s does not match rendered output", file)
+		}
+	}
+}
+
+func TestSchemaDocsEvents(t *testing.T) {
+	page := renderSchemaDocs(t, "events")
+	for _, want := range []string{
+		"# OBI events",
+		"## `obi.process.exec`",
+		"## `obi.process.exit`",
+		"| development | `opt_in` |",
+		"| `process.pid` | int | `required` |",
+		"| `obi.process.start_time` | int | `required` | development | Process start ticks. | 12345 |",
+		"`conditionally_required`: when arguments capture is enabled",
+		`Arguments \| captured.`,
+		"> **renamed** — use `obi.process.new_exit` instead",
+		"No attributes.",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("event documentation is missing %q\n%s", want, page)
+		}
+	}
+	if strings.Contains(page, "## `exception`") {
+		t.Error("event documentation must not include upstream events")
+	}
+	if strings.Index(page, "## `obi.process.exec`") > strings.Index(page, "## `obi.process.exit`") {
+		t.Error("event documentation must be sorted by name")
+	}
+	if readme := renderSchemaDocs(t, "readme"); !strings.Contains(readme, "[Events](events.md) — 2 events") {
+		t.Errorf("index is missing the events link or has an incorrect count:\n%s", readme)
+	}
+}
+
+func TestSchemaDocsUngroupedAttributes(t *testing.T) {
+	page := renderSchemaDocs(t, "attributes")
+	if !strings.Contains(page, "## Ungrouped attributes") || !strings.Contains(page, "| `obi.process.start_time` | int | development | Process start ticks. | 12345 |") {
+		t.Errorf("attribute documentation is missing ungrouped attributes:\n%s", page)
+	}
+	if strings.Count(page, "| `obi.version` |") != 1 || strings.Contains(page, "| `process.pid` |") {
+		t.Error("ungrouped attributes must not duplicate grouped attributes or include upstream attributes")
+	}
+}
 
 func TestSchemaDocsAttributesSelectsOBIGroupsOnly(t *testing.T) {
 	page := renderSchemaDocs(t, "attributes")
