@@ -144,7 +144,7 @@ static __always_inline tp_info_pid_t *find_nodejs_root_trace(u64 pid_tgid, u64 c
     bpf_memcpy(parent->tp.span_id, live->span_id, SPAN_ID_SIZE_BYTES);
     // The active async scope is authoritative even after dispatch has returned.
     parent->tp.ts = child_timestamp;
-    parent->tp.flags = k_flag_sampled;
+    sample_new_trace(&parent->tp);
     parent->valid = 1;
     parent->req_type = k_event_type_node_span;
     return parent;

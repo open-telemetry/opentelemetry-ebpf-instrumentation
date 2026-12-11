@@ -373,7 +373,13 @@ static __always_inline int handle_node_span(const char *path, const u64 pid_tgid
     } else if (variant == k_span_variant_plain) {
         const node_manual_ctx_t *shadow = bpf_map_lookup_elem(&node_manual_ctx_shadow, &pid_tgid);
         const obi_ctx_info_t *octx;
-        if (shadow) {
+        if (shadow && shadow->root_trace) {
+            octx = &shadow->active;
+            tp_info_t trace = {};
+            bpf_memcpy(trace.trace_id, octx->trace_id, sizeof(trace.trace_id));
+            sample_new_trace(&trace);
+            ev->parent_flags = trace.flags;
+        } else if (shadow) {
             octx = valid_trace(shadow->base.trace_id) ? &shadow->base : NULL;
         } else {
             octx = obi_ctx__get(pid_tgid);
