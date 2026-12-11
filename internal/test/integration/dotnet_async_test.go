@@ -108,6 +108,27 @@ func TestDotnetAsyncContext(t *testing.T) {
 					}
 				}
 			}
+			for _, transport := range []string{"grpc", "grpctls"} {
+				t.Run(transport+"/failed", func(t *testing.T) {
+					observation := callDotnetAsync(t, "grpc-error-"+createParentID(), transport, "taskrun", "")
+					require.Equal(t, "PermissionDenied", observation.Outgoing)
+					require.EventuallyWithT(t, func(ct *assert.CollectT) {
+						trace := fetchDotnetAsyncTrace(ct, observation.Trace)
+						var count int
+						for _, span := range trace.Spans {
+							if span.OperationName != "probe.Echo/Call" {
+								continue
+							}
+							status, ok := jaeger.FindIn(span.Tags, "rpc.response.status_code")
+							require.True(ct, ok)
+							require.Equal(ct, "PERMISSION_DENIED", status.Value)
+							count++
+						}
+						require.Equal(ct, 2, count, "both gRPC client and server must report the failed call")
+					}, time.Minute, time.Second)
+				})
+			}
+
 			for _, handoff := range []string{"suppress", "channel"} {
 				t.Run(handoff, func(t *testing.T) {
 					observation := callDotnetAsync(t, "root-"+createParentID(), "h1", handoff, "")
@@ -195,7 +216,15 @@ func assertDotnetAsyncTrace(t *testing.T, observation dotnetAsyncObservation, tr
 		} else {
 			require.Equal(ct, server.SpanID, parent.SpanID)
 		}
-		_, ok = dotnetSpanByID(trace, downstream.Span)
+		downstreamSpan, ok := dotnetSpanByID(trace, downstream.Span)
 		require.True(ct, ok, "downstream runtime span missing")
+		if transport == "grpc" || transport == "grpctls" {
+			for _, span := range []jaeger.Span{clients[0], downstreamSpan} {
+				require.Equal(ct, "probe.Echo/Call", span.OperationName)
+				status, ok := jaeger.FindIn(span.Tags, "rpc.response.status_code")
+				require.True(ct, ok)
+				require.Equal(ct, "OK", status.Value)
+			}
+		}
 	}, time.Minute, time.Second)
 }

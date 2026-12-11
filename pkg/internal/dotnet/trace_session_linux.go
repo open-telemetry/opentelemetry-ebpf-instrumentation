@@ -23,12 +23,12 @@ func encodeTraceSessionStart() ([]byte, error) {
 	filters := strings.Join([]string{
 		"Microsoft.AspNetCore/Microsoft.AspNetCore.Hosting.HttpRequestIn:-",
 		"Microsoft.AspNetCore/Microsoft.AspNetCore.Hosting.HttpRequestIn.Start@Activity1Start:-" + traceProjection + ";Method=Request.Method;Path=Request.Path;Protocol=Request.Protocol;LocalIp=Connection.LocalIpAddress;LocalPort=Connection.LocalPort;RemoteIp=Connection.RemoteIpAddress;RemotePort=Connection.RemotePort",
-		"Microsoft.AspNetCore/Microsoft.AspNetCore.Hosting.HttpRequestIn.Stop@Activity1Stop:-" + traceProjection + ";Status=Response.StatusCode",
+		"Microsoft.AspNetCore/Microsoft.AspNetCore.Hosting.HttpRequestIn.Stop@Activity1Stop:-" + traceProjection + ";Status=Response.StatusCode;Tags=*Activity.Tags.*Enumerate",
 		// .NET 6 checks the base activity name before creating HttpClient activities.
 		"HttpHandlerDiagnosticListener/System.Net.Http.HttpRequestOut:-",
 		"HttpHandlerDiagnosticListener/System.Net.Http.HttpRequestOut.Start@Activity2Start:-" + traceProjection + ";Method=Request.Method;Uri=Request.RequestUri",
 		"HttpHandlerDiagnosticListener/System.Net.Http.HttpRequestOut.Stop@Activity2Stop:-" + traceProjection + ";Status=Response.StatusCode",
-		"[AS]Grpc.Net.Client/-Propagate:-TraceId;SpanId;ParentSpanId;Id;DisplayName",
+		"[AS]Grpc.Net.Client/-Propagate:-TraceId;SpanId;ParentSpanId;Id;DisplayName;Tags=Tags.*Enumerate",
 	}, "\n")
 	return encodeCollectTracing2(
 		eventPipeProvider{name: "Microsoft-Diagnostics-DiagnosticSource", keywords: 0x3, level: 5, arguments: "FilterAndPayloadSpecs=\"" + filters + "\""},

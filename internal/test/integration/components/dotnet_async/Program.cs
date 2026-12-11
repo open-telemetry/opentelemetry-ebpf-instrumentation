@@ -129,7 +129,14 @@ app.MapGet("/work", async (HttpRequest request, IHttpClientFactory factory) =>
         {
             var invoker = (transport == "grpctls" ? secureGrpc : clearGrpc).CreateCallInvoker();
             using var call = invoker.AsyncUnaryCall(Echo.Method, null, new CallOptions(), id);
-            outgoing = await call.ResponseAsync;
+            try
+            {
+                outgoing = await call.ResponseAsync;
+            }
+            catch (RpcException error) when (id.StartsWith("grpc-error"))
+            {
+                outgoing = error.StatusCode.ToString();
+            }
             return;
         }
         string target = transport switch
@@ -204,13 +211,20 @@ public class Echo
     private static readonly Marshaller<string> Codec = Marshallers.Create(Encoding.UTF8.GetBytes, Encoding.UTF8.GetString);
     public static readonly Method<string, string> Method = new(MethodType.Unary, "probe.Echo", "Call", Codec, Codec);
 
-    public virtual Task<string> Call(string id, ServerCallContext context) => Task.FromResult(JsonSerializer.Serialize(new
+    public virtual Task<string> Call(string id, ServerCallContext context)
     {
-        id,
-        trace = Activity.Current?.TraceId.ToString(),
-        span = Activity.Current?.SpanId.ToString(),
-        header = context.RequestHeaders.GetValue("traceparent")
-    }));
+        if (id.StartsWith("grpc-error"))
+        {
+            throw new RpcException(new Status(StatusCode.PermissionDenied, "test failure"));
+        }
+        return Task.FromResult(JsonSerializer.Serialize(new
+        {
+            id,
+            trace = Activity.Current?.TraceId.ToString(),
+            span = Activity.Current?.SpanId.ToString(),
+            header = context.RequestHeaders.GetValue("traceparent")
+        }));
+    }
 
     public static void BindService(ServiceBinderBase binder, Echo? service) =>
         binder.AddMethod(Method, service is null ? null : service.Call);
