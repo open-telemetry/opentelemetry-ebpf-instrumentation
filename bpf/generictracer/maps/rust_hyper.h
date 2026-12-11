@@ -28,7 +28,8 @@ struct {
     __uint(type, BPF_MAP_TYPE_HASH);
     __type(key, executable_key_t);
     __type(value, rust_hyper_offsets_t);
-    __uint(max_entries, MAX_CONCURRENT_REQUESTS);
+    __uint(max_entries, k_max_rust_processes);
+    __uint(map_flags, BPF_F_NO_PREALLOC);
     __uint(pinning, OBI_PIN_INTERNAL);
 } rust_hyper_offsets SEC(".maps");
 
