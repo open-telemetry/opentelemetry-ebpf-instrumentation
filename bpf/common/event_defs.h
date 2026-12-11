@@ -43,4 +43,5 @@ enum event_type : u8 {
     k_event_type_process_exec = 34,
     k_event_type_tcp_multiplex_cont = 35,
     k_event_type_tcp_multiplex = 36,
+    k_event_type_amqp_message = 37,
 };

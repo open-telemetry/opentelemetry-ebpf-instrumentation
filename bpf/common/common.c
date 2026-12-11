@@ -14,6 +14,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <common/amqp_defs.h>
 #include <common/common.h>
 #include <common/event_defs.h>
 #include <common/exception_event.h>
@@ -56,3 +57,4 @@ const python_exception_payload_t *unused_28 __attribute__((unused));
 const tcp_io_range_t *unused_29 __attribute__((unused));
 const tcp_multiplex_cont_t *unused_30 __attribute__((unused));
 const tcp_multiplex_header_t *unused_31 __attribute__((unused));
+const amqp_msg_event_t *unused_32 __attribute__((unused));

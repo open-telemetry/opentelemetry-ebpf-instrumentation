@@ -11,7 +11,8 @@ This directory contains documentation for the OBI protocol parsers based on raw 
 - [Memcached](memcached.md): Memcached text protocol parser.
 - [MQTT](mqtt.md): MQTT protocol parser.
 - [NATS](nats.md): NATS protocol parser.
-- [AMQP](amqp.md): AMQP 1.0 protocol parser.
+- [AMQP 1.0](amqp.md)
+- [AMQP 0-9-1 (RabbitMQ)](amqp-0-9-1.md)
 - [SunRPC](sunrpc.md): ONC RPC (Sun RPC) protocol parser.
 - [PostgreSQL](postgres.md): PostgreSQL protocol parser.
 - [MySQL](mysql.md): MySQL connection state (`db.namespace`).
