@@ -173,6 +173,162 @@ func TestResolveServiceVersion(t *testing.T) {
 
 		assert.Equal(t, "3.0", fileInfo.ServiceAttrs().Metadata[serviceVersion])
 	})
+
+	t.Run("archive root build info wins over the classes copy", func(t *testing.T) {
+		root := t.TempDir()
+		writeArchive(t, filepath.Join(root, "app", "orders.jar"), map[string]string{
+			buildInfoResource:                     "build.version=root\n",
+			bootClassesPrefix + buildInfoResource: "build.version=classes\n",
+		})
+		fileInfo := mockJavaProcess(t, root, []string{"-jar", "/app/orders.jar"}, nil)
+
+		require.NoError(t, ResolveServiceMetadata(fileInfo, false))
+
+		assert.Equal(t, "root", fileInfo.ServiceAttrs().Metadata[serviceVersion])
+	})
+
+	t.Run("first classpath root with build info wins", func(t *testing.T) {
+		root := t.TempDir()
+		writeArchive(t, filepath.Join(root, "app", "lib", "first.jar"), nil)
+		writeArchive(t, filepath.Join(root, "app", "lib", "second.jar"), map[string]string{
+			buildInfoResource: "build.version=second\n",
+		})
+		writeArchive(t, filepath.Join(root, "app", "lib", "third.jar"), map[string]string{
+			buildInfoResource: "build.version=third\n",
+		})
+		classpath := "/app/lib/first.jar:/app/lib/second.jar:/app/lib/third.jar"
+		fileInfo := mockJavaProcess(t, root, []string{"-cp", classpath, "com.acme.Main"}, nil)
+
+		require.NoError(t, ResolveServiceMetadata(fileInfo, false))
+
+		assert.Equal(t, "second", fileInfo.ServiceAttrs().Metadata[serviceVersion])
+	})
+
+	t.Run("build info without a version falls back to the manifest", func(t *testing.T) {
+		root := t.TempDir()
+		writeArchive(t, filepath.Join(root, "app", "orders.jar"), map[string]string{
+			manifestResource:  manifest,
+			buildInfoResource: "build.group=com.acme\nbuild.name=orders\n",
+		})
+		fileInfo := mockJavaProcess(t, root, []string{"-jar", "/app/orders.jar"}, nil)
+
+		require.NoError(t, ResolveServiceMetadata(fileInfo, false))
+
+		assert.Equal(t, "1.0-manifest", fileInfo.ServiceAttrs().Metadata[serviceVersion])
+	})
+
+	t.Run("explicit version is not replaced by build info", func(t *testing.T) {
+		root := t.TempDir()
+		writeArchive(t, filepath.Join(root, "app", "orders.jar"), map[string]string{
+			buildInfoResource: "build.version=2.0-build\n",
+		})
+		fileInfo := mockJavaProcess(t, root, []string{"-jar", "/app/orders.jar"}, nil)
+		fileInfo.SetMetadata(map[attr.Name]string{serviceVersion: "explicit"})
+
+		require.NoError(t, ResolveServiceMetadata(fileInfo, false))
+
+		service := fileInfo.ServiceAttrs()
+		assert.Equal(t, "explicit", service.Metadata[serviceVersion])
+		assert.Equal(t, "orders", service.UID.Name)
+	})
+}
+
+// The integration test JAR (javatestserver) has no build-info.properties, so this
+// reproduces its layout with Spring Boot build info to cover all three attributes.
+func TestResolveSpringBootFatJar(t *testing.T) {
+	root := t.TempDir()
+	writeArchive(t, filepath.Join(root, "greeting-service-1.2.0.jar"), map[string]string{
+		manifestResource: strings.Join([]string{
+			"Manifest-Version: 1.0",
+			"Implementation-Title: greeting-service",
+			"Implementation-Version: 1.2.0",
+			"Main-Class: org.springframework.boot.loader.launch.JarLauncher",
+			"Start-Class: de.fstab.demo.greeting.Application",
+			"Spring-Boot-Classes: BOOT-INF/classes/",
+			"",
+		}, "\r\n"),
+		"BOOT-INF/classes/application.properties":                      "server.port=8085\n",
+		"BOOT-INF/classes/de/fstab/demo/greeting/Application.class":    "",
+		"BOOT-INF/lib/spring-web.jar":                                  "",
+		"META-INF/maven/de.fstab.demo/greeting-service/pom.properties": "groupId=de.fstab.demo\n",
+		bootClassesPrefix + buildInfoResource:                          "build.group=de.fstab.demo\nbuild.version=1.2.0-build.7\n",
+	})
+	fileInfo := mockJavaProcess(t, root, []string{"-jar", "/greeting-service-1.2.0.jar"}, nil)
+
+	require.NoError(t, ResolveServiceMetadata(fileInfo, true))
+
+	service := fileInfo.ServiceAttrs()
+	assert.Equal(t, "greeting-service", service.UID.Name)
+	assert.True(t, service.AutoName())
+	assert.Equal(t, "1.2.0-build.7", service.Metadata[serviceVersion])
+	assert.Equal(t, "fstab", service.UID.Namespace)
+	assert.True(t, service.AutoNamespace())
+}
+
+func TestSpringApplicationGroupSources(t *testing.T) {
+	t.Run("system property", func(t *testing.T) {
+		root := t.TempDir()
+		writeArchive(t, filepath.Join(root, "app", "orders.jar"), nil)
+		fileInfo := mockJavaProcess(t, root, []string{"-Dspring.application.group=payments", "-jar", "/app/orders.jar"}, nil)
+
+		require.NoError(t, ResolveServiceMetadata(fileInfo, true))
+
+		assert.Equal(t, "payments", fileInfo.ServiceAttrs().UID.Namespace)
+	})
+
+	t.Run("yaml in the working directory", func(t *testing.T) {
+		root := t.TempDir()
+		writeArchive(t, filepath.Join(root, "app", "orders.jar"), nil)
+		yamlConfig := "spring:\n  application:\n    name: orders\n    group: checkout\n"
+		require.NoError(t, os.WriteFile(filepath.Join(root, "app", "application.yml"), []byte(yamlConfig), 0o644))
+		fileInfo := mockJavaProcess(t, root, []string{"-jar", "/app/orders.jar"}, nil)
+
+		require.NoError(t, ResolveServiceMetadata(fileInfo, true))
+
+		service := fileInfo.ServiceAttrs()
+		assert.Equal(t, "orders", service.UID.Name)
+		assert.Equal(t, "checkout", service.UID.Namespace)
+	})
+
+	t.Run("bootstrap properties on the classpath", func(t *testing.T) {
+		root := t.TempDir()
+		writeArchive(t, filepath.Join(root, "app", "orders.jar"), map[string]string{
+			"bootstrap.properties": "spring.application.group=billing\n",
+		})
+		fileInfo := mockJavaProcess(t, root, []string{"-jar", "/app/orders.jar"}, nil)
+
+		require.NoError(t, ResolveServiceMetadata(fileInfo, true))
+
+		assert.Equal(t, "billing", fileInfo.ServiceAttrs().UID.Namespace)
+	})
+
+	t.Run("unresolved placeholder falls through to later sources", func(t *testing.T) {
+		root := t.TempDir()
+		writeArchive(t, filepath.Join(root, "app", "orders.jar"), map[string]string{
+			"META-INF/maven/com.acme/orders/pom.properties": "",
+		})
+		fileInfo := mockJavaProcess(t, root, []string{"-jar", "/app/orders.jar", "--spring.application.group=${MISSING}"}, nil)
+
+		require.NoError(t, ResolveServiceMetadata(fileInfo, true))
+
+		assert.Equal(t, "acme", fileInfo.ServiceAttrs().UID.Namespace)
+	})
+}
+
+func TestMavenCoordinatesFromEntry(t *testing.T) {
+	for entry, expected := range map[string]string{
+		"META-INF/maven/com.acme/orders/pom.properties":       "com.acme",
+		"META-INF/maven/com.acme/orders/pom.xml":              "",
+		"META-INF/maven/com.acme/pom.properties":              "",
+		"META-INF/maven/com.acme/orders/extra/pom.properties": "",
+		"META-INF/maven//orders/pom.properties":               "",
+		"BOOT-INF/classes/META-INF/maven/a/b/pom.properties":  "",
+	} {
+		t.Run(entry, func(t *testing.T) {
+			coordinates, _ := mavenCoordinatesFromEntry(entry)
+			assert.Equal(t, expected, coordinates.groupID)
+		})
+	}
 }
 
 func TestResolveServiceNamespace(t *testing.T) {

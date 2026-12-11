@@ -72,3 +72,18 @@ func testREDMetricsJavaHTTP(t *testing.T, serviceName, namespace string) {
 		testREDMetricsForJavaHTTPLibrary(t, []string{"http://localhost:8086"}, serviceName, namespace)
 	})
 }
+
+// The test JAR is a Spring Boot application with the Maven groupId de.fstab.demo
+// and no spring.application.group, so OBI infers the "fstab" namespace.
+func testJavaInferredServiceNamespace(t *testing.T) {
+	testREDMetricsJavaHTTP(t, "greeting-service", "fstab")
+
+	pq := promtest.Client{HostPort: prometheusHostPort}
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		results, err := pq.Query(`http_server_request_duration_seconds_count{` +
+			`job="fstab/greeting-service",` +
+			`http_route="/greeting"}`)
+		require.NoError(ct, err)
+		assert.NotEmpty(ct, results)
+	}, testTimeout, 100*time.Millisecond)
+}
