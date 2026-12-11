@@ -60,6 +60,7 @@ func TestNormalizeAnthropicInput_ToolResultBlock(t *testing.T) {
 	assert.Equal(t, "tool_call_response", msgs[0].Parts[0].Type)
 	assert.Equal(t, "tu_1", msgs[0].Parts[0].ID)
 	assert.Equal(t, "4", msgs[0].Parts[0].Response)
+	assert.Contains(t, result, `"response":"4"`)
 }
 
 func TestNormalizeAnthropicInput_ThinkingBlock(t *testing.T) {

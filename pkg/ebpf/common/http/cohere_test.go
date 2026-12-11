@@ -110,7 +110,7 @@ func TestCohereSpan_ToolResultInput(t *testing.T) {
 	assert.JSONEq(t, `[
   {"role":"user","parts":[{"type":"text","content":"What were the sales on 2023-09-29?"}]},
   {"role":"assistant","parts":[{"type":"tool_call","id":"query_daily_sales_report_0","name":"query_daily_sales_report","arguments":"{\"day\":\"2023-09-29\"}"}]},
-  {"role":"tool","parts":[{"type":"tool_call_response","id":"query_daily_sales_report_0","result":"{\"total_sales_amount\":10000}"}]}
+  {"role":"tool","parts":[{"type":"tool_call_response","id":"query_daily_sales_report_0","response":"{\"total_sales_amount\":10000}"}]}
 ]`, span.GenAI.Cohere.Request.GetInput())
 }
 
@@ -120,7 +120,7 @@ func TestCohereSpan_ToolResultObjectDocument(t *testing.T) {
 	require.True(t, ok)
 
 	assert.JSONEq(t,
-		`[{"role":"tool","parts":[{"type":"tool_call_response","id":"t0","result":"{\"total_sales_amount\":10000}"}]}]`,
+		`[{"role":"tool","parts":[{"type":"tool_call_response","id":"t0","response":"{\"total_sales_amount\":10000}"}]}]`,
 		span.GenAI.Cohere.Request.GetInput())
 }
 
