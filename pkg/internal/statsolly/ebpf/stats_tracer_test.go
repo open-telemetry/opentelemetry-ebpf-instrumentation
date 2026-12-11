@@ -344,6 +344,8 @@ func TestConnRoleUsed(t *testing.T) {
 		{name: "rtt", features: export.FeatureStatsTCPRtt, sel: selectRole(attributes.StatTCPRtt), want: true},
 		{name: "failed connections", features: export.FeatureStatsTCPFailedConnections, sel: selectRole(attributes.StatTCPFailedConnections), want: true},
 		{name: "io", features: export.FeatureStatsTCPIo, sel: selectRole(attributes.StatTCPIo), want: true},
+		{name: "retransmits", features: export.FeatureStatsTCPRetransmits, sel: selectRole(attributes.StatTCPRetransmits), want: true},
+		{name: "retransmits selected, retransmits disabled", features: export.FeatureStatsTCPRtt, sel: selectRole(attributes.StatTCPRetransmits), want: false},
 		{name: "io selected, io disabled", features: export.FeatureStatsTCPRtt, sel: selectRole(attributes.StatTCPIo), want: false},
 		{name: "rtt selected, rtt disabled", features: export.FeatureStatsTCPIo, sel: selectRole(attributes.StatTCPRtt), want: false},
 		{name: "successful connections only", features: export.FeatureStatsTCPSuccessfulConnections, sel: selectRole(attributes.StatTCPSuccessfulConnections), want: false},

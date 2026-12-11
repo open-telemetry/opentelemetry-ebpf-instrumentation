@@ -41,9 +41,19 @@ static void test_established_states_use_the_stored_role(void) {
                 "a connection established before OBI started has no role");
 }
 
+// tcp_retransmit_skb resends the SYN before the handshake stores a role, and resends data and FIN
+// after it, until tcp_destroy_sock deletes the entry.
+static void test_retransmit_states(void) {
+    assert_true(handshake_role(TCP_SYN_SENT, role_unknown) == role_client,
+                "a SYN resend is a client before the role is stored");
+    assert_true(handshake_role(TCP_FIN_WAIT1, role_server) == role_server,
+                "a FIN resend keeps the stored role");
+}
+
 int main(void) {
     test_handshake_states_ignore_a_stored_role();
     test_established_states_use_the_stored_role();
+    test_retransmit_states();
 
     if (failed_assertions != 0) {
         printf("%u failed assertions\n", failed_assertions);
