@@ -245,8 +245,9 @@ type ElfContext struct {
 }
 
 // NewElfContextFromELF borrows the file exposed by an ELF section's reader.
-// Closing the context unmaps its contents without closing the caller's file.
-func NewElfContextFromELF(f *elf.File) (*ElfContext, error) {
+// Files larger than maxFileSize are rejected before mapping. Closing the context
+// unmaps its contents without closing the caller's file.
+func NewElfContextFromELF(f *elf.File, maxFileSize int64) (*ElfContext, error) {
 	for _, section := range f.Sections {
 		reader, ok := section.ReaderAt.(*io.SectionReader)
 		if !ok {
@@ -260,6 +261,9 @@ func NewElfContextFromELF(f *elf.File) (*ElfContext, error) {
 		info, err := file.Stat()
 		if err != nil {
 			return nil, err
+		}
+		if info.Size() > maxFileSize {
+			return nil, errors.New("ELF file exceeds mapping byte budget")
 		}
 		return NewElfContextFromFileHandle(file, info.Size())
 	}
