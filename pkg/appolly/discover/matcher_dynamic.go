@@ -136,6 +136,7 @@ func (m *DynamicMatcher) filterCreated(obj ProcessAttrs) (Event[ProcessMatch], b
 	}
 
 	if processMatch := m.matchDynamicCriteria(obj, proc); processMatch != nil {
+		processMatch.StartTime = obj.startTime
 		processMatch.SamplerConfig, _ = m.DynamicSelector.parent.traceSampler()
 		m.ProcessHistory[obj.pid] = *processMatch
 
@@ -150,6 +151,7 @@ func (m *DynamicMatcher) filterCreated(obj ProcessAttrs) (Event[ProcessMatch], b
 		m.Log.Debug("found process by matching the process parent id", "pid", proc.Pid, "ppid", proc.PPid, "comm", proc.ExePath, "metadata", obj.metadata)
 
 		procMatch.Process = proc
+		procMatch.StartTime = obj.startTime
 		procMatch.SamplerConfig, _ = m.DynamicSelector.parent.traceSampler()
 
 		m.ProcessHistory[obj.pid] = procMatch

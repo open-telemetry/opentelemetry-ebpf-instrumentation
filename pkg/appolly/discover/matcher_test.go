@@ -24,6 +24,98 @@ import (
 	"go.opentelemetry.io/obi/pkg/transform"
 )
 
+func mockProcessEventNamespace(t *testing.T) {
+	t.Helper()
+	previous := processEventNamespace
+	processEventNamespace = func(app.PID) (uint32, error) { return 777, nil }
+	t.Cleanup(func() { processEventNamespace = previous })
+}
+
+func TestProcessEventsUseSharedRuleSelection(t *testing.T) {
+	mockProcessEventNamespace(t)
+	for _, useRegex := range []bool{false, true} {
+		t.Run(map[bool]string{false: "glob", true: "regex"}[useRegex], func(t *testing.T) {
+			cfg := obi.Config{}
+			cfg.ProcessEvents.Enabled = true
+			if useRegex {
+				cfg.Discovery.Services = services.RegexDefinitionCriteria{{Path: services.NewRegexp("^/bin/worker$")}}
+				cfg.Discovery.ExcludeServices = services.RegexDefinitionCriteria{{Path: services.NewRegexp("^/bin/worker$"), PIDs: []uint32{43}}}
+			} else {
+				cfg.Discovery.Instrument = services.GlobDefinitionCriteria{{Path: services.NewGlob("/bin/worker")}}
+				cfg.Discovery.ExcludeInstrument = services.GlobDefinitionCriteria{{Path: services.NewGlob("/bin/worker"), PIDs: []uint32{43}}}
+			}
+			matcher := Matcher{Log: slog.Default(), ExcludeCriteria: ExcludingCriteria(&cfg)}
+			criteria := FindingCriteria(&cfg)
+			match := matcher.matchCriteria(ProcessAttrs{pid: 42, startTime: 123}, &services.ProcessInfo{Pid: 42, ExePath: "/bin/worker"}, criteria)
+			require.NotNil(t, match)
+			_, ok := processEventTarget(&typer{cfg: &cfg}, Event[ProcessMatch]{Type: EventCreated, Obj: *match})
+			require.True(t, ok)
+			require.Nil(t, matcher.matchCriteria(ProcessAttrs{pid: 43}, &services.ProcessInfo{Pid: 43, ExePath: "/bin/worker"}, criteria))
+			require.Nil(t, matcher.matchCriteria(ProcessAttrs{pid: 44}, &services.ProcessInfo{Pid: 44, ExePath: "/bin/other"}, criteria))
+		})
+	}
+}
+
+func TestProcessEventsUseAllMatchedWorkloads(t *testing.T) {
+	mockProcessEventNamespace(t)
+	for _, useRegex := range []bool{false, true} {
+		t.Run(map[bool]string{false: "glob", true: "regex"}[useRegex], func(t *testing.T) {
+			cfg := obi.Config{}
+			if useRegex {
+				cfg.Discovery.Services = services.RegexDefinitionCriteria{
+					{Path: services.NewRegexp("^/bin/worker-a$")},
+					{Path: services.NewRegexp("^/bin/worker-b$")},
+				}
+			} else {
+				cfg.Discovery.Instrument = services.GlobDefinitionCriteria{
+					{Path: services.NewGlob("/bin/worker-a")},
+					{Path: services.NewGlob("/bin/worker-b")},
+				}
+			}
+			criteria := FindingCriteria(&cfg)
+			matcher := Matcher{Log: slog.Default()}
+			for i, path := range []string{"/bin/worker-a", "/bin/worker-b"} {
+				pid := app.PID(42 + i)
+				match := matcher.matchCriteria(ProcessAttrs{pid: pid, startTime: 123}, &services.ProcessInfo{Pid: pid, ExePath: path}, criteria)
+				require.NotNil(t, match)
+				for _, enabled := range []bool{false, true} {
+					cfg.ProcessEvents.Enabled = enabled
+					_, ok := processEventTarget(&typer{cfg: &cfg}, Event[ProcessMatch]{Type: EventCreated, Obj: *match})
+					require.Equal(t, enabled, ok)
+				}
+			}
+		})
+	}
+}
+
+func TestProcessEventTargetsRespectLogsExport(t *testing.T) {
+	mockProcessEventNamespace(t)
+	cfg := obi.Config{}
+	cfg.ProcessEvents.Enabled = true
+	ty := &typer{cfg: &cfg}
+	selector := &services.GlobAttributes{Name: "worker", Namespace: "sandbox"}
+	match := Event[ProcessMatch]{Type: EventCreated, Obj: ProcessMatch{
+		Process:   &services.ProcessInfo{Pid: 42, PPid: 40, ExePath: "/bin/worker"},
+		StartTime: 123, Criteria: []services.Selector{selector},
+	}}
+	target, ok := processEventTarget(ty, match)
+	require.True(t, ok)
+	require.Equal(t, "worker", target.File.ServiceAttrs().UID.Name)
+	require.Equal(t, "sandbox", target.File.ServiceAttrs().UID.Namespace)
+	require.EqualValues(t, 123, target.File.StartTime())
+	require.EqualValues(t, 777, target.File.Ns())
+	cfg.ProcessEvents.Enabled = false
+	_, ok = processEventTarget(ty, match)
+	require.False(t, ok)
+	cfg.ProcessEvents.Enabled = true
+	selector.ExportModes = services.NewExportModes()
+	_, ok = processEventTarget(ty, match)
+	require.False(t, ok)
+	selector.ExportModes.AllowLogs()
+	_, ok = processEventTarget(ty, match)
+	require.True(t, ok)
+}
+
 // TestMatchersMutuallyExclusive wires CriteriaMatcher + DynamicMatcher like ProcessFinder.Start.
 // Exactly one path subscribes to the input: dynamic selector set → only DynamicMatcher runs;
 // no selector → only CriteriaMatcher runs. Prevents duplicate output and wrong criteria source.
