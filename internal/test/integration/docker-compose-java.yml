@@ -16,7 +16,7 @@ services:
       context: ../../..
       dockerfile: ./internal/test/integration/components/obi/Dockerfile
     command:
-      - --config=/configs/obi-config-java.yml
+      - --config=/configs/${JAVA_OBI_CONFIG:-obi-config-java.yml}
     volumes:
       - ./configs/:/configs
       - ./system/sys/kernel/security:/sys/kernel/security

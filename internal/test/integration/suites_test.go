@@ -465,6 +465,26 @@ func TestSuite_Java_OpenPort(t *testing.T) {
 	t.Run("Java RED metrics", func(t *testing.T) { testREDMetricsJavaHTTP(t, "greeting-service", "") })
 }
 
+// Same as TestSuite_Java_OpenPort, but the service namespace is inferred from the JAR metadata
+func TestSuite_Java_InferNamespace(t *testing.T) {
+	compose, err := docker.ComposeSuite("docker-compose-java.yml", path.Join(pathOutput, "test-suite-java-infer-namespace.log"))
+	require.NoError(t, err)
+
+	compose.Env = append(compose.Env,
+		`JAVA_OBI_CONFIG=obi-config-java-infer-namespace-v2.yml`,
+		`TESTSERVER_IMAGE=`+obiTestImgJavaJar)
+	require.NoError(t, compose.Up())
+	t.Cleanup(func() {
+		require.NoError(t, compose.Close())
+	})
+	t.Cleanup(func() {
+		runWeaverValidation(t)
+	})
+
+	requireOBIConfigV2(t, compose, "java")
+	t.Run("Java inferred service namespace", testJavaInferredServiceNamespace)
+}
+
 // Test that we can also instrument when running with host network mode
 func TestSuite_Java_Host_Network(t *testing.T) {
 	compose, err := docker.ComposeSuite("docker-compose-java-host.yml", path.Join(pathOutput, "test-suite-java-host-network.log"))

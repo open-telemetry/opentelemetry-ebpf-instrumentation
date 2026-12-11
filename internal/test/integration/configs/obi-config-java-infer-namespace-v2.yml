@@ -1,0 +1,50 @@
+# Java namespace inference is a Config v2 switch, and a v2 document takes no OTEL_EBPF_*
+# overrides, so no explicit service namespace reaches the instrumented service.
+file_format: "1.0"
+log_level: debug
+meter_provider:
+  readers:
+    - periodic:
+        interval: 1000
+        exporter:
+          otlp_grpc:
+            endpoint: http://otelcol:4317
+            tls:
+              insecure: true
+extensions:
+  obi:
+    version: "2.0"
+    capture:
+      policy:
+        default_action: exclude
+        poll_interval: 500ms
+      rules:
+        - action: include
+          match:
+            process:
+              open_ports: "8085"
+      runtimes:
+        java:
+          infer_service_namespace: true
+      attributes:
+        select:
+          "*":
+            include: ["*"]
+      instrumentation:
+        http:
+          routes:
+            incoming:
+              unmatched: path
+              patterns:
+                - /greeting
+            outgoing:
+              unmatched: path
+              patterns:
+                - /greeting
+      engine:
+        batching:
+          wakeup_len: 1
+          batch_timeout: 10ms
+    daemon:
+      logging:
+        debug_trace_output: text
