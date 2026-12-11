@@ -60,6 +60,66 @@ func TestResolveTraceProbes(t *testing.T) {
 	}
 }
 
+func TestResolveTraceProbesFileBacked(t *testing.T) {
+	for _, machine := range []elf.Machine{elf.EM_X86_64, elf.EM_AARCH64} {
+		t.Run(machine.String(), func(t *testing.T) {
+			for _, byteOrder := range []binary.ByteOrder{binary.LittleEndian, binary.BigEndian} {
+				t.Run(byteOrder.String(), func(t *testing.T) {
+					for _, legacy := range []bool{false, true} {
+						name := "QCall"
+						if legacy {
+							name = "ECFunc"
+						}
+						t.Run(name, func(t *testing.T) {
+							data := clrProbeFixtureData(t, legacy, false, machine, byteOrder)
+							backing, err := os.CreateTemp(t.TempDir(), "coreclr-*")
+							require.NoError(t, err)
+							t.Cleanup(func() { require.NoError(t, backing.Close()) })
+							_, err = backing.Write(data)
+							require.NoError(t, err)
+							file, err := elf.NewFile(backing)
+							require.NoError(t, err)
+							count, scratchSize, err := clrResolverBudget(file)
+							require.NoError(t, err)
+							reader := newCLRSectionReader(file, count, scratchSize)
+							if byteOrder.Uint16([]byte{1, 0}) == binary.NativeEndian.Uint16([]byte{1, 0}) {
+								require.NotNil(t, reader.mapped)
+								require.Empty(t, reader.scratch)
+								section, err := reader.read(file.Sections[1])
+								require.NoError(t, err)
+								require.Equal(t, data[0x1000:0x1000+len(section)], section)
+								invalid := *file.Sections[1]
+								invalid.Offset = uint64(len(data))
+								_, err = reader.read(&invalid)
+								require.ErrorContains(t, err, "mapped file bounds")
+								require.NoError(t, reader.mapped.Close())
+							} else {
+								require.Nil(t, reader.mapped)
+								require.Len(t, reader.scratch, scratchSize)
+							}
+							probes, err := ResolveTraceProbes(file)
+							require.NoError(t, err)
+							require.Equal(t, TraceProbes{ActivityControl: 0x3010, WriteEventData: 0x3020}, probes)
+							_, err = file.Sections[1].Data()
+							require.NoError(t, err, "resolution must leave the caller's file open")
+
+							// Mapping the file plus its indexes would exceed the budget,
+							// but its scanned sections still fit the buffered path.
+							require.NoError(t, backing.Truncate(maximumCLRResolverBytes))
+							reader = newCLRSectionReader(file, count, scratchSize)
+							require.Nil(t, reader.mapped)
+							require.Len(t, reader.scratch, scratchSize)
+							probes, err = ResolveTraceProbes(file)
+							require.NoError(t, err)
+							require.Equal(t, TraceProbes{ActivityControl: 0x3010, WriteEventData: 0x3020}, probes)
+						})
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestResolveTraceProbesRejectsForeignRelocations(t *testing.T) {
 	for _, machine := range []elf.Machine{elf.EM_X86_64, elf.EM_AARCH64} {
 		t.Run(machine.String(), func(t *testing.T) {
@@ -128,6 +188,13 @@ func clrProbeFixture(t *testing.T, ambiguous bool) *elf.File {
 
 func clrProbeFixtureMachine(t *testing.T, legacy, ambiguous bool, machine elf.Machine, byteOrder binary.ByteOrder) *elf.File {
 	t.Helper()
+	file, err := elf.NewFile(bytes.NewReader(clrProbeFixtureData(t, legacy, ambiguous, machine, byteOrder)))
+	require.NoError(t, err)
+	return file
+}
+
+func clrProbeFixtureData(t *testing.T, legacy, ambiguous bool, machine elf.Machine, byteOrder binary.ByteOrder) []byte {
+	t.Helper()
 	relative := uint64(elf.R_X86_64_RELATIVE)
 	if machine == elf.EM_AARCH64 {
 		relative = uint64(elf.R_AARCH64_RELATIVE)
@@ -187,9 +254,7 @@ func clrProbeFixtureMachine(t *testing.T, legacy, ambiguous bool, machine elf.Ma
 	encoded.Reset()
 	require.NoError(t, binary.Write(&encoded, byteOrder, sections))
 	copy(data[header.Shoff:], encoded.Bytes())
-	file, err := elf.NewFile(bytes.NewReader(data))
-	require.NoError(t, err)
-	return file
+	return data
 }
 
 func TestCLRResolverBudget(t *testing.T) {

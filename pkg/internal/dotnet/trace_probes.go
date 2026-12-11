@@ -12,14 +12,16 @@ import (
 	"slices"
 	"unsafe"
 
+	"go.opentelemetry.io/obi/pkg/internal/fastelf"
 	"go.opentelemetry.io/obi/pkg/internal/procs"
 )
 
 const (
-	// maximumCLRResolverBytes caps the section input and the combined buffer and
-	// index payloads for each call. It excludes ELF metadata and Go runtime overhead.
+	// maximumCLRResolverBytes caps the section input and the combined buffer or
+	// mapping and index payloads. It excludes ELF metadata and Go runtime overhead.
 	// See devdocs/runtimes/dotnet-probe-resolution.md for the accounting.
 	maximumCLRResolverBytes = 64 << 20
+	clrRelocationIndexBytes = uint64(unsafe.Sizeof(clrRelocation{}) + unsafe.Sizeof(uint32(0)))
 	clrRelaSize             = 24 // Elf64_Rela: offset, info, and addend.
 )
 
@@ -62,8 +64,11 @@ func ResolveTraceProbes(file *elf.File) (TraceProbes, error) {
 	if err != nil {
 		return TraceProbes{}, err
 	}
-	scratch := make([]byte, scratchSize)
-	relocations, err := clrRelocations(file, count, scratch)
+	reader := newCLRSectionReader(file, count, scratchSize)
+	if reader.mapped != nil {
+		defer reader.mapped.Close()
+	}
+	relocations, err := clrRelocations(file, count, reader)
 	if err != nil {
 		return TraceProbes{}, err
 	}
@@ -75,7 +80,7 @@ func ResolveTraceProbes(file *elf.File) (TraceProbes, error) {
 		{"EventActivityIdControl", &probes.ActivityControl},
 		{"WriteEventData", &probes.WriteEventData},
 	} {
-		offset, err := resolveCLRRegistration(file, relocations, scratch, probe.name)
+		offset, err := resolveCLRRegistration(file, relocations, reader, probe.name)
 		if err != nil {
 			return TraceProbes{}, fmt.Errorf("resolving CoreCLR %s: %w", probe.name, err)
 		}
@@ -114,9 +119,8 @@ func clrResolverBudget(file *elf.File) (int, int, error) {
 		}
 	}
 	// The two indexes have fixed capacity; section reads reuse one scratch buffer.
-	const bytesPerRelocation = uint64(unsafe.Sizeof(clrRelocation{}) + unsafe.Sizeof(uint32(0)))
 	rangeBytes := sections * uint64(unsafe.Sizeof((*elf.Section)(nil)))
-	if rangeBytes > maximumCLRResolverBytes-scratch || count > (maximumCLRResolverBytes-scratch-rangeBytes)/bytesPerRelocation {
+	if rangeBytes > maximumCLRResolverBytes-scratch || count > (maximumCLRResolverBytes-scratch-rangeBytes)/clrRelocationIndexBytes {
 		return 0, 0, errors.New("CoreCLR resolver scratch exceeds byte budget")
 	}
 	ranges := make([]*elf.Section, 0, int(sections))
@@ -141,10 +145,37 @@ func clrScannedSection(section *elf.Section) bool {
 		(section.Type == elf.SHT_PROGBITS && section.Flags&elf.SHF_EXECINSTR == 0))
 }
 
-// readCLRSection reads into scratch, which must hold section.Size bytes. The
-// returned slice aliases scratch and is overwritten by later reads into it.
-func readCLRSection(section *elf.Section, scratch []byte) ([]byte, error) {
-	data := scratch[:int(section.Size)]
+// clrSectionReader borrows mapped contents when possible, otherwise reusing one
+// buffer. Slices returned by read remain valid only until the next read or unmap.
+type clrSectionReader struct {
+	mapped  *fastelf.ElfContext
+	scratch []byte
+}
+
+// The budget must be validated before opening a reader. Count all section pointers
+// conservatively when reserving room for indexes alongside the mapped file.
+func newCLRSectionReader(file *elf.File, count, scratchSize int) clrSectionReader {
+	indexBytes := uint64(count)*clrRelocationIndexBytes + uint64(len(file.Sections))*uint64(unsafe.Sizeof((*elf.Section)(nil)))
+	if indexBytes < maximumCLRResolverBytes {
+		mapped, err := fastelf.NewElfContextFromELF(file, int64(maximumCLRResolverBytes-indexBytes))
+		if err == nil {
+			return clrSectionReader{mapped: mapped}
+		}
+	}
+	// Non-native byte order, non-file readers, and files too large to map retain
+	// the bounded buffered path.
+	return clrSectionReader{scratch: make([]byte, scratchSize)}
+}
+
+func (r clrSectionReader) read(section *elf.Section) ([]byte, error) {
+	if r.mapped != nil {
+		data, ok := r.mapped.SectionData(&fastelf.Elf64_Shdr{Offset: section.Offset, Size: section.Size})
+		if !ok {
+			return nil, errors.New("CoreCLR section exceeds mapped file bounds")
+		}
+		return data, nil
+	}
+	data := r.scratch[:int(section.Size)]
 	if len(data) == 0 {
 		return data, nil
 	}
@@ -154,9 +185,9 @@ func readCLRSection(section *elf.Section, scratch []byte) ([]byte, error) {
 
 // clrRelocations indexes relative relocations for file's machine and rejects
 // duplicate pointer slots. Other relocation types are ignored. The caller must
-// first validate file with clrResolverBudget, then supply its entry count and a
-// scratch buffer of the returned size.
-func clrRelocations(file *elf.File, count int, scratch []byte) (clrRelocationIndex, error) {
+// first validate file with clrResolverBudget, then supply its entry count and
+// a reader opened within that budget.
+func clrRelocations(file *elf.File, count int, reader clrSectionReader) (clrRelocationIndex, error) {
 	relative := uint64(elf.R_X86_64_RELATIVE)
 	if file.Machine == elf.EM_AARCH64 {
 		relative = uint64(elf.R_AARCH64_RELATIVE)
@@ -166,7 +197,7 @@ func clrRelocations(file *elf.File, count int, scratch []byte) (clrRelocationInd
 		if section.Type != elf.SHT_RELA || section.Flags&elf.SHF_ALLOC == 0 {
 			continue
 		}
-		data, err := readCLRSection(section, scratch)
+		data, err := reader.read(section)
 		if err != nil {
 			return clrRelocationIndex{}, fmt.Errorf("reading CoreCLR relocations: %w", err)
 		}
@@ -219,7 +250,7 @@ func (r clrRelocationIndex) references(value uint64) []uint32 {
 // resolveCLRRegistration follows a method name's registration to an executable
 // file offset. Multiple registrations may resolve to the same offset; different
 // offsets for one name are ambiguous.
-func resolveCLRRegistration(file *elf.File, relocations clrRelocationIndex, scratch []byte, name string) (uint64, error) {
+func resolveCLRRegistration(file *elf.File, relocations clrRelocationIndex, reader clrSectionReader, name string) (uint64, error) {
 	var selected uint64
 	// minipal::Entry stores {name, method}; .NET 6 ECFunc stores the
 	// function pointer immediately before its name pointer.
@@ -234,7 +265,7 @@ func resolveCLRRegistration(file *elf.File, relocations clrRelocationIndex, scra
 		if section.Type != elf.SHT_PROGBITS || section.Flags&elf.SHF_ALLOC == 0 || section.Flags&elf.SHF_EXECINSTR != 0 {
 			continue
 		}
-		data, err := readCLRSection(section, scratch)
+		data, err := reader.read(section)
 		if err != nil {
 			return 0, err
 		}

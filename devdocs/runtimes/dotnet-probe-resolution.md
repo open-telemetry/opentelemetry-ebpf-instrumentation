@@ -20,6 +20,11 @@ arm64. Each method must resolve to one target backed by an executable ELF load
 segment. Missing or conflicting targets fail resolution and leave both offsets
 unset.
 
+File-backed libraries use `fastelf` to scan mapped sections without copying
+them into a Go buffer. Non-native byte order, readers without a backing file,
+and files too large to map use a reusable section buffer instead. Relocations
+are decoded in the ELF file's declared byte order in both paths.
+
 ## Resource limits
 
 The resolver uses the same 64 MiB ceiling as OBI's CPython ELF function-table
@@ -27,11 +32,12 @@ reader. Each call checks two limits before reading section contents:
 
 - Allocated relocation and non-executable data sections total at most 64 MiB.
 - The reusable section buffer and relocation and section indexes together
-  reserve at most 64 MiB.
+  reserve at most 64 MiB. The mapped path also requires the entire mapped file
+  and indexes to fit within 64 MiB; otherwise it uses the buffered path.
 
-The allocation check covers these buffers and indexes; parsed ELF metadata and
-Go runtime overhead are outside that accounting. A library exceeding either
-limit fails resolution.
+The resource check covers these buffers, mappings, and indexes; parsed ELF
+metadata and Go runtime overhead are outside that accounting. A library
+exceeding either limit fails resolution.
 
 ## Checking a runtime build
 
