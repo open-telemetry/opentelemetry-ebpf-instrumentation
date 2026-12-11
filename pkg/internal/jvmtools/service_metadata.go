@@ -83,7 +83,7 @@ type javaApplication struct {
 //   - name: Spring application name, then manifest title, then launch JAR name.
 //   - version: Spring Boot build-info version, then manifest version.
 //   - namespace, only when inferNamespace is set: Spring application group, then the
-//     organization of the Maven groupId, the Spring Boot build-info group, or the main
+//     organization of the Spring Boot build-info group, the Maven groupId, or the main
 //     class package.
 func ResolveServiceMetadata(fileInfo *exec.FileInfo, inferNamespace bool) error {
 	if fileInfo == nil {
@@ -174,10 +174,10 @@ func (a *javaApplication) serviceNamespace() string {
 	if group := a.springProperty(springApplicationGroup); group != "" {
 		return group
 	}
-	if namespace := reverseDomainOrganization(a.mavenGroupID()); namespace != "" {
+	if namespace := reverseDomainOrganization(propertyValue(a.buildInfo(), buildInfoGroup)); namespace != "" {
 		return namespace
 	}
-	if namespace := reverseDomainOrganization(propertyValue(a.buildInfo(), buildInfoGroup)); namespace != "" {
+	if namespace := reverseDomainOrganization(a.mavenGroupID()); namespace != "" {
 		return namespace
 	}
 	return mainClassNamespace(a.mainClass())

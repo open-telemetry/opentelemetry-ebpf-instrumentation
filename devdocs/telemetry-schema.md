@@ -259,7 +259,7 @@ section empty once drained.
   Config v2 or `runtimes.go.infer_service_namespace: true` in the Collector receiver.
   Explicit and Kubernetes namespaces take precedence.
 - Java namespace inference is off by default. To infer a missing `service.namespace` from
-  `spring.application.group`, the Maven groupId, the Spring Boot build-info group, or the main
+  `spring.application.group`, the Spring Boot build-info group, the Maven groupId, or the main
   class package, set `capture.runtimes.java.infer_service_namespace: true` in standalone
   Config v2 or `runtimes.java.infer_service_namespace: true` in the Collector receiver.
   Explicit and Kubernetes namespaces take precedence.

@@ -677,8 +677,8 @@ The Collector receiver exposes the same option under `runtimes.go`.
 When enabled, OBI fills a missing `service.namespace` from the first of these sources that yields a value:
 
 1. `spring.application.group`, read from the same sources as `spring.application.name`: program arguments, system properties, the `SPRING_APPLICATION_GROUP` environment variable, and Spring configuration files.
-2. The groupId in the launch JAR's `META-INF/maven/<groupId>/<artifactId>/pom.properties`.
-3. `build.group` in Spring Boot's `META-INF/build-info.properties`.
+2. `build.group` in Spring Boot's `META-INF/build-info.properties`.
+3. The groupId in the launch JAR's `META-INF/maven/<groupId>/<artifactId>/pom.properties`.
 4. The package of the main class: the manifest `Start-Class` or `Main-Class`, or the class named on the command line. Launcher and application server packages are ignored.
 
 Sources 2 to 4 yield the organization of the reverse-domain name, for example `com.acme.orders` yields `acme` and `io.github.acme` yields `acme`.

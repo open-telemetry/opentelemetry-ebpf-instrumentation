@@ -359,11 +359,27 @@ func TestResolveServiceNamespace(t *testing.T) {
 			expected: "billing",
 		},
 		{
-			name: "Maven groupId wins over build info and main class",
+			name: "build info group wins over Maven groupId and main class",
 			files: map[string]string{
 				"META-INF/maven/com.acme/orders/pom.properties": "",
-				buildInfoResource: "build.group=org.other\n",
-				manifestResource:  "Main-Class: io.example.Main\r\n\r\n",
+				bootClassesPrefix + buildInfoResource:           "build.group=uk.co.other\n",
+				manifestResource:                                "Main-Class: io.example.Main\r\n\r\n",
+			},
+			expected: "other",
+		},
+		{
+			name: "Maven groupId wins over main class",
+			files: map[string]string{
+				"META-INF/maven/com.acme/orders/pom.properties": "",
+				manifestResource: "Main-Class: io.example.Main\r\n\r\n",
+			},
+			expected: "acme",
+		},
+		{
+			name: "build info without a usable group falls back to Maven groupId",
+			files: map[string]string{
+				"META-INF/maven/com.acme/orders/pom.properties": "",
+				buildInfoResource: "build.group=orders\nbuild.version=1.0\n",
 			},
 			expected: "acme",
 		},
@@ -377,11 +393,11 @@ func TestResolveServiceNamespace(t *testing.T) {
 			expected: "acme",
 		},
 		{
-			name: "shaded archive without a matching artifact falls back",
+			name: "shaded archive without a matching artifact falls back to main class",
 			files: map[string]string{
 				"META-INF/maven/com.google.guava/guava/pom.properties": "",
 				"META-INF/maven/org.slf4j/slf4j-api/pom.properties":    "",
-				bootClassesPrefix + buildInfoResource:                  "build.group=uk.co.acme\n",
+				manifestResource: "Main-Class: uk.co.acme.orders.Main\r\n\r\n",
 			},
 			expected: "acme",
 		},
