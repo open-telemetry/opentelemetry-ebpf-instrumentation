@@ -35,3 +35,9 @@ extensions:
       enrichers:
         kubernetes:
           mode: disabled
+    correlation:
+      log_trace_annotation:
+        enabled: true
+        match:
+          - process:
+              open_ports: "5081"

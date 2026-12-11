@@ -197,6 +197,8 @@ HTTP spans use the runtime's Activity IDs for HTTP/1.1, HTTP/2, TLS, and
 grpc-dotnet. Native probes track execution-context changes so BPF protocol spans
 use the current Activity as their parent, even for clients without diagnostic
 events.
+The same context updates populate `traces_ctx_v1` for log enrichment. Clearing
+the execution context clears the thread's shared entry as well.
 When the context is empty, a reused thread cannot supply a stale request parent.
 
 BPF HTTP observations still supply metrics. Their traces are excluded to avoid

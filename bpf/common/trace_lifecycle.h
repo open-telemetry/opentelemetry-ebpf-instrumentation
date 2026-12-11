@@ -33,14 +33,14 @@ static __always_inline void delete_server_trace(pid_connection_info_t *pid_conn,
                    t_key->p_key.pid,
                    t_key->p_key.ns);
     bpf_dbg_printk("Deleting server span for res=%d", res);
-    if (!(t_key->p_key.tid & JAVA_VT_TID_FLAG)) {
+    if (!dotnet_http_active() && !(t_key->p_key.tid & JAVA_VT_TID_FLAG)) {
         obi_ctx__del(bpf_get_current_pid_tgid());
     }
 }
 
 // A client span ended: point the thread's context back at its parent server span
 static __always_inline void obi_ctx__restore_server(const tp_info_t *client_tp) {
-    if (!client_tp) {
+    if (!client_tp || dotnet_http_active()) {
         return;
     }
     const u64 id = bpf_get_current_pid_tgid();
@@ -154,7 +154,8 @@ static __always_inline void server_or_client_trace(const u8 type,
                                                    u32 stream_id,
                                                    u64 map_update_flags) {
 
-    if (dotnet_http_active() && tp_p->req_type != k_event_type_tcp_request) {
+    const bool dotnet_active = dotnet_http_active();
+    if (dotnet_active && tp_p->req_type != k_event_type_tcp_request) {
         return;
     }
 
@@ -198,7 +199,7 @@ static __always_inline void server_or_client_trace(const u8 type,
         // traces_ctx_v1 stays keyed by the raw pid_tgid (external surface):
         // skip it for VT-handled requests, where a carrier-keyed entry would
         // attribute this context to whatever runs on the carrier next.
-        if (!vt_keyed) {
+        if (!dotnet_active && !vt_keyed) {
             obi_ctx__set(id, &tp_p->tp);
         }
 
@@ -232,7 +233,7 @@ static __always_inline void server_or_client_trace(const u8 type,
             bpf_map_update_elem(&outgoing_trace_map, &e_key, &tp_p_invalid, map_update_flags);
         } else {
             bpf_map_update_elem(&outgoing_trace_map, &e_key, tp_p, map_update_flags);
-            if (!java_vt_mounted()) {
+            if (!dotnet_active && !java_vt_mounted()) {
                 obi_ctx__set(id, &tp_p->tp);
             }
         }
