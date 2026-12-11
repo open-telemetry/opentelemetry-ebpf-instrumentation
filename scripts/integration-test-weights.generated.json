@@ -42,6 +42,7 @@
   "TestJVMRuntimeEventsLive": 213,
   "TestJVMRuntimeMetrics": 41,
   "TestJVMRuntimeMetricsWithoutHotSpotUSDT": 43,
+  "TestJavaApacheHTTPClientTraceparent": 1130,
   "TestJavaHTTPClientAsyncTraceparent": 88,
   "TestJavaHTTPClientTraceparent": 207,
   "TestJavaMalformedIoctlFailsClosed": 63,

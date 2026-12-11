@@ -7,8 +7,12 @@
 #include <bpfcore/bpf_helpers.h>
 
 #include <common/pin_internal.h>
+#include <common/tracing.h>
 
 #include <generictracer/maps/java_http1_requests.h>
+
+#include <maps/ongoing_http.h>
+#include <maps/tp_char_buf_mem.h>
 
 struct {
     __uint(type, BPF_MAP_TYPE_ARRAY);
@@ -62,4 +66,27 @@ static __always_inline u64 java_http1_request_reserve(const java_http1_request_d
         return id;
     }
     return 0;
+}
+
+static __always_inline void java_http1_request_release(const pid_connection_info_t *conn,
+                                                       u64 request_id,
+                                                       const unsigned char *traceparent) {
+    java_http1_request_t *request = java_http1_request_lookup(conn, request_id);
+    unsigned char *scratch = tp_char_buf_mem();
+    if (request && scratch) {
+        unsigned char *reserved_traceparent = scratch;
+        unsigned char *released_traceparent = scratch + TP_MAX_VAL_LENGTH;
+        if (bpf_probe_read_user(released_traceparent, TP_MAX_VAL_LENGTH, traceparent) == 0) {
+            make_tp_string(reserved_traceparent, &request->data.tp.tp);
+            if (bpf_memcmp(reserved_traceparent, released_traceparent, TP_MAX_VAL_LENGTH) == 0) {
+                java_http1_request_retire(conn, request, request_id);
+            }
+        }
+    }
+    // Adoption publishes before retirement. Clear afterward, even if adoption
+    // consumed the reservation before lookup, so release cannot miss its owner ID.
+    http_info_t *info = bpf_map_lookup_elem(&ongoing_http, conn);
+    if (info && request_id) {
+        __sync_val_compare_and_swap(&info->java_http1_request_id, request_id, 0);
+    }
 }
