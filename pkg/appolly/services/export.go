@@ -73,6 +73,9 @@ func (ExportModes) JSONSchema() *jsonschema.Schema {
 	}
 }
 
+// NewExportModes returns modes that block every signal; enable them with
+// AllowTraces, AllowMetrics and AllowLogs. The zero value is the opposite: it
+// is unset and allows every signal.
 func NewExportModes() ExportModes {
 	return ExportModes{blockSignal: blockAll}
 }
@@ -95,7 +98,8 @@ func (modes ExportModes) CanExportLogs() bool {
 	return !modes.blockSignal.Has(blockLogs)
 }
 
-// Allow ExportModes to be pragmatically constructed:
+// Allow ExportModes to be programmatically constructed, starting from
+// NewExportModes, which blocks every signal:
 //
 //  modes := NewExportModes()
 //  modes.AllowMetrics() // export metrics only
@@ -153,6 +157,8 @@ func (modes *ExportModes) UnmarshalText(text []byte) error {
 	return nil
 }
 
+// MarshalYAML writes unset modes as null, modes that block every signal as [],
+// and otherwise the allowed signals in the order metrics, traces, logs.
 func (modes ExportModes) MarshalYAML() (any, error) {
 	if modes.blockSignal == unset {
 		return nil, nil

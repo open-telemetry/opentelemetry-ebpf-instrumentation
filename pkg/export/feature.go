@@ -273,6 +273,9 @@ func (f Features) MarshalYAML() (any, error) {
 	return f.Names(), nil
 }
 
+// LoadFeatures parses metric feature names. An empty list returns FeatureEmpty.
+// Names are trimmed and blank ones skipped; an unknown name returns an error.
+// Unlike LoadV2Features, v2-only features count as unknown.
 func LoadFeatures(features []string) (Features, error) {
 	return loadFeatures(features, false)
 }
@@ -351,10 +354,13 @@ func (f *Features) UnmarshalText(text []byte) error {
 	return nil
 }
 
+// Undefined reports whether no feature list was given (the zero value).
 func (f Features) Undefined() bool {
 	return f == 0
 }
 
+// Empty reports whether the feature list was explicitly set to empty. See
+// FeatureEmpty.
 func (f Features) Empty() bool {
 	return f == FeatureEmpty
 }

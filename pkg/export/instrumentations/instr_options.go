@@ -96,6 +96,9 @@ func instrumentationToFlag(str Instrumentation) InstrumentationSelection {
 	return 0
 }
 
+// NewInstrumentationSelection combines the given names into one selection.
+// "*" enables all instrumentations, an empty list enables none, and unknown
+// names add nothing.
 func NewInstrumentationSelection(instrumentations []Instrumentation) InstrumentationSelection {
 	selection := InstrumentationSelection(0)
 	for _, i := range instrumentations {
@@ -140,6 +143,7 @@ func (s InstrumentationSelection) RedisEnabled() bool {
 	return s&flagRedis != 0
 }
 
+// DBEnabled reports whether any database protocol is enabled.
 func (s InstrumentationSelection) DBEnabled() bool {
 	return s.SQLEnabled() || s.RedisEnabled() || s.MongoEnabled() || s.CouchbaseEnabled() || s.MemcachedEnabled() || s.AerospikeEnabled()
 }
@@ -160,6 +164,7 @@ func (s InstrumentationSelection) AMQPEnabled() bool {
 	return s&flagAMQP != 0
 }
 
+// MQEnabled reports whether any messaging protocol is enabled.
 func (s InstrumentationSelection) MQEnabled() bool {
 	return s.KafkaEnabled() || s.MQTTEnabled() || s.NATSEnabled() || s.AMQPEnabled()
 }

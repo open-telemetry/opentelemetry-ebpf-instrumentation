@@ -1,8 +1,9 @@
 // Copyright The OpenTelemetry Authors
 // SPDX-License-Identifier: Apache-2.0
 
-// Package attr contains definition of the attribute names of for the metrics, especially
-// for the metrics whose reported attributes are selected in the attributes.select YAML option
+// Package attr defines the attribute names shared by OBI metrics and traces,
+// including the ones selectable with the attributes.select option, and converts
+// them to their OpenTelemetry or Prometheus form.
 package attr // import "go.opentelemetry.io/obi/pkg/export/attributes/names"
 
 import (
@@ -19,10 +20,13 @@ import (
 // which can be converted to OTEL or Prometheus format right before exporting them.
 type Name attribute.Key
 
+// OTEL returns the name unchanged as an OpenTelemetry attribute key.
 func (an Name) OTEL() attribute.Key {
 	return attribute.Key(an)
 }
 
+// Prom returns the name with dots replaced by underscores, for example
+// service.name becomes service_name. It does no other Prometheus normalization.
 func (an Name) Prom() string {
 	return strings.ReplaceAll(string(an), ".", "_")
 }
@@ -289,6 +293,8 @@ type InternalAttributes struct {
 	Revision  Name
 }
 
+// NewInternalAttributes returns the attribute names, not values, built by
+// joining prefix with the vendor suffixes for build and runtime metadata.
 func NewInternalAttributes(prefix string) InternalAttributes {
 	return InternalAttributes{
 		Goarch:    Name(prefix + string(VendorGoarchSuffix)),
