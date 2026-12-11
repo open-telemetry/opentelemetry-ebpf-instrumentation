@@ -108,6 +108,7 @@ ENVTEST_K8S_VERSION ?= 1.30.0
 ### Development Tools (end) #################################################
 
 COMPAT_CHECKER := $(CURDIR)/.tools/compatcheck
+COMPAT_COMMAND_INPUTS ?= false
 COMPAT_TARGET ?= HEAD
 COMPAT_TARGET_BPF ?=
 COMPAT_ARCH ?= amd64,arm64
@@ -118,6 +119,7 @@ COMPAT_RELEASE_VERSION ?=
 COMPAT_RELEASE_METADATA ?=
 
 # Keep command-line refs literal instead of evaluating them as Make expressions.
+override export COMPAT_COMMAND_INPUTS := $(value COMPAT_COMMAND_INPUTS)
 override export COMPAT_TARGET := $(value COMPAT_TARGET)
 override export COMPAT_TARGET_BPF := $(value COMPAT_TARGET_BPF)
 override export COMPAT_ARCH := $(value COMPAT_ARCH)
@@ -134,13 +136,14 @@ $(COMPAT_CHECKER): $(wildcard internal/tools/compatcheck/*.go) internal/tools/go
 # Compare the working tree, including local edits, with the target revision:
 #   make check-compat COMPAT_TARGET=upstream/main
 # Set COMPAT_RELEASE_VERSION=vX.Y.Z to assess a proposed release.
+# Set COMPAT_COMMAND_INPUTS=true to compare command input declarations instead.
 .PHONY: check-compat
 check-compat: $(COMPAT_CHECKER)
 	"$(COMPAT_CHECKER)" --repo "$(CURDIR)" --target "$${COMPAT_TARGET}" \
 		--target-bpf "$${COMPAT_TARGET_BPF}" --arch "$${COMPAT_ARCH}" \
 		--report "$${COMPAT_REPORT}" --cache-dir "$${COMPAT_CACHE_DIR}" \
 		--release-version "$${COMPAT_RELEASE_VERSION}" --release-metadata "$${COMPAT_RELEASE_METADATA}" \
-		--api-report-dir "$${COMPAT_API_REPORT_DIR}"
+		--api-report-dir "$${COMPAT_API_REPORT_DIR}" --command-inputs="$${COMPAT_COMMAND_INPUTS}"
 
 .PHONY: generate-api-report
 generate-api-report:

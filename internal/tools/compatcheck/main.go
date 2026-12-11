@@ -43,6 +43,7 @@ const (
 )
 
 type options struct {
+	commandInputs   bool
 	repoRoot        string
 	targetRef       string
 	targetBPF       string
@@ -59,7 +60,9 @@ type apiChange struct {
 	Module      string       `json:"-"`
 	Baseline    string       `json:"baseline"`
 	Platform    string       `json:"platform"`
-	Package     string       `json:"package"`
+	Package     string       `json:"package,omitempty"`
+	Command     string       `json:"command,omitempty"`
+	FlagSet     string       `json:"flag_set,omitempty"`
 	Identifier  string       `json:"identifier"`
 	Before      string       `json:"before,omitempty"`
 	After       string       `json:"after,omitempty"`
@@ -77,28 +80,30 @@ type baseline struct {
 	Commit        string `json:"commit"`
 	ArchiveSHA256 string `json:"archive_sha256"`
 	Platform      string `json:"platform"`
-	Packages      int    `json:"packages"`
+	Packages      int    `json:"packages,omitempty"`
+	Inputs        int    `json:"inputs,omitempty"`
 }
 
 type report struct {
-	FormatVersion        int          `json:"format_version"`
-	APIReportsGenerated  bool         `json:"api_reports_generated"`
-	Surface              string       `json:"surface"`
-	Policy               string       `json:"policy"`
-	BaseCommit           string       `json:"base_commit"`
-	HeadCommit           string       `json:"head_commit"`
-	WorkingTree          bool         `json:"working_tree_modified"`
-	Platforms            []string     `json:"platforms"`
-	Baselines            []baseline   `json:"baselines"`
-	Findings             []apiChange  `json:"findings"`
-	ExistingFindings     []apiChange  `json:"existing_findings"`
-	Unclassified         []apiChange  `json:"unclassified_changes"`
-	ExistingUnclassified []apiChange  `json:"existing_unclassified_changes"`
-	ReleaseRequired      releaseClass `json:"release_required"`
-	RequiredRelease      releaseClass `json:"required_release"`
-	ReleaseBase          string       `json:"release_base,omitempty"`
-	ProposedRelease      string       `json:"proposed_release,omitempty"`
-	Error                string       `json:"error,omitempty"`
+	FormatVersion        int            `json:"format_version"`
+	APIReportsGenerated  bool           `json:"api_reports_generated"`
+	Surface              string         `json:"surface"`
+	Policy               string         `json:"policy"`
+	BaseCommit           string         `json:"base_commit"`
+	HeadCommit           string         `json:"head_commit"`
+	WorkingTree          bool           `json:"working_tree_modified"`
+	Platforms            []string       `json:"platforms"`
+	Baselines            []baseline     `json:"baselines"`
+	Findings             []apiChange    `json:"findings"`
+	ExistingFindings     []apiChange    `json:"existing_findings"`
+	Unclassified         []apiChange    `json:"unclassified_changes"`
+	ExistingUnclassified []apiChange    `json:"existing_unclassified_changes"`
+	ReleaseRequired      releaseClass   `json:"release_required"`
+	RequiredRelease      releaseClass   `json:"required_release"`
+	ReleaseBase          string         `json:"release_base,omitempty"`
+	ProposedRelease      string         `json:"proposed_release,omitempty"`
+	Error                string         `json:"error,omitempty"`
+	InputCaptures        []inputCapture `json:"input_captures,omitempty"`
 }
 
 func main() {
@@ -114,6 +119,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	var opts options
 	flags := flag.NewFlagSet("compatcheck", flag.ContinueOnError)
 	flags.SetOutput(stderr)
+	flags.BoolVar(&opts.commandInputs, "command-inputs", false, "compare flag declarations and direct OTEL_* environment reads in shipped commands instead of Go APIs")
 	flags.StringVar(&opts.repoRoot, "repo", ".", "repository working tree to check")
 	flags.StringVar(&opts.targetBPF, "target-bpf", "", "directory of generated target BPF bindings and bytecode (default: generate automatically)")
 	flags.StringVar(&opts.targetRef, "target", "HEAD", "Git revision to compare the working tree against")
@@ -137,6 +143,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	r := report{
 		FormatVersion: 2, Surface: "go-api", Policy: "VERSIONING.md#go-module-api", RequiredRelease: releaseIncomplete, ReleaseRequired: releaseIncomplete, ProposedRelease: opts.releaseVersion,
 		Baselines: []baseline{}, Findings: []apiChange{}, ExistingFindings: []apiChange{}, Unclassified: []apiChange{}, ExistingUnclassified: []apiChange{},
+	}
+	if opts.commandInputs {
+		r.Surface = "command-inputs"
+		r.Policy = "VERSIONING.md#cli-and-environment-variables"
 	}
 	err := check(ctx, opts, &r, stderr)
 	if err != nil {
@@ -167,6 +177,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 }
 
 func check(ctx context.Context, opts options, r *report, progress io.Writer) (err error) {
+	if opts.commandInputs && opts.apiReportDir != "" {
+		return errors.New("-api-report-dir is only supported for Go API comparisons")
+	}
 	root, err := git(ctx, opts.repoRoot, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return err
@@ -255,6 +268,15 @@ func check(ctx context.Context, opts options, r *report, progress io.Writer) (er
 	for _, arch := range archs {
 		platform := "linux/" + arch
 		r.Platforms = append(r.Platforms, platform)
+		if opts.commandInputs {
+			introduced, existing, err := checkCommandInputs(ctx, client, releases, root, targetRoot, arch, opts.cacheDir, temp, r, progress)
+			if err != nil {
+				return err
+			}
+			introducedChanges = append(introducedChanges, introduced...)
+			existingChanges = append(existingChanges, existing...)
+			continue
+		}
 		fmt.Fprintln(progress, "Loading candidate Go API for", platform)
 		candidate, err := loadAPI(ctx, root, arch)
 		if err != nil {
@@ -323,10 +345,13 @@ func check(ctx context.Context, opts options, r *report, progress io.Writer) (er
 	}
 	if len(r.Unclassified) > 0 {
 		r.RequiredRelease = releaseIncomplete
+		if opts.commandInputs {
+			return errors.New("invocation compatibility could not be determined for a PR change")
+		}
 		return errors.New("source compatibility could not be determined for a PR change")
 	}
 	if opts.releaseVersion != "" && r.ReleaseRequired == releaseIncomplete {
-		return errors.New("release assessment includes unresolved source compatibility changes")
+		return errors.New("release assessment includes unresolved compatibility changes")
 	}
 
 	if opts.releaseVersion != "" {
@@ -369,7 +394,7 @@ func validateProposed(proposed, target string) error {
 	return nil
 }
 
-// minimumRelease applies the Go API release rules to classified changes.
+// minimumRelease applies the release rules to classified changes.
 // Only additions owned by the root module and absent from the latest release
 // require a minor; compatible dependency updates remain patch-eligible.
 func minimumRelease(changes []apiChange, latest string) releaseClass {
@@ -441,15 +466,19 @@ func writeReport(path string, r *report) error {
 }
 
 func printReport(w io.Writer, r *report) {
-	fmt.Fprintln(w, "Go API compatibility")
+	surface, inputs := "Go API", "public Go API"
+	if r.Surface == "command-inputs" {
+		surface, inputs = "Command input", "command input"
+	}
+	fmt.Fprintln(w, surface+" compatibility")
 	fmt.Fprintf(w, "Candidate: %s; target: %s\n", r.HeadCommit, r.BaseCommit)
 	if r.Error != "" {
 		fmt.Fprintln(w, "INCOMPLETE:", r.Error)
 	} else {
-		fmt.Fprintf(w, "Minimum Go API release class: %s\n", r.RequiredRelease)
+		fmt.Fprintf(w, "Minimum %s release class: %s\n", surface, r.RequiredRelease)
 	}
 	if r.Error == "" && len(r.Findings) == 0 {
-		fmt.Fprintln(w, "No incompatible public Go API changes introduced by this PR.")
+		fmt.Fprintf(w, "No incompatible %s changes introduced by this PR.\n", inputs)
 	}
 	for _, f := range r.Findings {
 		printDiagnostic(w, f)
@@ -476,8 +505,12 @@ func printReport(w io.Writer, r *report) {
 }
 
 func printDiagnostic(w io.Writer, c apiChange) {
+	contract, kind := "source", "API"
+	if strings.HasPrefix(c.Identifier, "flag ") || strings.HasPrefix(c.Identifier, "env ") {
+		contract, kind = "invocation", "input"
+	}
 	if c.Unsupported {
-		fmt.Fprintf(w, "\nerror: source compatibility is unresolved for %s\n", c.Identifier)
+		fmt.Fprintf(w, "\nerror: %s compatibility is unresolved for %s\n", contract, c.Identifier)
 	} else {
 		fmt.Fprintf(w, "\nerror: %s\n", c.Message)
 	}
@@ -485,10 +518,20 @@ func printDiagnostic(w io.Writer, c apiChange) {
 		fmt.Fprintf(w, "  --> %s\n", c.Location)
 	}
 	api := c.Package
-	if c.Identifier != "" && c.Identifier != c.Package {
-		api += "." + c.Identifier
+	if c.Command != "" {
+		api = c.Command
+		if c.FlagSet != "" {
+			api += " (" + c.FlagSet + ")"
+		}
 	}
-	fmt.Fprintf(w, "   = API: %s\n   = baseline: %s (%s)\n", api, c.Baseline, c.Platform)
+	if c.Identifier != "" && c.Identifier != c.Package {
+		separator := "."
+		if kind == "input" {
+			separator = " "
+		}
+		api += separator + c.Identifier
+	}
+	fmt.Fprintf(w, "   = %s: %s\n   = baseline: %s (%s)\n", kind, api, c.Baseline, c.Platform)
 	if c.Before != "" {
 		fmt.Fprintf(w, "   = released:  %s\n", c.Before)
 	}
@@ -503,6 +546,8 @@ func printDiagnostic(w io.Writer, c apiChange) {
 
 func diagnosticHelp(c apiChange) string {
 	switch {
+	case strings.HasPrefix(c.Identifier, "flag "), strings.HasPrefix(c.Identifier, "env "):
+		return "Preserve the released input and its behavior; add a new optional input for incompatible behavior."
 	case c.Unsupported && strings.Contains(c.Reason, "constant value"):
 		return "Verify that existing uses retain their documented meaning; a value change alone is inconclusive."
 	case c.Unsupported && strings.Contains(c.Reason, "type argument inference"):
@@ -562,11 +607,15 @@ func attributeChanges(head, base []apiChange) ([]apiChange, []apiChange) {
 }
 
 func changeKey(f apiChange) string {
+	owner := f.Package
+	if f.Command != "" {
+		owner = f.Command + "\x00" + f.FlagSet
+	}
 	message := f.Message
 	if f.constraintKey != "" {
 		message = f.constraintKey
 	}
-	return fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%t\x00%t\x00%s", f.Baseline, f.Platform, f.Package, f.Identifier, f.Compatible, f.Unsupported, message)
+	return fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%t\x00%t\x00%s", f.Baseline, f.Platform, owner, f.Identifier, f.Compatible, f.Unsupported, message)
 }
 
 func sortAPIChanges(changes []apiChange) {
