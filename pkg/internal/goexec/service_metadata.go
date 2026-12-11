@@ -5,13 +5,12 @@ package goexec // import "go.opentelemetry.io/obi/pkg/internal/goexec"
 
 import (
 	"debug/buildinfo"
-	"net"
 	"strings"
 
 	"golang.org/x/mod/module"
-	"golang.org/x/net/publicsuffix"
 
 	"go.opentelemetry.io/obi/pkg/appolly/discover/exec"
+	"go.opentelemetry.io/obi/pkg/internal/langtools"
 )
 
 // ResolveServiceMetadata infers a missing service namespace from the main module.
@@ -54,13 +53,5 @@ func goModuleNamespace(path string) string {
 	case "gopkg.in":
 		return ""
 	}
-	if net.ParseIP(host) != nil {
-		return ""
-	}
-	domain, err := publicsuffix.EffectiveTLDPlusOne(host)
-	if err != nil {
-		return ""
-	}
-	owner, _, _ := strings.Cut(domain, ".")
-	return owner
+	return langtools.DomainOrganization(host)
 }

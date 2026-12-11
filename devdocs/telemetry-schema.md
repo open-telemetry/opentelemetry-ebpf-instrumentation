@@ -258,6 +258,15 @@ section empty once drained.
   the main Go module, set `capture.runtimes.go.infer_service_namespace: true` in standalone
   Config v2 or `runtimes.go.infer_service_namespace: true` in the Collector receiver.
   Explicit and Kubernetes namespaces take precedence.
+- Java namespace inference is off by default. To infer a missing `service.namespace` from
+  `spring.application.group`, the Maven groupId, the Spring Boot build-info group, or the main
+  class package, set `capture.runtimes.java.infer_service_namespace: true` in standalone
+  Config v2 or `runtimes.java.infer_service_namespace: true` in the Collector receiver.
+  Explicit and Kubernetes namespaces take precedence.
+- Java services built with Spring Boot build info report `service.version` from
+  `build.version` in `META-INF/build-info.properties` instead of the manifest
+  `Implementation-Version`, matching the OpenTelemetry Java agent. Services whose two values
+  differ report a different `service.version`; explicit versions are unchanged.
 - Docker preserves automatically detected service namespaces, including Node.js and Deno package scopes,
   when it assigns a container or Compose service name.
 - With a stats GeoIP database configured, the stat metrics carry `src.country`, `dst.country`,

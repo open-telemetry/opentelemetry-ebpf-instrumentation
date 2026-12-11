@@ -37,7 +37,7 @@ func TestResolveServiceMetadata(t *testing.T) {
 			"APP_NAME": "spring-orders",
 		})
 
-		err := ResolveServiceMetadata(fileInfo)
+		err := ResolveServiceMetadata(fileInfo, false)
 
 		require.NoError(t, err)
 		service := fileInfo.ServiceAttrs()
@@ -54,7 +54,7 @@ func TestResolveServiceMetadata(t *testing.T) {
 		})
 		fileInfo := mockJavaProcess(t, root, []string{"-jar", "/app/orders-1.2.3.jar"}, nil)
 
-		err := ResolveServiceMetadata(fileInfo)
+		err := ResolveServiceMetadata(fileInfo, false)
 
 		require.NoError(t, err)
 		service := fileInfo.ServiceAttrs()
@@ -71,7 +71,7 @@ func TestResolveServiceMetadata(t *testing.T) {
 		fileInfo := mockJavaProcess(t, root, []string{"-jar", "/app/orders.jar"}, nil)
 		fileInfo.SetUID(svc.UID{Name: "explicit-orders"})
 
-		err := ResolveServiceMetadata(fileInfo)
+		err := ResolveServiceMetadata(fileInfo, false)
 
 		require.NoError(t, err)
 		service := fileInfo.ServiceAttrs()
@@ -87,7 +87,7 @@ func TestResolveServiceMetadata(t *testing.T) {
 		fileInfo.SetUID(svc.UID{Name: "explicit-orders"})
 		fileInfo.SetMetadata(map[attr.Name]string{serviceVersion: "2.0"})
 
-		err := ResolveServiceMetadata(fileInfo)
+		err := ResolveServiceMetadata(fileInfo, false)
 
 		require.NoError(t, err)
 		service := fileInfo.ServiceAttrs()
@@ -101,7 +101,7 @@ func TestResolveServiceMetadata(t *testing.T) {
 		writeArchive(t, archivePath, nil)
 		fileInfo := mockJavaProcess(t, root, []string{"-jar", "/app/orders-1.2.3.jar"}, nil)
 
-		err := ResolveServiceMetadata(fileInfo)
+		err := ResolveServiceMetadata(fileInfo, false)
 
 		require.NoError(t, err)
 		assert.Equal(t, "orders-1.2.3", fileInfo.ServiceAttrs().UID.Name)
@@ -112,7 +112,7 @@ func TestResolveServiceMetadata(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Join(root, "app", "classes"), 0o755))
 		fileInfo := mockJavaProcess(t, root, []string{"-cp", "/app/classes", "com.example.Main"}, nil)
 
-		err := ResolveServiceMetadata(fileInfo)
+		err := ResolveServiceMetadata(fileInfo, false)
 
 		require.NoError(t, err)
 		assert.Empty(t, fileInfo.ServiceAttrs().UID.Name)
@@ -122,18 +122,232 @@ func TestResolveServiceMetadata(t *testing.T) {
 		root := t.TempDir()
 		expectedErr := errors.New("process disappeared")
 		fileInfo := mockJavaProcessWithErrors(t, root, nil, map[string]string{
-			envSpringApplicationName: "orders",
+			"SPRING_APPLICATION_NAME": "orders",
 		}, expectedErr, expectedErr)
 
-		err := ResolveServiceMetadata(fileInfo)
+		err := ResolveServiceMetadata(fileInfo, false)
 
 		require.ErrorIs(t, err, expectedErr)
 		assert.Empty(t, fileInfo.ServiceAttrs().UID.Name)
 	})
+
+	t.Run("namespace is not inferred by default", func(t *testing.T) {
+		root := t.TempDir()
+		writeArchive(t, filepath.Join(root, "app", "orders.jar"), map[string]string{
+			"META-INF/maven/com.acme/orders/pom.properties": "",
+		})
+		fileInfo := mockJavaProcess(t, root, []string{"-jar", "/app/orders.jar"}, nil)
+
+		err := ResolveServiceMetadata(fileInfo, false)
+
+		require.NoError(t, err)
+		assert.Empty(t, fileInfo.ServiceAttrs().UID.Namespace)
+	})
+}
+
+func TestResolveServiceVersion(t *testing.T) {
+	manifest := "Implementation-Version: 1.0-manifest\r\n\r\n"
+	for _, entry := range []string{buildInfoResource, bootClassesPrefix + buildInfoResource} {
+		t.Run("build info at "+entry+" wins over manifest", func(t *testing.T) {
+			root := t.TempDir()
+			writeArchive(t, filepath.Join(root, "app", "orders.jar"), map[string]string{
+				manifestResource: manifest,
+				entry:            "build.group=com.acme\nbuild.version=2.0-build\n",
+			})
+			fileInfo := mockJavaProcess(t, root, []string{"-jar", "/app/orders.jar"}, nil)
+
+			require.NoError(t, ResolveServiceMetadata(fileInfo, false))
+
+			assert.Equal(t, "2.0-build", fileInfo.ServiceAttrs().Metadata[serviceVersion])
+		})
+	}
+
+	t.Run("build info in a classes directory", func(t *testing.T) {
+		root := t.TempDir()
+		classes := filepath.Join(root, "app", "classes")
+		require.NoError(t, os.MkdirAll(filepath.Join(classes, "META-INF"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(classes, buildInfoResource), []byte("build.version=3.0\n"), 0o644))
+		fileInfo := mockJavaProcess(t, root, []string{"-cp", "/app/classes", "com.acme.Main"}, nil)
+
+		require.NoError(t, ResolveServiceMetadata(fileInfo, false))
+
+		assert.Equal(t, "3.0", fileInfo.ServiceAttrs().Metadata[serviceVersion])
+	})
+}
+
+func TestResolveServiceNamespace(t *testing.T) {
+	tests := []struct {
+		name     string
+		files    map[string]string
+		args     []string
+		env      map[string]string
+		expected string
+	}{
+		{
+			name: "Spring application group wins",
+			files: map[string]string{
+				"BOOT-INF/classes/application.properties":       "spring.application.group=${TEAM}\n",
+				"META-INF/maven/com.acme/orders/pom.properties": "",
+			},
+			env:      map[string]string{"TEAM": "payments"},
+			expected: "payments",
+		},
+		{
+			name:     "Spring application group from program arguments",
+			args:     []string{"--spring.application.group=checkout"},
+			expected: "checkout",
+		},
+		{
+			name:     "Spring application group from the environment",
+			env:      map[string]string{"SPRING_APPLICATION_GROUP": "billing"},
+			expected: "billing",
+		},
+		{
+			name: "Maven groupId wins over build info and main class",
+			files: map[string]string{
+				"META-INF/maven/com.acme/orders/pom.properties": "",
+				buildInfoResource: "build.group=org.other\n",
+				manifestResource:  "Main-Class: io.example.Main\r\n\r\n",
+			},
+			expected: "acme",
+		},
+		{
+			name: "shaded archive uses the artifact named by the archive",
+			files: map[string]string{
+				"META-INF/maven/com.google.guava/guava/pom.properties":        "",
+				"META-INF/maven/io.github.acme/orders/pom.properties":         "",
+				"META-INF/maven/io.github.other/orders-client/pom.properties": "",
+			},
+			expected: "acme",
+		},
+		{
+			name: "shaded archive without a matching artifact falls back",
+			files: map[string]string{
+				"META-INF/maven/com.google.guava/guava/pom.properties": "",
+				"META-INF/maven/org.slf4j/slf4j-api/pom.properties":    "",
+				bootClassesPrefix + buildInfoResource:                  "build.group=uk.co.acme\n",
+			},
+			expected: "acme",
+		},
+		{
+			name: "Spring Boot start class",
+			files: map[string]string{
+				manifestResource: "Main-Class: org.springframework.boot.loader.launch.JarLauncher\r\n" +
+					"Start-Class: com.github.acme.orders.OrdersApplication\r\n\r\n",
+			},
+			expected: "acme",
+		},
+		{
+			name: "launcher main class is ignored",
+			files: map[string]string{
+				manifestResource: "Main-Class: io.quarkus.bootstrap.runner.QuarkusEntryPoint\r\n\r\n",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeArchive(t, filepath.Join(root, "app", "orders-1.0.jar"), tt.files)
+			args := append([]string{"-jar", "/app/orders-1.0.jar"}, tt.args...)
+			fileInfo := mockJavaProcess(t, root, args, tt.env)
+			fileInfo.SetUID(svc.UID{Name: "orders"})
+
+			require.NoError(t, ResolveServiceMetadata(fileInfo, true))
+
+			service := fileInfo.ServiceAttrs()
+			assert.Equal(t, tt.expected, service.UID.Namespace)
+			assert.Equal(t, tt.expected != "", service.AutoNamespace())
+		})
+	}
+
+	t.Run("classpath launch uses the main class package", func(t *testing.T) {
+		root := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "app", "classes"), 0o755))
+		fileInfo := mockJavaProcess(t, root, []string{"-Xmx1g", "-cp", "/app/classes", "io.opentelemetry.demo.Main"}, nil)
+
+		require.NoError(t, ResolveServiceMetadata(fileInfo, true))
+
+		assert.Equal(t, "opentelemetry", fileInfo.ServiceAttrs().UID.Namespace)
+	})
+
+	t.Run("explicit namespace is preserved", func(t *testing.T) {
+		root := t.TempDir()
+		expectedErr := errors.New("must not inspect")
+		fileInfo := mockJavaProcessWithErrors(t, root, nil, nil, expectedErr, expectedErr)
+		fileInfo.SetUID(svc.UID{Name: "orders", Namespace: "explicit"})
+		fileInfo.SetMetadata(map[attr.Name]string{serviceVersion: "2.0"})
+
+		require.NoError(t, ResolveServiceMetadata(fileInfo, true))
+
+		assert.Equal(t, "explicit", fileInfo.ServiceAttrs().UID.Namespace)
+	})
+}
+
+func TestReverseDomainOrganization(t *testing.T) {
+	for name, expected := range map[string]string{
+		"com.acme":                 "acme",
+		"com.acme.orders":          "acme",
+		"io.opentelemetry.contrib": "opentelemetry",
+		"uk.co.acme.payments":      "acme",
+		"io.github.acme.orders":    "acme",
+		"com.github.acme.orders":   "acme",
+		"com.gitlab.acme":          "acme",
+		"com.github":               "github",
+		"com.My-Company.app":       "my-company",
+		"orders":                   "",
+		"com":                      "",
+		"uk.co":                    "",
+		"internal.acme.orders":     "",
+		"com..acme":                "",
+		"com.acme/orders":          "",
+		"":                         "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, expected, reverseDomainOrganization(name))
+		})
+	}
+}
+
+func TestMainClassNamespace(t *testing.T) {
+	for mainClass, expected := range map[string]string{
+		"com.acme.orders.Main": "acme",
+		"Main":                 "",
+		"org.springframework.boot.loader.launch.JarLauncher": "",
+		"org.apache.catalina.startup.Bootstrap":              "",
+		"org.apache.kafka.Main":                              "apache",
+	} {
+		t.Run(mainClass, func(t *testing.T) {
+			assert.Equal(t, expected, mainClassNamespace(mainClass))
+		})
+	}
+}
+
+func TestMainClassFromArgs(t *testing.T) {
+	tests := []struct {
+		name     string
+		args     []string
+		expected string
+	}{
+		{name: "after options", args: []string{"-Xmx1g", "-Dfoo=bar", "-cp", "lib/*", "com.acme.Main", "arg"}, expected: "com.acme.Main"},
+		{name: "after module path", args: []string{"--module-path", "mods", "--add-opens", "java.base/java.lang=ALL-UNNAMED", "com.acme.Main"}, expected: "com.acme.Main"},
+		{name: "module with main class", args: []string{"-m", "com.acme.orders/com.acme.orders.Main"}, expected: "com.acme.orders.Main"},
+		{name: "attached module with main class", args: []string{"--module=com.acme.orders/com.acme.orders.Main"}, expected: "com.acme.orders.Main"},
+		{name: "module without main class", args: []string{"-m", "com.acme.orders"}},
+		{name: "argument file", args: []string{"@launch.args", "com.acme.Main"}},
+		{name: "jar launch", args: []string{"-jar", "orders.jar"}},
+		{name: "no main class", args: []string{"-version"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.expected, mainClassFromArgs(tt.args))
+		})
+	}
 }
 
 func TestSpringNamePrecedence(t *testing.T) {
-	env := map[string]string{envSpringApplicationName: "environment"}
+	env := map[string]string{"SPRING_APPLICATION_NAME": "environment"}
 	args := []string{
 		"-Dspring.application.name=old-system",
 		"-Dspring.application.name=system",
@@ -141,8 +355,8 @@ func TestSpringNamePrecedence(t *testing.T) {
 		"--spring.application.name=program",
 	}
 
-	assert.Equal(t, "program", springNameFromProgramArgs(args, env))
-	assert.Equal(t, "system", springNameFromSystemProperties(args, env))
+	assert.Equal(t, "program", springPropertyFromProgramArgs(args, springApplicationName, env))
+	assert.Equal(t, "system", springPropertyFromSystemProperties(args, springApplicationName, env))
 }
 
 func TestSpringResourceParsing(t *testing.T) {
@@ -159,13 +373,13 @@ func TestSpringResourceParsing(t *testing.T) {
 	t.Run("yaml reads the first document containing the nested name", func(t *testing.T) {
 		data := []byte("other: value\n---\nspring:\n  application:\n    name: orders\n")
 
-		assert.Equal(t, "orders", yamlSpringApplicationName(data))
+		assert.Equal(t, "orders", yamlNestedValue(data, springApplicationName))
 	})
 
 	t.Run("dotted yaml key is not treated as the nested Spring key", func(t *testing.T) {
 		data := []byte("spring.application.name: orders\n")
 
-		assert.Empty(t, yamlSpringApplicationName(data))
+		assert.Empty(t, yamlNestedValue(data, springApplicationName))
 	})
 }
 
@@ -214,7 +428,10 @@ func TestServiceResourceLimits(t *testing.T) {
 func TestParseManifest(t *testing.T) {
 	manifest := []byte("Implementation-Title: Orders \r\n Service\r\nImplementation-Version: 1.2.3\r\n\r\nName: ignored\r\n")
 
-	assert.Equal(t, ServiceMetadata{Name: "Orders Service", Version: "1.2.3"}, parseManifest(manifest))
+	assert.Equal(t, map[string]string{
+		manifestImplementationTitle:   "Orders Service",
+		manifestImplementationVersion: "1.2.3",
+	}, parseManifest(manifest))
 }
 
 func mockJavaProcess(t *testing.T, root string, args []string, env map[string]string) *exec.FileInfo {
