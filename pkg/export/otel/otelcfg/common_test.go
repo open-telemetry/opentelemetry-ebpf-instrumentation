@@ -87,6 +87,54 @@ func TestReporterPoolRemoveDoesNotReuseLastReporter(t *testing.T) {
 	assert.Equal(t, 2, constructed)
 }
 
+func TestReporterPoolReusesReporterWhenPodUIDBecomesEmpty(t *testing.T) {
+	withPod := &svc.Attrs{
+		UID:      svc.UID{Name: "web", Namespace: "default", Instance: "default.web-0.web"},
+		Metadata: map[attr.Name]string{attr.K8sPodUID: "uid-pod-1"},
+	}
+	// e.g. final snapshot of a terminated process: same svc.UID, metadata already reset
+	withoutPod := &svc.Attrs{
+		UID:      withPod.UID,
+		Metadata: map[attr.Name]string{},
+	}
+	constructed := 0
+	evicted := []int{}
+
+	reporters, err := NewReporterPool[*svc.Attrs, int](
+		10,
+		time.Minute,
+		time.Now,
+		func(_ svc.UID, value int) {
+			evicted = append(evicted, value)
+		},
+		func(_ *svc.Attrs) (int, error) {
+			constructed++
+			return constructed, nil
+		},
+	)
+	require.NoError(t, err)
+
+	first, err := reporters.For(withPod)
+	require.NoError(t, err)
+	assert.Equal(t, 1, first)
+
+	// fast path (lastReporter is set)
+	second, err := reporters.For(withoutPod)
+	require.NoError(t, err)
+	assert.Equal(t, 1, second)
+
+	// slow path (another service in between resets the fast path)
+	other := &svc.Attrs{UID: svc.UID{Name: "other"}}
+	_, err = reporters.For(other)
+	require.NoError(t, err)
+	third, err := reporters.For(withoutPod)
+	require.NoError(t, err)
+	assert.Equal(t, 1, third)
+
+	assert.Equal(t, 2, constructed) // only "web" and "other"
+	assert.Empty(t, evicted)
+}
+
 func TestReporterPoolRefreshesWhenPodUIDChanges(t *testing.T) {
 	service1 := &svc.Attrs{
 		UID: svc.UID{Name: "web", Namespace: "default", Instance: "default.web-0.web"},
