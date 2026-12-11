@@ -527,35 +527,50 @@ func TestMongoLegacyDispatcherLargeReceive(t *testing.T) {
 }
 
 func TestMongoLegacyDispatcherShortSendRetry(t *testing.T) {
-	ctx, cfg, filter := newTraceDispatcherTestContext()
-	t.Cleanup(ctx.Close)
-	ctx.tcpMultiplex.protocols = []tcpMultiplexProtocol{mongoLegacyProtocol}
-	query := legacyMongoQuery(t, 1, "shop.items", 0, bson.D{{Key: "payload", Value: strings.Repeat("x", 16*1024)}})
-	const acceptedBytes = 35
-	first := newTCPTestRecord(directionSend, 100, 100, query[:acceptedBytes], nil)
-	first.MongoLegacy = true
-	_, ignored, err := ReadBPFTraceAsSpan(ctx, cfg, &ringbuf.Record{RawSample: first.raw()}, filter)
-	require.NoError(t, err)
-	require.True(t, ignored)
+	for _, tc := range []struct {
+		name          string
+		acceptedBytes int
+		captureRetry  bool
+	}{
+		{"readable retry", 35, true},
+		{"uncaptured body retry", 128, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cfg, filter := newTraceDispatcherTestContext()
+			t.Cleanup(ctx.Close)
+			ctx.tcpMultiplex.protocols = []tcpMultiplexProtocol{mongoLegacyProtocol}
+			query := legacyMongoQuery(t, 1, "shop.items", 0, bson.D{{Key: "payload", Value: strings.Repeat("x", 16*1024)}})
+			acceptedBytes := tc.acceptedBytes
+			first := newTCPTestRecord(directionSend, 100, 100, query[:acceptedBytes], nil)
+			first.MongoLegacy = true
+			_, ignored, err := ReadBPFTraceAsSpan(ctx, cfg, &ringbuf.Record{RawSample: first.raw()}, filter)
+			require.NoError(t, err)
+			require.True(t, ignored)
 
-	retry := newTCPTestRecord(directionSend, 200, 250, query[acceptedBytes:], legacyMongoReply(t, 11, 1, 0, 0))
-	retry.MongoLegacy = true
-	retry.header.PreviousRecord = first.StartMonotimeNs
-	span, ignored, err := ReadBPFTraceAsSpan(ctx, cfg, &ringbuf.Record{RawSample: retry.raw()}, filter)
-	require.NoError(t, err)
-	require.False(t, ignored)
-	assert.Equal(t, "items", span.Path)
-	assert.Equal(t, int64(100), span.Start)
-	assert.Equal(t, int64(250), span.End)
+			retry := newTCPTestRecord(directionSend, 200, 250, query[acceptedBytes:], legacyMongoReply(t, 11, 1, 0, 0))
+			retry.MongoLegacy = true
+			if !tc.captureRetry {
+				retry.Len = 0
+				retry.operations[0].InlineLen = 0
+			}
+			retry.header.PreviousRecord = first.StartMonotimeNs
+			span, ignored, err := ReadBPFTraceAsSpan(ctx, cfg, &ringbuf.Record{RawSample: retry.raw()}, filter)
+			require.NoError(t, err)
+			require.False(t, ignored)
+			assert.Equal(t, "items", span.Path)
+			assert.Equal(t, int64(100), span.Start)
+			assert.Equal(t, int64(250), span.End)
 
-	next := newTCPTestRecord(directionSend, 300, 350,
-		legacyMongoQuery(t, 2, "shop.next", 0, bson.D{}), legacyMongoReply(t, 12, 2, 0, 0))
-	next.MongoLegacy = true
-	next.header.PreviousRecord = retry.StartMonotimeNs
-	span, ignored, err = ReadBPFTraceAsSpan(ctx, cfg, &ringbuf.Record{RawSample: next.raw()}, filter)
-	require.NoError(t, err)
-	require.False(t, ignored)
-	assert.Equal(t, "next", span.Path)
+			next := newTCPTestRecord(directionSend, 300, 350,
+				legacyMongoQuery(t, 2, "shop.next", 0, bson.D{}), legacyMongoReply(t, 12, 2, 0, 0))
+			next.MongoLegacy = true
+			next.header.PreviousRecord = retry.StartMonotimeNs
+			span, ignored, err = ReadBPFTraceAsSpan(ctx, cfg, &ringbuf.Record{RawSample: next.raw()}, filter)
+			require.NoError(t, err)
+			require.False(t, ignored)
+			assert.Equal(t, "next", span.Path)
+		})
+	}
 }
 
 func TestMongoLegacyDispatcherLargeSplitHeader(t *testing.T) {

@@ -265,7 +265,9 @@ static __always_inline void handle_unknown_tcp_connection(void *ctx, call_protoc
             req->task_tid = req_task.tid;
             req->protocol_type = protocol_type;
             task_pid(&req->pid);
-            bpf_probe_read(req->buf, bytes_len, u_buf);
+            if (bytes_len > 0) {
+                bpf_probe_read(req->buf, bytes_len, u_buf);
+            }
 
             args->tcp_previous_record_ts = previous_record;
             req->tp.ts = bpf_ktime_get_ns();

@@ -26,6 +26,8 @@ static long read_bytes(void *dst, unsigned int len, const void *src) {
 static tcp_send_snapshot_t scratch;
 static tcp_send_snapshot_t pending[2];
 static bool present[2];
+static bool bpf_send_active[2];
+static u64 bpf_send_started[2];
 static tcp_req_t request_state;
 static bool request_present;
 static unsigned int cleared_messages;
@@ -38,6 +40,11 @@ static void *lookup(void *map, const void *key) {
         const u64 id = *(const u64 *)key;
         assert(id < 2);
         return present[id] ? &pending[id] : NULL;
+    }
+    if (map == &active_tcp_bpf_sends) {
+        const u64 id = *(const u64 *)key;
+        assert(id < 2);
+        return bpf_send_active[id] ? &bpf_send_started[id] : NULL;
     }
     if (map == &ongoing_tcp_req) {
         return request_present ? &request_state : NULL;
@@ -95,13 +102,13 @@ int main(void) {
 
     const int failures[] = {-EAGAIN, -EPIPE, 0};
     for (u32 i = 0; i < sizeof(failures) / sizeof(failures[0]); ++i) {
-        tcp_stage_send(0, &args, wire, sizeof(wire));
+        tcp_stage_send(0, &args, wire, sizeof(wire), bpf_ktime_ns_value);
         assert(tcp_complete_send(0, failures[i]) == NULL);
         assert(!present[0]);
     }
 
     bpf_ktime_ns_value = 100;
-    tcp_stage_send(0, &args, wire, sizeof(wire));
+    tcp_stage_send(0, &args, wire, sizeof(wire), bpf_ktime_ns_value);
     const u32 accepted = sizeof(header) + 1;
     tcp_send_snapshot_t *completed = tcp_complete_send(0, accepted);
     assert(completed && !present[0]);
@@ -111,9 +118,9 @@ int main(void) {
     assert(!memcmp(completed->buf, wire, accepted));
 
     // Retry the unsent suffix; staging on another thread must not replace it.
-    tcp_stage_send(0, &args, wire + accepted, sizeof(wire) - accepted);
+    tcp_stage_send(0, &args, wire + accepted, sizeof(wire) - accepted, bpf_ktime_ns_value);
     bpf_ktime_ns_value = 200;
-    tcp_stage_send(1, &args, wire, sizeof(wire));
+    tcp_stage_send(1, &args, wire, sizeof(wire), bpf_ktime_ns_value);
     completed = tcp_complete_send(0, sizeof(wire) - accepted);
     assert(completed && completed->captured_len == k_iovec_max_len);
     assert(completed->sent_len == sizeof(wire) - accepted);
@@ -125,5 +132,43 @@ int main(void) {
     assert(completed->observed == 200);
     assert(!present[1]);
     assert(cleared_messages == sizeof(failures) / sizeof(failures[0]) + 3);
+
+    // No paired entry means the backup must publish directly.
+    assert(!tcp_stage_bpf_send(0, &args, wire, sizeof(wire)));
+    assert(!present[0]);
+    bpf_send_active[0] = true;
+    bpf_send_started[0] = 300;
+    bpf_ktime_ns_value = 400;
+    assert(!tcp_stage_bpf_send(1, &args, wire, sizeof(wire)));
+
+    // The entry couldn't read the buffer; stage its sk_msg prefix at the backup.
+    tcp_stage_send(0, &args, NULL, 0, bpf_send_started[0]);
+    assert(present[0] && pending[0].captured_len == 0);
+    assert(tcp_stage_bpf_send(0, &args, wire, sizeof(wire)));
+    assert(present[0]);
+    completed = tcp_complete_send(0, accepted);
+    assert(completed && completed->captured_len == accepted);
+    assert(completed->sent_len == accepted);
+    assert(completed->observed == bpf_send_started[0]);
+    assert(!memcmp(completed->buf, wire, accepted));
+    assert(!present[0]);
+    for (u32 i = 0; i < sizeof(failures) / sizeof(failures[0]); ++i) {
+        assert(tcp_stage_bpf_send(0, &args, wire, sizeof(wire)));
+        assert(tcp_complete_send(0, failures[i]) == NULL);
+        assert(!present[0]);
+    }
+
+    // A retry covered by apply_bytes can complete without a new backup prefix.
+    tcp_stage_send(0, &args, NULL, 0, bpf_send_started[0]);
+    completed = tcp_complete_send(0, accepted);
+    assert(completed && completed->captured_len == 0);
+    assert(completed->sent_len == accepted);
+    assert(completed->observed == bpf_send_started[0]);
+    assert(!present[0]);
+
+    request_present = false;
+    cached_protocol = k_protocol_type_http;
+    const unsigned char http[] = "GET / HTTP/1.1\r\n";
+    assert(!tcp_stage_bpf_send(0, &args, http, sizeof(http)));
     return 0;
 }

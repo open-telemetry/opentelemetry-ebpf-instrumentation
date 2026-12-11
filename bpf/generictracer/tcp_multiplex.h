@@ -23,7 +23,8 @@ static __always_inline void tcp_multiplex_record_operation(tcp_req_t *req,
     const bool known_operation_protocol = args->protocol_type != k_protocol_type_unknown;
     const bool has_bytes = op->inline_len || op->large_len;
 
-    if (known_record_protocol || known_operation_protocol || !has_bytes) {
+    const bool legacy_wire_bytes = req->mongo_legacy && op->len != 0;
+    if (known_record_protocol || known_operation_protocol || (!has_bytes && !legacy_wire_bytes)) {
         return;
     }
 

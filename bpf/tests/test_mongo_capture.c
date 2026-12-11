@@ -265,11 +265,45 @@ static void check_large_header_continuation(bool large_buffers) {
     }
 }
 
+static void check_uncaptured_send(void) {
+    operations_present = false;
+    tcp_max_captured_bytes = 0;
+    call_protocol_args_t args = {
+        .full_len = k_iovec_max_len,
+        .direction = TCP_SEND,
+        .tcp_previous_record_ts = 90,
+    };
+    tcp_req_t req = {
+        .flags = k_event_type_tcp_request,
+        .direction = TCP_SEND,
+        .mongo_legacy = true,
+        .start_monotime_ns = 100,
+        .req_len = args.full_len,
+    };
+    tcp_capture_first(&req, &args);
+    assert(req.flags == k_event_type_tcp_multiplex);
+    assert(operations.header.count == 1);
+    assert(operations.header.previous_record == args.tcp_previous_record_ts);
+    assert(operations.operations[0].len == args.full_len);
+    assert(operations.operations[0].inline_len == 0);
+    assert(operations.operations[0].large_len == 0);
+    assert(emit_tcp_request(&req, 0));
+    assert(emitted.operations[0].len == args.full_len);
+
+    operations_present = false;
+    req.flags = k_event_type_tcp_request;
+    req.mongo_legacy = false;
+    tcp_capture_first(&req, &args);
+    assert(req.flags == k_event_type_tcp_request);
+    assert(!operations_present);
+}
+
 int main(void) {
     bpf_map_lookup_elem_hook = lookup;
     bpf_map_update_elem_hook = update;
     bpf_map_delete_elem_hook = remove_entry;
     bpf_ringbuf_output_hook = output;
+    check_uncaptured_send();
     check_large_header_continuation(false);
     check_large_header_continuation(true);
     check_large_receive(false);
