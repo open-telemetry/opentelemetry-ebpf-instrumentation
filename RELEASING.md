@@ -150,6 +150,14 @@ Once the workflow completes successfully, a draft release is automatically creat
    and the
    [stable v1.0 release epic](https://github.com/open-telemetry/opentelemetry-ebpf-instrumentation/issues/1133).
 4. Click "Publish release" to make it immutable and publicly available
+5. After a stable core release, run `make docker-generate generate-api-report`
+   on its development branch and commit `docs/apidiffs`. Generation advances
+   `current_vs_latest` to the latest applicable signed release and archives the
+   signed release-to-release comparison under `<release>_vs_<previous>`. CI
+   uses the target revision's tracked baseline to require that archive, even if
+   the candidate already updates `current_vs_latest`. Repeat on affected
+   maintenance branches. These reports record API changes for
+   review; compatibility checks continue to protect all applicable releases.
 
 > [!IMPORTANT]
 > Once published, GitHub releases are immutable. Artifacts and checksums cannot be modified or replaced. Review carefully before publishing.
