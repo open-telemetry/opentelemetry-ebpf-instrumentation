@@ -138,6 +138,8 @@ Transmit counts the bytes handed to TCP for sending, at `tcp_sendmsg_locked` and
 
 The kernel keeps a running transmit and receive total per socket in the `tcp_io_accum` map, together with the connection and the role read at the first send or receive. User space reads the map every 10 seconds and exports what each total grew since the previous read. When the kernel destroys the socket, the `tcp_destroy_sock` raw tracepoint deletes the entry and sends the final totals through the `stats_events` ring buffer, and user space exports the bytes that no read covered yet. A `tcp_disconnect` kprobe does the same for a socket that is disconnected and kept, for example with `connect(AF_UNSPEC)`: when it connects again, its bytes go to a new entry with the addresses and ports of the new connection. The bytes of a connection therefore appear at most about 10 seconds after they were sent or received, whether or not the connection is still open.
 
+The running totals and delta calculations use 64 bits. Each record sent to the Go export queue keeps the released `TCPIo.Bytes` type, `uint32`. A larger delta is split into multiple records with the same connection attributes, direction, and role; their byte counts sum to the full delta. This applies to periodic reads and close events, and preserves the counter totals for built-in and custom exporters.
+
 ### Known limitations
 
 #### `obi_stat_tcp_io_bytes_total` bytes that are never exported

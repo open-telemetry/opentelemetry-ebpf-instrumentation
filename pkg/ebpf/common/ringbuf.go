@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"iter"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -71,7 +72,8 @@ type ringBufForwarder[T any] struct {
 
 	// parse reads one record and returns (item, ignore, err).
 	// Callers close over whatever context they need (parse ctx, filter, etc.)
-	parse ContextRecordParserFunc[T]
+	parse      ContextRecordParserFunc[T]
+	parseBatch ContextRecordParserFunc[iter.Seq[T]]
 
 	// filter is optional and runs on each parsed group before it enters the batch
 	// (nil = identity). In appolly it drops the spans of processes that do not match
@@ -162,7 +164,7 @@ func ForwardRingbuf[T any](
 	metrics imetrics.Reporter,
 	closers ...io.Closer,
 ) func(context.Context, *msg.Queue[[]T]) {
-	return forwardRingbuf(cfg, shutdown.MaxDrain, ringbuffer, ignoreContext(parse), filter, logger, metrics, closers...)
+	return forwardRingbuf(cfg, shutdown.MaxDrain, ringbuffer, ignoreContext(parse), nil, filter, logger, metrics, closers...)
 }
 
 func ForwardRingbufWithDrainContext[T any](
@@ -175,7 +177,22 @@ func ForwardRingbufWithDrainContext[T any](
 	metrics imetrics.Reporter,
 	closers ...io.Closer,
 ) func(context.Context, *msg.Queue[[]T]) {
-	return forwardRingbuf(cfg, shutdown.DrainTimeout(shutdownTimeout), ringbuffer, parse, filter, logger, metrics, closers...)
+	return forwardRingbuf(cfg, shutdown.DrainTimeout(shutdownTimeout), ringbuffer, parse, nil, filter, logger, metrics, closers...)
+}
+
+// ForwardRingbufBatchWithDrainContext allows one record to produce multiple items.
+// Output batching and shutdown draining apply to the individual items.
+func ForwardRingbufBatchWithDrainContext[T any](
+	cfg *config.EBPFTracer,
+	shutdownTimeout time.Duration,
+	ringbuffer *ebpf.Map,
+	parse ContextRecordParserFunc[iter.Seq[T]],
+	filter BatchFilterFunc[T],
+	logger *slog.Logger,
+	metrics imetrics.Reporter,
+	closers ...io.Closer,
+) func(context.Context, *msg.Queue[[]T]) {
+	return forwardRingbuf(cfg, shutdown.DrainTimeout(shutdownTimeout), ringbuffer, nil, parse, filter, logger, metrics, closers...)
 }
 
 func forwardRingbuf[T any](
@@ -183,6 +200,7 @@ func forwardRingbuf[T any](
 	drainTimeout time.Duration,
 	ringbuffer *ebpf.Map,
 	parse ContextRecordParserFunc[T],
+	parseBatch ContextRecordParserFunc[iter.Seq[T]],
 	filter BatchFilterFunc[T],
 	logger *slog.Logger,
 	metrics imetrics.Reporter,
@@ -191,7 +209,7 @@ func forwardRingbuf[T any](
 	rbf := ringBufForwarder[T]{
 		cfg: cfg, drainTimeout: drainTimeout,
 		logger: logger, ringbuffer: ringbuffer,
-		closers: closers, parse: parse,
+		closers: closers, parse: parse, parseBatch: parseBatch,
 		filter: filter, metrics: metrics,
 	}
 	return rbf.readAndForward
@@ -437,41 +455,66 @@ func (rbf *ringBufForwarder[T]) parserLoop(
 
 		// Parse outside the lock, return each slot to the pool immediately.
 		for _, i := range pending {
-			item, ignore, err := rbf.parse(ctx, &records[i])
+			var err error
+			if rbf.parseBatch != nil {
+				var items iter.Seq[T]
+				var ignore bool
+				items, ignore, err = rbf.parseBatch(ctx, &records[i])
+				if err == nil && !ignore {
+					for item := range items {
+						if ctx.Err() != nil {
+							break
+						}
+						parsed = append(parsed, item)
+						if len(parsed) == cap(parsed) {
+							rbf.enqueue(ctx, parsed, out)
+							parsed = parsed[:0]
+						}
+					}
+				}
+			} else {
+				var item T
+				var ignore bool
+				item, ignore, err = rbf.parse(ctx, &records[i])
+				if err == nil && !ignore {
+					parsed = append(parsed, item)
+				}
+			}
 			freeIdx <- i
 			if err != nil {
 				rbf.logger.Debug("error parsing ring buffer event", "error", err)
 				continue
 			}
-			if !ignore {
-				parsed = append(parsed, item)
-			}
 		}
 
-		// filter into a separate slice so parsed keeps its capacity across iterations
-		kept := parsed
-		if rbf.filter != nil {
-			kept = rbf.filter(parsed)
-		}
-		if len(kept) == 0 {
-			continue
-		}
-
-		// Lock once to enqueue the whole batch.
-		rbf.access.Lock()
-		for _, item := range kept {
-			rbf.items[rbf.itemsLen] = item
-			rbf.itemsLen++
-			if rbf.itemsLen == rbf.cfg.BatchLength {
-				rbf.logger.Debug("submitting batch (full)", "len", rbf.itemsLen)
-				rbf.flushEvents(ctx, out)
-				if rbf.ticker != nil {
-					rbf.ticker.Reset(rbf.cfg.BatchTimeout)
-				}
-			}
-		}
-		rbf.access.Unlock()
+		rbf.enqueue(ctx, parsed, out)
 	}
+}
+
+func (rbf *ringBufForwarder[T]) enqueue(ctx context.Context, parsed []T, out *msg.Queue[[]T]) {
+	// filter into a separate slice so parsed keeps its capacity across iterations
+	kept := parsed
+	if rbf.filter != nil {
+		kept = rbf.filter(parsed)
+	}
+	if len(kept) == 0 {
+		return
+	}
+
+	// Lock once to enqueue the whole batch.
+	rbf.access.Lock()
+	for _, item := range kept {
+		rbf.items[rbf.itemsLen] = item
+		rbf.itemsLen++
+		if rbf.itemsLen == rbf.cfg.BatchLength {
+			rbf.logger.Debug("submitting batch (full)", "len", rbf.itemsLen)
+			rbf.flushEvents(ctx, out)
+			if rbf.ticker != nil {
+				rbf.ticker.Reset(rbf.cfg.BatchTimeout)
+			}
+		}
+	}
+	rbf.access.Unlock()
 }
 
 func (rbf *ringBufForwarder[T]) storeLastReadAt(t time.Time) {

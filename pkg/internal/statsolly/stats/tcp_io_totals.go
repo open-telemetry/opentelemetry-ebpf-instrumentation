@@ -6,7 +6,10 @@ package stats // import "go.opentelemetry.io/obi/pkg/internal/statsolly/stats"
 import (
 	"context"
 	"errors"
+	"iter"
 	"log/slog"
+	"math"
+	"slices"
 	"sync"
 	"time"
 
@@ -174,15 +177,33 @@ func (t *TCPIoTotals) sweepDirection(
 	if total <= last.total {
 		return stats
 	}
-	return append(stats, &ebpf.Stat{
+	return slices.AppendSeq(stats, tcpIoStats(ebpf.Stat{
 		Type: ebpf.StatTypeTCPIo,
 		TCPIo: &ebpf.TCPIo{
 			Direction: direction,
 			Role:      entry.accum.Role,
-			Bytes:     total - last.total,
 		},
 		CommonAttrs: tcpIoCommonAttrs(entry.accum.Conn, entry.accum.CgroupID, entry.accum.PID, entry.accum.StartNs),
-	})
+	}, total-last.total))
+}
+
+// Keep the public byte count uint32 while accounting for the full 64-bit delta.
+func tcpIoStats(stat ebpf.Stat, bytes uint64) iter.Seq[*ebpf.Stat] {
+	if bytes == 0 {
+		return nil
+	}
+	return func(yield func(*ebpf.Stat) bool) {
+		for remaining := bytes; remaining > 0; {
+			chunk := stat
+			io := *stat.TCPIo
+			io.Bytes = uint32(min(remaining, uint64(math.MaxUint32)))
+			chunk.TCPIo = &io
+			if !yield(&chunk) {
+				return
+			}
+			remaining -= uint64(io.Bytes)
+		}
+	}
 }
 
 // tcpIoMapReader reads tcp_io_accum without deleting from it: only the kernel flush probes

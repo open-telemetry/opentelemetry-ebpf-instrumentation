@@ -134,7 +134,7 @@ type TCPSuccessfulConnection struct {
 type TCPIo struct {
 	Direction uint8  `json:"direction"`
 	Role      uint8  `json:"role"`
-	Bytes     uint64 `json:"bytes"`
+	Bytes     uint32 `json:"bytes"`
 }
 
 type TCPReset struct {

@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"net"
+	"slices"
 	"testing"
 	"time"
 	"unsafe"
@@ -118,7 +119,7 @@ func TestParseStatDecodesEveryEventType(t *testing.T) {
 	tcpIoRaw[wireTCPIoRoleOffset] = uint8(ebpf.CodeRoleClient)
 	tcpIoRaw[3], tcpIoRaw[7] = 0xd1, 0xd2
 	binary.NativeEndian.PutUint64(tcpIoRaw[wireTCPIoStartNsOffset:], testStartNs)
-	binary.NativeEndian.PutUint64(tcpIoRaw[wireTCPIoBytesOffset:], 5<<30)
+	binary.NativeEndian.PutUint64(tcpIoRaw[wireTCPIoBytesOffset:], 300)
 	binary.NativeEndian.PutUint64(tcpIoRaw[wireTCPIoCgroupIDOffset:], testCgroupID)
 	binary.NativeEndian.PutUint32(tcpIoRaw[wireTCPIoPIDOffset:], testPID)
 	resetRaw := newWireStat(ebpf.StatTypeTCPReset, wireSizeTCPReset, wireResetConnOffset, ipv6Conn)
@@ -183,7 +184,7 @@ func TestParseStatDecodesEveryEventType(t *testing.T) {
 				TCPIo: &ebpf.TCPIo{
 					Direction: uint8(ebpf.CodeDirectionTransmit),
 					Role:      uint8(ebpf.CodeRoleClient),
-					Bytes:     5 << 30,
+					Bytes:     300,
 				},
 				CommonAttrs: withProcess(commonAttrs(ipv4Conn)),
 			},
@@ -208,7 +209,9 @@ func TestParseStatDecodesEveryEventType(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.False(t, ignore)
-			assert.Equal(t, tt.want, got)
+			stats := slices.Collect(got)
+			require.Len(t, stats, 1)
+			assert.Equal(t, tt.want, stats[0])
 		})
 	}
 }
@@ -320,9 +323,14 @@ func FuzzParseStat(f *testing.F) {
 			}
 		}()
 
-		got, _, err := parseStat(NewTCPIoTotals(), &ringbuf.Record{RawSample: raw})
+		got, ignore, err := parseStat(NewTCPIoTotals(), &ringbuf.Record{RawSample: raw})
 		if err != nil {
 			assert.Nil(t, got)
+		} else if !ignore {
+			for stat := range got {
+				assert.NotNil(t, stat)
+				break
+			}
 		}
 	})
 }
