@@ -1719,12 +1719,13 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 		attrs = appendIfSet(attrs, request.DBNamespace, span.DBNamespace)
 	case request.EventTypeRedisPubSub:
 		attrs = []attribute.KeyValue{
-			semconv.MessagingSystemKey.String("redis"),
+			attr.MessagingSystem.OTEL().String("redis"),
 			semconv.MessagingDestinationName(span.Path),
 			request.MessagingOperationName(span.Method),
 			request.MessagingOperationType(request.MessagingOperationTypeOf(span.Method)),
 			semconv.MessagingMessageBodySize(int(span.ContentLength)),
 		}
+		attrs = appendIfSet(attrs, request.ErrorType, request.SpanErrorType(span))
 	case request.EventTypeRedisServer, request.EventTypeRedisClient:
 		attrs = []attribute.KeyValue{
 			request.ServerPort(span.HostPort),

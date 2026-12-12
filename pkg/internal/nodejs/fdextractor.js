@@ -17,10 +17,14 @@
   if (!orig.socketDestroy) {
     orig.socketDestroy = net.Socket.prototype._destroy;
   }
+  if (!orig.socketEnd) orig.socketEnd = net.Socket.prototype.end;
+  net.Socket.prototype.end = orig.socketEnd;
   net.Server.prototype.emit = orig.serverEmit;
   net.Socket.prototype.connect = orig.socketConnect;
   net.Socket.prototype.write = orig.socketWrite;
   net.Socket.prototype._destroy = orig.socketDestroy;
+  if (!orig.socketWriteGeneric) orig.socketWriteGeneric = net.Socket.prototype._writeGeneric;
+  if (orig.socketWriteGeneric) net.Socket.prototype._writeGeneric = orig.socketWriteGeneric;
   if (orig.ctxHook) {
     orig.ctxHook.disable();
     orig.ctxHook = undefined;
@@ -186,8 +190,32 @@
       return result;
     };
 
+    // Refresh the scope captured when the application queued each write.
+    if (orig.socketWriteGeneric) {
+      net.Socket.prototype._writeGeneric = function (...args) {
+        const context = globalThis[Symbol.for('otel-ebpf-instrumentation.span-context')];
+        if (context && typeof context.writeSocket === 'function') {
+          return context.writeSocket(this, orig.socketWriteGeneric, args);
+        }
+        return Reflect.apply(orig.socketWriteGeneric, this, args);
+      };
+    }
+
+    const queueWrite = (socket, write, args) => {
+      const context = globalThis[Symbol.for('otel-ebpf-instrumentation.span-context')];
+      if (context && !socket.destroyed && !socket.writableEnded) {
+        return context.queueSocketWrite(socket, write, args);
+      }
+      return Reflect.apply(write, socket, args);
+    };
+    net.Socket.prototype.end = function (...args) {
+      if (args[0] == null || typeof args[0] === 'function') {
+        return Reflect.apply(orig.socketEnd, this, args);
+      }
+      return queueWrite(this, orig.socketEnd, args);
+    };
     net.Socket.prototype.write = function (data, ...rest) {
-      const doWrite = () => orig.socketWrite.apply(this, [data, ...rest]);
+      const doWrite = () => queueWrite(this, orig.socketWrite, [data, ...rest]);
 
       // skip ipc writes
       if (

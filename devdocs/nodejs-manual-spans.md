@@ -143,6 +143,11 @@ that fd to the server trace context of its connection — the same lookup the
 and do not turn its population on, so enabling `nodejs.manual_spans` does not
 install the per-callback `async_hooks` before hook (see
 [When the map is populated](trace-log-correlation.md#when-the-map-is-populated)).
+
+Manual spans started inside Redis Pub/Sub callbacks keep the consumer trace
+and parent, including across asynchronous continuations. They are not
+re-anchored onto a request retained by the subscription socket.
+
 A span that ends outside any request has no fd and falls back to
 `traces_ctx_v1`, which is empty unless another reader populates it:
 
@@ -166,9 +171,9 @@ manual span pushes itself into `go_trace_map` and restores `prev_tp` on end.
 Mechanism:
 
 - The bridge tracks its active-span transitions through the context manager's
-  `with()` (`startActiveSpan`) and, per callback, its own `async_hooks`
-  `before` hook (it re-applies after `fdextractor.js`'s `-ctx` refresh, since
-  the bridge script is evaluated second). On entering/resuming a scope whose
+  `with()` (`startActiveSpan`) and, per callback, the shared `spancontext.js` `async_hooks`
+  `before` hook (the helper is evaluated after `fdextractor.js`, so it
+  re-applies after its `-ctx` refresh). On entering/resuming a scope whose
   innermost span is a bridge span, it emits `-mspan/<fd><traceId><spanId>`
   (the fd is the request's incoming fd, omitted outside request scope); on
   synchronous unwind it emits the enclosing span's override, or `-mspan/-`

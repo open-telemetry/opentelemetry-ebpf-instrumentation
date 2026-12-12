@@ -280,11 +280,9 @@ typedef struct otel_span {
     u8 _epad[6];
 } otel_span_t;
 
-// Manual span emitted by the Node.js span bridge (spanbridge.js): the span
-// itself travels as a JSON document smuggled through a sentinel uv_fs_access
-// path (see bpf/generictracer/nodejs.c); BPF only adds timing, pid and the
-// current request trace context so user space can parent the span under
-// OBI's automatic server span.
+// Shared JSON transport for Node.js manual spans and Redis Pub/Sub callbacks.
+// BPF adds completion time, process identity, and available request context;
+// ReadNodeSpanEventIntoSpan selects the decoder and applies trace parenting.
 #define NODE_SPAN_PAYLOAD_MAX_LEN (2048)
 
 typedef struct node_span_event {
@@ -297,7 +295,7 @@ typedef struct node_span_event {
     unsigned char parent_trace_id[TRACE_ID_SIZE_BYTES];
     unsigned char parent_span_id[SPAN_ID_SIZE_BYTES];
     pid_info_t pid;
-    unsigned char payload[NODE_SPAN_PAYLOAD_MAX_LEN]; // JSON, see spanbridge.js
+    unsigned char payload[NODE_SPAN_PAYLOAD_MAX_LEN]; // JSON from spanbridge.js or redis_pubsub.js
     u8 _epad[4];
 } node_span_event_t;
 
