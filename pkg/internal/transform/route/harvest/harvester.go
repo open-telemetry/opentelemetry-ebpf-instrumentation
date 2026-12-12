@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -50,6 +51,8 @@ const (
 type RouteHarvesterResult struct {
 	Routes []string
 	Kind   RouteHarvesterResultKind
+
+	tornadoRoutes tornadoRoutes
 }
 
 // HarvestError represents an error that occurred during route harvesting
@@ -184,7 +187,7 @@ func (h *RouteHarvester) HarvestRoutes(fileInfo *exec.FileInfo) (*RouteHarvester
 					resultChan <- result{err: err}
 					return
 				}
-				h.log.Debug("found application routes", "runtime", runtime.String(), "routes", r.Routes)
+				h.log.Debug("found application routes", "runtime", runtime.String(), "routes", r.Routes, "complete_route_count", len(r.tornadoRoutes.rulesByTemplate))
 
 				resultChan <- result{r: r}
 			} else {
@@ -242,12 +245,31 @@ func routeValues(result *RouteHarvesterResult) []string {
 func RouteMatcherFromResult(r RouteHarvesterResult) route.Matcher {
 	switch r.Kind {
 	case CompleteRoutes:
+		if len(r.tornadoRoutes.rulesByTemplate) > 0 {
+			return r.tornadoRoutes.matcher(r.Routes)
+		}
 		return route.NewMatcher(r.Routes)
 	case PartialRoutes:
-		return route.NewPartialRouteMatcher(r.Routes)
+		partial := route.NewPartialRouteMatcher(r.Routes)
+		if len(r.tornadoRoutes.rulesByTemplate) > 0 {
+			templates := slices.Sorted(maps.Keys(r.tornadoRoutes.rulesByTemplate))
+			return fallbackMatcher{primary: r.tornadoRoutes.matcher(templates), fallback: partial}
+		}
+		return partial
 	}
 
 	return nil
+}
+
+type fallbackMatcher struct {
+	primary, fallback route.Matcher
+}
+
+func (m fallbackMatcher) Find(path string) string {
+	if matched := m.primary.Find(path); matched != "" {
+		return matched
+	}
+	return m.fallback.Find(path)
 }
 
 func (h *RouteHarvester) HarvestRoutesDelay(fileInfo *exec.FileInfo) (bool, time.Duration) {
