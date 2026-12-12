@@ -14,10 +14,6 @@ import (
 	"github.com/cilium/ebpf/btf"
 )
 
-// This file contains convenience functions around the cilium/ebpf
-// CollectionSpec.Variables API.
-// This wrapper has been deprecated in the main cilium/ebpf codebase.
-
 const PinInternal = ebpf.PinType(100)
 
 func roundToNearestMultiple(x, n uint32) uint32 {
@@ -173,7 +169,7 @@ func ScaledMaxEntries(mSpec *ebpf.MapSpec, globalScaleFactor int) uint32 {
 	return newEntries
 }
 
-// MissingConstantsError is returned by [ebpf.CollectionSpec.RewriteConstants].
+// MissingConstantsError is returned by [RewriteConstants].
 type MissingConstantsError struct {
 	// The constants missing from .rodata.
 	Constants []string
@@ -183,7 +179,9 @@ func (m *MissingConstantsError) Error() string {
 	return "some constants are missing from .rodata: " + strings.Join(m.Constants, ", ")
 }
 
-// RewriteConstants replaces the value of multiple constants.
+// RewriteConstants replaces the value of multiple constants through the
+// CollectionSpec.Variables API, in place of the CollectionSpec.RewriteConstants
+// method that cilium/ebpf removed.
 //
 // The constant must be defined like so in the C program:
 //
