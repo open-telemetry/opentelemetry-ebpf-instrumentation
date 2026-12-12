@@ -107,6 +107,10 @@ func startEventPipe(ctx context.Context, socketPath string, samplingInterval tim
 	if err != nil {
 		return nil, err
 	}
+	return startEventPipeRequest(ctx, socketPath, request, metricsSessionID)
+}
+
+func startEventPipeRequest(ctx context.Context, socketPath string, request []byte, metricsSessionID string) (*eventPipeSession, error) {
 	// Diagnostic IPC allows one command per connection. CollectTracing2 needs
 	// a new connection after ProcessInfo2 and retains it for the event stream.
 	var dialer net.Dialer
