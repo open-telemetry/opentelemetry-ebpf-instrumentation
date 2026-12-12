@@ -3,22 +3,10 @@ name: Unit tests
 on:
   push:
     branches: [main, release-*]
-  pull_request:
-    branches: [main, release-*]
-    paths:
-      - ".github/workflows/unit_tests.yml"
-      - ".github/actions/generate-bpf/**"
-      - "**.go"
-      - "go.mod"
-      - "go.sum"
-      - "bpf/**"
-      - "cmd/**"
-      - "configs/**"
-      - "internal/**"
-      - "pkg/**"
-      - "scripts/**"
-      - "Makefile"
   workflow_call:
+    secrets:
+      CODECOV_TOKEN:
+        required: false
     inputs:
       ref:
         description: "Git ref (commit, branch, or tag) to check out"
@@ -27,7 +15,7 @@ on:
 
 concurrency:
   # A late retry must not cancel a newer commit's initial run.
-  group: pr-unit-${{ github.head_ref || github.run_id }}-${{ github.run_attempt > 1 && format('retry-{0}', github.run_id) || 'initial' }}
+  group: pr-unit-${{ github.head_ref || github.run_id }}-${{ github.run_attempt > 1 && format('retry-{0}', github.run_id) || 'initial' }}-${{ github.event_name == 'pull_request' && github.run_id || 'standalone' }}
   cancel-in-progress: true
 
 permissions:

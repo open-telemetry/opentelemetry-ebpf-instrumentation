@@ -3,28 +3,6 @@ name: PR checks
 on:
   push:
     branches: [main, release-*]
-  pull_request:
-    branches: [main, release-*]
-    paths:
-      - ".github/workflows/pull_request.yml"
-      - ".github/actions/generate-bpf/**"
-      - ".github/actions/build-java-agent/**"
-      - ".dockerignore"
-      - "**.go"
-      - "go.mod"
-      - "go.sum"
-      - "bpf/**"
-      - "cmd/**"
-      - "collector/**"
-      - "configs/**"
-      - "devdocs/config/version-2.0/**"
-      - "internal/**"
-      - "pkg/**"
-      - "schemas/**"
-      - "scripts/**"
-      - "Makefile"
-      - "Dockerfile"
-      - "**/*Dockerfile*"
   workflow_call:
     inputs:
       ref:
@@ -34,7 +12,7 @@ on:
 
 concurrency:
   # A late retry must not cancel a newer commit's initial run.
-  group: pr-checks-${{ github.head_ref || github.run_id }}-${{ github.run_attempt > 1 && format('retry-{0}', github.run_id) || 'initial' }}
+  group: pr-checks-${{ github.head_ref || github.run_id }}-${{ github.run_attempt > 1 && format('retry-{0}', github.run_id) || 'initial' }}-${{ github.event_name == 'pull_request' && github.run_id || 'standalone' }}
   cancel-in-progress: true
 
 permissions:

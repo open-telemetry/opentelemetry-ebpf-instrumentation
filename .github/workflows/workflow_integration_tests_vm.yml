@@ -5,38 +5,6 @@ run-name: >-
 on:
   push:
     branches: [main, release-*]
-  pull_request:
-    branches: [main, release-*]
-    paths:
-      - ".github/workflows/workflow_integration_tests_vm.yml"
-      - ".github/actions/free-disk/**"
-      - ".github/actions/build-java-agent/**"
-      - "javaagent.Dockerfile*"
-      - ".github/actions/generate-bpf/**"
-      - ".github/actions/setup-lvh-kernel/**"
-      - ".dockerignore"
-      - "go.mod"
-      - "go.sum"
-      - "bpf/**"
-      - "cmd/**"
-      - "configs/**"
-      - "internal/config/**"
-      - "internal/test/integration/**"
-      - "internal/test/tools/**"
-      - "internal/test/vm/**"
-      - "internal/test/weavercheck/**"
-      - "internal/tools/go.mod"
-      - "internal/tools/go.sum"
-      - "pkg/**"
-      - "schemas/obi/**"
-      - "scripts/discover-integration-images.sh"
-      - "scripts/fetch-upstream-semconv.sh"
-      - "scripts/generate-integration-matrix.sh"
-      - "scripts/integration-test-weights.generated.json"
-      - "scripts/kernel-matrix-json.sh"
-      - "scripts/pull-base-images.sh"
-      - "Makefile"
-      - "!**/*.md"
   workflow_call:
     inputs:
       ref:
@@ -53,6 +21,8 @@ on:
         required: false
         type: string
     secrets:
+      CODECOV_TOKEN:
+        required: false
       DOCKER_TOKEN_EBPF_INSTRUMENTATION:
         description: "Docker Hub token for pulling images (optional)"
         required: false
@@ -74,7 +44,7 @@ on:
 
 concurrency:
   # A late retry must not cancel a newer commit's initial run.
-  group: pr-integration-vm-${{ github.head_ref || github.run_id }}-${{ github.run_attempt > 1 && format('retry-{0}', github.run_id) || 'initial' }}
+  group: pr-integration-vm-${{ github.head_ref || github.run_id }}-${{ github.run_attempt > 1 && format('retry-{0}', github.run_id) || 'initial' }}-${{ github.event_name == 'pull_request' && github.run_id || 'standalone' }}
   cancel-in-progress: true
 
 permissions:
