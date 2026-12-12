@@ -2334,3 +2334,149 @@ export class SecondController {
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"/first/alpha", "/beta"}, routes)
 }
+
+func TestExtractMountedSubAppPrefixes(t *testing.T) {
+	tests := []struct {
+		name   string
+		appDir string
+	}{
+		{name: "hono app.route", appDir: "test_files_hono_mount"},
+		{name: "express app.use with a Router", appDir: "test_files_express_mount"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			extractor := NewRouteExtractor()
+			require.NoError(t, extractor.ScanDirectory(t.Context(), filepath.Join("nodejs", tt.appDir)))
+
+			routes, err := extractor.GetHarvestedRoutes(t.Context())
+			require.NoError(t, err)
+
+			// the routes of the mounted sub-app live under its mount prefix,
+			// and its root route is the prefix itself
+			assert.ElementsMatch(t, []string{
+				"/health",
+				"/book",
+				"/book/:id",
+				"/book/:id/duplicate",
+			}, routes)
+
+			matcher := RouteMatcherFromResult(RouteHarvesterResult{Routes: routes, Kind: CompleteRoutes})
+			require.NotNil(t, matcher)
+			assert.Equal(t, "/book", matcher.Find("/book"))
+			assert.Equal(t, "/book/:id", matcher.Find("/book/42"))
+			assert.Equal(t, "/book/:id/duplicate", matcher.Find("/book/42/duplicate"))
+		})
+	}
+}
+
+func TestMountedSubAppEdgeCases(t *testing.T) {
+	tests := []struct {
+		name   string
+		source string
+		routes []string
+	}{
+		{
+			name: "nested mounts join every prefix",
+			source: `
+app.use('/api', v1)
+v1.use('/book', book)
+book.get('/:id', handler)
+`,
+			routes: []string{"/api/book/:id"},
+		},
+		{
+			name: "mount declared before the routes",
+			source: `
+app.route('/book', book)
+book.get('/:id', handler)
+`,
+			routes: []string{"/book/:id"},
+		},
+		{
+			name: "same router mounted twice",
+			source: `
+app.use('/v1', book)
+app.use('/v2', book)
+book.get('/:id', handler)
+`,
+			routes: []string{"/v1/:id", "/v2/:id"},
+		},
+		{
+			name: "middleware between prefix and router",
+			source: `
+app.use('/admin', requireAuth, admin)
+admin.get('/users', handler)
+`,
+			routes: []string{"/admin/users"},
+		},
+		{
+			name: "chained route on a mounted router",
+			source: `
+app.use('/book', book)
+book.route('/:id').get(handler)
+`,
+			routes: []string{"/book/:id"},
+		},
+		{
+			name: "middleware without routes adds nothing",
+			source: `
+app.use('/static', staticFiles)
+app.get('/health', handler)
+`,
+			routes: []string{"/health"},
+		},
+		{
+			name: "unmounted receiver keeps its paths",
+			source: `
+app.get('/health', handler)
+orphan.get('/:id', handler)
+`,
+			routes: []string{"/health", "/:id"},
+		},
+		{
+			name: "mount cycle drops the routes",
+			source: `
+a.use('/a', b)
+b.use('/b', a)
+a.get('/:id', handler)
+`,
+			routes: []string{},
+		},
+		{
+			name: "router created by a member of the required package",
+			source: `
+const book = require('express').Router()
+book.get('/:id', handler)
+const app = express()
+app.use('/book', book)
+`,
+			routes: []string{"/book/:id"},
+		},
+		{
+			name: "route chaining split from its receiver",
+			source: `
+const book = express.Router()
+book
+  .route('/:id')
+  .get(handler)
+app.use('/book', book)
+`,
+			routes: []string{"/book/:id"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "app.js")
+			require.NoError(t, os.WriteFile(path, []byte(tt.source), 0o644))
+
+			extractor := NewRouteExtractor()
+			require.NoError(t, extractor.scanFile(t.Context(), path))
+
+			routes, err := extractor.GetHarvestedRoutes(t.Context())
+			require.NoError(t, err)
+			assert.ElementsMatch(t, tt.routes, routes)
+		})
+	}
+}

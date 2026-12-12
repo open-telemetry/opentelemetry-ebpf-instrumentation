@@ -32,6 +32,7 @@ const MaxJSFileScanBytes int64 = 10 * 1024 * 1024
 const (
 	maxNestDecoratorValues = 64
 	maxNestRouteVariants   = 256
+	maxMountPrefixVariants = 256
 	maxJSStatementBytes    = 4 * 1024
 )
 
@@ -86,6 +87,10 @@ type RoutePattern struct {
 	// Version is the NestJS URI version of the route ('2' in /v2/...): from
 	// @Version() on the method, or the version of its @Controller().
 	Version string
+
+	// Receiver is the variable the route was declared on ('book' in
+	// book.get('/')), used to apply the prefixes it is mounted under.
+	Receiver string
 }
 
 // FrameworkPatterns holds regex patterns for different Node.js frameworks
@@ -262,6 +267,7 @@ type RouteExtractor struct {
 	log      *slog.Logger
 	patterns *FrameworkPatterns
 	routes   []RoutePattern
+	mounts   *mountScan
 
 	// nestPrefixes holds the path prefix(es) of the NestJS @Controller()
 	// decorator most recently seen in the file being scanned (plural for the
@@ -315,6 +321,7 @@ func NewRouteExtractor() *RouteExtractor {
 	return &RouteExtractor{
 		patterns: newFrameworkPatterns(),
 		routes:   []RoutePattern{},
+		mounts:   newMountScan(),
 		log:      slog.With("component", "route.harvester.js"),
 	}
 }
@@ -329,12 +336,13 @@ func NewCompiledRouteExtractor() *RouteExtractor {
 }
 
 func (e *RouteExtractor) expressPendingRoute(filePath, line string, lineNum int) bool {
-	if matches := e.patterns.ExpressRoute.FindStringSubmatch(line); len(matches) > 1 {
+	if m := e.patterns.ExpressRoute.FindStringSubmatchIndex(line); m != nil {
 		e.routes = append(e.routes, RoutePattern{
-			Method: "ALL",
-			Path:   matches[1],
-			File:   filePath,
-			Line:   lineNum,
+			Method:   "ALL",
+			Path:     line[m[2]:m[3]],
+			File:     filePath,
+			Line:     lineNum,
+			Receiver: routeReceiver(line, m[0]),
 		})
 		return true
 	}
@@ -342,16 +350,24 @@ func (e *RouteExtractor) expressPendingRoute(filePath, line string, lineNum int)
 }
 
 func (e *RouteExtractor) handleTypicalRoute(filePath, line string, lineNum int) bool {
-	if matches := e.patterns.Typical.FindStringSubmatch(line); len(matches) > 2 {
+	if m := e.patterns.Typical.FindStringSubmatchIndex(line); m != nil {
 		e.routes = append(e.routes, RoutePattern{
-			Method: strings.ToUpper(matches[1]),
-			Path:   matches[2],
-			File:   filePath,
-			Line:   lineNum,
+			Method:   strings.ToUpper(line[m[2]:m[3]]),
+			Path:     line[m[4]:m[5]],
+			File:     filePath,
+			Line:     lineNum,
+			Receiver: routeReceiver(line, m[0]),
 		})
 		return true
 	}
 	return false
+}
+
+// routeReceiver returns the variable a route call whose dot starts at offset
+// dot is made on. The patterns start with the dot rather than capture it, so
+// that the regexp engine can skip to the dots of a long buffered statement.
+func routeReceiver(line string, dot int) string {
+	return jsReceiverBefore(line, len(strings.TrimRight(line[:dot], " \t\n\f\r")))
 }
 
 func (e *RouteExtractor) handleFastifyRoute(filePath, line string, lineNum int) bool {
@@ -908,8 +924,13 @@ func (c *urlPatternCall) consume(text string) int {
 // endOfJSString returns the offset of the closing quote of the string literal
 // that starts at open, or len(s) when the literal does not close in s.
 func endOfJSString(s string, open int) int {
-	quote := s[open]
-	for i := open + 1; i < len(s); i++ {
+	return closingJSQuote(s, open+1, s[open])
+}
+
+// closingJSQuote is endOfJSString for a literal whose text starts at from, such
+// as a template literal continued from a previous line
+func closingJSQuote(s string, from int, quote byte) int {
+	for i := from; i < len(s); i++ {
 		switch s[i] {
 		case '\\':
 			i++
@@ -1315,6 +1336,7 @@ func (e *RouteExtractor) scanFile(ctx context.Context, filePath string) error {
 	lineNum := 0
 	var line string
 	var save string
+	inBlockComment := false
 
 	// NestJS controller prefixes, versions, and buffered decorator stacks
 	// never span files
@@ -1325,6 +1347,7 @@ func (e *RouteExtractor) scanFile(ctx context.Context, filePath string) error {
 	e.nestRouteVariants = 0
 	e.inEnableVersioning = false
 	e.urlPatternCall = nil
+	e.mounts.beginFile(filePath)
 
 	for scanner.Scan() {
 		if err := ctx.Err(); err != nil {
@@ -1332,14 +1355,21 @@ func (e *RouteExtractor) scanFile(ctx context.Context, filePath string) error {
 		}
 
 		lineNum++
-		line = scanner.Text()
-		if line == "" || strings.HasPrefix(line, "//") {
+
+		// comments are skipped even inside a buffered call, so that the code
+		// they quote is not read
+		line, inBlockComment = cutJSBlockComments(scanner.Text(), inBlockComment)
+		physical := strings.TrimSpace(line)
+		if physical == "" || strings.HasPrefix(physical, "//") {
 			continue
 		}
+
 		if strings.Contains(line, ";") {
 			save = ""
 		}
+		fresh := 0
 		if save != "" && len(save)+1+len(line) <= maxJSStatementBytes {
+			fresh = len(save) + 1
 			line = save + "\n" + line
 		}
 		save = ""
@@ -1356,13 +1386,23 @@ func (e *RouteExtractor) scanFile(ctx context.Context, filePath string) error {
 			e.flushNestMethod()
 		}
 
+		// Routers mounted under a prefix, the module bindings that tell where
+		// they come from, and the router the chained calls of the line apply
+		// to. The line still goes through the handlers below, as before.
+		var owner string
+		if !e.compiled {
+			owner = e.mounts.collect(line, fresh)
+		}
+
 		// Check for .route() pattern for chained handlers
 		if e.expressPendingRoute(filePath, line, lineNum) {
+			e.tagRouteOwner(owner)
 			continue
 		}
 
 		// Express/Router, Koa, Fastify Short patterns
 		if e.handleTypicalRoute(filePath, line, lineNum) {
+			e.tagRouteOwner(owner)
 			continue
 		}
 
@@ -1458,8 +1498,34 @@ func (e *RouteExtractor) scanFile(ctx context.Context, filePath string) error {
 	return ctx.Err()
 }
 
+// cutJSBlockComments returns the code of a line that follows the block
+// comments it opens with or closes, and whether a block comment is still open
+// after it
+func cutJSBlockComments(line string, inComment bool) (string, bool) {
+	for {
+		if inComment {
+			end := strings.Index(line, "*/")
+			if end < 0 {
+				return "", true
+			}
+			line = line[end+len("*/"):]
+		}
+
+		rest, opens := strings.CutPrefix(strings.TrimLeft(line, " \t"), "/*")
+		if !opens {
+			return line, false
+		}
+		line, inComment = rest, true
+	}
+}
+
 func hasUnclosedJSCall(line string) bool {
-	depth := 0
+	return jsParenDepth(line, 0) > 0
+}
+
+// jsParenDepth returns the parenthesis depth after line, outside strings,
+// starting from depth
+func jsParenDepth(line string, depth int) int {
 	for i := 0; i < len(line); i++ {
 		switch line[i] {
 		case '\'', '"', '`':
@@ -1467,12 +1533,10 @@ func hasUnclosedJSCall(line string) bool {
 		case '(':
 			depth++
 		case ')':
-			if depth > 0 {
-				depth--
-			}
+			depth = max(depth-1, 0)
 		}
 	}
-	return depth > 0
+	return depth
 }
 
 func (e *RouteExtractor) ScanDirectory(ctx context.Context, root string) error {
@@ -1480,6 +1544,7 @@ func (e *RouteExtractor) ScanDirectory(ctx context.Context, root string) error {
 	if e.compiled {
 		walk = WalkCompiledJSFiles
 	}
+	e.mounts.root = root
 	return walk(ctx, root, func(path string) error {
 		if err := e.scanFile(ctx, path); err != nil {
 			if ctx.Err() != nil {
@@ -1570,6 +1635,7 @@ func (e *RouteExtractor) CleanupRegexPath(path string) string {
 
 func (e *RouteExtractor) GetHarvestedRoutes(ctx context.Context) ([]string, error) {
 	dedup := map[string]struct{}{}
+	mounts := e.newMountGraph()
 
 	for _, r := range e.routes {
 		if err := ctx.Err(); err != nil {
@@ -1604,8 +1670,10 @@ func (e *RouteExtractor) GetHarvestedRoutes(ctx context.Context) ([]string, erro
 				route = joinNestPaths(e.globalPrefix, route)
 			}
 		}
-		if route != "/" {
-			dedup[route] = struct{}{}
+		for _, mounted := range mounts.mountedRoutes(ctx, r, route) {
+			if mounted != "/" {
+				dedup[mounted] = struct{}{}
+			}
 		}
 	}
 

@@ -52,8 +52,7 @@ func testREDMetricsForNodeHTTPLibrary(t *testing.T, url, urlPath, comm, namespac
 	}, testTimeout, 100*time.Millisecond)
 }
 
-func testREDMetricsForNodeHTTPLibraryRoutes(t *testing.T, url, comm, namespace string) {
-	slug := "/users/u"
+func testREDMetricsForNodeHTTPLibraryRoutes(t *testing.T, url, slug, route, comm, namespace string) {
 	// Call 3 times the instrumented service, forcing it to:
 	// - returning a 200 code
 	for i := range 4 {
@@ -70,7 +69,7 @@ func testREDMetricsForNodeHTTPLibraryRoutes(t *testing.T, url, comm, namespace s
 			`http_response_status_code="200",` +
 			`service_namespace="` + namespace + `",` +
 			`service_name="` + comm + `",` +
-			`http_route="/users/:userId"}`)
+			`http_route="` + route + `"}`)
 		require.NoError(ct, err)
 		enoughPromResults(ct, results)
 		val := totalPromCount(ct, results)
@@ -90,7 +89,9 @@ func testREDMetricsJSHTTP(t *testing.T, serviceName string) {
 		t.Run(testCaseURL, func(t *testing.T) {
 			waitForTestComponents(t, testCaseURL)
 			testREDMetricsForNodeHTTPLibrary(t, testCaseURL, "/greeting", serviceName, "integration-test")
-			testREDMetricsForNodeHTTPLibraryRoutes(t, testCaseURL, serviceName, "integration-test")
+			testREDMetricsForNodeHTTPLibraryRoutes(t, testCaseURL, "/users/u", "/users/:userId", serviceName, "integration-test")
+			// a router mounted from another file (books.js) under /books
+			testREDMetricsForNodeHTTPLibraryRoutes(t, testCaseURL, "/books/b", "/books/:bookId", serviceName, "integration-test")
 		})
 	}
 }

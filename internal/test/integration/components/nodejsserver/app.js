@@ -2,6 +2,7 @@ var express = require("express");
 const http = require("http");
 const https = require("https");
 const { trace, SpanKind, SpanStatusCode } = require("@opentelemetry/api");
+const books = require("./books.js");
 var app = express();
 const port = 3030;
 
@@ -112,6 +113,8 @@ app.get("/smoke", (req, res, next) => {
 app.get("/users/:userId", (req, res, next) => {
   res.json("Hello! " + req.params.userId);
 });
+
+app.use("/books", books);
 
 
 app.get("/dist", (req, res, next) => {
