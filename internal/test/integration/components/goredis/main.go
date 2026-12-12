@@ -5,10 +5,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -17,6 +19,20 @@ import (
 func HTTPHandler(log *slog.Logger, echoPort int) http.HandlerFunc {
 	return func(rw http.ResponseWriter, req *http.Request) {
 		log.Debug("received request", "url", req.RequestURI)
+
+		if req.URL.Path == "/pool" {
+			if err := pooledCommands(req); err != nil {
+				http.Error(rw, err.Error(), http.StatusInternalServerError)
+			}
+			return
+		}
+
+		if req.URL.Path == "/pubsub" {
+			if err := pubSub(req); err != nil {
+				http.Error(rw, err.Error(), http.StatusInternalServerError)
+			}
+			return
+		}
 
 		ctx := context.Background()
 		host := "redis:6379"
@@ -66,6 +82,92 @@ func HTTPHandler(log *slog.Logger, echoPort int) http.HandlerFunc {
 		rw.WriteHeader(status)
 		rw.Write([]byte(val))
 	}
+}
+
+func pubSub(req *http.Request) error {
+	ctx, cancel := context.WithTimeout(req.Context(), 10*time.Second)
+	defer cancel()
+
+	protocol, err := strconv.Atoi(req.URL.Query().Get("protocol"))
+	if err != nil || (protocol != 2 && protocol != 3) {
+		return errors.New("protocol must be 2 or 3")
+	}
+
+	client := redis.NewClient(&redis.Options{Addr: "redis:6379", Protocol: protocol, DisableIdentity: true})
+	defer client.Close()
+
+	channel := fmt.Sprintf("obi-pubsub-%d-%s", protocol, req.URL.Query().Get("pattern"))
+	var subscription *redis.PubSub
+	if req.URL.Query().Get("pattern") == "true" {
+		subscription = client.PSubscribe(ctx, channel+"*")
+	} else {
+		subscription = client.Subscribe(ctx, channel)
+	}
+	defer subscription.Close()
+	if _, err := subscription.Receive(ctx); err != nil {
+		return err
+	}
+
+	for i := range 3 {
+		payload := fmt.Sprintf("message-%d", i)
+		count, err := client.Publish(ctx, channel, payload).Result()
+		if err != nil {
+			return err
+		}
+		if count != 1 {
+			return fmt.Errorf("expected one subscriber, got %d", count)
+		}
+		message, err := subscription.ReceiveMessage(ctx)
+		if err != nil {
+			return err
+		}
+		if message.Channel != channel || message.Payload != payload {
+			return fmt.Errorf("unexpected message: %v", message)
+		}
+	}
+	return nil
+}
+
+func pooledCommands(req *http.Request) error {
+	ctx, cancel := context.WithTimeout(req.Context(), 10*time.Second)
+	defer cancel()
+	protocol, err := strconv.Atoi(req.URL.Query().Get("protocol"))
+	if err != nil || (protocol != 2 && protocol != 3) {
+		return errors.New("protocol must be 2 or 3")
+	}
+	client := redis.NewClient(&redis.Options{Addr: "redis:6379", Protocol: protocol, DisableIdentity: true, PoolSize: 1, MaxActiveConns: 1})
+	defer client.Close()
+	if err := client.Ping(ctx).Err(); err != nil {
+		return err
+	}
+	const workers = 8
+	const commandsPerWorker = 32
+	start := make(chan struct{})
+	failures := make(chan error, workers)
+	var group sync.WaitGroup
+	for worker := range workers {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			<-start
+			for command := range commandsPerWorker {
+				payload := fmt.Sprintf("obi-pool-%d-%d-%d", protocol, worker, command)
+				reply, err := client.Echo(ctx, payload).Result()
+				if err != nil {
+					failures <- err
+					return
+				}
+				if reply != payload {
+					failures <- fmt.Errorf("unexpected echo reply: %q", reply)
+					return
+				}
+			}
+		}()
+	}
+	close(start)
+	group.Wait()
+	close(failures)
+	return <-failures
 }
 
 func main() {
