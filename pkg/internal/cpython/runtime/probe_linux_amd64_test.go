@@ -24,6 +24,13 @@ const (
 	testPLTAddress         = uint64(0x1e00)
 )
 
+func TestStrictELFFileOffsetPreservesUnsupportedLayout(t *testing.T) {
+	offset, err := strictELFFileOffset(&elf.File{}, 0x1000)
+	require.Zero(t, offset)
+	require.ErrorIs(t, err, errUnsupportedLayout)
+	require.ErrorContains(t, err, "CPython")
+}
+
 func TestSelectPrivateCollectorSymbol(t *testing.T) {
 	function := func(name string, value uint64) elf.Symbol {
 		return elf.Symbol{Name: name, Info: byte(elf.STT_FUNC), Section: 1, Value: value}
