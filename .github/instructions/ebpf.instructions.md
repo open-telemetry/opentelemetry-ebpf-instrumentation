@@ -39,6 +39,7 @@ Repository-specific eBPF rules:
 
 - Maps that are not explicitly pinned for external use must default to `OBI_PIN_INTERNAL`.
 - Code in `bpf/common/`, `bpf/logger/`, `bpf/maps/`, `bpf/pid/`, and `bpf/shared/` must not include headers from a tracer-specific directory such as `generictracer/`, `gotracer/`, or `tpinjector/`. Tracers include common code, never the reverse. If common code needs something from a tracer, move the shared piece into common. Enforced by `make lint-bpf-includes` (`scripts/lint-bpf-includes.sh`).
+- A map that no program of an object references must not be emitted into that object: keep a map in a header that only its users include. Enforced by `TestGeneratedObjectsHaveNoUnusedMaps`; see `devdocs/bpf-unused-maps.md`.
 - Use `SCRATCH_MEM`, `SCRATCH_MEM_TYPED`, and `SCRATCH_MEM_SIZED` for scratch memory patterns instead of introducing ad hoc temporary buffers.
 - For tail calls, prefer `bpf_tail_call_static(...)`.
 - Define tail call program arrays in the eBPF C code unless there is a clear reason not to.
