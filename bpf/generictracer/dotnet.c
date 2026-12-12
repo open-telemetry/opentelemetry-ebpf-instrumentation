@@ -3,12 +3,15 @@
 
 //go:build obi_bpf_ignore
 
+#define OBI_DOTNET_CONTEXT 1
+
 #include <bpfcore/vmlinux.h>
 #include <bpfcore/bpf_builtins.h>
 #include <bpfcore/bpf_helpers.h>
 #include <bpfcore/bpf_tracing.h>
 #include <bpfcore/utils.h>
 
+#include <common/dotnet_context.h>
 #include <common/event_defs.h>
 #include <common/preempt_guard.h>
 #include <common/scratch_mem.h>
@@ -62,9 +65,15 @@ int GUARDED_PROG(obi_uprobe_dotnet_activity_control, struct pt_regs *, ctx) {
     dotnet_thread_activity_t activity = {.generation = *generation};
     if (bpf_probe_read_user(activity.guid, sizeof(activity.guid), (void *)PT_REGS_PARM2(ctx))) {
         bpf_map_delete_elem(&dotnet_threads, &id);
+        obi_ctx__del(id);
         return 0;
     }
-    bpf_map_update_elem(&dotnet_threads, &id, &activity, BPF_ANY);
+    if (bpf_map_update_elem(&dotnet_threads, &id, &activity, BPF_ANY)) {
+        bpf_map_delete_elem(&dotnet_threads, &id);
+        obi_ctx__del(id);
+        return 0;
+    }
+    dotnet_sync_trace_context(id);
     return 0;
 }
 
@@ -123,5 +132,6 @@ int GUARDED_PROG(obi_uprobe_dotnet_write_event, struct pt_regs *, ctx) {
     }
     parent.tp.ts = bpf_ktime_get_ns();
     bpf_map_update_elem(&dotnet_contexts, &key, &parent, BPF_ANY);
+    dotnet_sync_trace_context(id);
     return 0;
 }

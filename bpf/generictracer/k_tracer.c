@@ -52,6 +52,7 @@
 #include <logger/bpf_dbg.h>
 
 #include <maps/connection_tracker.h>
+#include <maps/dotnet_context.h>
 #include <maps/fd_map.h>
 #include <maps/filter_ports.h>
 #include <maps/fd_to_connection.h>
@@ -1620,6 +1621,7 @@ int GUARDED_PROG(obi_tp_sched_process_exit, void *, ctx) {
     const u64 pid_tgid = bpf_get_current_pid_tgid();
     bpf_map_delete_elem(&node_manual_ctx_shadow, &pid_tgid);
     bpf_map_delete_elem(&rust_threads, &pid_tgid);
+    bpf_map_delete_elem(&dotnet_threads, &pid_tgid);
     // not obi_ctx__del(): the manual span override writes the entry even when
     // trace context population is off
     bpf_map_delete_elem(&traces_ctx_v1, &pid_tgid);

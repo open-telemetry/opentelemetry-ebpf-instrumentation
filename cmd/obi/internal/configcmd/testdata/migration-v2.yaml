@@ -343,6 +343,8 @@ extensions:
                     infer_service_namespace: false
                 rust:
                     enabled: false
+                dotnet:
+                    enabled: false
             network:
                 capture:
                     enabled: false

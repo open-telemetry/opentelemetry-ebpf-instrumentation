@@ -440,7 +440,7 @@ func splitAuthority(authority string) (host string, port int) {
 }
 
 func http2InfoToSpan(info *BPFHTTP2Info, method, path, fullPath, peer, host string, hostPort int, status int, protocol Protocol, authority string) request.Span {
-	return request.Span{
+	span := request.Span{
 		Type:              info.eventType(protocol),
 		ProtoVersion:      request.ProtoVersionHTTP2,
 		Method:            method,
@@ -467,6 +467,10 @@ func http2InfoToSpan(info *BPFHTTP2Info, method, path, fullPath, peer, host stri
 		},
 		RequestAuthority: authority,
 	}
+	if info.RuntimeTrace != 0 {
+		request.SetIgnoreTraces(&span)
+	}
+	return span
 }
 
 // The eBPF kernel side gives us information only if the event type is server or client. We reuse what's

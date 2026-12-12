@@ -117,15 +117,19 @@ static void test_observation_at_close_names_both_cases(void) {
                 "an unsnapshotted record with no traffic at all is still absent");
 }
 
-// The marker takes a former padding byte at the tail, and the snapshot sits with the
-// other u64s where it costs no padding of its own. Assert both, so a later field is not
-// added in the belief the tail has room.
-static void test_struct_grew_by_exactly_the_snapshot(void) {
+// The snapshot stays aligned. The response marker ends the original record;
+// runtime trace selection occupies one additional word.
+static void test_struct_layout(void) {
     assert_true(sizeof(http_info_t) % 8 == 0, "http_info_t stays 8-byte aligned in size");
     assert_true(offsetof(http_info_t, response_bytes_at_request) % sizeof(u64) == 0,
                 "the snapshot is aligned, so it added no padding beyond its own word");
-    assert_true(offsetof(http_info_t, response_observation) + sizeof(u8) == sizeof(http_info_t),
-                "the marker is the record's last byte, in padding that already existed");
+    assert_true(offsetof(http_info_t, response_observation) + sizeof(u8) ==
+                    offsetof(http_info_t, runtime_trace),
+                "runtime selection follows the response marker without a gap");
+    assert_true(offsetof(http_info_t, runtime_trace) % sizeof(u64) == 0,
+                "runtime selection starts the additional word");
+    assert_true(offsetof(http_info_t, runtime_trace) + sizeof(u64) == sizeof(http_info_t),
+                "runtime selection and padding add exactly one word");
 }
 
 // Both outcomes travel the identical path out. Userspace decides what to do with the
@@ -153,7 +157,7 @@ int main(void) {
     test_response_bytes_tolerate_the_fin_byte();
     test_observation_at_close_names_both_cases();
     test_predicates_do_not_notice_which_unobserved_case();
-    test_struct_grew_by_exactly_the_snapshot();
+    test_struct_layout();
 
     if (failed_assertions != 0) {
         printf("%u failed assertions\n", failed_assertions);
