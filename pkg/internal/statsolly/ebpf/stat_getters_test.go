@@ -28,7 +28,7 @@ func TestTCPResetCauseIsOmittedWhenNotInferred(t *testing.T) {
 		{name: "application", stat: resetStat(CodeResetCauseApplication), want: "application"},
 		{name: "timeout", stat: resetStat(CodeResetCauseTimeout), want: "timeout"},
 		{name: "not inferred", stat: resetStat(CodeResetCauseUnknown)},
-		{name: "not a reset", stat: &Stat{Type: StatTypeTCPRetransmit, TCPRetransmit: true}},
+		{name: "not a reset", stat: &Stat{Type: StatTypeTCPRetransmit, TCPRetransmit: &TCPRetransmit{}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.want == "" {
@@ -41,28 +41,40 @@ func TestTCPResetCauseIsOmittedWhenNotInferred(t *testing.T) {
 	}
 }
 
-func TestTCPHandshakeRoleOnTCPIo(t *testing.T) {
+func TestTCPHandshakeRoleOnTCPIoAndRetransmit(t *testing.T) {
 	otelGetter, ok := StatGetters(attr.NetworkTCPHandshakeRole)
 	require.True(t, ok)
 	promGetter, ok := StatStringGetters(attr.NetworkTCPHandshakeRole)
 	require.True(t, ok)
 
-	for _, tc := range []struct {
-		role NetworkTCPHandshakeRoleCode
-		want NetworkTCPHandshakeRoleType
+	for _, st := range []struct {
+		name string
+		stat func(role uint8) *Stat
 	}{
-		{role: CodeRoleClient, want: RoleClient},
-		{role: CodeRoleServer, want: RoleServer},
-		{role: CodeRoleUnknown, want: RoleUnknown},
-	} {
-		t.Run(string(tc.want), func(t *testing.T) {
-			stat := &Stat{
+		{name: "io", stat: func(role uint8) *Stat {
+			return &Stat{
 				Type:  StatTypeTCPIo,
-				TCPIo: &TCPIo{Direction: uint8(CodeDirectionTransmit), Role: uint8(tc.role), Bytes: 100},
+				TCPIo: &TCPIo{Direction: uint8(CodeDirectionTransmit), Role: role, Bytes: 100},
 			}
-			assert.Equal(t, attribute.String(string(attr.NetworkTCPHandshakeRole), string(tc.want)), otelGetter(stat))
-			assert.Equal(t, string(tc.want), promGetter(stat))
-		})
+		}},
+		{name: "retransmit", stat: func(role uint8) *Stat {
+			return &Stat{Type: StatTypeTCPRetransmit, TCPRetransmit: &TCPRetransmit{Role: role}}
+		}},
+	} {
+		for _, tc := range []struct {
+			role NetworkTCPHandshakeRoleCode
+			want NetworkTCPHandshakeRoleType
+		}{
+			{role: CodeRoleClient, want: RoleClient},
+			{role: CodeRoleServer, want: RoleServer},
+			{role: CodeRoleUnknown, want: RoleUnknown},
+		} {
+			t.Run(st.name+"/"+string(tc.want), func(t *testing.T) {
+				stat := st.stat(uint8(tc.role))
+				assert.Equal(t, attribute.String(string(attr.NetworkTCPHandshakeRole), string(tc.want)), otelGetter(stat))
+				assert.Equal(t, string(tc.want), promGetter(stat))
+			})
+		}
 	}
 }
 

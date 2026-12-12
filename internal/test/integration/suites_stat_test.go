@@ -16,8 +16,9 @@ import (
 func TestStat_GoStatMetrics(t *testing.T) {
 	compose, err := docker.ComposeSuite("docker-compose-go-stat-metrics.yml", path.Join(pathOutput, "test-suite-go-stat-metrics.log"))
 	require.NoError(t, err)
-	// the hold connection sends after OBI attached; the other client traffic starts at once
-	compose.Env = append(compose.Env, `TEST_SERVICE_PORTS=8381:8080`, `OTEL_EBPF_CONFIG_SUFFIX=-go-stat-metrics`, `PROM_CONFIG_SUFFIX=-promscrape-otel`, `STAT_HOLD_START_DELAY=30s`)
+	// the hold connection sends after OBI attached; the other client traffic starts at once.
+	// Server retransmits need a dropped client ACK, so the retransmit client connects more often.
+	compose.Env = append(compose.Env, `TEST_SERVICE_PORTS=8381:8080`, `OTEL_EBPF_CONFIG_SUFFIX=-go-stat-metrics`, `PROM_CONFIG_SUFFIX=-promscrape-otel`, `STAT_HOLD_START_DELAY=30s`, `STAT_RETRANSMIT_INTERVAL=200ms`)
 	require.NoError(t, compose.Up())
 	t.Run("Go Stat Metrics TCP RTT tests", testStatMetricsTCPRttGo)
 	t.Run("Go Stat Metrics TCP RTT role after shutdown tests", testStatMetricsTCPRttRoleAfterShutdownGo)

@@ -34,6 +34,7 @@ services:
     image: hatest-testclient-go-stat-metrics
     environment:
       - RETRANSMIT_TARGET_ADDRESS=testserver:8081
+      - RETRANSMIT_INTERVAL=${STAT_RETRANSMIT_INTERVAL:-1s}
     depends_on:
       testserver:
         condition: service_started

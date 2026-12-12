@@ -40,6 +40,7 @@ const (
 	wireFailedConnOffset     = 4
 	wireSuccessfulRoleOffset = 1
 	wireSuccessfulConnOffset = 4
+	wireRetransmitRoleOffset = 1
 	wireRetransmitConnOffset = 4
 	wireTCPIoDirectionOffset = 1
 	wireTCPIoRoleOffset      = 2
@@ -112,7 +113,8 @@ func TestParseStatDecodesEveryEventType(t *testing.T) {
 		wireRetransmitConnOffset,
 		oneZeroPortConn,
 	)
-	retransmitRaw[1], retransmitRaw[2], retransmitRaw[3] = 0xc1, 0xc2, 0xc3
+	retransmitRaw[wireRetransmitRoleOffset] = uint8(ebpf.CodeRoleClient)
+	retransmitRaw[2], retransmitRaw[3] = 0xc2, 0xc3
 	tcpIoRaw := newWireStat(ebpf.StatTypeTCPIo, wireSizeTCPIo, wireTCPIoConnOffset, ipv4Conn)
 	tcpIoRaw[wireTCPIoDirectionOffset] = uint8(ebpf.CodeDirectionTransmit)
 	tcpIoRaw[wireTCPIoRoleOffset] = uint8(ebpf.CodeRoleClient)
@@ -170,9 +172,11 @@ func TestParseStatDecodesEveryEventType(t *testing.T) {
 			name: "TCP retransmit with one zero port",
 			raw:  retransmitRaw,
 			want: &ebpf.Stat{
-				Type:          ebpf.StatTypeTCPRetransmit,
-				TCPRetransmit: true,
-				CommonAttrs:   commonAttrs(oneZeroPortConn),
+				Type: ebpf.StatTypeTCPRetransmit,
+				TCPRetransmit: &ebpf.TCPRetransmit{
+					Role: uint8(ebpf.CodeRoleClient),
+				},
+				CommonAttrs: commonAttrs(oneZeroPortConn),
 			},
 		},
 		{
@@ -269,7 +273,7 @@ func TestTraceLoopForwardsOutputAndClosesOnCancellation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), traceLoopTestTimeout)
 	defer cancel()
 
-	want := []*ebpf.Stat{{Type: ebpf.StatTypeTCPRetransmit, TCPRetransmit: true}}
+	want := []*ebpf.Stat{{Type: ebpf.StatTypeTCPRetransmit, TCPRetransmit: &ebpf.TCPRetransmit{}}}
 	tracer := &RingBufTracer{
 		forward: func(ctx context.Context, out *msg.Queue[[]*ebpf.Stat]) {
 			out.SendCtx(ctx, want)

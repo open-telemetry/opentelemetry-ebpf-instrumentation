@@ -66,7 +66,8 @@ typedef struct tcp_failed_connection {
 
 typedef struct tcp_retransmit {
     u8 flags; // Must be first, we use it to tell what kind of event we have on the ring buffer
-    u8 _pad[3];
+    enum tcp_handshake_role role;
+    u8 _pad[2];
     connection_info_t conn;
 } tcp_retransmit_t;
 
@@ -171,7 +172,7 @@ int obi_stats_tp_inet_sock_set_state_tcp_failed_connection(
     se->conn = conn;
 
     const u8 *role_ptr = bpf_map_lookup_elem(&sock_role, &sk);
-    se->role = failed_connection_role(args->oldstate, role_ptr ? *role_ptr : role_unknown);
+    se->role = handshake_role(args->oldstate, role_ptr ? *role_ptr : role_unknown);
 
     bpf_ringbuf_submit(se, stats_events_flags());
 
@@ -234,6 +235,11 @@ int obi_stats_raw_tp_tcp_retransmit_skb(struct bpf_raw_tracepoint_args *ctx) {
 
     se->flags = k_stat_type_tcp_retransmit;
     se->conn = conn;
+
+    // a SYN resend runs before the handshake stores the role
+    const u8 state = BPF_CORE_READ(sk, __sk_common.skc_state);
+    const u8 *role_ptr = bpf_map_lookup_elem(&sock_role, &sk);
+    se->role = handshake_role(state, role_ptr ? *role_ptr : role_unknown);
 
     bpf_ringbuf_submit(se, stats_events_flags());
 

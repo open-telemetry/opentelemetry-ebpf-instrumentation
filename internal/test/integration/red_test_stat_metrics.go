@@ -156,10 +156,16 @@ func testStatMetricsCIDRGo(t *testing.T) {
 func testStatMetricsTCPRetransmitsGo(t *testing.T) {
 	pq := promtest.Client{HostPort: prometheusHostPort}
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
-		results, err := pq.Query(`obi_stat_tcp_retransmits_total{dst_port="8081"}`)
+		clientResults, err := pq.Query(`obi_stat_tcp_retransmits_total{dst_port="8081",network_tcp_handshake_role="client"}`)
 		require.NoError(ct, err)
-		enoughPromResults(ct, results)
-		assert.Positive(ct, totalPromCount(ct, results))
+		enoughPromResults(ct, clientResults)
+		assert.Positive(ct, totalPromCount(ct, clientResults))
+
+		// the server resends its reply or FIN when the lossy client's ACK is dropped
+		serverResults, err := pq.Query(`obi_stat_tcp_retransmits_total{src_port="8081",network_tcp_handshake_role="server"}`)
+		require.NoError(ct, err)
+		enoughPromResults(ct, serverResults)
+		assert.Positive(ct, totalPromCount(ct, serverResults))
 	}, testTimeout, 100*time.Millisecond)
 }
 

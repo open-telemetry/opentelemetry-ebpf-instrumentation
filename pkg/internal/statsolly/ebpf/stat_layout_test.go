@@ -40,3 +40,12 @@ func TestStatsTCPIoMatchesTheKernelLayout(t *testing.T) {
 	assert.Equal(t, unsafe.Offsetof(generated.Conn), unsafe.Offsetof(mirror.Conn))
 	assert.Equal(t, unsafe.Offsetof(generated.Pid), unsafe.Offsetof(mirror.PID))
 }
+
+func TestStatsTCPRetransmitMatchesTheKernelLayout(t *testing.T) {
+	var mirror StatsTCPRetransmit
+	var generated StatsTcpRetransmitT
+
+	assert.Equal(t, unsafe.Sizeof(generated), unsafe.Sizeof(mirror))
+	assert.Equal(t, unsafe.Offsetof(generated.Role), unsafe.Offsetof(mirror.Role))
+	assert.Equal(t, unsafe.Offsetof(generated.Conn), unsafe.Offsetof(mirror.Conn))
+}

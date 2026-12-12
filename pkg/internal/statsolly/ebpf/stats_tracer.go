@@ -98,7 +98,8 @@ func connRoleUsed(features *export.Features, attrSel *attributes.AttrSelector) b
 	}
 	return (features.StatsTCPRtt() && roleSelected(attributes.StatTCPRtt)) ||
 		(features.StatsTCPFailedConnections() && roleSelected(attributes.StatTCPFailedConnections)) ||
-		(features.StatsTCPIo() && roleSelected(attributes.StatTCPIo))
+		(features.StatsTCPIo() && roleSelected(attributes.StatTCPIo)) ||
+		(features.StatsTCPRetransmits() && roleSelected(attributes.StatTCPRetransmits))
 }
 
 func NewStatsFetcher(cfg *config.EBPFTracer, features *export.Features, selectorCfg *attributes.SelectorConfig) (*StatsFetcher, error) {
