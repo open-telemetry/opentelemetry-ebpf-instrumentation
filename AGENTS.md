@@ -115,6 +115,8 @@ For Markdown-only changes, run `make lint-markdown`.
 
 C code must be formatted and linted before proposing changes. Run `make install-hooks` to install pre-commit hooks that enforce this automatically, or run `make docker-clang-format` and `make docker-clang-tidy` manually to use the same LLVM version as CI (`make clang-format` and `make clang-tidy` use the local tools).
 
+Run `make docker-coccicheck` when changing eBPF code or the Coccinelle rules in `scripts/coccinelle/`; it fails on any match of a rule.
+
 Integration tests live in `internal/test/integration/`:
 
 ```

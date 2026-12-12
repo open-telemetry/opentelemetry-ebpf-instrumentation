@@ -190,6 +190,24 @@ docker-clang-tidy:
 		$(GEN_IMG) \
 		clang-tidy CLANG_TIDY=$(GEN_IMG_LLVM_BIN)/clang-tidy
 
+COCCINELLE_IMG ?= obi-coccinelle
+
+.PHONY: coccicheck
+coccicheck:
+	@echo "### Running Coccinelle checks on eBPF code"
+	@./scripts/coccinelle/check.sh
+
+.PHONY: docker-coccicheck
+docker-coccicheck:
+	@echo "### Running Coccinelle checks in Docker..."
+	@$(OCI_BIN) build -q -t $(COCCINELLE_IMG) - < coccinelle.Dockerfile >/dev/null
+	@$(OCI_BIN) run --rm \
+		$(if $(findstring podman,$(OCI_BIN)),  ,-u "$(DOCKER_USER)") \
+		-v "$(CURDIR):/src:ro,z" \
+		-w /src \
+		$(COCCINELLE_IMG) \
+		./scripts/coccinelle/check.sh
+
 # Golangci-lint reuses the same cache across worktrees, this causes that the "excludes" entries in the
 # .golangci.yml configuration do not match the relative paths from the worktree and linting will fail
 # unless you clean the cache.
