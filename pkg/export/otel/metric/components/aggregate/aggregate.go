@@ -92,7 +92,7 @@ func (b Builder[N]) LastValue() (Measure[N], Remove, ComputeAggregation) {
 // output. The aggregation returned from the returned ComputeAggregation
 // function will always only return values from the previous collection cycle.
 func (b Builder[N]) PrecomputedLastValue() (Measure[N], Remove, ComputeAggregation) {
-	lv := newPrecomputedLastValue[N](b.AggregationLimit, b.resFunc())
+	lv := newPrecomputedLastValue[N](b.Temporality, b.AggregationLimit, b.resFunc())
 	switch b.Temporality {
 	case sdkmetricdata.DeltaTemporality:
 		return b.filter(lv.measure), lv.remove, lv.delta
@@ -104,7 +104,7 @@ func (b Builder[N]) PrecomputedLastValue() (Measure[N], Remove, ComputeAggregati
 // PrecomputedSum returns a sum aggregate function input and output. The
 // arguments passed to the input are expected to be the precomputed sum values.
 func (b Builder[N]) PrecomputedSum(monotonic bool) (Measure[N], Remove, ComputeAggregation) {
-	s := newPrecomputedSum[N](monotonic, b.AggregationLimit, b.resFunc())
+	s := newPrecomputedSum[N](b.Temporality, monotonic, b.AggregationLimit, b.resFunc())
 	switch b.Temporality {
 	case sdkmetricdata.DeltaTemporality:
 		return b.filter(s.measure), s.remove, s.delta
