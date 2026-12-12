@@ -238,9 +238,9 @@ func (i *JavaInjector) NewExecutable(ctx context.Context, target InjectionTarget
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
-	// We need to call cleanup here even though init may not have
+	// We need to call Terminate here even though init may not have
 	// happened, to ensure the case when the JVM never responds and
-	// we've terminated with a timeout. Cleanup() is idempotent.
+	// we've terminated with a timeout. Terminate() is idempotent.
 	defer func() {
 		if err := attacher.Terminate(); err != nil {
 			i.log.Warn("error on JVM attach cleanup", "error", err)
