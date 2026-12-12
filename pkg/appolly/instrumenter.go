@@ -322,9 +322,6 @@ func setupMetricsSubPipeline(
 }
 
 func (gb *graphFunctions) buildGraph(ctx context.Context) (*Instrumenter, error) {
-	// setting explicitly some configuration properties that are needed by their
-	// respective node providers
-
 	grp, err := gb.builder.Instance(ctx)
 	if err != nil {
 		return nil, err
