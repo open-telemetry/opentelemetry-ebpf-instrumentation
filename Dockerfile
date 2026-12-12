@@ -74,6 +74,7 @@ COPY internal/goversion/ internal/goversion/
 COPY internal/config/ internal/config/
 COPY internal/dwarfutil/ internal/dwarfutil/
 COPY internal/rustabi/ internal/rustabi/
+COPY internal/third_party/legacyglob/ internal/third_party/legacyglob/
 COPY pkg/ pkg/
 COPY Makefile ./
 COPY --from=javaagent-builder /build/build/obi-java-agent.jar /src/pkg/internal/java/embedded/obi-java-agent.jar

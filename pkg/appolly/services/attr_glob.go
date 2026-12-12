@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"iter"
 
-	"github.com/gobwas/glob"
 	"github.com/invopop/jsonschema"
 	orderedmap "github.com/wk8/go-ordered-map/v2"
 
+	glob "go.opentelemetry.io/obi/internal/third_party/legacyglob"
 	"go.opentelemetry.io/obi/pkg/appolly/app"
 	"go.opentelemetry.io/obi/pkg/export/otel/perapp"
 )
@@ -132,11 +132,11 @@ type GlobAttributes struct {
 	Metrics perapp.SvcMetricsConfig `yaml:"metrics" env:"-"`
 }
 
-// GlobAttr provides a YAML handler for glob.Pattern so the type can be parsed from YAML or environment variables
+// GlobAttr provides a YAML handler for glob.Glob so the type can be parsed from YAML or environment variables
 type GlobAttr struct {
 	// str is kept for debugging/printing purposes
 	str  string
-	glob *glob.Pattern
+	glob glob.Glob
 }
 
 func (GlobAttr) JSONSchema() *jsonschema.Schema {
