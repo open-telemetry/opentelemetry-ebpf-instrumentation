@@ -172,11 +172,10 @@ func TestParseStatDecodesEveryEventType(t *testing.T) {
 			name: "TCP retransmit with one zero port",
 			raw:  retransmitRaw,
 			want: &ebpf.Stat{
-				Type: ebpf.StatTypeTCPRetransmit,
-				TCPRetransmit: &ebpf.TCPRetransmit{
-					Role: uint8(ebpf.CodeRoleClient),
-				},
-				CommonAttrs: commonAttrs(oneZeroPortConn),
+				Type:              ebpf.StatTypeTCPRetransmit,
+				TCPRetransmit:     true,
+				TCPRetransmitRole: uint8(ebpf.CodeRoleClient),
+				CommonAttrs:       commonAttrs(oneZeroPortConn),
 			},
 		},
 		{
@@ -273,7 +272,7 @@ func TestTraceLoopForwardsOutputAndClosesOnCancellation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), traceLoopTestTimeout)
 	defer cancel()
 
-	want := []*ebpf.Stat{{Type: ebpf.StatTypeTCPRetransmit, TCPRetransmit: &ebpf.TCPRetransmit{}}}
+	want := []*ebpf.Stat{{Type: ebpf.StatTypeTCPRetransmit, TCPRetransmit: true}}
 	tracer := &RingBufTracer{
 		forward: func(ctx context.Context, out *msg.Queue[[]*ebpf.Stat]) {
 			out.SendCtx(ctx, want)

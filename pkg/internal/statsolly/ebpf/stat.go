@@ -109,7 +109,8 @@ type Stat struct {
 	TCPRtt                  *TCPRtt                  `json:"-"`
 	TCPFailedConnection     *TCPFailedConnection     `json:"-"`
 	TCPSuccessfulConnection *TCPSuccessfulConnection `json:"-"`
-	TCPRetransmit           *TCPRetransmit           `json:"-"`
+	TCPRetransmit           bool                     `json:"-"`
+	TCPRetransmitRole       uint8                    `json:"-"`
 	TCPIo                   *TCPIo                   `json:"-"`
 	TCPReset                *TCPReset                `json:"-"`
 
@@ -128,10 +129,6 @@ type TCPFailedConnection struct {
 }
 
 type TCPSuccessfulConnection struct {
-	Role uint8 `json:"role"`
-}
-
-type TCPRetransmit struct {
 	Role uint8 `json:"role"`
 }
 

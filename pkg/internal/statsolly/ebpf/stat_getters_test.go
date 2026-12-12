@@ -28,7 +28,7 @@ func TestTCPResetCauseIsOmittedWhenNotInferred(t *testing.T) {
 		{name: "application", stat: resetStat(CodeResetCauseApplication), want: "application"},
 		{name: "timeout", stat: resetStat(CodeResetCauseTimeout), want: "timeout"},
 		{name: "not inferred", stat: resetStat(CodeResetCauseUnknown)},
-		{name: "not a reset", stat: &Stat{Type: StatTypeTCPRetransmit, TCPRetransmit: &TCPRetransmit{}}},
+		{name: "not a reset", stat: &Stat{Type: StatTypeTCPRetransmit, TCPRetransmit: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.want == "" {
@@ -58,7 +58,7 @@ func TestTCPHandshakeRoleOnTCPIoAndRetransmit(t *testing.T) {
 			}
 		}},
 		{name: "retransmit", stat: func(role uint8) *Stat {
-			return &Stat{Type: StatTypeTCPRetransmit, TCPRetransmit: &TCPRetransmit{Role: role}}
+			return &Stat{Type: StatTypeTCPRetransmit, TCPRetransmit: true, TCPRetransmitRole: role}
 		}},
 	} {
 		for _, tc := range []struct {

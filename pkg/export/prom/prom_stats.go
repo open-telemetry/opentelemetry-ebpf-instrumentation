@@ -250,7 +250,7 @@ func (r *statMetricsReporter) observeTCPSuccessfulConnections(stat *ebpf.Stat) b
 }
 
 func (r *statMetricsReporter) observeTCPRetransmits(stat *ebpf.Stat) bool {
-	if r.tcpRetransmits == nil || stat.TCPRetransmit == nil {
+	if r.tcpRetransmits == nil || !stat.TCPRetransmit {
 		return false
 	}
 	r.tcpRetransmits.WithLabelValues(labelValues(stat, r.tcpRetransmitsAttrs)...).
