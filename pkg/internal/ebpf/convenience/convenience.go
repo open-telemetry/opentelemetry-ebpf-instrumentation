@@ -81,6 +81,9 @@ func ResolveMaps(spec *ebpf.CollectionSpec, sharedMaps map[string]*ebpf.Map, mu 
 // - sharedMaps: map store for PinInternal maps, shared across specs within the same agent
 // - pinPath: bpffs pin path for PinByName maps (empty string to skip)
 // - cache: optional kernel BTF cache shared across loads (may be nil)
+//
+// LoadSpec records the IDs of the programs it loads (see LoadedProgramIDs): the internal
+// BPF metrics report only programs loaded through it.
 func LoadSpec(spec *ebpf.CollectionSpec, objects any, constants map[string]any, sharedMaps map[string]*ebpf.Map, mu *sync.Mutex, pinPath string, cache *btf.Cache) error {
 	if constants != nil {
 		if err := RewriteConstants(spec, constants); err != nil {
@@ -100,6 +103,8 @@ func LoadSpec(spec *ebpf.CollectionSpec, objects any, constants map[string]any, 
 	if err := spec.LoadAndAssign(objects, collOpts); err != nil {
 		return fmt.Errorf("loading and assigning BPF objects: %w", err)
 	}
+
+	recordLoadedPrograms(objects)
 
 	return nil
 }

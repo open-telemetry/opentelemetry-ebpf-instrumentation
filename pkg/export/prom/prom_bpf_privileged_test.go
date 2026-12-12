@@ -11,6 +11,7 @@ import (
 	"os"
 	"runtime"
 	"runtime/debug"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,10 +19,10 @@ import (
 	"github.com/cilium/ebpf/asm"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
-	"golang.org/x/sys/unix"
 
 	"go.opentelemetry.io/obi/pkg/export/imetrics"
 	"go.opentelemetry.io/obi/pkg/export/otel/perapp"
+	ebpfconvenience "go.opentelemetry.io/obi/pkg/internal/ebpf/convenience"
 	"go.opentelemetry.io/obi/pkg/pipe/global"
 )
 
@@ -88,61 +89,37 @@ func TestGetProbeMetricsReportsAllProgramTypes(t *testing.T) {
 	requireProbeMetric(t, metrics, iterID, ebpf.Tracing, "metric_iter")
 }
 
-func TestInternalCollectorReportsOnlyOwnedPrograms(t *testing.T) {
+func TestInternalCollectorReportsOnlyProgramsLoadedThroughLoadSpec(t *testing.T) {
 	collector := newPrivilegedInternalCollector(t)
-	programs := loadTestPrograms(t, 2, ebpf.SocketFilter)
-	ownedID := programID(t, programs[0])
-	otherID := programID(t, programs[1])
-
-	fdinfoDir := t.TempDir()
-	writeFDInfo(t, fdinfoDir, map[string]string{
-		"3": fmt.Sprintf("pos:\t0\nflags:\t02000002\nprog_id:\t%d\n", ownedID),
-	})
-	collector.fdinfoDir = fdinfoDir
+	ownedID := programID(t, loadOwnedProgram(t, socketFilterSpec("metric_owned")))
+	// Held by this process like the eBPF profiler's programs in a Collector, but not
+	// loaded through LoadSpec.
+	otherID := programID(t, loadTestPrograms(t, 1, ebpf.SocketFilter)[0])
 
 	metrics := collector.getProbeMetrics()
 
-	requireProbeMetric(t, metrics, ownedID, ebpf.SocketFilter, "metric_0")
+	requireProbeMetric(t, metrics, ownedID, ebpf.SocketFilter, "metric_owned")
 	requireNoProbeMetric(t, metrics, otherID)
 }
 
-func TestInternalCollectorFindsOwnedProgramsInProcFS(t *testing.T) {
+func TestInternalCollectorForgetsClosedPrograms(t *testing.T) {
 	collector := newPrivilegedInternalCollector(t)
-	program := loadTestPrograms(t, 1, ebpf.SocketFilter)[0]
+	program := loadOwnedProgram(t, socketFilterSpec("metric_owned"))
 	id := programID(t, program)
+	requireProbeMetric(t, collector.getProbeMetrics(), id, ebpf.SocketFilter, "metric_owned")
 
-	requireProbeMetric(t, collector.getProbeMetrics(), id, ebpf.SocketFilter, "metric_0")
-}
+	require.NoError(t, program.Close())
+	requireNoProbeMetric(t, collector.getProbeMetrics(), id)
 
-func TestInternalCollectorIgnoresProgramsOpenedByNodeWalk(t *testing.T) {
-	node := newPrivilegedTestCollector(t)
-	internal := newPrivilegedInternalCollector(t)
-	unownedID := loadUnownedProgram(t)
-	requireProbeMetric(t, node.getProbeMetrics(), unownedID, ebpf.SocketFilter, "metric_unowned")
-
-	ctx, cancel := context.WithCancel(t.Context())
-	walking := make(chan struct{})
-	go func() {
-		defer close(walking)
-		for ctx.Err() == nil {
-			node.getProbeMetrics()
-		}
-	}()
-	t.Cleanup(func() {
-		cancel()
-		<-walking
-	})
-
-	// This process holds no program descriptor of its own, so any program reported here
-	// was opened by the node walk.
-	for range 500 {
-		require.Empty(t, internal.getProbeMetrics())
-	}
+	require.NotContains(t, ebpfconvenience.LoadedProgramIDs(), id)
+	collector.getProbeMetrics()
+	require.NotContains(t, collector.programCache, id)
+	require.NotContains(t, collector.progs, id)
 }
 
 func TestInternalCollectorReportsIterators(t *testing.T) {
 	collector := newPrivilegedInternalCollector(t)
-	id := programID(t, loadIterProgram(t))
+	id := programID(t, loadOwnedProgram(t, iterSpec()))
 
 	requireProbeMetric(t, collector.getProbeMetrics(), id, ebpf.Tracing, "metric_iter")
 }
@@ -158,7 +135,7 @@ func TestCollectorShutdownClearsState(t *testing.T) {
 		&PrometheusConfig{},
 		&perapp.GlobalMetricsConfig{},
 	)
-	program := loadTestPrograms(t, 1, ebpf.SocketFilter)[0]
+	program := loadOwnedProgram(t, socketFilterSpec("metric_owned"))
 	id := programID(t, program)
 	loadTestMaps(t, 1, ebpf.LRUHash, 1)
 
@@ -299,42 +276,47 @@ func loadTestPrograms(tb testing.TB, count int, programType ebpf.ProgramType) []
 	return programs
 }
 
-// loadUnownedProgram returns the ID of a program this process holds no descriptor for: a
-// socket keeps it loaded after its program descriptor is closed.
-func loadUnownedProgram(tb testing.TB) ebpf.ProgramID {
+// loadOwnedProgram loads a program the way OBI's tracers do, so the registry records it.
+func loadOwnedProgram(tb testing.TB, spec *ebpf.ProgramSpec) *ebpf.Program {
 	tb.Helper()
 
-	program, err := ebpf.NewProgram(&ebpf.ProgramSpec{
-		Name:         "metric_unowned",
+	var objects struct {
+		Program *ebpf.Program `ebpf:"owned"`
+	}
+	collection := &ebpf.CollectionSpec{Programs: map[string]*ebpf.ProgramSpec{"owned": spec}}
+	var mu sync.Mutex
+	require.NoError(tb, ebpfconvenience.LoadSpec(collection, &objects, nil, map[string]*ebpf.Map{}, &mu, "", nil))
+	tb.Cleanup(func() {
+		_ = objects.Program.Close()
+	})
+
+	return objects.Program
+}
+
+func socketFilterSpec(name string) *ebpf.ProgramSpec {
+	return &ebpf.ProgramSpec{
+		Name:         name,
 		Type:         ebpf.SocketFilter,
 		License:      "Dual MIT/GPL",
 		Instructions: asm.Instructions{asm.Mov.Imm(asm.R0, 0), asm.Return()},
-	})
-	require.NoError(tb, err)
-	id := programID(tb, program)
-
-	socket, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM, 0)
-	require.NoError(tb, err)
-	tb.Cleanup(func() {
-		_ = unix.Close(socket)
-	})
-	require.NoError(tb, unix.SetsockoptInt(socket, unix.SOL_SOCKET, unix.SO_ATTACH_BPF, program.FD()))
-	require.NoError(tb, program.Close())
-
-	return id
+	}
 }
 
-func loadIterProgram(tb testing.TB) *ebpf.Program {
-	tb.Helper()
-
-	program, err := ebpf.NewProgram(&ebpf.ProgramSpec{
+func iterSpec() *ebpf.ProgramSpec {
+	return &ebpf.ProgramSpec{
 		Name:         "metric_iter",
 		Type:         ebpf.Tracing,
 		AttachType:   ebpf.AttachTraceIter,
 		AttachTo:     "bpf_map",
 		License:      "Dual MIT/GPL",
 		Instructions: asm.Instructions{asm.Mov.Imm(asm.R0, 0), asm.Return()},
-	})
+	}
+}
+
+func loadIterProgram(tb testing.TB) *ebpf.Program {
+	tb.Helper()
+
+	program, err := ebpf.NewProgram(iterSpec())
 	require.NoError(tb, err)
 	tb.Cleanup(func() {
 		_ = program.Close()

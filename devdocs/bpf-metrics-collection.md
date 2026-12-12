@@ -10,12 +10,15 @@ Which programs the collector covers depends on the
   kernel's complete program ID namespace from the beginning, so it captures all
   existing programs, including programs that were not loaded by OBI. A later
   collection also discovers programs loaded after the collector started.
-- The internal collector describes OBI. It reports only the programs OBI holds
-  a file descriptor for, directly or through a link, as listed in
-  `/proc/self/fdinfo`. These are the descriptors of the whole process: when
-  OBI runs as a Collector receiver, the internal collector also reports the
-  programs of other components in the same Collector, such as the eBPF
-  profiler.
+- The internal collector describes OBI. It reports only the programs loaded
+  through `ebpfconvenience.LoadSpec`, which records their IDs when it loads
+  them. When OBI runs as a Collector receiver with a v1 configuration, programs
+  of other components in the same Collector, such as the eBPF profiler, are not
+  reported. The record is shared by the process: when one Collector runs
+  several OBI receivers, each internal collector reports the programs of all of
+  them. Short-lived programs that OBI loads directly to probe kernel features
+  are not reported either. A new OBI loader must use `LoadSpec` for its
+  programs to be reported.
 
 Map metrics are host-wide on both paths.
 
@@ -28,9 +31,9 @@ series then follows the number of containers on the node, and a restarted
 container appears under a new program ID.
 
 The internal collector does not list programs that only an OBI program array
-keeps alive, such as the `uprobe_multi` copies of tail-call targets: the loader
-places them in the array and keeps no descriptor for them. As tail-call targets
-they never count executions, so the internal metrics lose no data.
+keeps alive, such as the `uprobe_multi` copies of tail-call targets: `LoadSpec`
+records only the programs it assigns to the loader's objects. As tail-call
+targets they never count executions, so the internal metrics lose no data.
 
 The collector reports entry counts only for `LRUHash` maps. Other map types are
 still encountered during the host-wide walks, but they are not emitted as
@@ -47,10 +50,7 @@ BPF metrics can be collected through either of these paths:
   configured internal reporter exports the collected values through
   Prometheus or OpenTelemetry.
 
-If both paths are active, each path owns a separate collector. Their program
-walks never overlap: the Prometheus walk briefly holds descriptors of programs
-OBI did not load, and the internal collector must not read them from
-`/proc/self/fdinfo` as OBI's own.
+If both paths are active, each path owns a separate collector.
 
 ### Prometheus collector metrics
 
@@ -83,10 +83,18 @@ cannot drift apart.
 
 The collector enables kernel BPF runtime statistics for its lifetime so that
 accounting continues between collections. Each collection lists the program
-IDs of its path and reads `Stats()` from every reported program. Metadata is
-cached when a program is first observed. Each reported program is opened
-temporarily to read its statistics and closed before collection continues, so
-each Prometheus collection opens every program on the node once.
+IDs of its path and reads `Stats()` from every reported program. An ID leaves
+the `LoadSpec` record once the kernel no longer has the program: the internal
+collector drops it when it fails to open the program, and `LoadSpec` drops
+every such ID when it loads new programs. A Collector receiver that restarts
+OBI in the same process therefore keeps no programs of the previous run, once
+that run has closed them. Enabling the statistics and opening a program by ID
+need `CAP_SYS_ADMIN`. When listing program IDs fails with `EPERM`, such as
+without that capability, `LoadSpec` stops recording programs and the internal
+collector reports none. Metadata is cached when a program is first observed.
+Each reported program is opened temporarily to read its statistics and closed
+before collection continues, so each Prometheus collection opens every program
+on the node once.
 
 The kernel accounts executions and runtime only to the program it enters. A
 program reached through a tail call keeps zero executions, and its runtime is
