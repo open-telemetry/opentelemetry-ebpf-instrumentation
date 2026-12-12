@@ -14,6 +14,9 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"go.opentelemetry.io/otel/attribute"
+	semconv "go.opentelemetry.io/otel/semconv/v1.41.0"
+
 	"go.opentelemetry.io/obi/pkg/export/attributes"
 	"go.opentelemetry.io/obi/pkg/export/otel"
 	"go.opentelemetry.io/obi/pkg/export/prom"
@@ -21,8 +24,10 @@ import (
 	"go.opentelemetry.io/obi/pkg/internal/gpuolly/sysfs"
 	"go.opentelemetry.io/obi/pkg/internal/nvml"
 	"go.opentelemetry.io/obi/pkg/internal/nvml/sample"
+	"go.opentelemetry.io/obi/pkg/metadata"
 	"go.opentelemetry.io/obi/pkg/obi"
 	"go.opentelemetry.io/obi/pkg/pipe/global"
+	"go.opentelemetry.io/obi/pkg/transform"
 )
 
 const (
@@ -60,7 +65,10 @@ func Run(ctx context.Context, ctxInfo *global.ContextInfo, cfg *obi.Config) erro
 
 	g, ctx := errgroup.WithContext(ctx)
 	if cfg.OTELMetrics.EndpointEnabled() {
-		g.Go(func() error { return otel.ReportGPUMetrics(ctx, ctxInfo, &cfg.OTELMetrics, selectorCfg, snapshot) })
+		g.Go(func() error {
+			nodeAttrs := kubeNodeAttributes(ctx, ctxInfo, cfg)
+			return otel.ReportGPUMetrics(ctx, ctxInfo, &cfg.OTELMetrics, selectorCfg, snapshot, nodeAttrs)
+		})
 	}
 	if cfg.Prometheus.EndpointEnabled() {
 		g.Go(func() error { return prom.ReportGPUMetrics(ctx, ctxInfo, &cfg.Prometheus, selectorCfg, snapshot) })
@@ -87,6 +95,28 @@ func Run(ctx context.Context, ctxInfo *global.ContextInfo, cfg *obi.Config) erro
 	})
 
 	return g.Wait()
+}
+
+// kubeNodeAttributes returns the cluster and node of the GPUs. A GPU is shared
+// by the pods of its node, so it carries no pod, namespace or service.
+func kubeNodeAttributes(ctx context.Context, ctxInfo *global.ContextInfo, cfg *obi.Config) []attribute.KeyValue {
+	if !ctxInfo.K8sInformer.IsKubeEnabled() {
+		return nil
+	}
+
+	var attrs []attribute.KeyValue
+	if nodeName, err := ctxInfo.K8sInformer.CurrentNodeName(ctx); err != nil {
+		alog().Warn("can't get the Kubernetes node, the GPU device metrics will not carry k8s.node.name", "error", err)
+	} else {
+		attrs = append(attrs, semconv.K8SNodeName(nodeName))
+	}
+
+	provider := &metadata.MetadataProvider{K8sInformer: ctxInfo.K8sInformer, CloudMetadata: cfg.CloudMetadata}
+	if clusterName := transform.KubeClusterNameWithMetadataProvider(ctx, &cfg.Attributes.Kubernetes, provider); clusterName != "" {
+		attrs = append(attrs, semconv.K8SClusterName(clusterName))
+	}
+
+	return attrs
 }
 
 // sampleSysfs keeps the readings of the AMD and Intel GPUs up to date until ctx is done.
