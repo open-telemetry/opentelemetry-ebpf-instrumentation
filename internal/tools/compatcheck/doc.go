@@ -13,6 +13,7 @@
 // Usage:
 //
 //	compatcheck -target upstream/main -report compatibility.json
+//	compatcheck -command-inputs -target upstream/main -report command-inputs.json
 //
 // The candidate is the current working tree, including local edits. Use -repo to
 // select another working tree. The target is a Git revision (default: HEAD).
@@ -57,6 +58,18 @@
 // The executable exits 0 when the PR or requested release assessment passes,
 // 1 for incompatibilities or additions in a proposed patch, and 2 for invalid
 // inputs or an incomplete assessment.
+//
+// With -command-inputs, the same release verification and attribution compare
+// standard flag registrations and direct os.Getenv/os.LookupEnv calls for OTEL_*
+// names under cmd/obi and cmd/k8s-cache instead of Go APIs. FlagSet names identify
+// subcommand flag groups; command dispatch is not analyzed. Names and constant
+// defaults are resolved with Go type information. Unsupported registrations,
+// nonconstant inputs, and empty command captures make extraction incomplete.
+// Removals require a major release; optional additions require a minor release.
+// Changed flag types or defaults require invocation compatibility review.
+// input_captures records released, target, and candidate declaration counts.
+// Configuration-backed environment tags, accepted values, precedence, output,
+// exit codes, and other CLI behavior remain outside this advisory check.
 //
 // Static type comparisons do not validate runtime behavior, ABI layout, dependency
 // import/version conflicts, or non-Go policy surfaces.

@@ -91,7 +91,7 @@ jobs:
           artifact-name: bpf-base-${{ github.run_id }}
 
   go-api:
-    name: Go API (${{ matrix.arch }}, advisory)
+    name: Go API and command inputs (${{ matrix.arch }}, advisory)
     needs: [generate-bpf, generate-target-bpf, release-metadata]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
@@ -171,12 +171,37 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: bash scripts/compatibility-summary.sh
 
+      - name: Compare command input declarations
+        id: command-inputs
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          COMPAT_COMMAND_INPUTS: "true"
+          COMPAT_RELEASE_METADATA: ${{ github.workspace }}/testoutput/compatibility-metadata/release-metadata.json
+          COMPAT_TARGET: ${{ needs.generate-bpf.outputs.target_sha }}
+          COMPAT_TARGET_BPF: ${{ runner.temp }}/compatibility-target-bpf
+          COMPAT_ARCH: ${{ matrix.arch }}
+          COMPAT_REPORT: testoutput/command-inputs.json
+        run: |
+          rm -f testoutput/command-inputs.json
+          make check-compat
+
+      - name: Summarize command input result
+        if: always()
+        env:
+          COMPARE_OUTCOME: ${{ steps.command-inputs.outcome }}
+          ARCH: ${{ matrix.arch }}
+          COMPAT_COMMAND_INPUTS: "true"
+        run: bash scripts/compatibility-summary.sh testoutput/command-inputs.json
+
       - name: Upload comparison report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: compatibility-go-api-${{ matrix.arch }}-${{ github.run_id }}
-          path: testoutput/compatibility.json
+          name: compatibility-${{ matrix.arch }}-${{ github.run_id }}
+          path: |
+            testoutput/compatibility.json
+            testoutput/command-inputs.json
           if-no-files-found: warn
           retention-days: 14
 
