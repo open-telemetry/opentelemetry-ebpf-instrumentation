@@ -167,6 +167,13 @@ func requestTime(isResponse bool, startTime int64, endTime int64) int64 {
 }
 
 func ProcessMongoEvent(buf []uint8, startTime int64, endTime int64, connInfo BpfConnectionInfoT, requests PendingMongoDBRequests) (*MongoRequestValue, bool, error) {
+	return processMongoEvent(buf, startTime, endTime, connInfo, requests, false)
+}
+
+// processMongoEvent parses a MongoDB wire message and correlates requests
+// and responses. If metadataOnly is true, it retains only the scalar BSON fields
+// needed for telemetry.
+func processMongoEvent(buf []uint8, startTime int64, endTime int64, connInfo BpfConnectionInfoT, requests PendingMongoDBRequests, metadataOnly bool) (*MongoRequestValue, bool, error) {
 	if len(buf) < msgHeaderSize {
 		return nil, false, errMongoPacketTooShortForHeader
 	}
@@ -200,7 +207,7 @@ func ProcessMongoEvent(buf []uint8, startTime int64, endTime int64, connInfo Bpf
 		// If this is a response and there are no more sections to come, we can finalize the request
 		return inFlightRequest, false, nil
 	}
-	pendingRequest, moreToCome, err = parseMongoMessage(buf, *header, time, isResponse, inFlightRequest, partialCapture)
+	pendingRequest, moreToCome, err = parseMongoMessage(buf, *header, time, isResponse, inFlightRequest, partialCapture, metadataOnly)
 	if err != nil {
 		return nil, false, errMongoFailedToParseResponse
 	}
@@ -216,10 +223,10 @@ func ProcessMongoEvent(buf []uint8, startTime int64, endTime int64, connInfo Bpf
 	return nil, true, nil
 }
 
-func parseMongoMessage(buf []uint8, hdr msgHeader, time int64, isResponse bool, pendingRequest *MongoRequestValue, partialCapture bool) (*MongoRequestValue, bool, error) {
+func parseMongoMessage(buf []uint8, hdr msgHeader, time int64, isResponse bool, pendingRequest *MongoRequestValue, partialCapture, metadataOnly bool) (*MongoRequestValue, bool, error) {
 	switch hdr.OpCode {
 	case opMsg:
-		return parseOpMessage(buf, time, isResponse, pendingRequest, partialCapture)
+		return parseOpMessage(buf, time, isResponse, pendingRequest, partialCapture, metadataOnly)
 	default:
 		return nil, false, errMongoUnsupportedOpCode
 	}
@@ -283,7 +290,7 @@ func addSectionToMessage(isResponse bool, pendingRequest *MongoRequestValue, sec
 // +------------+-------------+------------------+
 // |    16B      |     4B      |     ?     | optional 4B |
 // +------------+-------------+------------------+
-func parseOpMessage(buf []uint8, time int64, isResponse bool, pendingRequest *MongoRequestValue, partialCapture bool) (*MongoRequestValue, bool, error) {
+func parseOpMessage(buf []uint8, time int64, isResponse bool, pendingRequest *MongoRequestValue, partialCapture, metadataOnly bool) (*MongoRequestValue, bool, error) {
 	if len(buf) < msgHeaderSize+int32Size {
 		return nil, false, errMongoPacketTooShortForFlagBits
 	}
@@ -297,7 +304,7 @@ func parseOpMessage(buf []uint8, time int64, isResponse bool, pendingRequest *Mo
 	if err != nil {
 		return nil, false, err
 	}
-	sections, err := parseSections(buf[msgHeaderSize+int32Size:], partialCapture)
+	sections, err := parseSections(buf[msgHeaderSize+int32Size:], partialCapture, metadataOnly)
 	if err != nil {
 		return nil, false, errMongoFailedToParseSections
 	}
@@ -311,7 +318,7 @@ func parseOpMessage(buf []uint8, time int64, isResponse bool, pendingRequest *Mo
 	return pendingRequest, moreToCome, nil
 }
 
-func parseSections(buf []uint8, partialCapture bool) ([]mongoSection, error) {
+func parseSections(buf []uint8, partialCapture, metadataOnly bool) ([]mongoSection, error) {
 	offSet := 0
 	var sections []mongoSection
 	for offSet < len(buf) {
@@ -325,7 +332,7 @@ func parseSections(buf []uint8, partialCapture bool) ([]mongoSection, error) {
 		switch sectionType {
 		// https://www.mongodb.com/docs/manual/reference/mongodb-wire-protocol/#kind-0--body
 		case sectionTypeBody:
-			doc, bodyLength, err := parseBodySection(buf[offSet:], partialCapture)
+			doc, bodyLength, err := parseBodySection(buf[offSet:], partialCapture, metadataOnly)
 			if err != nil {
 				return nil, err
 			}
@@ -358,7 +365,7 @@ func parseSections(buf []uint8, partialCapture bool) ([]mongoSection, error) {
 	return sections, nil
 }
 
-func parseBodySection(buf []byte, partialCapture bool) (bson.D, int, error) {
+func parseBodySection(buf []byte, partialCapture, metadataOnly bool) (bson.D, int, error) {
 	if len(buf) < int32Size {
 		return nil, 0, errMongoInvalidBSONLength
 	}
@@ -371,10 +378,19 @@ func parseBodySection(buf []byte, partialCapture bool) (bson.D, int, error) {
 		if !partialCapture {
 			return nil, 0, errMongoInvalidBSONLength
 		}
+		if metadataOnly {
+			return mongoBodyMetadata(buf[int32Size:]), len(buf), nil
+		}
 		return parseLeadingElements(buf[int32Size:]), len(buf), nil
 	}
 
 	bodyData := buf[:bodyLength]
+	if metadataOnly {
+		if err := bsoncore.Document(bodyData).Validate(); err != nil {
+			return bson.D{}, bodyLength, nil
+		}
+		return mongoBodyMetadata(bodyData[int32Size : bodyLength-1]), bodyLength, nil
+	}
 	var doc bson.D
 	err := bson.Unmarshal(bodyData, &doc)
 	if err != nil {
@@ -440,11 +456,11 @@ func mongoInfoFromEvent(event *TCPRequestInfo, requestBuffer *largebuf.LargeBuff
 	respRaw := responseBuffer.UnsafeView()
 	var mongoRequest *MongoRequestValue
 	var moreToCome bool
-	_, _, err := ProcessMongoEvent(reqRaw, int64(event.StartMonotimeNs), int64(event.EndMonotimeNs), event.ConnInfo, mongoRequestCache)
+	_, _, err := processMongoEvent(reqRaw, int64(event.StartMonotimeNs), int64(event.EndMonotimeNs), event.ConnInfo, mongoRequestCache, true)
 	if err != nil {
 		return nil
 	}
-	mongoRequest, moreToCome, err = ProcessMongoEvent(respRaw, int64(event.StartMonotimeNs), int64(event.EndMonotimeNs), event.ConnInfo, mongoRequestCache)
+	mongoRequest, moreToCome, err = processMongoEvent(respRaw, int64(event.StartMonotimeNs), int64(event.EndMonotimeNs), event.ConnInfo, mongoRequestCache, true)
 	if err != nil || mongoRequest == nil || moreToCome {
 		return nil
 	}

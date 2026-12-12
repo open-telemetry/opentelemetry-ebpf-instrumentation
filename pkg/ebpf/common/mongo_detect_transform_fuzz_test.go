@@ -63,6 +63,10 @@ func snapshotMongoValue(value *MongoRequestValue) mongoValueSnapshot {
 }
 
 func runMongoParser(payload []byte, withPending bool) (mongoParserOutcome, mongoValueSnapshot) {
+	return runMongoParserMode(payload, withPending, false)
+}
+
+func runMongoParserMode(payload []byte, withPending, metadataOnly bool) (mongoParserOutcome, mongoValueSnapshot) {
 	cache := expirable.NewLRU[MongoRequestKey, *MongoRequestValue](4, nil, 0)
 	conn := getConnInfo()
 	pending := &MongoRequestValue{
@@ -76,7 +80,7 @@ func runMongoParser(payload []byte, withPending bool) (mongoParserOutcome, mongo
 		cache.Add(key, pending)
 	}
 
-	result, moreToCome, err := ProcessMongoEvent(payload, 100, 200, conn, cache)
+	result, moreToCome, err := processMongoEvent(payload, 100, 200, conn, cache, metadataOnly)
 	outcome := mongoParserOutcome{
 		moreToCome: moreToCome,
 		returned:   result != nil,
@@ -96,8 +100,15 @@ func runMongoParser(payload []byte, withPending bool) (mongoParserOutcome, mongo
 
 func checkMongoParser(t *testing.T, payload []byte, withPending bool) {
 	t.Helper()
-	first, initial := runMongoParser(payload, withPending)
-	second, _ := runMongoParser(payload, withPending)
+	for _, metadataOnly := range []bool{false, true} {
+		checkMongoParserMode(t, payload, withPending, metadataOnly)
+	}
+}
+
+func checkMongoParserMode(t *testing.T, payload []byte, withPending, metadataOnly bool) {
+	t.Helper()
+	first, initial := runMongoParserMode(payload, withPending, metadataOnly)
+	second, _ := runMongoParserMode(payload, withPending, metadataOnly)
 	if first != second {
 		t.Fatalf("non-deterministic classification: first=%+v second=%+v", first, second)
 	}
