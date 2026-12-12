@@ -441,14 +441,14 @@ static __always_inline int kafka_send_large_buffer(tcp_req_t *req,
     u32 consumed_bytes = 0;
 
     if (msg_size_from_state) {
+        const s32 message_size_be = bpf_htonl(state_data->message_size);
+
         bpf_map_delete_elem(&kafka_state, &state_key);
 
         if (max_available_bytes < k_kafka_hdr_message_size) {
             bpf_dbg_printk("kafka_send_large_buffer: not enough space for state data");
             return 0;
         }
-
-        const s32 message_size_be = bpf_htonl(state_data->message_size);
 
         _Static_assert(k_kafka_hdr_message_size < sizeof(void *),
                        "total_size needs to be adjusted");

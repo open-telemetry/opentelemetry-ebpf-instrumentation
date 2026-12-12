@@ -165,6 +165,8 @@ static __always_inline int mysql_send_large_buffer(tcp_req_t *req,
     // if there's state data present (i.e. the start of a mysql header), ship
     // it first
     if (state_data) {
+        __builtin_memcpy(lb->buf, state_data, sizeof(*state_data));
+
         bpf_map_delete_elem(&mysql_state, &pid_conn->conn);
 
         if (max_available_bytes < k_mysql_hdr_without_command_size) {
@@ -174,8 +176,6 @@ static __always_inline int mysql_send_large_buffer(tcp_req_t *req,
 
         max_available_bytes -= k_mysql_hdr_without_command_size;
         consumed_bytes += k_mysql_hdr_without_command_size;
-
-        __builtin_memcpy(lb->buf, state_data, sizeof(*state_data));
 
         lb->len = sizeof(*state_data);
 

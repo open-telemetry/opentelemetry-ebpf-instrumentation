@@ -65,6 +65,7 @@ handle_ssl_buf(void *ctx, u64 id, ssl_args_t *args, int bytes_len, u8 direction)
         const pid_ptr_key_t ssl_key = pid_ptr_key(pid_from_pid_tgid(id), ssl);
         bpf_dbg_printk("SSL_buf id=%d, ssl=%llx", id, ssl);
         ssl_pid_connection_info_t *conn = bpf_map_lookup_elem(&ssl_to_conn, &ssl_key);
+        ssl_pid_connection_info_t conn_copy;
 
         if (!conn) {
             conn = bpf_map_lookup_elem(&pid_tid_to_conn, &id);
@@ -93,10 +94,10 @@ handle_ssl_buf(void *ctx, u64 id, ssl_args_t *args, int bytes_len, u8 direction)
             // used by the rest of the SSL lifecycle. We shouldn't rely on the SSL_write
             // being on the same thread as the SSL_read.
             if (conn) {
+                bpf_probe_read(&conn_copy, sizeof(conn_copy), conn);
+                bpf_map_update_elem(&ssl_to_conn, &ssl_key, &conn_copy, BPF_ANY);
                 bpf_map_delete_elem(&pid_tid_to_conn, &id);
-                ssl_pid_connection_info_t c;
-                bpf_probe_read(&c, sizeof(ssl_pid_connection_info_t), conn);
-                bpf_map_update_elem(&ssl_to_conn, &ssl_key, &c, BPF_ANY);
+                conn = &conn_copy; // the entry conn pointed to may be deleted
             }
         }
 

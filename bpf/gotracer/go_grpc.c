@@ -229,6 +229,7 @@ int GUARDED_PROG(obi_uprobe_server_handleStream, struct pt_regs *, ctx) {
     if (stream_ptr) {
         void *st_ptr = 0;
         void *tp_ptr = 0;
+        stream_key_t sk = {};
         // Read the embedded object ptr
         bpf_probe_read(&st_ptr, sizeof(st_ptr), (void *)(stream_ptr + st_offset + sizeof(void *)));
 
@@ -242,16 +243,21 @@ int GUARDED_PROG(obi_uprobe_server_handleStream, struct pt_regs *, ctx) {
                 (void *)(stream_stream_ptr +
                          go_offset_of(ot, (go_offset){.v = _grpc_transport_stream_id_pos})));
             if (stream_id) {
-                stream_key_t sk = {.conn_ptr = (u64)st_ptr, .stream_id = stream_id};
+                sk.conn_ptr = (u64)st_ptr;
+                sk.stream_id = stream_id;
                 tp_info_t *stream_tp = bpf_map_lookup_elem(&ongoing_grpc_server_stream_tps, &sk);
                 if (stream_tp && valid_trace(stream_tp->trace_id)) {
                     tp_ptr = stream_tp;
                 }
-                bpf_map_delete_elem(&ongoing_grpc_server_stream_tps, &sk);
             }
         }
 
         server_trace_parent(goroutine_addr, &invocation.tp, tp_ptr);
+
+        // server_trace_parent reads tp_ptr, which points into this entry
+        if (sk.stream_id) {
+            bpf_map_delete_elem(&ongoing_grpc_server_stream_tps, &sk);
+        }
     }
 
     if (bpf_map_update_elem(&ongoing_grpc_server_requests, &g_key, &invocation, BPF_ANY)) {
