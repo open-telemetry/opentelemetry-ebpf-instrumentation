@@ -141,3 +141,6 @@ internal/test/integration/components/ai/openai/go/testserver
 # rendered site output (make render-site)
 build/
 /obi-weaver-coverage
+
+# Dev container link to the repository Git directory
+.devcontainer/.git-common
