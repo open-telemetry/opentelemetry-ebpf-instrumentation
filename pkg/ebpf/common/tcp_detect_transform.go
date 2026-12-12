@@ -337,6 +337,9 @@ func matchMongo(parseCtx *EBPFParseContext, event *TCPRequestInfo, requestBuffer
 	if mongoInfo := mongoInfoFromEvent(event, requestBuffer, responseBuffer, parseCtx.mongoRequestCache); mongoInfo != nil {
 		return TCPToMongoToSpan(event, mongoInfo), false, true, nil
 	}
+	if deferMongoResponse(parseCtx, event, responseBuffer) {
+		return request.Span{}, true, true, nil
+	}
 	return request.Span{}, false, false, nil
 }
 
