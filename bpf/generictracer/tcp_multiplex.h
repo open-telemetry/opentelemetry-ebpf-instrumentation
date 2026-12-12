@@ -23,13 +23,14 @@ static __always_inline void tcp_multiplex_record_operation(tcp_req_t *req,
     const bool known_operation_protocol = args->protocol_type != k_protocol_type_unknown;
     const bool has_bytes = op->inline_len || op->large_len;
 
-    if (known_record_protocol || known_operation_protocol || !has_bytes) {
+    const bool legacy_wire_bytes = req->mongo_legacy && op->len != 0;
+    if (known_record_protocol || known_operation_protocol || (!has_bytes && !legacy_wire_bytes)) {
         return;
     }
 
     const bool multiplexed = req->flags == k_event_type_tcp_multiplex;
     if (!multiplexed) {
-        const bool candidate = tcp_multiplex_candidate(args);
+        const bool candidate = req->mongo_legacy || tcp_multiplex_candidate(args);
         if (!candidate) {
             return;
         }
@@ -111,10 +112,10 @@ tcp_multiplex_emit_cont(const tcp_req_t *req, const call_protocol_args_t *args, 
     cont->tp = req->tp;
     cont->record_start = req->start_monotime_ns;
     cont->observed = bpf_ktime_get_ns();
-    cont->len = args->bytes_len;
+    cont->len = args->full_len;
     cont->large_len = large_len;
 
-    u32 len = cont->len;
+    u32 len = args->bytes_len;
     bpf_clamp_umax(len, sizeof(cont->buf));
 
     const long read_err = bpf_probe_read(cont->buf, len, (const void *)args->u_buf);

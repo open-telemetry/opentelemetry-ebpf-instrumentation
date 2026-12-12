@@ -787,6 +787,7 @@ static __always_inline bool fill_msg_buffers(struct sk_msg_md *msg,
         .pos = 0,
         .real_size = window,
         .cpu_id = bpf_get_smp_processor_id(),
+        .full_len = msg->size,
     };
 
     // fallback_buf is a fixed k_kprobes_http2_buf_size array, smaller than window's

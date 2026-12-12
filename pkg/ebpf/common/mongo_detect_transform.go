@@ -607,6 +607,9 @@ func parseFirstField(field bson.E) (string, string, error) {
 	if isHeartbeat(comm) {
 		return "", "", errMongoHeartbeatIgnored
 	}
+	if comm == commAggregate && (field.Value == int32(1) || field.Value == int64(1) || field.Value == float64(1)) {
+		return comm, "", nil
+	}
 	if isCollectionCommand(comm) {
 		collection, ok := field.Value.(string)
 		if !ok {

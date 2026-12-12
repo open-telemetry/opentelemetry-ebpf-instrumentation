@@ -51,9 +51,9 @@ typedef struct call_protocol_args {
     unsigned char small_buf[MIN_HTTP2_SIZE];
     protocol_selector_t protocols;
     u8 skip_tp_parsing;
-    u8 _pad1;
+    bool mongo_legacy;
     u8 wire_tp_found;
-    int bytes_len;
+    int bytes_len; // Readable bytes at u_buf, which may be a truncated copy.
     u16 orig_dport;
     u16 _pad2;
     u64 u_buf;
@@ -65,7 +65,8 @@ typedef struct call_protocol_args {
     // header scan reads it, to cover its whole window.
     u64 user_buf;
     u32 user_len;
-    u8 _pad3[4];
+    u32 full_len;       // Socket-operation bytes, including any uncaptured suffix.
+    u64 tcp_send_start; // Entry timestamp when a send is captured on return.
 } call_protocol_args_t;
 
 static __always_inline void read_request_buf(http_info_t *info, const call_protocol_args_t *args) {

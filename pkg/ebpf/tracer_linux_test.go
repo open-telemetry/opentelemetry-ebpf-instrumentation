@@ -160,10 +160,10 @@ func TestInitClosesPartialInitProbesOnRequiredProbeFailure(t *testing.T) {
 	})
 
 	attached := &countingCloser{}
-	attachKprobe = func(string, *cebpf.Program) (io.Closer, error) {
+	attachKretprobe = func(string, *cebpf.Program) (io.Closer, error) {
 		return attached, nil
 	}
-	attachKretprobe = func(string, *cebpf.Program) (io.Closer, error) {
+	attachKprobe = func(string, *cebpf.Program) (io.Closer, error) {
 		return nil, errors.New("required probe failed")
 	}
 

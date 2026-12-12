@@ -63,6 +63,19 @@ func ReadTCPRequestIntoSpan(parseCtx *EBPFParseContext, cfg *config.EBPFTracer, 
 		return span, ignore, err
 	}
 
+	if event.MongoLegacy {
+		x, err := newTCPExchange(record, requestBuffer, responseBuffer, firstLarge)
+		if err != nil {
+			return request.Span{}, true, err
+		}
+		spans := parseCtx.tcpMultiplex.decode(cfg, x)
+		if len(spans) == 0 {
+			return request.Span{}, true, nil
+		}
+		parseCtx.emitExtraSpans(spans[1:]...)
+		return spans[0], false, nil
+	}
+
 	if span, ignore, matched, err := detectGenericProtocol(parseCtx, cfg, event, requestBuffer, responseBuffer); matched {
 		span.ParentConditional = event.ParentStatus == parentStatusConditional
 		return span, ignore, err

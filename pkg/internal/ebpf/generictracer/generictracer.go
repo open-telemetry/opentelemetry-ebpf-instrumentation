@@ -471,9 +471,13 @@ func (p *Tracer) KProbes() map[string]ebpfcommon.ProbeDesc {
 	}
 
 	if p.cfg.EBPF.ContextPropagation.IsEnabled() {
-		// tcp_rate_check_app_limited and tcp_sendmsg_fastopen are backup
-		// for tcp_sendmsg_locked which doesn't fire on certain kernels
-		// if sk_msg is attached.
+		kp["tcp_bpf_sendmsg"] = ebpfcommon.ProbeDesc{
+			Required: false,
+			Start:    p.bpfObjects.ObiKprobeTcpBpfSendmsg,
+			End:      p.bpfObjects.ObiKretprobeTcpBpfSendmsg,
+		}
+		// Keep the sk_msg buffer as a fallback when the send entry cannot read
+		// the msghdr.
 		kp["tcp_rate_check_app_limited"] = ebpfcommon.ProbeDesc{
 			Required: false,
 			Start:    p.bpfObjects.ObiKprobeTcpRateCheckAppLimited,
