@@ -407,6 +407,9 @@ func (t *typer) loadAllGoFunctionNames() {
 		}
 	}
 
+	for _, symbolName := range gotracer.GoRedisChannelProbeSymbols() {
+		t.addGoFunctionName(uniqueFunctions, symbolName)
+	}
 	for _, symbolName := range gotracer.GoChannelLinkProbeSymbols() {
 		t.addGoFunctionName(uniqueFunctions, symbolName)
 	}

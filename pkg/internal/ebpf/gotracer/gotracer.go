@@ -319,6 +319,7 @@ type Tracer struct {
 	runtimeMetricTargetKeys           map[runtimeMetricTargetKey]BpfPidInfoT
 	pidSamplers                       ebpfcommon.PIDSamplers
 	goChannelOffsetsByExecutable      map[executableIdentity]bool
+	redisChannelsByExecutable         map[executableIdentity]bool
 	goRuntimeMetricMaskByExecutable   map[executableIdentity]uint64
 	goRuntimeGCGoalSourceByExecutable map[executableIdentity]goRuntimeGCGoalSource
 	currentBinary                     executableIdentity
@@ -570,6 +571,12 @@ func (p *Tracer) constants(eventsRingBufSize uint32) map[string]any {
 
 func (p *Tracer) RegisterOffsets(fileInfo *exec.FileInfo, offsets *goexec.Offsets) {
 	p.recordGoChannelOffsetAvailability(fileInfo, offsets)
+	if p.redisChannelsByExecutable == nil {
+		p.redisChannelsByExecutable = map[executableIdentity]bool{}
+	}
+	p.redisChannelsByExecutable[goOffsetsMapKey(fileInfo)] =
+		len(offsets.Funcs["github.com/redis/go-redis/v9.(*PubSub).Channel"]) > 0 ||
+			len(offsets.Funcs["github.com/redis/go-redis/v9.(*PubSub).ChannelWithSubscriptions"]) > 0
 
 	offTable := BpfOffTableT{}
 	initMissingGoOffsets(&offTable, []goexec.GoOffset{goexec.RedisMessageChannelPos, goexec.RedisMessagePayloadPos, goexec.RedisMessageTypeDelta, goexec.RedisPubSubMsgChPos, goexec.RedisPubSubAllChPos})
@@ -879,6 +886,7 @@ func (p *Tracer) deleteGoOffsets(identity executableIdentity) {
 
 func (p *Tracer) clearExecutableState(identity executableIdentity) {
 	delete(p.goChannelOffsetsByExecutable, identity)
+	delete(p.redisChannelsByExecutable, identity)
 	delete(p.goAutoSDKActivationByExecutable, identity)
 	delete(p.embeddedSDKActivationByExecutable, identity)
 	delete(p.goRuntimeMetricMaskByExecutable, identity)
@@ -1914,6 +1922,11 @@ var goH2OwnershipProbeSymbols = []string{
 	"google.golang.org/grpc/internal/transport.(*loopyWriter).originateStream",
 }
 
+// GoRedisChannelProbeSymbols returns the runtime symbols used for Redis channel receives.
+func GoRedisChannelProbeSymbols() []string {
+	return []string{"runtime.chanrecv", "runtime.selectgo", "runtime.makechan"}
+}
+
 // GoChannelLinkProbeSymbols returns the Go runtime symbols used to correlate direct channel handoffs.
 func GoChannelLinkProbeSymbols() []string {
 	return append([]string(nil), goChannelLinkProbeSymbols...)
@@ -2139,6 +2152,8 @@ func (p *Tracer) GoProbes() map[string][]*ebpfcommon.ProbeDesc {
 			End: p.bpfObjects.ObiUprobeRedisWithReaderRet,
 		}},
 
+		"github.com/redis/go-redis/v9.(*PubSub).Channel":                  {{End: p.bpfObjects.ObiUprobeRedisMessageChannelRet}},
+		"github.com/redis/go-redis/v9.(*PubSub).ChannelWithSubscriptions": {{End: p.bpfObjects.ObiUprobeRedisAllChannelRet}},
 		"github.com/redis/go-redis/v9.(*PubSub).Receive": {{
 			Start: p.bpfObjects.ObiUprobeRedisReceive,
 			End:   p.bpfObjects.ObiUprobeRedisReceiveRet,
@@ -2353,6 +2368,11 @@ func (p *Tracer) GoProbes() map[string][]*ebpfcommon.ProbeDesc {
 		}
 	}
 
+	if p.currentBinary.Ino != 0 && p.traceOutputEnabled && p.redisChannelsByExecutable[p.currentBinary] {
+		m["runtime.chanrecv"] = []*ebpfcommon.ProbeDesc{{Start: p.bpfObjects.ObiUprobeRedisChanrecv, End: p.bpfObjects.ObiUprobeRedisChanrecvRet}}
+		m["runtime.selectgo"] = []*ebpfcommon.ProbeDesc{{Start: p.bpfObjects.ObiUprobeRedisSelectgo, End: p.bpfObjects.ObiUprobeRedisSelectgoRet}}
+		m["runtime.makechan"] = []*ebpfcommon.ProbeDesc{{End: p.bpfObjects.ObiUprobeRedisMakechanRet}}
+	}
 	if p.goChannelLinkProbesEnabled() {
 		m[goChannelLinkProbeSymbols[0]] = []*ebpfcommon.ProbeDesc{{
 			Start: p.bpfObjects.ObiUprobeRuntimeChansend1,
