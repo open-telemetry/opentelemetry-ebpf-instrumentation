@@ -1717,6 +1717,14 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 			attrs = append(attrs, attributes.DBResponseErrorAttr(optionalAttrs, span.SQLErrorDescription())...)
 		}
 		attrs = appendIfSet(attrs, request.DBNamespace, span.DBNamespace)
+	case request.EventTypeRedisPubSub:
+		attrs = []attribute.KeyValue{
+			semconv.MessagingSystemKey.String("redis"),
+			semconv.MessagingDestinationName(span.Path),
+			request.MessagingOperationName(span.Method),
+			request.MessagingOperationType(request.MessagingOperationTypeOf(span.Method)),
+			semconv.MessagingMessageBodySize(int(span.ContentLength)),
+		}
 	case request.EventTypeRedisServer, request.EventTypeRedisClient:
 		attrs = []attribute.KeyValue{
 			request.ServerPort(span.HostPort),
@@ -2106,7 +2114,7 @@ func spanKind(span *request.Span) trace2.SpanKind {
 	case request.EventTypeKafkaClient, request.EventTypeKafkaServer,
 		request.EventTypeMQTTClient, request.EventTypeMQTTServer,
 		request.EventTypeNATSClient, request.EventTypeNATSServer,
-		request.EventTypeAMQPClient:
+		request.EventTypeAMQPClient, request.EventTypeRedisPubSub:
 		if kind, ok := request.MessagingSpanKind(span.Method); ok {
 			return kind
 		}

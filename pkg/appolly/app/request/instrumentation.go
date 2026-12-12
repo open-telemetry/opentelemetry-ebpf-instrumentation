@@ -28,7 +28,7 @@ func (t EventType) Instrumentation() (instrumentations.Instrumentation, bool) {
 		return instrumentations.InstrumentationGRPC, true
 	case EventTypeSQLClient, EventTypeSQLServer:
 		return instrumentations.InstrumentationSQL, true
-	case EventTypeRedisClient, EventTypeRedisServer:
+	case EventTypeRedisClient, EventTypeRedisServer, EventTypeRedisPubSub:
 		return instrumentations.InstrumentationRedis, true
 	case EventTypeKafkaClient, EventTypeKafkaServer:
 		return instrumentations.InstrumentationKafka, true

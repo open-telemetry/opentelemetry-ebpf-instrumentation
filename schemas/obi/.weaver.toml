@@ -427,14 +427,23 @@ signal = "obi.request.phase"
 
 # Application-authored spans OBI relays verbatim, which no span definition
 # describes: the matcher accepts them without naming a signal, so their
-# attributes are checked against their base definitions only. Every span OBI
-# builds itself reports `server.port`, so a span without one is the
-# application's, apart from the request-phase children matched
-# above.
+# attributes are checked against their base definitions only. Spans without
+# `server.port` are application-authored, apart from request-phase children
+# and Redis Pub/Sub spans, which have their own matchers.
 [[live-check.matchers]]
 id = "match.span.app_authored"
 sample_type = "span"
 when = '''
 !("server.port" in attributes)
   && !(kind == "internal" && "obi.request.phase" in attributes)
+  && !("messaging.system" in attributes && attributes["messaging.system"] == "redis")
 '''
+
+[[live-check.matchers]]
+id = "match.span.messaging.redis.receive"
+sample_type = "span"
+when = '''
+"messaging.system" in attributes && attributes["messaging.system"] == "redis"
+  && "messaging.operation.type" in attributes && attributes["messaging.operation.type"] == "receive"
+'''
+signal = "obi.messaging.redis.receive"

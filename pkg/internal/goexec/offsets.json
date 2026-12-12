@@ -2991,6 +2991,32 @@
           }
         ]
       }
+    },
+    "github.com/redis/go-redis/v9.Message": {
+      "Channel": {
+        "versions": {
+          "oldest": "9.0.0",
+          "newest": "9.24.1"
+        },
+        "offsets": [
+          {
+            "offset": 0,
+            "since": "9.0.0"
+          }
+        ]
+      },
+      "Payload": {
+        "versions": {
+          "oldest": "9.0.0",
+          "newest": "9.24.1"
+        },
+        "offsets": [
+          {
+            "offset": 32,
+            "since": "9.0.0"
+          }
+        ]
+      }
     }
   }
 }

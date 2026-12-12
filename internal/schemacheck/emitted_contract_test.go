@@ -487,6 +487,20 @@ func emittedSpanCases() []emittedSpanCase {
 			},
 		},
 		{
+			name: "redis receive",
+			absent: []string{
+				"server.address", "server.port", "service.peer.name",
+				"network.peer.address", "network.peer.port", "span.metrics.skip",
+			},
+			spanType: "obi.messaging.redis.receive",
+			span: &request.Span{
+				Type:          request.EventTypeRedisPubSub,
+				Method:        request.MessagingReceive,
+				Path:          "orders.eu",
+				ContentLength: 7,
+			},
+		},
+		{
 			name:     "amqp producer",
 			absent:   []string{"service.peer.name"},
 			spanType: "obi.messaging.amqp.producer",
