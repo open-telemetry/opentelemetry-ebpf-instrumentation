@@ -179,12 +179,13 @@ int GUARDED_PROG(obi_uprobe_netFdReadRet, struct pt_regs *, ctx) {
 
         dbg_print_http_connection_info(&net_ptr->p_conn.conn);
 
+        pid_connection_info_t p_conn = net_ptr->p_conn;
         bpf_map_delete_elem(&ongoing_fd_reads, &g_key);
         // doesn't return
         handle_light_weight_thread_buf(ctx,
                                        (lw_thread_t)goroutine_addr,
                                        (protocol_selector_t){.http = 1, .http2 = 0, .tcp = 1},
-                                       &net_ptr->p_conn,
+                                       &p_conn,
                                        buf,
                                        bytes_len,
                                        NO_SSL,

@@ -29,17 +29,18 @@ static __always_inline void flush_backup_send_buffer(void *ctx, u64 id, send_arg
         return;
     }
 
+    send_args_t saved = *s_args;
     bpf_map_delete_elem(&active_send_args, &id);
     // Don't delete the sock filter buffer, there might be a receive message that will
     // need it.
 
     // Logically last, doesn't return it tail calls
     handle_buf_with_connection(ctx,
-                               &s_args->p_conn,
+                               &saved.p_conn,
                                backup->buf,
-                               s_args->size,
+                               saved.size,
                                NO_SSL,
                                TCP_SEND,
-                               s_args->orig_dport,
-                               (struct sock *)s_args->sock_ptr);
+                               saved.orig_dport,
+                               (struct sock *)saved.sock_ptr);
 }
