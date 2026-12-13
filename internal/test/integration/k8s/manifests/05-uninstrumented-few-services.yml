@@ -109,8 +109,8 @@ spec:
                   - go-progs
       containers:
         - name: testserver
-          image: ghcr.io/open-telemetry/obi-testimg:go-0.1.2@sha256:b3e65ac053586943bcfbba0af32a0ec1cfb3fa64add67f92a742d8431835be39
-          imagePullPolicy: IfNotPresent
+          image: testserver:dev
+          imagePullPolicy: Never # loaded into Kind from localhost
           ports:
             - containerPort: 8080
               hostPort: 8080
@@ -150,7 +150,7 @@ spec:
                   - other-progs
       containers:
         - name: utestserver
-          image: ghcr.io/open-telemetry/obi-testimg:rails-0.1.2@sha256:ea4b000400f06ba09e7e0e5cbaa09c04da8417024ecc163ef942f657b5ef4266
+          image: ghcr.io/open-telemetry/obi-testimg:rails-0.1.3@sha256:a2a1f3dc2f8588d0f8cb1859a8b88f308f97b8491d581daa5ce833df96c79103
           imagePullPolicy: IfNotPresent
           ports:          
           - containerPort: 3040
