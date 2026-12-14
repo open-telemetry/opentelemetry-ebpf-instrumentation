@@ -131,6 +131,8 @@ type TCPSuccessfulConnection struct {
 	Role uint8 `json:"role"`
 }
 
+// TCPIo is exposed through global.ContextInfo.OverrideStatsExportQueue.
+// Preserve source compatibility for consumers of that public queue.
 type TCPIo struct {
 	Direction uint8  `json:"direction"`
 	Role      uint8  `json:"role"`
