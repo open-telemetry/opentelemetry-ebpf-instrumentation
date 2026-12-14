@@ -11,6 +11,7 @@ import (
 	"fmt"
 
 	"go.yaml.in/yaml/v3"
+	legacyyaml "gopkg.in/yaml.v3"
 
 	"go.opentelemetry.io/collector/confmap"
 	"go.opentelemetry.io/collector/pdata/plog"
@@ -64,11 +65,16 @@ func (c *receiverConfig) Unmarshal(component *confmap.Conf) error {
 
 // Marshal supplies the receiver settings for the Collector's effective config.
 func (c receiverConfig) Marshal(conf *confmap.Conf) error {
-	var config any = c.runtime
-	if c.resolvedV2 != nil {
-		config = c.resolvedV2
+	var (
+		data []byte
+		err  error
+	)
+	if c.resolvedV2 == nil {
+		// Legacy types return gopkg.in/yaml.v3 nodes from MarshalYAML.
+		data, err = legacyyaml.Marshal(c.runtime)
+	} else {
+		data, err = yaml.Marshal(c.resolvedV2)
 	}
-	data, err := yaml.Marshal(config)
 	if err != nil {
 		return fmt.Errorf("marshal OBI receiver config: %w", err)
 	}

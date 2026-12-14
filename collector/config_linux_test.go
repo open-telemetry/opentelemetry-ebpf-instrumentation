@@ -183,6 +183,43 @@ func TestReceiverEffectiveConfigLegacy(t *testing.T) {
 	require.False(t, effective.IsSet("version"))
 }
 
+func TestReceiverEffectiveConfigLegacySequences(t *testing.T) {
+	cfg := newTestReceiverConfig(t)
+	input := confmap.NewFromStringMap(map[string]any{
+		"discovery": map[string]any{
+			"instrument": []any{
+				map[string]any{
+					"exe_path": "*worker*",
+					"exports":  []any{"traces", "metrics"},
+				},
+			},
+		},
+	})
+	require.NoError(t, input.Unmarshal(cfg))
+	require.NoError(t, cfg.Validate())
+
+	effective := marshalReceiverEffectiveConfig(t, cfg)
+	require.Equal(t, []any{"application"}, effective.Get("metrics::features"))
+	instrument, ok := effective.Get("discovery::instrument").([]any)
+	require.True(t, ok)
+	require.Len(t, instrument, 1)
+	rule, ok := instrument[0].(map[string]any)
+	require.True(t, ok)
+	require.ElementsMatch(t, []any{"traces", "metrics"}, rule["exports"])
+
+	roundTripped := newTestReceiverConfig(t)
+	require.NoError(t, effective.Unmarshal(roundTripped))
+	require.NoError(t, roundTripped.Validate())
+	require.Equal(t, cfg.runtime.Metrics.Features, roundTripped.runtime.Metrics.Features)
+	require.Len(t, roundTripped.runtime.Discovery.Instrument, 1)
+	selector := roundTripped.runtime.Discovery.Instrument[0]
+	require.True(t, selector.Path.MatchString("/usr/bin/worker"))
+	exports := selector.GetExportModes()
+	require.True(t, exports.CanExportTraces())
+	require.True(t, exports.CanExportMetrics())
+	require.False(t, exports.CanExportLogs())
+}
+
 func marshalReceiverEffectiveConfig(t *testing.T, cfg component.Config) *confmap.Conf {
 	t.Helper()
 	// The Collector marshals receiver configs as children of its complete config.
