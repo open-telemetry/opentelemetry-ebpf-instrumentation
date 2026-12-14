@@ -14,7 +14,8 @@ fixture:
 input:
 - path: /request
   retry:
-    timeout: 10s
+    # Continue traffic beyond the Java-agent attach deadline to cover late attachment.
+    timeout: 120s
     interval: 500ms
     continue_after_success: true
 expected:
