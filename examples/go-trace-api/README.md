@@ -92,10 +92,12 @@ Jaeger can also be queried directly:
 
 ```sh
 curl --get --fail --silent --show-error \
-  --data-urlencode service=go-trace-api-example \
-  --data-urlencode operation=checkout \
-  --data-urlencode limit=20 \
-  http://localhost:16686/api/traces
+  --data-urlencode query.serviceName=go-trace-api-example \
+  --data-urlencode query.operationName=checkout \
+  --data-urlencode "query.startTimeMin=$(date -u -d '5 minutes ago' +%FT%TZ)" \
+  --data-urlencode "query.startTimeMax=$(date -u +%FT%TZ)" \
+  --data-urlencode query.searchDepth=20 \
+  http://localhost:16686/api/v3/traces
 ```
 
 ## How Activation Works
