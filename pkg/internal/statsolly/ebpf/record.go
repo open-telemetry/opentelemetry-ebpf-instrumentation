@@ -8,6 +8,17 @@ import (
 	"math"
 )
 
+// Record carries full-width TCP byte deltas through the stats pipeline. Stat
+// retains the released layout for existing exporters and custom queue consumers.
+type Record statFields[TCPIo64]
+
+// TCPIo64 holds one complete delta before conversion to an export format.
+type TCPIo64 struct {
+	Direction uint8  `json:"direction"`
+	Role      uint8  `json:"role"`
+	Bytes     uint64 `json:"bytes"`
+}
+
 // LegacyStats splits a record only when the existing export API needs uint32
 // byte counts. Each chunk owns its TCP IO payload because queues retain pointers.
 // Breaking iteration stops conversion without expanding the rest of a large delta.

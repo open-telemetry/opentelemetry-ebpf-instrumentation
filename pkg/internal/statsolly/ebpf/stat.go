@@ -103,10 +103,6 @@ const (
 // including the released uint32 representation of TCP IO byte counts.
 type Stat statFields[TCPIo]
 
-// Record carries full-width TCP byte deltas through the stats pipeline. Stat
-// retains the released layout for existing exporters and custom queue consumers.
-type Record statFields[TCPIo64]
-
 // statFields keeps the two layouts identical except for their TCP IO payloads.
 // New fields also need attribute getters and the export record conversion.
 type statFields[IO any] struct {
@@ -142,13 +138,6 @@ type TCPIo struct {
 	Direction uint8  `json:"direction"`
 	Role      uint8  `json:"role"`
 	Bytes     uint32 `json:"bytes"`
-}
-
-// TCPIo64 holds one complete delta before conversion to an export format.
-type TCPIo64 struct {
-	Direction uint8  `json:"direction"`
-	Role      uint8  `json:"role"`
-	Bytes     uint64 `json:"bytes"`
 }
 
 type TCPReset struct {
