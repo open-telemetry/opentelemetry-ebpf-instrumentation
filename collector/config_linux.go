@@ -91,8 +91,11 @@ func (c receiverConfig) Marshal(conf *confmap.Conf) error {
 			}
 		}
 	} else {
-		// YAML emits nil slices as empty lists. Preserve null so features still
-		// inherit from the signal settings when the configuration is reapplied.
+		// YAML emits nil slices as empty lists. An empty rules list clears the
+		// default exclusions, and empty feature lists disable feature inheritance.
+		if c.resolvedV2.Rules == nil {
+			settings["rules"] = nil
+		}
 		if c.resolvedV2.Metrics.Features == nil {
 			if metrics, ok := settings["metrics"].(map[string]any); ok {
 				metrics["features"] = nil
@@ -102,6 +105,24 @@ func (c receiverConfig) Marshal(conf *confmap.Conf) error {
 			if network, ok := settings["network"].(map[string]any); ok {
 				if stats, ok := network["stats"].(map[string]any); ok {
 					stats["features"] = nil
+				}
+			}
+		}
+		// YAML omits nil route policies and fields. Missing keys inherit
+		// defaults, so put back the nulls that cleared them.
+		instrumentation, _ := settings["instrumentation"].(map[string]any)
+		http, _ := instrumentation["http"].(map[string]any)
+		if routes, ok := http["routes"].(map[string]any); ok {
+			for _, direction := range []string{"incoming", "outgoing"} {
+				policy, ok := routes[direction].(map[string]any)
+				if !ok {
+					routes[direction] = nil
+					continue
+				}
+				for _, field := range []string{"patterns", "ignored_patterns", "ignore_mode", "unmatched", "wildcard_char", "max_path_segment_cardinality"} {
+					if _, set := policy[field]; !set {
+						policy[field] = nil
+					}
 				}
 			}
 		}

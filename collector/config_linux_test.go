@@ -148,6 +148,115 @@ func TestReceiverEffectiveConfigV2(t *testing.T) {
 	require.Equal(t, effective.ToStringMap(), marshalReceiverEffectiveConfig(t, roundTripped).ToStringMap())
 }
 
+func TestReceiverEffectiveConfigV2RuleList(t *testing.T) {
+	tests := []struct {
+		name                  string
+		rules                 any
+		keepBuiltInExclusions bool
+	}{
+		{name: "null", rules: nil, keepBuiltInExclusions: true},
+		{name: "empty", rules: []any{}, keepBuiltInExclusions: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			input := confmap.NewFromStringMap(map[string]any{
+				"version": "2.0",
+				"rules":   tt.rules,
+			})
+			cfg := newTestReceiverConfig(t)
+			require.NoError(t, input.Unmarshal(cfg))
+			require.NoError(t, cfg.Validate())
+			require.Equal(t, tt.keepBuiltInExclusions, cfg.runtime.Discovery.ExcludeOTelInstrumentedServices)
+
+			effective := marshalReceiverEffectiveConfig(t, cfg)
+			settings := effective.ToStringMap()
+			require.Contains(t, settings, "rules")
+			require.Equal(t, tt.rules, settings["rules"])
+
+			reapplied := newTestReceiverConfig(t)
+			require.NoError(t, effective.Unmarshal(reapplied))
+			require.NoError(t, reapplied.Validate())
+			require.Equal(t, tt.keepBuiltInExclusions, reapplied.runtime.Discovery.ExcludeOTelInstrumentedServices)
+			require.Equal(t, cfg.runtime.Discovery.DefaultExcludeInstrument, reapplied.runtime.Discovery.DefaultExcludeInstrument)
+			require.Equal(t, cfg.runtime.Discovery.DefaultExcludeServices, reapplied.runtime.Discovery.DefaultExcludeServices)
+		})
+	}
+}
+
+func TestReceiverEffectiveConfigV2NullRoutePolicies(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    map[string]any
+		incoming bool
+		outgoing bool
+	}{
+		{name: "disable incoming", input: map[string]any{"incoming": nil}, outgoing: true},
+		{name: "disable outgoing", input: map[string]any{"outgoing": nil}, incoming: true},
+		{name: "disable both", input: map[string]any{"incoming": nil, "outgoing": nil}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			input := confmap.NewFromStringMap(map[string]any{
+				"version": "2.0",
+				"instrumentation": map[string]any{
+					"http": map[string]any{"routes": tt.input},
+				},
+			})
+			cfg := newTestReceiverConfig(t)
+			require.NoError(t, input.Unmarshal(cfg))
+			require.NoError(t, cfg.Validate())
+			require.Equal(t, tt.incoming, cfg.runtime.Routes.HasIncomingPolicy())
+			require.Equal(t, tt.outgoing, cfg.runtime.Routes.HasOutgoingPolicy())
+
+			effective := marshalReceiverEffectiveConfig(t, cfg)
+			routes, err := effective.Sub("instrumentation::http::routes")
+			require.NoError(t, err)
+			settings := routes.ToStringMap()
+			for direction := range tt.input {
+				require.Contains(t, settings, direction)
+				require.Nil(t, settings[direction])
+			}
+
+			reapplied := newTestReceiverConfig(t)
+			require.NoError(t, effective.Unmarshal(reapplied))
+			require.NoError(t, reapplied.Validate())
+			require.Equal(t, tt.incoming, reapplied.runtime.Routes.HasIncomingPolicy())
+			require.Equal(t, tt.outgoing, reapplied.runtime.Routes.HasOutgoingPolicy())
+			require.Equal(t, cfg.runtime.Routes, reapplied.runtime.Routes)
+		})
+	}
+}
+
+func TestReceiverEffectiveConfigV2NullRoutePolicyFields(t *testing.T) {
+	incoming := map[string]any{
+		"patterns":                     nil,
+		"ignored_patterns":             nil,
+		"ignore_mode":                  nil,
+		"unmatched":                    nil,
+		"wildcard_char":                nil,
+		"max_path_segment_cardinality": nil,
+	}
+	input := confmap.NewFromStringMap(map[string]any{
+		"version": "2.0",
+		"instrumentation": map[string]any{
+			"http": map[string]any{"routes": map[string]any{"incoming": incoming}},
+		},
+	})
+	cfg := newTestReceiverConfig(t)
+	require.NoError(t, input.Unmarshal(cfg))
+	require.NoError(t, cfg.Validate())
+	require.True(t, cfg.runtime.Routes.HasIncomingPolicy())
+	require.Empty(t, cfg.runtime.Routes.DirectionalPolicies().Incoming.Unmatch)
+
+	effective := marshalReceiverEffectiveConfig(t, cfg)
+	require.Equal(t, incoming, effective.Get("instrumentation::http::routes::incoming"))
+
+	reapplied := newTestReceiverConfig(t)
+	require.NoError(t, effective.Unmarshal(reapplied))
+	require.NoError(t, reapplied.Validate())
+	require.Equal(t, cfg.runtime.Routes, reapplied.runtime.Routes)
+}
+
 func TestReceiverEffectiveConfigV2ExplicitEmptyFeatures(t *testing.T) {
 	cfg := newTestReceiverConfig(t)
 	input := confmap.NewFromStringMap(map[string]any{
