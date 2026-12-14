@@ -135,6 +135,79 @@ func TestReporterPoolReusesReporterWhenPodUIDBecomesEmpty(t *testing.T) {
 	assert.Empty(t, evicted)
 }
 
+func TestReporterPoolRefreshesWhenPodUIDArrivesAfterEmpty(t *testing.T) {
+	withoutPod := &svc.Attrs{
+		UID:      svc.UID{Name: "web", Namespace: "default", Instance: "default.web-0.web"},
+		Metadata: map[attr.Name]string{},
+	}
+	// e.g. the pod metadata is decorated after the service was first seen
+	withPod := &svc.Attrs{
+		UID:      withoutPod.UID,
+		Metadata: map[attr.Name]string{attr.K8sPodUID: "uid-pod-1"},
+	}
+
+	newPool := func(constructed *int, evicted *[]int) *ReporterPool[*svc.Attrs, int] {
+		reporters, err := NewReporterPool[*svc.Attrs, int](
+			10,
+			time.Minute,
+			time.Now,
+			func(_ svc.UID, value int) {
+				*evicted = append(*evicted, value)
+			},
+			func(_ *svc.Attrs) (int, error) {
+				*constructed++
+				return *constructed, nil
+			},
+		)
+		require.NoError(t, err)
+		return &reporters
+	}
+
+	t.Run("fast path", func(t *testing.T) {
+		constructed := 0
+		evicted := []int{}
+		reporters := newPool(&constructed, &evicted)
+
+		first, err := reporters.For(withoutPod)
+		require.NoError(t, err)
+		assert.Equal(t, 1, first)
+
+		// the pod UID arrives while lastReporter is still set: evict and rebuild
+		second, err := reporters.For(withPod)
+		require.NoError(t, err)
+		assert.Equal(t, 2, second)
+		assert.Equal(t, []int{1}, evicted)
+		assert.Equal(t, 2, constructed)
+
+		// the rebuilt reporter is then reused
+		again, err := reporters.For(withPod)
+		require.NoError(t, err)
+		assert.Equal(t, 2, again)
+		assert.Equal(t, 2, constructed)
+	})
+
+	t.Run("slow path", func(t *testing.T) {
+		constructed := 0
+		evicted := []int{}
+		reporters := newPool(&constructed, &evicted)
+
+		first, err := reporters.For(withoutPod)
+		require.NoError(t, err)
+		assert.Equal(t, 1, first)
+
+		// another service in between resets the fast path
+		_, err = reporters.For(&svc.Attrs{UID: svc.UID{Name: "other"}})
+		require.NoError(t, err)
+		assert.Equal(t, 2, constructed)
+
+		rebuilt, err := reporters.For(withPod)
+		require.NoError(t, err)
+		assert.Equal(t, 3, rebuilt)
+		assert.Equal(t, []int{1}, evicted)
+		assert.Equal(t, 3, constructed)
+	})
+}
+
 func TestReporterPoolRefreshesWhenPodUIDChanges(t *testing.T) {
 	service1 := &svc.Attrs{
 		UID: svc.UID{Name: "web", Namespace: "default", Instance: "default.web-0.web"},
@@ -295,7 +368,7 @@ func TestReporterPoolServiceWithNoMetadata(t *testing.T) {
 	assert.Equal(t, 1, firstAgain)
 	assert.Equal(t, 1, constructed)
 
-	// Service with no metadata never gets evicted prematurely (only when TTL expires)
+	// Service with no metadata never gets evicted prematurely
 	assert.Empty(t, evicted)
 
 	val, found := reporters.Lookup(serviceNoMeta.UID)
