@@ -123,6 +123,7 @@ func NewWithProtocolMetricSelection(ctx context.Context, ctxInfo *global.Context
 
 	runtimeMetrics := newRuntimeMetricsQueue(config, ctxInfo.Metrics)
 	ebpfEventContext := ebpfcommon.NewEBPFEventContext()
+	ebpfEventContext.Instrumentations = config.InstrumentationSelection()
 	if config.ExceptionsEnabled() && config.Logs.Enabled() {
 		if ctxInfo.ExceptionInput == nil {
 			ctxInfo.ExceptionInput = msg2.QueueFromConfig[[]exceptions.Event](config, ctxInfo.Metrics, "exceptions")

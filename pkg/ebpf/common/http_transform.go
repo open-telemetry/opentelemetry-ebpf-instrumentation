@@ -150,7 +150,7 @@ func httpRequestResponseToSpan(parseCtx *EBPFParseContext, event *BPFHTTPInfo, r
 	}
 
 	scheme := req.URL.Scheme
-	if scheme == "" {
+	if scheme != "http" && scheme != "https" {
 		if event.Ssl == 1 {
 			scheme = "https"
 		} else {
@@ -354,6 +354,13 @@ func postProcessHTTPSpan(parseCtx *EBPFParseContext, httpSpan *request.Span, req
 			if parseCtx.payloadExtraction.HTTP.JSONRPC.Enabled {
 				return ebpfhttp.JSONRPCSpanFromParsed(httpSpan, resp, parsed)
 			}
+		}
+	}
+
+	if httpSpan.IsClientSpan() && parseCtx != nil {
+		span, ok := ebpfhttp.GenAIHTTP1Fallback(httpSpan, req, resp, parseCtx.payloadExtraction.HTTP.GenAI)
+		if ok {
+			return span
 		}
 	}
 

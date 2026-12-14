@@ -20,6 +20,11 @@ app.MapGet("/greeting", async (HttpClient httpClient) =>
             return Results.Ok(content);
         });
 app.MapGet("/smoke", () => "");
+app.MapGet("/failure", async () =>
+{
+    await Task.Delay(TimeSpan.FromMilliseconds(30));
+    return Results.StatusCode(500);
+});
 app.MapGet("/api/customers/{customer_id:int}", (int customer_id) => Results.Ok(customer_id));
 
 app.MapGet("/json_logger", () =>

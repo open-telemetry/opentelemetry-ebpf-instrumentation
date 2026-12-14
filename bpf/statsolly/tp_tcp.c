@@ -12,11 +12,14 @@
 
 #include <logger/bpf_dbg.h>
 
+#include <statsolly/abort_on_data.h>
 #include <statsolly/failed_conn_port.h>
 #include <statsolly/handshake_role.h>
 #include <statsolly/types.h>
+#include <statsolly/maps/closing_seg_rst.h>
 #include <statsolly/maps/stats_events.h>
 #include <statsolly/maps/sock_role.h>
+#include <statsolly/maps/tcp_io_accum.h>
 
 #ifndef ECONNREFUSED
 #define ECONNREFUSED 111
@@ -102,6 +105,12 @@ int obi_stats_tp_inet_sock_set_state_conn_role(struct trace_event_raw_inet_sock_
         if (args->newstate == TCP_ESTABLISHED) {
             const u8 role = (args->oldstate == TCP_SYN_SENT) ? role_client : role_server;
             bpf_map_update_elem(&sock_role, &sk, &role, BPF_ANY);
+
+            // Fast Open reads data before the socket is established, so its io entry has no role yet
+            tcp_io_accum_t *accum = bpf_map_lookup_elem(&tcp_io_accum, &sk);
+            if (accum) {
+                accum->role = role;
+            }
         }
     }
 
@@ -312,7 +321,21 @@ int obi_stats_raw_tp_tcp_receive_reset(struct bpf_raw_tracepoint_args *ctx) {
         return 0;
     }
 
+    // data after a read shutdown: the kernel aborts the socket itself and only sends a reset
+    const u8 *seg_rst = bpf_map_lookup_elem(&closing_seg_rst, &sk);
+    if (received_reset_is_local_abort(state, seg_rst)) {
+        return 0;
+    }
+
     submit_tcp_reset(sk, state, direction_receive, reset_cause_unknown);
 
+    return 0;
+}
+
+// sockets closed without a reset leave their entry, and a new socket can reuse the address
+SEC("raw_tracepoint/tcp_destroy_sock")
+int obi_stats_raw_tp_tcp_destroy_sock_seg_rst(struct bpf_raw_tracepoint_args *ctx) {
+    struct sock *sk = (struct sock *)ctx->args[0];
+    bpf_map_delete_elem(&closing_seg_rst, &sk);
     return 0;
 }

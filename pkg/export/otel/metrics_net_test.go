@@ -21,6 +21,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/export/otel/perapp"
 	"go.opentelemetry.io/obi/pkg/internal/netolly/ebpf"
 	"go.opentelemetry.io/obi/pkg/internal/pipe"
+	"go.opentelemetry.io/obi/pkg/internal/pipe/dstlimit"
 	"go.opentelemetry.io/obi/pkg/pipe/global"
 	"go.opentelemetry.io/obi/pkg/pipe/msg"
 )
@@ -244,16 +245,98 @@ func TestDo(t *testing.T) {
 			},
 			Metrics: ebpf.NetFlowMetrics{Bytes: 200, Packets: 7},
 		},
+		// unknown-zone peer: not a zone crossing
+		{
+			CommonAttrs: pipe.CommonAttrs{
+				SrcName: "svc-e", DstName: "203.0.113.7",
+				SrcZone: "us-east-1a",
+			},
+			Metrics: ebpf.NetFlowMetrics{Bytes: 300, Packets: 9},
+		},
 	})
 
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
-		assert.Len(ct, me.flowBytes.entries.All(), 2,
-			"expected 2 flow entries (all records)")
-		assert.Len(ct, me.flowPackets.entries.All(), 2,
-			"expected 2 flow packets entries (all records)")
+		assert.Len(ct, me.flowBytes.entries.All(), 3,
+			"expected 3 flow entries (all records)")
+		assert.Len(ct, me.flowPackets.entries.All(), 3,
+			"expected 3 flow packets entries (all records)")
 		assert.Len(ct, me.interZoneBytes.entries.All(), 1,
 			"expected 1 inter-zone entry (only cross-zone record)")
 	}, 5*time.Second, 10*time.Millisecond)
+}
+
+func TestDoLimitsDstNames(t *testing.T) {
+	me, input := startLimitedNetExporter(t, export.FeatureNetwork, attributes.Selection{
+		attributes.NetworkFlow.Section: {Include: []string{"src.name", "dst.name"}},
+	})
+
+	batch := []*ebpf.Record{
+		{CommonAttrs: pipe.CommonAttrs{SrcName: "svc-a", DstName: "svc-b"}, Metrics: ebpf.NetFlowMetrics{Bytes: 100}},
+		{CommonAttrs: pipe.CommonAttrs{SrcName: "svc-a", DstName: "svc-c"}, Metrics: ebpf.NetFlowMetrics{Bytes: 200}},
+	}
+	input.Send(batch)
+
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		assert.ElementsMatch(ct, []string{"svc-b", dstlimit.OtherName}, dstNames(me.flowBytes.entries.All()))
+	}, 5*time.Second, 10*time.Millisecond)
+	// other exporters read the same records
+	assert.Equal(t, "svc-c", batch[1].CommonAttrs.DstName)
+}
+
+func TestDoLimitsInterZoneDstNames(t *testing.T) {
+	me, input := startLimitedNetExporter(t, export.FeatureNetworkInterZone, attributes.Selection{
+		attributes.NetworkInterZone.Section: {Include: []string{"src.name", "dst.name"}},
+	})
+
+	input.Send([]*ebpf.Record{
+		// the inter-zone metric does not report a same-zone flow, so it takes no name slot
+		{
+			CommonAttrs: pipe.CommonAttrs{SrcName: "svc-a", DstName: "svc-x", SrcZone: "us-east-1a", DstZone: "us-east-1a"},
+			Metrics:     ebpf.NetFlowMetrics{Bytes: 100},
+		},
+		{
+			CommonAttrs: pipe.CommonAttrs{SrcName: "svc-a", DstName: "svc-b", SrcZone: "us-east-1a", DstZone: "us-east-1b"},
+			Metrics:     ebpf.NetFlowMetrics{Bytes: 200},
+		},
+	})
+
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		assert.ElementsMatch(ct, []string{"svc-b"}, dstNames(me.interZoneBytes.entries.All()))
+	}, 5*time.Second, 10*time.Millisecond)
+}
+
+// startLimitedNetExporter runs a network exporter that reports one destination name per source.
+func startLimitedNetExporter(
+	t *testing.T, features export.Features, selection attributes.Selection,
+) (*netMetricsExporter, *msg.Queue[[]*ebpf.Record]) {
+	t.Cleanup(otelcfg.RestoreEnvAfterExecution())
+	mcfg := &otelcfg.MetricsConfig{
+		MetricsEndpoint:   "http://foo",
+		Interval:          10 * time.Millisecond,
+		ReportersCacheLen: 100,
+		TTL:               5 * time.Minute,
+	}
+	input := msg.NewQueue[[]*ebpf.Record](msg.ChannelBufferLen(10))
+	me, err := newMetricsExporter(t.Context(), &global.ContextInfo{
+		OTELMetricsExporter: &otelcfg.MetricsExporterInstancer{Cfg: mcfg},
+	}, &NetMetricsConfig{
+		SelectorCfg:       &attributes.SelectorConfig{SelectionCfg: selection},
+		Metrics:           mcfg,
+		CommonCfg:         &perapp.GlobalMetricsConfig{Features: features},
+		DstNamesPerSource: 1,
+	}, input)
+	require.NoError(t, err)
+	go me.Do(t.Context())
+	return me, input
+}
+
+func dstNames(series []attribute.Set) []string {
+	names := make([]string, 0, len(series))
+	for _, set := range series {
+		name, _ := set.Value(attr.DstName.OTEL())
+		names = append(names, name.AsString())
+	}
+	return names
 }
 
 func TestGetFilteredNetworkResourceAttrs(t *testing.T) {

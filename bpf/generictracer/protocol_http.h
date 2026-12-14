@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <generictracer/exception_response.h>
 #include <bpfcore/vmlinux.h>
 #include <bpfcore/bpf_builtins.h>
 #include <bpfcore/bpf_core_read.h>
@@ -13,6 +14,7 @@
 #include <common/common.h>
 #include <common/connection_info.h>
 #include <common/event_defs.h>
+#include <common/go_goroutine.h>
 #include <common/http_types.h>
 #include <common/http_trace_parent.h>
 #include <common/large_buffers.h>
@@ -42,6 +44,7 @@
 
 #include <maps/active_ssl_connections.h>
 #include <maps/connection_tracker.h>
+#include <maps/go_trace_map.h>
 #include <maps/ongoing_http.h>
 #include <maps/tp_info_mem.h>
 #include <maps/tp_char_buf_mem.h>
@@ -385,6 +388,7 @@ static __always_inline void process_http_response(http_info_t *info, const unsig
     }
 
     info->status = status;
+    exception_on_server_response(info);
 }
 
 static __always_inline void handle_http_response(unsigned char *small_buf,
@@ -394,6 +398,10 @@ static __always_inline void handle_http_response(unsigned char *small_buf,
                                                  lw_thread_t lw_thread) {
     process_http_response(info, small_buf);
     if (info->type == k_event_type_http_request) {
+        // 100 and 103 leave the status unset: the request is still running.
+        if (info->status) {
+            rust_end_server_span(&info->tp);
+        }
         cleanup_http_server_response_data(pid_conn, info);
     } else {
         delete_client_trace_info(pid_conn);
@@ -588,8 +596,12 @@ int GUARDED_PROG(obi_continue_protocol_http_tp_commit, struct pt_regs *, ctx) {
 
     commit_http_tp(args, meta, tp_p);
 
-    preempt_guarded_tail_call(ctx, &jump_table, k_tail_continue2_protocol_http);
-    return 0;
+    http_info_t *info = bpf_map_lookup_elem(&ongoing_http, &args->pid_conn);
+    if (!info) {
+        return 0;
+    }
+
+    return __obi_continue2_protocol_http(ctx, args, info, meta);
 }
 
 // Returns true for a client's own traceparent: the library chose the client
@@ -627,6 +639,17 @@ static __always_inline tp_info_pid_t *http1_server_aux_trace(const call_protocol
     tp_info_pid_t *aux = bpf_map_lookup_elem(&server_traces_aux, &part);
     if (aux && same_http1_span(aux->tp.trace_id, aux->tp.span_id, &info->tp)) {
         return aux;
+    }
+
+    return NULL;
+}
+
+// The Tokio task reading the request stored its provisional trace. Hyper dispatches
+// the handler only after the headers, so no spawned task has copied it yet.
+static __always_inline tp_info_pid_t *http1_server_rust_trace(const http_info_t *info) {
+    tp_info_pid_t *context = rust_current_context(bpf_get_current_pid_tgid());
+    if (context && same_http1_span(context->tp.trace_id, context->tp.span_id, &info->tp)) {
+        return context;
     }
 
     return NULL;
@@ -697,8 +720,8 @@ static __always_inline void set_http1_connection_trace(const call_protocol_args_
     set_trace_info_for_connection(&args->pid_conn.conn, trace_type, &trace);
 }
 
-// The server's thread, aux and goroutine traces, and its index entry, still
-// carry the trace the request started with.
+// The server's thread, aux, goroutine and Rust task traces, and its index entry,
+// still carry the trace the request started with.
 static __always_inline void inherit_http1_server_traceparent(const call_protocol_args_t *args,
                                                              http_info_t *info,
                                                              unsigned char *header) {
@@ -706,6 +729,7 @@ static __always_inline void inherit_http1_server_traceparent(const call_protocol
     tp_info_pid_t *owner = http_server_thread_trace(info, &owner_key);
     tp_info_pid_t *aux = http1_server_aux_trace(args, info);
     tp_info_t *goroutine_tp = http1_server_goroutine_trace(args, info);
+    tp_info_pid_t *rust_task = http1_server_rust_trace(info);
     unsigned char previous_trace_id[TRACE_ID_SIZE_BYTES];
     __builtin_memcpy(previous_trace_id, info->tp.trace_id, sizeof(previous_trace_id));
 
@@ -725,6 +749,10 @@ static __always_inline void inherit_http1_server_traceparent(const call_protocol
 
     if (goroutine_tp) {
         *goroutine_tp = info->tp;
+    }
+
+    if (rust_task) {
+        rust_task->tp = info->tp;
     }
 
     if (http_server_index_enabled()) {
@@ -948,43 +976,53 @@ int GUARDED_PROG(obi_continue_protocol_http_tp, struct pt_regs *, ctx) {
     return __obi_continue_protocol_http_tp(ctx, args, info, meta, false);
 }
 
-static __always_inline bool adopt_java_http1_reservation(call_protocol_args_t *args,
-                                                         http_info_t *info,
-                                                         const http_connection_metadata_t *meta) {
+enum java_http1_adoption_result {
+    k_java_http1_not_reserved,
+    k_java_http1_adopted,
+    k_java_http1_discarded,
+};
+
+static __always_inline enum java_http1_adoption_result adopt_java_http1_reservation(
+    call_protocol_args_t *args, http_info_t *info, const http_connection_metadata_t *meta) {
     if (!g_bpf_java_http1_enabled || !g_bpf_header_propagation || !args->ssl || !meta ||
         meta->type != k_event_type_http_client) {
-        return false;
+        return k_java_http1_not_reserved;
     }
 
     const u64 request_id = java_http1_request_id(&args->pid_conn);
     java_http1_request_t *reservation = java_http1_request_lookup(&args->pid_conn, request_id);
     unsigned char *scratch = tp_char_buf_mem();
     if (!reservation || !scratch) {
-        return false;
+        return k_java_http1_not_reserved;
     }
 
     const u32 offset = reservation->data.value_offset;
     if (args->bytes_len < TP_MAX_VAL_LENGTH || offset > args->bytes_len - TP_MAX_VAL_LENGTH) {
-        return false;
+        return k_java_http1_not_reserved;
     }
     unsigned char *reserved_traceparent = scratch;
     unsigned char *plaintext_traceparent = scratch + TP_MAX_VAL_LENGTH;
     if (bpf_probe_read_user(plaintext_traceparent,
                             TP_MAX_VAL_LENGTH,
                             (const unsigned char *)args->u_buf + offset) != 0) {
-        return false;
+        return k_java_http1_not_reserved;
     }
     make_tp_string(reserved_traceparent, &reservation->data.tp.tp);
     if (bpf_memcmp(reserved_traceparent, plaintext_traceparent, TP_MAX_VAL_LENGTH) != 0) {
-        return false;
+        return k_java_http1_not_reserved;
     }
 
     // Copy before retirement can free the slot. A successful claim proves this
     // generation stayed live throughout the copy and the plaintext comparison.
     tp_info_pid_t client_span = reservation->data.tp;
     const u8 parent_status = reservation->data.parent_status;
+    // Publish before retirement so a concurrent owner release cannot miss this scope.
+    if (__sync_val_compare_and_swap(&info->java_http1_request_id, 0, request_id) != 0) {
+        return k_java_http1_discarded;
+    }
     if (!java_http1_request_retire(&args->pid_conn, reservation, request_id)) {
-        return false;
+        __sync_val_compare_and_swap(&info->java_http1_request_id, request_id, 0);
+        return k_java_http1_discarded;
     }
     set_trace_info_for_connection(&args->pid_conn.conn, TRACE_TYPE_CLIENT, &client_span);
     info->tp = client_span.tp;
@@ -997,7 +1035,7 @@ static __always_inline bool adopt_java_http1_reservation(call_protocol_args_t *a
                            args->orig_dport,
                            0,
                            BPF_ANY);
-    return true;
+    return k_java_http1_adopted;
 }
 
 static __always_inline int __obi_continue_protocol_http(struct pt_regs *ctx,
@@ -1008,7 +1046,11 @@ static __always_inline int __obi_continue_protocol_http(struct pt_regs *ctx,
         connection_meta_by_direction(args->direction, PACKET_TYPE_REQUEST);
 
     args->wire_tp_found = 0;
-    if (adopt_java_http1_reservation(args, info, meta)) {
+    const enum java_http1_adoption_result adoption = adopt_java_http1_reservation(args, info, meta);
+    if (adoption == k_java_http1_discarded) {
+        return 0;
+    }
+    if (adoption == k_java_http1_adopted) {
         goto skip_tp;
     }
 
@@ -1144,14 +1186,10 @@ int GUARDED_PROG(obi_continue_protocol_http, struct pt_regs *, ctx) {
         return 0;
     }
 
-    if (args->use_bpf_loop) {
-        return __obi_continue_protocol_http(ctx, args, info, true);
-    }
-
-    return __obi_continue_protocol_http(ctx, args, info, false);
+    return __obi_continue_protocol_http(ctx, args, info, true);
 }
 
-static __always_inline int __obi_protocol_http(struct pt_regs *ctx, bool use_bpf_loop) {
+static __always_inline int __obi_protocol_http(struct pt_regs *ctx) {
     call_protocol_args_t *args = protocol_args();
     if (!args) {
         return 0;
@@ -1197,7 +1235,6 @@ static __always_inline int __obi_protocol_http(struct pt_regs *ctx, bool use_bpf
     if (args->packet_type == PACKET_TYPE_REQUEST && (info->status == 0) &&
         (info->start_monotime_ns == 0)) {
 
-        args->use_bpf_loop = use_bpf_loop;
         preempt_guarded_tail_call(ctx, &jump_table, k_tail_continue_protocol_http);
 
         return 0;
@@ -1242,13 +1279,7 @@ static __always_inline int __obi_protocol_http(struct pt_regs *ctx, bool use_bpf
 // k_tail_protocol_http
 SEC("kprobe/http")
 int GUARDED_PROG(obi_protocol_http, struct pt_regs *, ctx) {
-    return __obi_protocol_http(ctx, true);
-}
-
-// k_tail_protocol_http
-SEC("kprobe/http")
-int GUARDED_PROG(obi_protocol_http_legacy, struct pt_regs *, ctx) {
-    return __obi_protocol_http(ctx, false);
+    return __obi_protocol_http(ctx);
 }
 
 // k_tail_large_buf_emit_continue

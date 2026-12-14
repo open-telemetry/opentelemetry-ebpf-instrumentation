@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/invopop/jsonschema"
-	"gopkg.in/yaml.v3"
 
 	"go.opentelemetry.io/obi/pkg/internal/helpers/maps"
 )
@@ -76,8 +75,9 @@ const (
 )
 
 // FeatureStats enables all stat metrics, including TCP IO.
-// Note: FeatureStatsTCPIo fires on every tcp_sendmsg and tcp_cleanup_rbuf call — significantly
-// higher event volume than the other stat metrics (which fire on close, failure, or retransmit).
+// Note: FeatureStatsTCPIo runs a probe on every send and receive call
+// (map lookups and an atomic add per call, no ring buffer event), more often than the other
+// stat metrics, which fire on close, failure, or retransmit.
 // If overhead is a concern, enable the lower-frequency metrics individually and opt into stats_tcp_io explicitly.
 const FeatureStats = FeatureStatsTCPRtt | FeatureStatsTCPFailedConnections | FeatureStatsTCPRetransmits | FeatureStatsTCPIo | FeatureStatsTCPSuccessfulConnections
 
@@ -269,14 +269,13 @@ func (f Features) MarshalYAML() (any, error) {
 	if f.Undefined() {
 		return nil, nil
 	}
-	// an empty sequence, in opposition of "null" in the undefined case
-	node := yaml.Node{Kind: yaml.SequenceNode}
-	for _, name := range f.Names() {
-		node.Content = append(node.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: name})
-	}
-	return node, nil
+	// Names returns a non-nil slice, so an empty set is an empty sequence rather than "null"
+	return f.Names(), nil
 }
 
+// LoadFeatures parses metric feature names. An empty list returns FeatureEmpty.
+// Names are trimmed and blank ones skipped; an unknown name returns an error.
+// Unlike LoadV2Features, v2-only features count as unknown.
 func LoadFeatures(features []string) (Features, error) {
 	return loadFeatures(features, false)
 }
@@ -333,17 +332,10 @@ func (f Features) any(feature Features) bool {
 	return maps.Bits(f).Any(maps.Bits(feature))
 }
 
-func (f *Features) UnmarshalYAML(value *yaml.Node) error {
-	if value.Kind != yaml.SequenceNode {
-		return fmt.Errorf("feature: unexpected YAML node kind %v", value.Kind)
-	}
-	features := make([]string, 0, len(value.Content))
-	for i, item := range value.Content {
-		if item.Kind != yaml.ScalarNode {
-			return fmt.Errorf("feature[%d]: unexpected YAML node kind %v (%v)",
-				i, item.Kind, item.Value)
-		}
-		features = append(features, item.Value)
+func (f *Features) UnmarshalYAML(unmarshal func(any) error) error {
+	var features []string
+	if err := unmarshal(&features); err != nil {
+		return fmt.Errorf("feature: %w", err)
 	}
 	feats, err := LoadFeatures(features)
 	if err != nil {
@@ -362,10 +354,13 @@ func (f *Features) UnmarshalText(text []byte) error {
 	return nil
 }
 
+// Undefined reports whether no feature list was given (the zero value).
 func (f Features) Undefined() bool {
 	return f == 0
 }
 
+// Empty reports whether the feature list was explicitly set to empty. See
+// FeatureEmpty.
 func (f Features) Empty() bool {
 	return f == FeatureEmpty
 }

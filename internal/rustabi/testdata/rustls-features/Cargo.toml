@@ -1,0 +1,16 @@
+[package]
+name = "rustls-offsets"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+rustls = { version = "=0.20.0", default-features = false }
+
+[profile.dev]
+strip = false
+debug = 2
+
+[[bin]]
+name = "rustls-offsets"
+path = "../rustls/rustls.rs"

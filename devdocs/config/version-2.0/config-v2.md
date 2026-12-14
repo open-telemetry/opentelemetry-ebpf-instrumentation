@@ -168,7 +168,7 @@ Environment-variable substitution depends on the loader. The upstream `otelconf/
 The `extensions.obi` block is divided by deployment scope:
 
 - `capture`: valid in **all** deployment modes. Contains everything OBI needs to select workloads and capture telemetry. A receiver component places the children of this block beside its own `version`; it does not retain the `capture` wrapper.
-- `enrich`, `correlation`, `daemon`: **standalone-mode only**. These sections are not valid in Collector receiver deployments. The Collector pipeline handles enrichment (via processors) and process lifecycle (logging, profiling, shutdown) in receiver mode.
+- `enrich`, `correlation`, `daemon`: **standalone-mode only**. These sections are not valid in Collector receiver deployments. The Collector pipeline handles enrichment (via processors) and process lifecycle (logging, profiling, shutdown) in receiver mode. OBI internal metrics are reported through the Collector service telemetry, with the receiver ID as the `otelcol.component.id` scope attribute. A Prometheus reader with `without_scope_info: true`, the Collector default, drops this attribute, so the internal metrics of multiple OBI receivers in one Collector cannot be told apart. The eBPF probe, map, and ring buffer metrics are not collected, because collecting them enables the kernel BPF stats host-wide.
 
 The following is a non-runnable structural sketch. It omits exporter settings
 and many values deliberately. Use the tested
@@ -302,12 +302,16 @@ The `capture` grouping was introduced for two reasons:
 
 - `policy`: global rule evaluation behavior (default action, match order, timing).
 - `rules`: ordered workload selection rules (include/exclude by process identity, Kubernetes metadata, etc.).
-- `instrumentation`: protocol-specific capture controls (HTTP, gRPC, SQL, Redis, Kafka, MongoDB, Couchbase, DNS, GPU, Aerospike).
+- `instrumentation`: protocol-specific capture controls (HTTP, gRPC, SQL, Redis, Kafka, MongoDB, Couchbase, DNS, GPU, Aerospike, ISO 8583).
 - `exceptions`: runtime exception capture enablement; records use the logs pipeline.
   For Go, `exceptions.go.panics` defaults to `true` and
   `exceptions.go.formatted_errors` defaults to `false`. Formatted-error capture
   records errors created by the supported `fmt.Errorf` probes, including errors
   the application later handles. Panic capture includes recovered panics.
+  [Python capture](../../exceptions/python.md) uses `exceptions.python.enabled`,
+  which defaults to `true`, together with `exceptions.enabled` for request
+  exceptions selected on server errors. Set `exceptions.python.enabled: false`
+  to disable Python capture while keeping Go capture enabled.
 - `runtimes`: language runtime injection controls (Go probes, Node.js SIGUSR1, Java agent attachment).
 - `network`: network flow capture configuration.
 - `limits`: cardinality and memory guardrails.
@@ -320,6 +324,14 @@ Within `capture.telemetry.metrics`, `ttl` controls the general metric-series
 retention (5 minutes by default). `connection_info_ttl` controls connection-info
 edge retention independently (15 minutes by default) for both OTLP and
 Prometheus exporters.
+
+`capture.limits.dst_names_per_source` bounds the `dst.name` values of each source,
+a workload name and namespace or an address, in each network and stat metric of
+the OTLP and Prometheus exporters. Once a source reaches the limit, its new
+destination names are reported as `~other`. Each exporter counts the names it
+reports, and a name stops counting when that exporter has not reported it for
+twice its metrics TTL, by which time the exporter has removed its series. The
+default, `0`, disables the limit. It only matters when `dst.name` is selected.
 
 #### Workload selection: `capture.policy` and `capture.rules`
 
@@ -452,8 +464,10 @@ This was rejected because:
 Current overridable fields in `refine`:
 
 - `exports`: override which signals (`traces`, `metrics`, `logs`) are emitted for this workload.
-- `exceptions`: override global exception capture enablement and Go event selection
-  (`go.panics`, `go.formatted_errors`). Omitted fields inherit global settings.
+- `exceptions`: override global exception capture enablement, Go event selection
+  (`go.panics`, `go.formatted_errors`), and Python capture (`python.enabled`).
+  Omitted fields inherit global settings.
+- `group_job_spans`: group the client spans of each job the workload takes off a queue into one trace, rooted at the fetch that took the job. Redis fetches are recognized. On when omitted; `false` keeps each call of a job in a trace of its own. See [Queue Job Traces](../../queue-job-traces.md).
 - `http.routes`: refine the direction-scoped HTTP route policy for this workload.
 
 The schema reserves refinement `http.filters`, but the target runtime adapter
@@ -537,9 +551,11 @@ tracked in
 The `capture.instrumentation` section defines protocol-specific instrumentation controls, including enablement and filtering for traces and metrics.
 
 All protocols (HTTP, gRPC, SQL, Redis, Kafka, MongoDB, Couchbase, DNS, GPU,
-Aerospike) have a consistent base structure for trace and metric enablement.
+Aerospike, ISO 8583) have a consistent base structure for trace and metric enablement.
 Each protocol can also have specific subsections; for example, SQL has `mysql`
 and `postgres`, while HTTP has `routes.discovery`.
+
+ISO 8583 decoding is opt-in. Set `iso8583.enabled.traces` or `iso8583.enabled.metrics` to `true` to enable the corresponding signal. Both default to `false`. `iso8583.transmission_timezone` sets the IANA timezone used to interpret field 7 when estimating response time. It defaults to UTC. See [ISO 8583 over TCP](../../protocols/tcp/iso8583.md).
 
 Filter fields are schema-modelled but only a compatibility subset is imported.
 The target adapter compares every application protocol's trace and metric maps
@@ -563,7 +579,7 @@ HTTP `payload_extraction` uses the same list-based enablement model as other ins
 - Nested extractor blocks are for tuning, not duplicate enablement. For example, `payload_extraction.sqlpp.endpoint_patterns` refines SQL++ matching after `sqlpp` is enabled in the list.
 - If future aliases or families are needed, they should be added as values in the same `enabled` list rather than introducing parallel knobs.
 
-`db` holds settings shared by all database protocols rather than a protocol of its own. When `db.query.text` is selected, database spans carry the query as captured. Set `db.sanitize_query_text: true` to replace literal values with `?`, following the semantic conventions. For SQL and SQL++ spans it replaces string, numeric, hexadecimal and boolean literals. In statements with bind placeholders only string literals are replaced. Generic SQL from the Go tracer also treats double-quoted text as a string literal, and `db.query.text` is omitted when the literals cannot be located reliably. For Redis spans it keeps the command and its keys, and replaces each argument value with `?`, for example `SET user:1 ?` and `HSET user:1 name ?`. Commands whose arguments are all keys, such as `GET` or `DEL`, are unchanged, and every argument of a command OBI does not recognize is replaced. As in the OpenTelemetry Java instrumentation, a few commands keep all their arguments even though some are values: `ECHO`, `CLIENT`, `SCRIPT`, the `GEO*` commands, and the script body of `EVAL`. Elasticsearch query bodies and Couchbase key-value spans are not sanitized. The setting has no v1 equivalent.
+`db` holds settings shared by all database protocols rather than a protocol of its own. When `db.query.text` is selected, database spans carry the query as captured. Set `db.sanitize_query_text: true` to replace literal values with `?`, following the semantic conventions. For SQL and SQL++ spans it replaces string, numeric, hexadecimal and boolean literals. In statements with bind placeholders only string literals are replaced. Generic SQL from the Go tracer also treats double-quoted text as a string literal, and `db.query.text` is omitted when the literals cannot be located reliably. For Redis spans it keeps the command and its keys, and replaces each argument value with `?`, for example `SET user:1 ?` and `HSET user:1 name ?`. Commands whose arguments are all keys, such as `GET` or `DEL`, are unchanged, and every argument of a command OBI does not recognize is replaced. As in the OpenTelemetry Java instrumentation, a few commands keep all their arguments even though some are values: `ECHO`, `CLIENT`, `SCRIPT`, the `GEO*` commands, and the script body of `EVAL`. For Couchbase key-value spans it replaces the document value with `?` and keeps the operation, the key and the `TTL` and `DELTA` tags, for example `SET user::42 TTL=3600 ?`. For Elasticsearch and OpenSearch spans it replaces every string, number, boolean and null in the request body with `"?"` and keeps field names and structure, for example `{"query":{"match":{"user":"?"}},"size":"?"}`. Bodies made of newline-separated JSON values, such as those of `_msearch` and `_bulk`, are sanitized one value at a time and joined with `;`. `db.query.text` is omitted when the body cannot be parsed this way, for example when it was cut short by the HTTP capture buffer. The setting has no v1 equivalent.
 
 #### HTTP query-parameter redaction
 
@@ -637,16 +653,43 @@ retains the `REDACTED` replacement by omitting `replacement`.
 ### `capture.runtimes` Section
 
 The `capture.runtimes` section defines how language-specific runtime instrumentation injection mechanisms are controlled.
-These include Go probes, Node.js SIGUSR1 signal injection, and Java agent attachment.
+These include Go probes, Node.js SIGUSR1 signal injection, Java agent attachment, and the Rust Tokio and Rustls probes.
 
 Unlike protocol instrumentation, runtimes are not about capturing specific telemetry signals — they are about *how* to instrument a service once it's selected.
 Each runtime has a simple structure: `enabled` (boolean) controls whether to attempt injection.
 Java also includes additional runtime-specific configuration such as debug controls and attachment timeout.
 
 `capture.runtimes.go.channel_links` controls the Go channel probes (`runtime.chansend1`, `runtime.chanrecv1` and `runtime.chanrecv2`) that link spans across goroutines.
-The default is `true`. Set it to `false` to skip these probes when channel span links are unnecessary, for example when exporting only metrics.
+The default is `true`. Set it to `false` to skip these probes when channel span links are unnecessary.
+OBI also skips them, regardless of this setting, when traces are neither exported nor printed, for example when exporting only metrics.
+They stay attached when spans are read from an overridden export queue (vendored mode).
 These probes run on every channel send and receive, which can add notable kernel CPU to busy Go services.
 This field is available through Config v2 only and has no effect when Go runtime instrumentation is disabled.
+
+`capture.runtimes.go.infer_service_namespace` defaults to `false` and works independently of Go probes.
+When enabled, OBI uses the executable's embedded main module to fill a missing `service.namespace`.
+For GitHub, GitLab, Bitbucket, Codeberg, Gitea.com, and Gitee it uses the top-level owner.
+For SourceHut, `git.sr.ht/~owner/repo` yields `owner`. For custom domains it uses the registrable domain's organization label
+(for example, `go.opentelemetry.io/obi` yields `opentelemetry`). Docker preserves this value. Explicit and Kubernetes namespaces take precedence.
+The Collector receiver exposes the same option under `runtimes.go`.
+
+`capture.runtimes.java.infer_service_namespace` defaults to `false` and works independently of Java agent injection.
+When enabled, OBI fills a missing `service.namespace` from the first of these sources that yields a value:
+
+1. `spring.application.group`, read from the same sources as `spring.application.name`: program arguments, system properties, the `SPRING_APPLICATION_GROUP` environment variable, and Spring configuration files.
+2. `build.group` in Spring Boot's `META-INF/build-info.properties`.
+3. The groupId in the launch JAR's `META-INF/maven/<groupId>/<artifactId>/pom.properties`, taken from the entry whose artifactId names the JAR file, so shaded dependencies are ignored.
+4. The package of the main class: the manifest `Start-Class` or `Main-Class`, or the class named on the command line. Launcher and application server packages are ignored.
+
+Sources 2 to 4 yield the organization of the reverse-domain name, for example `com.acme.orders` yields `acme` and `io.github.acme` yields `acme`.
+Explicit and Kubernetes namespaces take precedence.
+The Collector receiver exposes the same option under `runtimes.java`.
+
+`capture.runtimes.rust.enabled` controls experimental Tokio task tracking and Rustls plaintext capture.
+Tokio probes carry a request's trace context from task to task; Rustls probes expose HTTP/1 and HTTP/2 plaintext to the generic protocol decoders.
+Both features require retained probe symbols on Linux amd64 or arm64. Rustls capture also requires an identifiable library version and matching recorded layouts; it does not insert HTTPS headers.
+The default is `false`. Off, no Rust probe is attached, the Rust maps are shrunk at load, and a Rust service is traced like any other native binary: its client spans resolve their parent by thread identity, which a work-stealing runtime can misattribute.
+This field is available through Config v2 only. See [Rust runtime](../../rust.md) for requirements and limitations.
 
 Runtime `filter` fields are reserved by the schema but non-empty values are not
 supported by the current adapter; use capture rules for workload selection.
@@ -661,7 +704,7 @@ The current shape separates packet/flow capture from TCP stats capture:
 - `capture.network.capture` controls network flow capture and flow-derived telemetry.
 - `capture.network.stats` controls TCP stats telemetry. `enabled` is the stats master switch, and `features` lists enabled stats families: `tcp_rtt`, `tcp_failed_connections`, `tcp_successful_connections`, `tcp_retransmits`, `tcp_io`, and `tcp_resets`. `tcp_resets` is opt-in: `enabled: true` without `features` does not include it.
 
-`tcp_io` can produce substantially more events than the other stats families, so users should opt into it deliberately when they need per-send/per-receive I/O stats.
+`tcp_io` runs on every TCP send and receive on the node, so it costs more CPU than the other stats families. Opt into it deliberately when you need per-connection I/O byte counts.
 
 ### `capture.metrics.features`
 
@@ -706,6 +749,77 @@ independently of the feature list. The existing V1 feature validation applies,
 including the requirement that `application_sizes` accompany application RED
 metrics and the conflict between the two span metric formats.
 
+### `capture.metrics.target_info`
+
+Turn off the `target.info` and `traces.target.info` metrics. For standalone OBI:
+
+```yaml
+extensions:
+  obi:
+    version: "2.0"
+    capture:
+      metrics:
+        target_info:
+          enabled: false
+```
+
+In receiver mode, place this at `metrics.target_info.enabled` in the OBI
+receiver body.
+
+`enabled` defaults to `true`. When `false`, OBI exports neither metric over
+OTLP, and the Prometheus reader exports neither `target_info` nor
+`traces_target_info`. Other metrics, including runtime metrics, keep their
+labels. Turn it off when the pipeline already derives `target_info` from the
+OTLP resource, for example an OTLP-to-Prometheus exporter, to avoid duplicate
+series.
+
+Keep the default when Prometheus scrapes OBI's Prometheus endpoint directly.
+There, `target_info` and `traces_target_info` are the only series that carry
+the resource attributes, so queries that join on them lose that data. The
+option applies to both exporters, so when OBI exports OTLP and serves a
+scraped Prometheus endpoint at the same time, keep it enabled.
+
+The declarative Prometheus exporter field `without_target_info` is not
+supported; use this option instead.
+
+### `capture.instrumentation.gpu.device_metrics`
+
+Report metrics that describe the NVIDIA, AMD and Intel GPUs of the host:
+utilization, memory, power, energy, temperature, clocks, throttling, hardware
+errors and the GPU usage of each instrumented process. For standalone OBI:
+
+```yaml
+extensions:
+  obi:
+    version: "2.0"
+    capture:
+      instrumentation:
+        gpu:
+          device_metrics:
+            enabled: true
+            interval: 30s
+```
+
+In receiver mode, place this at `instrumentation.gpu.device_metrics` in the OBI
+receiver body.
+
+`enabled` defaults to `false`. `interval` is the time between two readings of
+the GPUs and defaults to `30s`. The option requires a metrics exporter, and is
+the only capture setting that can be enabled on its own, as it needs no eBPF
+and therefore none of the capabilities that the eBPF pipelines require. `driver_root` is the host directory where the
+NVIDIA driver files are installed, such as `/run/nvidia/driver`; when it is
+omitted, OBI looks in the loader search path of the host and in the locations
+it knows. The option is independent of `gpu.enabled_mode`, which controls the
+CUDA instrumentation.
+
+OBI reads the AMD and Intel GPUs from sysfs, and the NVIDIA GPUs through the
+NVIDIA Management Library (NVML), which the NVIDIA driver installs on the
+host. For the NVIDIA GPUs, OBI must therefore share the PID namespace of the
+host and run as root with the `SYS_CHROOT` and `SYS_PTRACE` capabilities and,
+on hosts that use AppArmor, without an AppArmor profile. See
+[gpu-monitoring.md](../../gpu-monitoring.md#requirements) for the metrics and
+the requirements. The option has no Config v1 equivalent.
+
 ### `capture.attributes.select` Section
 
 Select optional span attributes and metric dimensions before aggregation.
@@ -747,6 +861,38 @@ semantics. A `"*"` selection matches both metrics and `traces`; use a
 metric-specific pattern to affect only metrics. Selecting an attribute does
 not enable a payload extractor or metadata resolver. `service.peer.name`
 requires an eligible client span with a peer name available to OBI.
+
+Span metrics (`traces.span.metrics.duration`, `traces.span.metrics.calls`, and
+the deprecated `traces_spanmetrics_*` families) always report their fixed
+dimensions: `service.name`, `service.namespace`, `service.instance.id`,
+`span.name`, `span.kind`, `status.code`, `source`, and
+`telemetry.sdk.language`, plus `instance` and `job` on Prometheus. Selection
+never removes them. Span metrics have no optional attributes, so include
+patterns such as `"*"` add nothing to them; only an exact include name adds a
+workload metadata key, such as `service.version` or `deployment.environment`.
+The key is looked up as written; a name written with underscores also matches
+its dotted metadata key when the literal key is missing. A key missing for a
+workload is omitted. The duration and calls metrics share one selection, as do
+the request and response size metrics, so selecting either metric of a pair
+applies to both. Pattern sections apply before exact sections, and within each
+an exclusion wins. Each selected key adds one dimension to every span metric
+series.
+
+`extensions.obi.daemon.telemetry.metrics.prometheus.extra_span_resource_attributes`
+is deprecated. It still adds its keys to Prometheus span metrics, in addition
+to the selection; prefer `capture.attributes.select`, which applies to both
+exporters.
+
+```yaml
+extensions:
+  obi:
+    version: "2.0"
+    capture:
+      attributes:
+        select:
+          traces.span.metrics.*:
+            include: [service.version, k8s.namespace.name]
+```
 
 Existing standalone configurations using `enrich.attributes.select` continue
 working unchanged after upgrade. Migration emits trace and metric selection
@@ -1052,7 +1198,9 @@ Important mapping notes:
 | `network.sampling` | `extensions.obi.capture.network.capture.flow_lifecycle.sampling` | Move |
 | `network.source` | `extensions.obi.capture.network.capture.source` | Move |
 | `nodejs.enabled` | `extensions.obi.capture.runtimes.nodejs.enabled` | Move |
+| N/A | `extensions.obi.capture.runtimes.rust.enabled` | Config v2-only switch for experimental Tokio task tracking and Rustls plaintext capture, defaults to false |
 | `otel_metrics_export.endpoint` | `meter_provider.readers[0].periodic.exporter.otlp_grpc.endpoint` or, with gated HTTP support, `.otlp_http.endpoint` | OTel ownership move; automatic migration emits gRPC, while HTTP requires the documented manual mapping |
+| `otel_metrics_export.extra_span_resource_attributes` | `extensions.obi.capture.attributes.select.<span metric>.include` | One selection for both exporters; migration rejects differing active OTLP and Prometheus lists |
 | `otel_metrics_export.features` | Use the effective `metrics.features` mapping | Deprecated; an enabled OTLP exporter whose deprecated `features` field is present (including `[]`) takes precedence, otherwise enabled Prometheus features may supply it |
 | `otel_metrics_export.histogram_aggregation` | `meter_provider.readers[0].periodic.exporter.otlp_grpc.default_histogram_aggregation` | OTel ownership move + declarative reader/exporter shape |
 | `otel_metrics_export.instrumentations` | `extensions.obi.capture.instrumentation.<protocol>.enabled.metrics` | Only protocols modeled by v2; migration rejects differing active OTLP and Prometheus lists |
@@ -1061,6 +1209,7 @@ Important mapping notes:
 | `otel_metrics_export.reporters_cache_len` | `extensions.obi.capture.telemetry.metrics.reporters_cache_len` | Move to capture telemetry tuning |
 | `otel_metrics_export.ttl` | `extensions.obi.capture.telemetry.metrics.ttl` | Move to capture telemetry tuning |
 | N/A | `extensions.obi.capture.telemetry.metrics.connection_info_ttl` | Config v2-only connection-info edge retention, defaults to 15 minutes |
+| N/A | `extensions.obi.capture.instrumentation.gpu.device_metrics` | Config v2-only GPU device metrics, disabled by default |
 | `otel_traces_export.endpoint` | `tracer_provider.processors[0].batch.exporter.otlp_grpc.endpoint` or, with gated HTTP support, `.otlp_http.endpoint` | OTel ownership move; automatic migration emits gRPC, while HTTP requires the documented manual mapping |
 | `otel_traces_export.instrumentations` | `extensions.obi.capture.instrumentation.<protocol>.enabled.traces` | Only protocols modeled by v2 |
 | `otel_traces_export.protocol` | Selects `tracer_provider.processors[0].batch.exporter.otlp_grpc` or, with gated HTTP support, `.otlp_http` plus its `encoding` | The exporter shape encodes the protocol; automatic migration currently supports gRPC |
@@ -1073,7 +1222,7 @@ Important mapping notes:
 | `profile_port` | `extensions.obi.daemon.profiling.port` | Move |
 | `prometheus_export.allow_service_graph_self_references` | `extensions.obi.daemon.telemetry.metrics.prometheus.allow_service_graph_self_references` | Move to daemon telemetry tuning |
 | `prometheus_export.extra_resource_attributes` | `extensions.obi.daemon.telemetry.metrics.prometheus.extra_resource_attributes` | Move to daemon telemetry tuning |
-| `prometheus_export.extra_span_resource_attributes` | `extensions.obi.daemon.telemetry.metrics.prometheus.extra_span_resource_attributes` | Move to daemon telemetry tuning |
+| `prometheus_export.extra_span_resource_attributes` | `extensions.obi.capture.attributes.select.<span metric>.include` | One selection for both exporters; migration rejects differing active OTLP and Prometheus lists |
 | `prometheus_export.exemplar_filter` | `meter_provider.exemplar_filter` | Provider-wide; migration rejects a value that would change the active OTLP exporter's effective `trace_based` filter |
 | `prometheus_export.port` | `meter_provider.readers[1].pull.exporter.prometheus/development.port` | OTel ownership move + declarative reader/exporter shape |
 | `prometheus_export.path` | *No canonical OTel core path in current declarative schema* | Distribution-specific/unsupported in current target shape |
@@ -1110,6 +1259,19 @@ Migration writes them identically. If an authored document sets both
 `capture.network.capture.flow_lifecycle.max_tracked_flows`, they must be equal;
 each explicitly authored value must also be greater than zero. Validation
 rejects zero or divergent values instead of silently choosing one.
+
+## Network flows through address translation
+
+Packets the node rewrites (SNAT to the internet, kube-proxy Service DNAT) are
+captured before and after the rewrite, so `first_come` counts them twice.
+`capture.network.capture.flow_lifecycle.deduplication.follow_nat: true` follows
+the host's conntrack table and counts each connection once, between its real
+ends. It requires the `first_come` strategy and `CAP_NET_ADMIN`. OBI reads the
+whole table every time it collects flows (each `active_timeout`), which costs
+CPU on nodes with large tables. While the flow map is full, OBI also collects
+flows early; those collections share at most one extra read per
+`active_timeout` on average and otherwise reuse the previous read. Translation
+done in eBPF, such as Cilium's kube-proxy replacement, is not followed.
 
 ## GCE service name resolution
 

@@ -110,6 +110,53 @@ published, immutable schema.
 The release owner drains this list into the release notes at release prep, and leaves the
 section empty once drained.
 
+- OBI uses the core semantic conventions v1.45.0 and GenAI conventions v0.1.0.
+  The RPC client and server call-duration histograms and `rpc.system.name` are now stable.
+  Existing queries can keep using `rpc.response.status_code`, `messaging.system` and
+  the existing GenAI token attributes. The Go SDK reports `telemetry.sdk.version=v1.48.0`.
+- **Security fix in the OBI v1 minor release.** The Go SDK v1.48.0 update changes
+  how OTLP trace and metric exporters resolve conflicting environment settings.
+  Previously, `OTEL_EXPORTER_OTLP_INSECURE=true` could send telemetry and
+  authentication headers in plaintext even with an `https://` endpoint.
+  Now the scheme in `OTEL_EXPORTER_OTLP_ENDPOINT` selects the transport.
+  An `https://` endpoint uses TLS and an `http://` endpoint uses plaintext.
+  The same rule applies to signal-specific `OTEL_EXPORTER_OTLP_{TRACES,METRICS}_{ENDPOINT,INSECURE}`
+  variables. Explicit SDK options still take precedence.
+  Before upgrading, change any `http://` endpoint that relied on `INSECURE=false`
+  to `https://` to keep using TLS. An `https://` endpoint pointing to a
+  plaintext-only collector will stop exporting. Enable TLS on the collector or
+  set an explicit `http://` URL if plaintext is intentional. With plaintext,
+  telemetry and headers are unencrypted in transit.
+  The OBI SIG accepted this breaking transport fix for a minor release under
+  the [OpenTelemetry security exception](https://opentelemetry.io/docs/specs/otel/versioning-and-stability/#security-related-changes).
+  See the [versioning decision](https://github.com/open-telemetry/opentelemetry-specification/pull/5357)
+  and [Go exporter fix](https://github.com/open-telemetry/opentelemetry-go/pull/9273).
+
+- Parsed HTTP spans accept `http` and `https` from the full-parser URL; other or missing
+  schemes fall back to the captured TLS flag. `url.scheme` on HTTP client and server spans
+  and their corresponding HTTP metrics changes when the parsed URL has a non-HTTP(S) scheme;
+  missing schemes retain the existing TLS-flag fallback. URL path rendering is unchanged.
+  For forward proxies, the parsed URL scheme can describe the upstream request rather than
+  the client-to-proxy transport.
+
+- Echo versions >= v4.13.4 (v4) and >= v5.0.0 (v5) now supply declared route templates from their built-in
+  routers, including group prefixes and wildcard syntax, when Go route harvesting
+  is enabled.
+  Server span names and `http.route` values (including Prometheus `http_route`
+  labels) can change from inferred paths or outer ServeMux matches to Echo
+  templates, aggregating IDs under the same route. Raw `url.path` is unchanged.
+  Explicit route configuration and disabled-harvesting behavior are unchanged.
+  This adds instrumentation coverage in a v1 minor release under `VERSIONING.md`
+  and the correctness-fix allowance in `TELEMETRY.md`; no telemetry identifiers
+  are renamed, so no schema transformation is required. Custom v5 routers are not
+  included.
+  Route harvesting requires the Echo context to reference the captured incoming
+  request. Replacing that request before routing retains the outer-router or
+  unmatched-route fallback instead of harvesting Echo's template. Auxiliary
+  lookups on separate requests, before or after routing, do not replace its route.
+  Offsets are tracked through v4.16.6 and v5.4.7; runtime integration coverage is
+  currently at v4.13.4 and v5.0.0.
+
 - HTTP metrics support `network.protocol.version` (`network_protocol_version` in
   Prometheus). It is opt-in on the stable duration metrics to preserve existing series,
   and enabled by default on the development body-size metrics. Select it through
@@ -162,14 +209,105 @@ section empty once drained.
   `count`. This changes the span names and `db.operation.name` on `db.client.operation.duration`,
   and `span.name` on the span metrics. Commands that don't go through a probed `Collection`
   method, such as `BulkWrite`, are now reported as well, which adds spans and metric series.
+- `server.address` and `server.port` are now opt-in on `http.server.request.duration`,
+  `http.server.request.body.size`, and `http.server.response.body.size`. By default, OTLP
+  aggregates these histograms across server addresses and ports, and Prometheus omits the
+  `server_address` and `server_port` labels. To restore the previous dimensions in both
+  exporters, include `server.address` and `server.port` for `"http.server.*"` under
+   `attributes.select` (`extensions.obi.capture.attributes.select` in Config v2).
+   When creating an `include` list, also list every default dimension you want to retain:
+   an include-only selection replaces the defaults rather than extending them.
 - HTTP server spans and metrics now derive `server.address` from the captured HTTP request
   host, without its port, instead of the resolved service name. When the request host is
   unavailable, the OTLP attribute is omitted and the Prometheus label is empty.
+- With a GenAI provider enabled (`ebpf.payload_extraction.http.genai.<provider>.enabled` for
+  OpenAI, Anthropic, Gemini or Bedrock), HTTP/1.1 client requests to that provider's API paths
+  whose payload matches are now classified as GenAI. Their spans use GenAI names and attributes
+  instead of `url.full`, `http.request.method` and `http.response.status_code`. When `genai` is
+  in the exporter's metrics instrumentations (`otel_metrics_export.instrumentations` or
+  `prometheus_export.instrumentations`, included by the default `*`), they also move from
+  `http.client.request.duration` and the HTTP client body-size metrics to
+  `gen_ai.client.operation.duration`, plus `gen_ai.client.token.usage` when the response reports
+  token counts. If `genai` is not selected, these calls keep their HTTP metrics. Update
+  dashboards that counted these calls as HTTP. Deployments with no GenAI provider enabled are
+  unchanged.
 - The Prometheus `bpf_probe_latency_seconds` histogram (`ebpf` metrics feature) exposes
   cumulative `le` bucket counts for every bound, including empty buckets, instead of
   per-bucket counts for the bounds that received executions only. Bucket values grow and new
   `le` series appear, and `histogram_quantile` over this metric now returns correct values.
   The OTLP `obi.bpf.probe.latency` histogram is unchanged.
+- MySQL and MariaDB spans and the database operation duration metrics carry `db.namespace` once
+  OBI has seen the connection's handshake or a database change, so their metric series split by
+  database.
+- MySQL and MariaDB spans for statements that name no table are named
+  `{db.operation.name} {db.namespace}` when the database is known (`SELECT sakila` instead of
+  `SELECT`). This changes `span.name` on the span metrics as well.
+- The Prometheus `bpf_probe_latency_seconds` histogram (`ebpf` metrics feature) reports
+  programs of every type on the node instead of only kprobe, socket filter, TC, `sk_msg` and
+  `sockops` programs, so tracepoint, raw tracepoint, XDP, cgroup and `Tracing` programs add
+  series. On cgroup v2 nodes, container runtimes load one cgroup device program per
+  container, so the histogram gains one set of series per container, under a new
+  `bpf_probe_id` after each container restart. The internal BPF probe metrics (`obi.bpf.probe.latency`,
+  `obi_bpf_probe_executions_total`, `obi_bpf_probe_latency_seconds_total`) cover only the
+  programs OBI loaded, of every type: series of other eBPF tools on the node disappear, and
+  series of OBI's tracepoint, raw tracepoint, XDP and `Tracing` programs appear.
+- `obi.stat.tcp.io` (`obi_stat_tcp_io_bytes_total` in Prometheus) counts the bytes sent by
+  sockets that context propagation tracks, which it missed before. Transmit values grow on
+  hosts with context propagation enabled, in both OTLP and Prometheus. Kernel TLS sends are
+  counted too, and on kernels before 6.5 every sendpage path: `sendfile()`, splice, and
+  in-kernel senders such as NFS, NVMe/TCP, iSCSI, Ceph and ESP-in-TCP.
+- `obi.stat.tcp.io` (`obi_stat_tcp_io_bytes_total` in Prometheus) reports the bytes of every
+  open connection every 10 seconds. Before, a socket's bytes were exported every 10 send or
+  receive calls or when it closed: an idle keep-alive connection reported nothing until it
+  closed, and a busy one within a few seconds. Idle connections now report earlier, busy ones
+  up to about 10 seconds later. For connections that close normally, totals are unchanged, in
+  both OTLP and Prometheus.
+- A worker that takes jobs off a Redis queue outside a request gets one trace per job, rooted
+  at the fetch that took it, instead of a trace per call. Spans and metrics are unchanged; the
+  client spans of a job gain a parent. A Config v2 rule turns it off with
+  `refine.group_job_spans: false`. See [Queue Job Traces](queue-job-traces.md).
+- With `stats.cidrs` configured, the stat metrics (`obi.stat.tcp.*`, `obi_stat_tcp_*` in
+  Prometheus) carry `src.cidr` and `dst.cidr` (`src_cidr`, `dst_cidr`) by default, as the
+  stats configuration documents. Deployments that set `stats.cidrs` only for `filter.stats`
+  get the attributes too, and their series split by range when more than one range is
+  exported. `attributes.select` can exclude them.
+- AWS S3 `ListObjectsV2` requests now report `S3.ListObjectsV2` and
+  `rpc.method=S3/ListObjectsV2` instead of `S3.ListObjects` and
+  `rpc.method=S3/ListObjects`. Span metrics using `span.name` change accordingly;
+  update queries that grouped V2 calls under `S3.ListObjects`. Legacy
+  `ListObjects` calls are unchanged.
+- Go module namespace inference is off by default. To infer a missing `service.namespace` from
+  the main Go module, set `capture.runtimes.go.infer_service_namespace: true` in standalone
+  Config v2 or `runtimes.go.infer_service_namespace: true` in the Collector receiver.
+  Explicit and Kubernetes namespaces take precedence.
+- Java namespace inference is off by default. To infer a missing `service.namespace` from
+  `spring.application.group`, the Spring Boot build-info group, the Maven groupId, or the main
+  class package, set `capture.runtimes.java.infer_service_namespace: true` in standalone
+  Config v2 or `runtimes.java.infer_service_namespace: true` in the Collector receiver.
+  Explicit and Kubernetes namespaces take precedence.
+- Java services built with Spring Boot build info report `service.version` from
+  `build.version` in `META-INF/build-info.properties` instead of the manifest
+  `Implementation-Version`, matching the OpenTelemetry Java agent. Services whose two values
+  differ report a different `service.version`; explicit versions are unchanged.
+- Docker preserves automatically detected service namespaces, including Node.js and Deno package scopes,
+  when it assigns a container or Compose service name.
+- With a stats GeoIP database configured, the stat metrics carry `src.country`, `dst.country`,
+  `src.asn` and `dst.asn` (`src_country`, `dst_country`, `src_asn`, `dst_asn` in Prometheus)
+  by default. Deployments that configured it only for `filter.stats` get the attributes too.
+  `attributes.select` can exclude them.
+- `obi.network.inter.zone.bytes` (`obi_network_inter_zone_bytes_total`) no longer counts
+  flows where either peer has no known zone, such as traffic to external addresses. Those
+  series, with an empty `src.zone` or `dst.zone`, disappear; their bytes are still in
+  `obi.network.flow.bytes`.
+- On Kubernetes, `obi.stat.tcp.io` (`obi_stat_tcp_io_bytes_total` in Prometheus) from pods with
+  `hostNetwork: true`, OBI included, carries the pod's `k8s.src.*` and `service.*` values
+  instead of the node's, or instead of none when the socket's source address matches no object:
+  a CNI gateway address towards a pod on the same node, a loopback address (kube-apiserver to
+  etcd) or a link-local one (node-local DNS). Those series move to the pod, and with
+  `drop_external` the ones that had no labels are now exported; attribute keys are
+  unchanged, and the other stat metrics and network flows still report the node. See "Kubernetes
+  source of hostNetwork pods" in [metrics.md](metrics.md). With an external `k8s-cache`, it
+  needs a `k8s-cache` of the same release.
 
 ## Hosting notes
 

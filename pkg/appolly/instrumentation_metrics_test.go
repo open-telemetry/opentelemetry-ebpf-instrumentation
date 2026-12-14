@@ -105,7 +105,7 @@ prometheus_export:
 			defer cancel()
 			var pipe *Instrumenter
 			if test.v2 {
-				selection := instrumentations.NewInstrumentationSelection(cfg.OTELMetrics.Instrumentations)
+				selection := instrumentations.NewMetricInstrumentationSelection(cfg.OTELMetrics.Instrumentations)
 				pipe, err = BuildWithProtocolMetricSelection(ctx, cfg, ctxInfo, input, processEvents, nil, &selection)
 			} else {
 				pipe, err = Build(ctx, cfg, ctxInfo, input, processEvents, nil)

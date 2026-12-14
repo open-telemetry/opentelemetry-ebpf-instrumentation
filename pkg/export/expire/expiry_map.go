@@ -28,8 +28,9 @@ type entry[T any] struct {
 }
 
 // NewExpiryMap creates an expiry map given a Clock implementation and a TTL.
-// Its labeled instances are dropped if they haven't been updated during the
-// last timeout period
+// Entries not accessed through GetOrCreate within ttl are removed by the next
+// DeleteExpired call; there is no background timer. A zero ttl disables
+// expiration.
 func NewExpiryMap[T any](clock Clock, ttl time.Duration) *ExpiryMap[T] {
 	em := &ExpiryMap[T]{
 		ttl:     ttl,
@@ -82,7 +83,6 @@ func (ex *ExpiryMap[T]) Delete(lbls []string) (T, bool) {
 	return entry.val, true
 }
 
-// DeleteExpired entries and return their label set
 func (ex *ExpiryMap[T]) DeleteExpired() []T {
 	// If TTL is 0, disable expiration completely
 	if ex.ttl == 0 {

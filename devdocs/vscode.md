@@ -51,3 +51,4 @@ VS Code treats `.h` files as C++ by default. If you want the bottom-right langua
 "files.associations": {
     "*.h": "c"
 }
+```

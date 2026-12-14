@@ -1,0 +1,17 @@
+# OBI emits these upstream GPU metrics with the same names, units, instruments
+# and data-point attributes. metrics.yaml declares hw.errors so its error.type
+# resolves to OBI's definition, and hw.status to preserve its state dimension.
+file_format: definition/2
+
+imports:
+  metrics:
+    - hw.gpu.utilization
+    - hw.gpu.memory.usage
+    - hw.gpu.memory.limit
+    - hw.gpu.memory.utilization
+    - hw.power
+    - hw.energy
+    - hw.fan.speed
+    - hw.fan.speed_ratio
+    - hw.temperature
+    - hw.temperature.limit

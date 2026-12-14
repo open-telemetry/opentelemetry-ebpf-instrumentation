@@ -18,13 +18,14 @@ import (
 
 	"go.opentelemetry.io/obi/pkg/config"
 	"go.opentelemetry.io/obi/pkg/ebpf/ringbuf"
+	"go.opentelemetry.io/obi/pkg/internal/shutdown"
 	"go.opentelemetry.io/obi/pkg/internal/testutil"
 	"go.opentelemetry.io/obi/pkg/pipe/msg"
 )
 
 const testShutdownTimeout = 8 * time.Second
 
-var drainDeadline = shutdownDrainTimeout(testShutdownTimeout) + time.Second
+var drainDeadline = shutdown.DrainTimeout(testShutdownTimeout) + time.Second
 
 type pendingRingBufReader struct {
 	mu        sync.Mutex
@@ -177,7 +178,7 @@ func TestForwardRingbuf_DrainIsBoundedWhenDownstreamBlocks(t *testing.T) {
 			case <-time.After(shutdownTimeout / 2):
 				require.FailNow(t, "forwarder did not finish within half of the shutdown timeout")
 			}
-			assert.GreaterOrEqual(t, time.Since(start), shutdownDrainTimeout(shutdownTimeout))
+			assert.GreaterOrEqual(t, time.Since(start), shutdown.DrainTimeout(shutdownTimeout))
 			assert.True(t, reader.isClosed.Load())
 		})
 	}
@@ -334,7 +335,7 @@ func TestSharedRingbuf_DrainsRuntimeMetricRecordsIntoATemporarilyFullQueue(t *te
 	})
 
 	cancel()
-	time.Sleep(shutdownDrainTimeout(testShutdownTimeout) / 4)
+	time.Sleep(shutdown.DrainTimeout(testShutdownTimeout) / 4)
 	for range pending {
 		testutil.ReadChannel(t, received, testTimeout)
 	}

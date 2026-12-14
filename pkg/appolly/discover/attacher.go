@@ -46,6 +46,8 @@ type traceAttacher struct {
 	Cfg     *obi.Config
 	Metrics imetrics.Reporter
 
+	ExternalSpanExport bool
+
 	// processInstances keeps track of the instances of each process. This will help making sure
 	// that we don't remove the BPF resources of an executable until all their instances are removed
 	// are stopped
@@ -123,7 +125,7 @@ func (ta *traceAttacher) attacherLoop(_ context.Context) (swarm.RunFunc, error) 
 	}
 	ta.routeHarvester = harvest.NewRouteHarvester(&ta.Cfg.Discovery.RouteHarvestConfig, ta.Cfg.Discovery.DisabledRouteHarvesters, ta.Cfg.Discovery.RouteHarvesterTimeout)
 	ta.processAgeFunc = ProcessAgeFunc()
-	ta.processResourceDetector = metadata.NewProcessResourceDetector()
+	ta.processResourceDetector = metadata.NewProcessResourceDetectorWithConfig(&ta.Cfg.Discovery)
 
 	if err := ta.init(); err != nil {
 		ta.log.Error("cant start process tracer. Stopping it", "error", err)
@@ -357,6 +359,7 @@ func (ta *traceAttacher) getTracer(ctx context.Context, ie *ebpf.Instrumentable)
 				ta.EbpfEventContext.CommonPIDsFilter,
 				ta.Cfg,
 				ta.Metrics,
+				ta.ExternalSpanExport,
 			))
 		}
 	case svc.InstrumentableNodejs, svc.InstrumentableDeno, svc.InstrumentableJava, svc.InstrumentableJavaNative, svc.InstrumentableRuby, svc.InstrumentablePython, svc.InstrumentableDotnet, svc.InstrumentableGeneric, svc.InstrumentableRust, svc.InstrumentablePHP, svc.InstrumentableCPP:

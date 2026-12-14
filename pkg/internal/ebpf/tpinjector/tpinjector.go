@@ -70,7 +70,7 @@ type Tracer struct {
 	pidsFilter              ebpfcommon.ServiceFilter
 	pidsMu                  sync.Mutex
 	instrumentedPids        ebpfcommon.PIDBitmap
-	otelTracesPids          ebpfcommon.PIDBitmap
+	otelTracesPids          otelTracePIDs
 	pidsStopped             bool
 	closerMu                sync.Mutex
 	detached                bool
@@ -209,6 +209,9 @@ func (p *Tracer) LoadSpecs() ([]*ebpfcommon.SpecBundle, error) {
 	if err != nil {
 		return nil, err
 	}
+	if !p.cfg.Rust.Enabled {
+		ebpfcommon.ShrinkRustMaps(spec)
+	}
 	if err := verifyH2MutationSupport(); err != nil {
 		p.log.Warn("HTTP/2 socket mutation disabled because the rollback helper is unavailable",
 			"error", err)
@@ -304,6 +307,8 @@ func (p *Tracer) constants() map[string]any {
 		"inject_flags":             flags,
 		"enroll_instrumented_only": p.enrollInstrumentedOnly,
 		"g_bpf_debug":              p.cfg.EBPF.BpfDebug,
+		// parent lookups for injected context follow the jobs the generic tracer starts
+		"g_job_traces_enabled": p.cfg.JobTracesEnabled(),
 	}
 	maps.Copy(m, ebpfcommon.PIDFilterConstants())
 
@@ -532,11 +537,19 @@ type otelTracesPIDFilter struct {
 }
 
 func (f otelTracesPIDFilter) Marked(pid app.PID) bool {
-	return f.tracer.otelTracesPids.Contains(pid)
+	return f.tracer.otelTracesPids.exporter(pid)
 }
 
 func (f otelTracesPIDFilter) Mark(pid app.PID, exportsTraces bool) error {
-	return f.tracer.otelTracesPids.Set(f.tracer.bpfObjects.OtelTracesPids, pid, exportsTraces)
+	state := otelPIDNonExporter
+	if exportsTraces {
+		state = otelPIDExporter
+	}
+	return f.tracer.otelTracesPids.set(f.tracer.bpfObjects.OtelTracesPids, pid, state)
+}
+
+func (f otelTracesPIDFilter) Forget(pid app.PID) error {
+	return f.tracer.otelTracesPids.set(f.tracer.bpfObjects.OtelTracesPids, pid, otelPIDUnknown)
 }
 
 func (p *Tracer) SetEventContext(_ *ebpfcommon.EBPFEventContext) {}

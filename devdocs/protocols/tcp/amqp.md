@@ -14,7 +14,7 @@ OBI only handles AMQP 1.0. AMQP 0-9-1, which RabbitMQ uses by default, is reject
 
 The 8-byte protocol header is sent by both peers at the start of the connection and again whenever the layer switches (for example SASL to AMQP).
 
-```
+```text
 Protocol Header (8 bytes):
   magic        => "AMQP"  (4 bytes)
   protocol_id  => UINT8   (0 = AMQP, 2 = AMQP-TLS, 3 = SASL)
@@ -27,7 +27,7 @@ Protocol Header (8 bytes):
 
 Every AMQP or SASL frame starts with a fixed 8-byte header.
 
-```
+```text
 Frame Header (8 bytes):
   size    => UINT32 big-endian  (bytes 0-3, total frame size including header)
   doff    => UINT8              (byte 4, data offset in 4-byte words, minimum 2)
@@ -41,7 +41,7 @@ The frame body begins at `doff * 4` from the start of the frame. Bytes between t
 
 The first bytes of a frame body identify the performative using an AMQP described type.
 
-```
+```text
 Performative Constructor:
   described_type => 0x00
   format_code    => 0x53 (smallulong, 1-byte descriptor value)

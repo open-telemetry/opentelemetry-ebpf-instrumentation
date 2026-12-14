@@ -1,0 +1,91 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: obi-config
+data:
+  obi-config.yml: |
+    file_format: "1.0"
+    log_level: debug
+    meter_provider:
+      readers:
+        - periodic:
+            interval: 1000
+            exporter:
+              otlp_grpc:
+                endpoint: http://otelcol.default:4317
+                tls:
+                  insecure: true
+    extensions:
+      obi:
+        version: "2.0"
+        capture:
+          metrics:
+            features: [network]
+          attributes:
+            select:
+              obi.network.flow.bytes:
+                include:
+                  - src.name
+                  - dst.name
+                  - k8s.src.type
+                  - k8s.dst.type
+                  - k8s.src.owner.name
+                  - k8s.dst.owner.name
+          network:
+            capture:
+              enabled: true
+              flow_lifecycle:
+                active_timeout: 100ms
+                deduplication:
+                  strategy: first_come
+                  follow_nat: true
+        enrich:
+          enrichers:
+            kubernetes:
+              mode: enabled
+              cluster_name: obi
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: obi
+spec:
+  selector:
+    matchLabels:
+      instrumentation: obi
+  template:
+    metadata:
+      labels:
+        instrumentation: obi
+        # this label will trigger a deletion of OBI pods before tearing down
+        # kind, to force OBI writing the coverage data
+        teardown: delete
+    spec:
+      hostPID: true
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      serviceAccountName: obi
+      volumes:
+        - name: obi-config
+          configMap:
+            name: obi-config
+        - name: testoutput
+          persistentVolumeClaim:
+            claimName: testoutput
+      containers:
+        - name: obi
+          image: obi:dev
+          imagePullPolicy: Never # loaded into Kind from localhost
+          securityContext:
+            privileged: true
+            runAsUser: 0
+          volumeMounts:
+            - mountPath: /config
+              name: obi-config
+            - mountPath: /testoutput
+              name: testoutput
+          env:
+            - name: GOCOVERDIR
+              value: "/testoutput"
+            - name: OTEL_EBPF_CONFIG_PATH
+              value: /config/obi-config.yml

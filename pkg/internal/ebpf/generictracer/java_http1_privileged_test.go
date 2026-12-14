@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/hex"
+	"log/slog"
 	"os"
 	"runtime"
 	"testing"
@@ -57,6 +58,11 @@ const (
 )
 
 type javaHTTP1TestObjects struct {
+	RustCaps       *ebpf.Map     `ebpf:"rust_capabilities"`
+	RustThreads    *ebpf.Map     `ebpf:"rust_threads"`
+	RustTasks      *ebpf.Map     `ebpf:"rust_task_context"`
+	RustLiveSpans  *ebpf.Map     `ebpf:"rust_live_spans"`
+	RustH2Streams  *ebpf.Map     `ebpf:"rust_h2_streams"`
 	ServerIndex    *ebpf.Map     `ebpf:"http_server_trace_index"`
 	Servers        *ebpf.Map     `ebpf:"server_traces"`
 	HTTP2          *ebpf.Map     `ebpf:"ongoing_http2_grpc"`
@@ -76,6 +82,9 @@ type javaHTTP1TestObjects struct {
 	SysConnect     *ebpf.Program `ebpf:"obi_kprobe_sys_connect"`
 	Connect        *ebpf.Program `ebpf:"obi_kprobe_tcp_connect"`
 	ConnectError   *ebpf.Program `ebpf:"obi_kprobe_sock_def_error_report"`
+	TCPClose       *ebpf.Program `ebpf:"obi_kprobe_tcp_close"`
+	TCPEventJumps  *ebpf.Map     `ebpf:"tcp_event_jump_table"`
+	ConnectInfo    *ebpf.Map     `ebpf:"cp_support_connect_info"`
 	Events         *ebpf.Map     `ebpf:"events"`
 }
 
@@ -118,6 +127,11 @@ func loadJavaHTTP1ReservationsWithLoops(t *testing.T, enabled, useBPFLoop bool) 
 	var objs javaHTTP1TestObjects
 	require.NoError(t, spec.LoadAndAssign(&objs, nil))
 	t.Cleanup(func() {
+		objs.RustCaps.Close()
+		objs.RustThreads.Close()
+		objs.RustTasks.Close()
+		objs.RustLiveSpans.Close()
+		objs.RustH2Streams.Close()
 		objs.ServerIndex.Close()
 		objs.Servers.Close()
 		objs.HTTP2.Close()
@@ -125,6 +139,9 @@ func loadJavaHTTP1ReservationsWithLoops(t *testing.T, enabled, useBPFLoop bool) 
 		objs.SysConnect.Close()
 		objs.Connect.Close()
 		objs.ConnectError.Close()
+		objs.TCPClose.Close()
+		objs.TCPEventJumps.Close()
+		objs.ConnectInfo.Close()
 		objs.Events.Close()
 		objs.Ioctl.Close()
 		objs.Requests.Close()
@@ -400,4 +417,74 @@ func TestJavaHTTP1ReservationSequenceDoesNotWrap(t *testing.T) {
 	var sequence uint64
 	require.NoError(t, objects.Sequence.Lookup(&key, &sequence))
 	require.Equal(t, lastID, sequence, "the sequence saturates instead of reusing an old ID")
+}
+
+func TestJavaHTTP1BodyWriteOwnership(t *testing.T) {
+	if !ebpfcommon.SupportsJavaHTTP1ReservationCleanup() {
+		t.Skip("this test requires CMPXCHG support")
+	}
+	for _, test := range []struct {
+		name string
+		loop bool
+	}{
+		{name: "legacy"},
+		{name: "bpf_loop", loop: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if test.loop && !ebpfcommon.SupportsEBPFLoops(slog.Default(), false) {
+				t.Skip("this test requires bpf_loop")
+			}
+			testJavaHTTP1BodyWriteOwnership(t, test.loop)
+		})
+	}
+}
+
+func testJavaHTTP1BodyWriteOwnership(t *testing.T, useBPFLoop bool) {
+	t.Helper()
+	objects := loadJavaHTTP1ReservationsWithLoops(t, true, useBPFLoop)
+	read := func() BpfHttpInfoT {
+		var key BpfPidConnectionInfoT
+		var info BpfHttpInfoT
+		iterator := objects.HTTP.Iterate()
+		require.True(t, iterator.Next(&key, &info))
+		require.NoError(t, iterator.Err())
+		return info
+	}
+	a := javaHTTP1Packet(40000)
+	javaHTTP1Ioctl(a)
+	javaHTTP1Send(a)
+	initial := read()
+	owner := binary.NativeEndian.Uint64(a[javaHTTP1RequestIDOffset:])
+	require.Equal(t, owner, initial.JavaHttp1RequestId)
+	require.Zero(t, javaHTTP1MapSize(t, objects.Requests), "body ownership does not retain a reservation slot")
+	time.Sleep(200 * time.Millisecond)
+	expectedLen := initial.Len
+	for _, body := range [][]byte{
+		[]byte("GET /body HTTP/1.1\r\nX-Body: request-looking\r\n\r\n"),
+		[]byte("HTTP/1.1 299 Body\r\nX-Body: response-looking\r\n\r\n"),
+		[]byte("traceparent: 00-11111111111111111111111111111111-2222222222222222-00\r\n"),
+	} {
+		javaHTTP1Data(a, javaHTTP1SendOp, body)
+		expectedLen += uint32(len(body))
+		continued := read()
+		require.Equal(t, initial.Tp, continued.Tp, "later body writes retain the header's exact identity")
+		require.Equal(t, expectedLen, continued.Len)
+		require.Zero(t, continued.Status, "a response-looking body is still request data")
+		require.Equal(t, owner, continued.JavaHttp1RequestId)
+	}
+	a[0] = javaHTTP1Release
+	javaHTTP1Ioctl(a)
+	require.Zero(t, read().JavaHttp1RequestId, "release ends body ownership after slot consumption")
+	javaHTTP1Data(a, javaHTTP1ReceiveOp, []byte("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"))
+	b := javaHTTP1Packet(40000)
+	javaHTTP1Ioctl(b)
+	javaHTTP1Send(b)
+	next := read()
+	require.NotZero(t, next.JavaHttp1RequestId)
+	require.NotEqual(t, owner, next.JavaHttp1RequestId)
+	javaHTTP1Ioctl(a)
+	require.Equal(t, next.JavaHttp1RequestId, read().JavaHttp1RequestId, "A's delayed release must preserve B's write scope")
+	b[0] = javaHTTP1Release
+	javaHTTP1Ioctl(b)
+	require.Zero(t, read().JavaHttp1RequestId)
 }

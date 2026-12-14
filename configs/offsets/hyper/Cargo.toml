@@ -1,0 +1,12 @@
+[package]
+name = "hyper-offsets"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+hyper = { version = "1", features = ["client", "http1", "http2"] }
+
+[profile.dev]
+strip = false
+debug = 2

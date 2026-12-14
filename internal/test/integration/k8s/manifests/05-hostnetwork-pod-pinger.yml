@@ -1,0 +1,43 @@
+# A client in the node's network namespace that dials a pod on the same node. The
+# headless Service resolves to the pod IP, so the kernel picks the CNI gateway as the
+# source address: no Kubernetes object has it, only the owning process tells the pod.
+apiVersion: v1
+kind: Service
+metadata:
+  name: testserver-pods
+spec:
+  clusterIP: None
+  selector:
+    app: testserver
+  ports:
+    - port: 8080
+      name: http0
+      targetPort: http0
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hostnet-pod-pinger
+  labels:
+    app: hostnet-pod-pinger
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: hostnet-pod-pinger
+  template:
+    metadata:
+      labels:
+        app: hostnet-pod-pinger
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet # to resolve the testserver-pods service
+      containers:
+        - name: pinger
+          image: httppinger:dev
+          imagePullPolicy: Never # loaded into Kind from localhost
+          env:
+            - name: TARGET_URL
+              value: "http://testserver-pods:8080/iping"
+            - name: DISABLE_KEEPALIVES
+              value: "true"

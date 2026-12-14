@@ -177,7 +177,7 @@ func main() {
 	}
 	var runErr error
 	if configVersion == configVersionV2 {
-		selection := instrumentations.NewInstrumentationSelection(config.OTELMetrics.Instrumentations)
+		selection := instrumentations.NewMetricInstrumentationSelection(config.OTELMetrics.Instrumentations)
 		runErr = instrumenter.RunWithProtocolMetricSelection(ctx, config, nil, &selection, opts...)
 	} else {
 		runErr = instrumenter.Run(ctx, config)

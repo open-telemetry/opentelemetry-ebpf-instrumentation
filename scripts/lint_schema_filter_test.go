@@ -5,6 +5,7 @@ package scripts
 
 import (
 	"encoding/json"
+	"fmt"
 	"os/exec"
 	"strings"
 	"testing"
@@ -61,6 +62,28 @@ func TestLintSchemaFilterAllowsDeprecatedIncludeUnreferenced(t *testing.T) {
 	remaining := runLintSchemaFilter(t, expectedDeprecatedIncludeUnreferenced)
 	if len(remaining) != 0 {
 		t.Fatalf("expected the deprecated include-unreferenced warning to be filtered, got %d diagnostics", len(remaining))
+	}
+}
+
+func TestLintSchemaFilterScopesUpstreamDiagnostics(t *testing.T) {
+	for kind, field := range map[string]string{
+		"MissingManifestFileFormat":      "path",
+		"MissingRequirementLevelWarning": "path_or_url",
+		"InvalidAttributeWarning":        "path_or_url",
+	} {
+		t.Run(kind, func(t *testing.T) {
+			for path, want := range map[string]int{
+				".deps/upstream-v1.45.0/model/manifest.yaml":             0,
+				".deps/upstream-genai-v0.1.0/model/gen-ai/registry.yaml": 0,
+				"/obi-registry/groups/gen_ai/registry.yaml":              1,
+				"": 1,
+			} {
+				input := fmt.Sprintf(`[{"error":{"FailToResolveDefinition":{%q:{%q:%q}}}}]`, kind, field, path)
+				if got := len(runLintSchemaFilter(t, input)); got != want {
+					t.Errorf("%s at %q: got %d diagnostics, want %d", kind, path, got, want)
+				}
+			}
+		})
 	}
 }
 

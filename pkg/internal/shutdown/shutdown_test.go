@@ -34,6 +34,22 @@ func TestBoundedOutlivesTheSignalUntilTheBudgetExpires(t *testing.T) {
 	assert.Eventually(t, func() bool { return bounded.Err() != nil }, eventual, pollEvery)
 }
 
+func TestDrainContextOutlivesTheSignalByTheDrainTimeout(t *testing.T) {
+	ctx, signal := context.WithCancel(t.Context())
+	defer signal()
+	drainCtx, cancel := DrainContext(ctx, budget)
+	defer cancel()
+
+	signal()
+	require.NoError(t, drainCtx.Err())
+	assert.Eventually(t, func() bool { return drainCtx.Err() != nil }, eventual, pollEvery)
+}
+
+func TestDrainTimeoutIsAQuarterOfTheShutdownTimeoutUpToMaxDrain(t *testing.T) {
+	assert.Equal(t, 250*time.Millisecond, DrainTimeout(time.Second))
+	assert.Equal(t, MaxDrain, DrainTimeout(30*time.Second))
+}
+
 func TestExportBudgetLeavesHeadroomBeforeTheShutdownTimeout(t *testing.T) {
 	assert.Equal(t, 750*time.Millisecond, ExportBudget(time.Second))
 	assert.Equal(t, 22500*time.Millisecond, ExportBudget(30*time.Second))

@@ -50,14 +50,24 @@ Attributes carried on OBI's CUDA GPU metrics.
 | `cuda.device.uuid` | string | development | UUID of the CUDA device the call ran on, as reported by the CUDA introspection APIs. It is the bare UUID, which is the uuid column of `nvidia-smi` with its `GPU-` prefix removed. Omitted when the process never asked CUDA about the device. | bed26f36-a0eb-994e-a0a6-a8437e7ca751 |
 | `cuda.memcpy.kind` | enum | development | Direction of a CUDA memory copy, mirroring the `cudaMemcpyKind` enum of the CUDA Runtime API. | MemcpyHostToHost; MemcpyHostToDevice; MemcpyDeviceToHost; MemcpyDeviceToDevice; MemcpyDefault |
 
-## `registry.obi.http`
+## `registry.obi.gpu.device`
 
-HTTP attributes OBI emits that are not part of upstream semconv (captured request/response bodies).
+Attributes carried on OBI's GPU device metrics.
 
 | Attribute | Type | Stability | Description | Examples |
 | --- | --- | --- | --- | --- |
-| `http.request.body.content` | string | development | Captured HTTP request body content. Only populated when OBI's body capture is enabled and subject to OBI's body-extraction rules (size limits, content-type filtering, obfuscation). | {"user":"alice"} |
-| `http.response.body.content` | string | development | Captured HTTP response body content. Only populated when OBI's body capture is enabled and subject to OBI's body-extraction rules (size limits, content-type filtering, obfuscation). | {"status":"ok"} |
+| `hw.gpu.clock.throttle.reason` | enum | development | A reason for which the NVIDIA driver can limit the clocks of a GPU. | sw_power_cap; hw_slowdown; sync_boost; sw_thermal_slowdown; hw_thermal_slowdown; hw_power_brake_slowdown |
+| `hw.gpu.clock_domain` | enum | development | Which clock of the GPU a frequency belongs to. | graphics; sm; memory |
+| `hw.gpu.xid.code` | string | development | Code of an Xid error, the error report of the NVIDIA GPU driver. | 48; 79 |
+
+## `registry.obi.http`
+
+HTTP body capture and response observation attributes.
+
+| Attribute | Type | Stability | Description | Examples |
+| --- | --- | --- | --- | --- |
+| `http.request.body.content` | any | development | The content of the HTTP request body, with any content coding indicated by [Content-Encoding](https://www.rfc-editor.org/rfc/rfc9110.html#field.content-encoding) removed, captured as a string when the request content is textual or as byte array otherwise. | Hello world!; {"foo": "bar"} |
+| `http.response.body.content` | any | development | The content of the HTTP response body, with any content coding indicated by [Content-Encoding](https://www.rfc-editor.org/rfc/rfc9110.html#field.content-encoding) removed, captured as a string when the response content is textual or as byte array otherwise. | Hello world!; {"foo": "bar"} |
 | `obi.http.response.observed` | boolean | development | Present and false on an HTTP span whose response was never seen; absent otherwise. `http.response.status_code` is emitted instead once a response is observed. | false |
 
 ## `registry.obi.internal_metrics`
@@ -79,6 +89,19 @@ Attributes carried by OBI's own internal (obi.*) OTLP metrics. Keys are namespac
 | `subscriber` | string | development | Name of the pipeline stage consuming the internal queue, as given to msg.SubscriberName when the stage subscribed. Subscribers that do not provide a name fall back to the name of the queue they subscribed to. | discover.CriteriaMatcher; traceAttacher |
 | `telemetry.type` | string | development | Which OBI pipeline avoided instrumenting a service that already has OpenTelemetry instrumentation. Value is "metrics" or "traces". | metrics; traces |
 
+## `registry.obi.iso8583`
+
+ISO 8583 attributes defined by OBI.
+
+| Attribute | Type | Stability | Description | Examples |
+| --- | --- | --- | --- | --- |
+| `auth.outcome` | enum | development | Authorization or financial request outcome derived from the reply's DE39. | approved; partially_approved; declined; technical_error; unknown; not_applicable |
+| `duration.source` | enum | development | Source of the ISO 8583 exchange duration. | field_7; capture |
+| `mti` | string | development | Four-digit initiating message type indicator, inferred from the reply when the request was not observed. | 0100; 0200; 0420; 0800 |
+| `request.type` | enum | development | Role of the observed endpoint in the ISO 8583 exchange. | client; server |
+| `rrn` | string | development | Retrieval reference number from ISO 8583 field 37. | 000ABC123456 |
+| `stan` | string | development | Six-digit systems trace audit number from ISO 8583 field 11. | 000123 |
+
 ## `registry.obi.k8s`
 
 Kubernetes metadata OBI's k8s decorator (pkg/transform/k8s.go) attaches to the resource attributes of every decorated signal, beyond the upstream `k8s.*` semconv attributes (`k8s.pod.name`, `k8s.namespace.name`, …) it also sets. Declared here because upstream semconv has no equivalent for the "top-level owner" abstraction OBI uses to name the workload independently of its kind.
@@ -99,7 +122,7 @@ Attributes carried on OBI's network-flow metrics. Emitted when the `network`, `n
 | `dst.asn` | string | development | Autonomous System Number of the destination endpoint, from GeoIP lookup. | AS15169 |
 | `dst.cidr` | string | development | CIDR block matched against the destination IP. | 10.0.0.0/8 |
 | `dst.country` | string | development | ISO country code of the destination endpoint, from GeoIP lookup. | US |
-| `dst.name` | string | development | Resolved name (DNS or workload) for the destination endpoint. | users-api |
+| `dst.name` | string | development | Resolved name (DNS or workload) for the destination endpoint. `~other` when the source reached the `capture.limits.dst_names_per_source` limit. | users-api |
 | `dst.port` | int | development | Destination TCP/UDP port. |  |
 | `dst.zone` | string | development | Zone label attached to the destination side. | us-east-1b |
 | `iface.direction` | enum | development | Direction of the flow relative to the interface. | ingress; egress |
@@ -220,7 +243,7 @@ OBI override of `messaging.system` extending the upstream enum with the messagin
 
 | Attribute | Type | Stability | Description | Examples |
 | --- | --- | --- | --- | --- |
-| `messaging.system` | enum | development | The messaging system as identified by the client instrumentation. | activemq; aws.sns; aws_sqs; eventgrid; eventhubs; servicebus; gcp_pubsub; jms; … |
+| `messaging.system` | enum | development | Deprecated, use `messaging.system.name` instead. | activemq; aws.sns; aws_sqs; eventgrid; eventhubs; servicebus; gcp_pubsub; jms; … |
 
 ## `x.obi.network`
 
@@ -244,7 +267,7 @@ OBI override of `rpc.system.name` extending the upstream enum with the RPC syste
 
 | Attribute | Type | Stability | Description | Examples |
 | --- | --- | --- | --- | --- |
-| `rpc.system.name` | enum | release_candidate | The Remote Procedure Call (RPC) system. | grpc; dubbo; connectrpc; jsonrpc; aws-api; onc_rpc |
+| `rpc.system.name` | enum | stable | The Remote Procedure Call (RPC) system. | grpc; dubbo; connectrpc; jsonrpc; aws-api; onc_rpc |
 
 ## `x.obi.telemetry`
 
@@ -252,4 +275,4 @@ OBI override of `telemetry.sdk.language` extending the upstream enum with the `g
 
 | Attribute | Type | Stability | Description | Examples |
 | --- | --- | --- | --- | --- |
-| `telemetry.sdk.language` | enum | stable | The language of the telemetry SDK. | cpp; dotnet; erlang; go; java; nodejs; php; python; … |
+| `telemetry.sdk.language` | enum | stable | The language of the telemetry SDK. | cpp; dotnet; erlang; go; java; kotlin; nodejs; php; … |

@@ -10,9 +10,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app/request"
+	"go.opentelemetry.io/obi/pkg/export/attributes"
 	attr "go.opentelemetry.io/obi/pkg/export/attributes/names"
 	"go.opentelemetry.io/obi/pkg/export/otel/tracesgen"
 )
@@ -258,6 +259,33 @@ func emittedSpanCases() []emittedSpanCase {
 				attr.SkipSpanMetrics,
 				attr.ServicePeerName,
 			},
+		},
+		{
+			name:     "iso8583 client",
+			spanType: "obi.iso8583.client",
+			span: &request.Span{
+				Type:              request.EventTypeISO8583Client,
+				Method:            "0200",
+				Host:              "10.0.0.1",
+				HostPort:          9000,
+				ISO8583References: &request.ISO8583References{STAN: "000123", RRN: "00ABC1234567"},
+			},
+			optional: []attr.Name{attr.NetworkPeerAddress, attr.NetworkPeerPort, attr.SkipSpanMetrics, attr.ServicePeerName},
+			absent:   []string{"service.peer.name"},
+		},
+		{
+			name:     "iso8583 server",
+			spanType: "obi.iso8583.server",
+			span: &request.Span{
+				Type:              request.EventTypeISO8583Server,
+				Method:            "0200",
+				Host:              "10.0.0.1",
+				HostPort:          9000,
+				Peer:              "10.0.0.2",
+				PeerPort:          54321,
+				ISO8583References: &request.ISO8583References{STAN: "000123", RRN: "00ABC1234567"},
+			},
+			optional: []attr.Name{attr.NetworkPeerAddress, attr.NetworkPeerPort, attr.SkipSpanMetrics},
 		},
 		{
 			name:     "onc rpc client",
@@ -914,4 +942,18 @@ func TestUnclassifiedGenAIOperationIsStillEmitted(t *testing.T) {
 	getter, ok := request.SpanOTELGetters(request.UnresolvedNames{})(attr.GenAIOperationName)
 	require.True(t, ok)
 	assert.NotEmpty(t, getter(span).Value.AsString(), "the metric getter omitted gen_ai.operation.name or sent it empty")
+}
+
+func TestResolvedRegistryPreservesGPUStateAndV8HeapSpace(t *testing.T) {
+	required := map[string][]string{}
+	for _, metric := range resolveRegistry(t).Registry.Metrics {
+		name := metric.metricName(t)
+		for _, a := range metric.Attributes {
+			if requirementLevel(t, a.RequirementLevel) == levelRequired {
+				required[name] = append(required[name], a.Key)
+			}
+		}
+	}
+	assert.Contains(t, required[attributes.HWStatus.OTEL], string(attr.HWState))
+	assert.Contains(t, required[attributes.V8JSMemoryHeapLimit.OTEL], string(attr.V8JSHeapSpaceName))
 }

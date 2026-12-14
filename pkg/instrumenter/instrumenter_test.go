@@ -12,12 +12,15 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app"
+	"go.opentelemetry.io/obi/pkg/appolly/app/request"
 	"go.opentelemetry.io/obi/pkg/appolly/discover"
 	"go.opentelemetry.io/obi/pkg/appolly/services"
 	"go.opentelemetry.io/obi/pkg/export/otel/otelcfg"
 	"go.opentelemetry.io/obi/pkg/kube/kubeflags"
 	"go.opentelemetry.io/obi/pkg/metadata"
 	"go.opentelemetry.io/obi/pkg/obi"
+	"go.opentelemetry.io/obi/pkg/pipe/global"
+	"go.opentelemetry.io/obi/pkg/pipe/msg"
 	"go.opentelemetry.io/obi/pkg/transform"
 )
 
@@ -84,6 +87,32 @@ func TestRun_WithDynamicSelector(t *testing.T) {
 	assert.Equal(t, []app.PID{100, 200}, pids)
 	cancel()
 	<-done
+}
+
+func TestRunWithContextInfo_ExternalSpanExport(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		opts []Option
+		want bool
+	}{
+		{name: "default export queue", want: false},
+		{
+			name: "overridden export queue",
+			opts: []Option{OverrideAppExportQueue(msg.NewQueue[[]request.Span]())},
+			want: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// no features enabled: Run applies the options and returns without starting a pipeline
+			cfg := &obi.Config{}
+			require.False(t, cfg.Enabled(obi.FeatureAppO11y))
+			ctxInfo := &global.ContextInfo{}
+
+			require.NoError(t, RunWithContextInfo(t.Context(), cfg, ctxInfo, tc.opts...))
+
+			assert.Equal(t, tc.want, ctxInfo.ExternalSpanExport)
+		})
+	}
 }
 
 func TestBuildCommonContextInfo_EBPFReverseDNS(t *testing.T) {

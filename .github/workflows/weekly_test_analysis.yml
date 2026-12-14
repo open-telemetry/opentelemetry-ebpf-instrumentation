@@ -23,6 +23,7 @@ jobs:
     name: "Roll up weekly CI test results"
     runs-on: ubuntu-26.04
     timeout-minutes: 30
+    if: github.repository == 'open-telemetry/opentelemetry-ebpf-instrumentation'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,7 +35,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: "go.mod"
           cache: false
@@ -92,7 +93,7 @@ jobs:
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         if: steps.diff.outputs.changed == 'true'
         id: generate-token
         with:
@@ -115,7 +116,16 @@ jobs:
 
           git checkout -B "$branch"
           git commit -m "$message" -- scripts/integration-test-weights.generated.json
-          git push --force origin "$branch"
+          # a rejected push leaves the shard weights stale for a whole week
+          for attempt in 1 2 3; do
+            if git push --force origin "$branch"; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            sleep $((attempt * 15))
+          done
 
           pr="$(gh pr list --head "$branch" --state open --json number --jq '.[].number')"
           if [ -z "$pr" ]; then

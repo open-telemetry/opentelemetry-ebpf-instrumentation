@@ -37,7 +37,7 @@ func RuntimeToV2(cfg *obi.Config) (*schema.Document, *schema.Extension) {
 			Instrumentation: captureInstrumentation(cfg),
 			Runtimes:        captureRuntimes(cfg),
 			Network:         captureNetwork(cfg),
-			Metrics:         schema.CaptureMetrics{Features: cfg.Metrics.Features.Names()},
+			Metrics:         captureMetrics(cfg),
 			Limits:          captureLimits(cfg),
 			Engine:          captureEngine(cfg),
 			Safety:          captureSafety(cfg),
@@ -179,10 +179,16 @@ func captureInstrumentation(cfg *obi.Config) schema.Instrumentation {
 	}
 
 	gpu := protocols[protocolGPU]
+	gpuDeviceMetrics := cfg.GPUDevices.Enabled
 	gpuInstrumentation := schema.GPUInstrumentation{
 		Enabled:     gpu.Enabled,
 		Filters:     gpu.Filters,
 		EnabledMode: cfg.EBPF.InstrumentCuda,
+		DeviceMetrics: schema.GPUDeviceMetrics{
+			Enabled:    &gpuDeviceMetrics,
+			Interval:   schema.Duration(cfg.GPUDevices.Interval),
+			DriverRoot: cfg.GPUDevices.DriverRoot,
+		},
 	}
 
 	aerospike := protocols[protocolAerospike]
@@ -192,10 +198,15 @@ func captureInstrumentation(cfg *obi.Config) schema.Instrumentation {
 		BufferSize: cfg.EBPF.BufferSizes.Aerospike,
 	}
 
+	iso8583 := schema.ISO8583Instrumentation{ProtocolInstrumentation: protocols[protocolISO8583]}
+	if cfg.EBPF.ISO8583TransmissionLocation != nil {
+		iso8583.TransmissionTimezone = cfg.EBPF.ISO8583TransmissionLocation.String()
+	}
+
 	return schema.Instrumentation{
 		HTTP:      httpInstrumentation,
 		GRPC:      protocols[protocolGRPC],
-		DB:        schema.DBInstrumentation{SanitizeQueryText: cfg.Attributes.SanitizeDBQueryText},
+		DB:        schema.DBInstrumentation{SanitizeQueryText: cfg.EBPF.SanitizeDBQueryText},
 		SQL:       sqlInstrumentation,
 		Redis:     redisInstrumentation,
 		Kafka:     kafkaInstrumentation,
@@ -204,6 +215,7 @@ func captureInstrumentation(cfg *obi.Config) schema.Instrumentation {
 		DNS:       dnsInstrumentation,
 		GPU:       gpuInstrumentation,
 		Aerospike: &aerospikeInstrumentation,
+		ISO8583:   &iso8583,
 	}
 }
 
@@ -282,12 +294,15 @@ func protocolSelected(list []instrumentations.Instrumentation, mapping protocolM
 }
 
 func captureRuntimes(cfg *obi.Config) schema.CaptureRuntimes {
+	inferServiceNamespace := cfg.Discovery.InferGoServiceNamespace
+	inferJavaServiceNamespace := cfg.Discovery.InferJavaServiceNamespace
 	goChannelLinks := !cfg.EBPF.DisableGoChannelLinks
 
 	return schema.CaptureRuntimes{
 		Go: schema.GoRuntime{
-			Enabled:      !cfg.Discovery.SkipGoSpecificTracers,
-			ChannelLinks: &goChannelLinks,
+			Enabled:               !cfg.Discovery.SkipGoSpecificTracers,
+			ChannelLinks:          &goChannelLinks,
+			InferServiceNamespace: &inferServiceNamespace,
 		},
 		NodeJS: schema.Runtime{
 			Enabled: cfg.NodeJS.Enabled,
@@ -298,7 +313,11 @@ func captureRuntimes(cfg *obi.Config) schema.CaptureRuntimes {
 				Enabled:                 cfg.Java.Debug,
 				BytecodeInstrumentation: cfg.Java.DebugInstrumentation,
 			},
-			AttachTimeout: schema.Duration(cfg.Java.Timeout),
+			AttachTimeout:         schema.Duration(cfg.Java.Timeout),
+			InferServiceNamespace: &inferJavaServiceNamespace,
+		},
+		Rust: schema.Runtime{
+			Enabled: cfg.Rust.Enabled,
 		},
 	}
 }
@@ -333,6 +352,7 @@ func captureNetwork(cfg *obi.Config) schema.CaptureNetwork {
 				Deduplication: schema.Deduplication{
 					Strategy:     schema.DeduplicationStrategy(cfg.NetworkFlows.Deduper),
 					FirstComeTTL: schema.Duration(cfg.NetworkFlows.DeduperFCTTL),
+					FollowNAT:    cfg.NetworkFlows.DeduperFollowNAT,
 				},
 				Sampling:   cfg.NetworkFlows.Sampling,
 				GuessPorts: cfg.NetworkFlows.GuessPorts,
@@ -420,10 +440,19 @@ func statsFeatures(features featureexport.Features) []string {
 	return out
 }
 
+func captureMetrics(cfg *obi.Config) schema.CaptureMetrics {
+	targetInfo := !cfg.Metrics.DisableTargetInfo
+	return schema.CaptureMetrics{
+		Features:   cfg.Metrics.Features.Names(),
+		TargetInfo: schema.CaptureTargetInfo{Enabled: &targetInfo},
+	}
+}
+
 func captureLimits(cfg *obi.Config) schema.CaptureLimits {
 	return schema.CaptureLimits{
-		NetworkPackets:  cfg.NetworkFlows.CacheMaxFlows,
-		MetricSpanNames: cfg.Attributes.MetricSpanNameAggregationLimit,
+		NetworkPackets:    cfg.NetworkFlows.CacheMaxFlows,
+		MetricSpanNames:   cfg.Attributes.MetricSpanNameAggregationLimit,
+		DstNamesPerSource: cfg.Attributes.DstNamesPerSource,
 	}
 }
 
@@ -806,11 +835,20 @@ func daemon(cfg *obi.Config) *schema.Daemon {
 					AllowServiceGraphSelfReferences: cfg.Prometheus.AllowServiceGraphSelfReferences,
 					SpanMetricsServiceCacheSize:     cfg.Prometheus.SpanMetricsServiceCacheSize,
 					ExtraResourceAttributes:         cfg.Prometheus.ExtraResourceLabels,
-					ExtraSpanResourceAttributes:     mergedStrings(cfg.Prometheus.ExtraSpanResourceLabels, cfg.OTELMetrics.ExtraSpanResourceLabels),
+					ExtraSpanResourceAttributes:     deprecatedPrometheusSpanResourceAttributes(cfg),
 				},
 			},
 		},
 	}
+}
+
+// deprecatedPrometheusSpanResourceAttributes round-trips the deprecated v2 field.
+// Migration from v1 moves the Prometheus list into capture.attributes.select instead.
+func deprecatedPrometheusSpanResourceAttributes(cfg *obi.Config) []string {
+	if !cfg.Attributes.UseV2Selection {
+		return nil
+	}
+	return cfg.Prometheus.ExtraSpanResourceLabels
 }
 
 func logLevel(level obi.LogLevel) otelconfx.SeverityNumber {
@@ -846,19 +884,4 @@ func configFormat(format obi.LogConfigOption) schema.ConfigFormat {
 	default:
 		return schema.ConfigFormatUnset
 	}
-}
-
-func mergedStrings(values ...[]string) []string {
-	var out []string
-	seen := map[string]struct{}{}
-	for _, list := range values {
-		for _, value := range list {
-			if _, ok := seen[value]; ok {
-				continue
-			}
-			seen[value] = struct{}{}
-			out = append(out, value)
-		}
-	}
-	return out
 }

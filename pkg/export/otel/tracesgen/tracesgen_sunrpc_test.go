@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.opentelemetry.io/otel/attribute"
-	semconv "go.opentelemetry.io/otel/semconv/v1.41.0"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 	trace2 "go.opentelemetry.io/otel/trace"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app/request"
@@ -41,7 +41,7 @@ func TestTraceAttributesSelector_SunRPCClient(t *testing.T) {
 	assert.NotContains(t, attrs, semconv.OncRPCProcedureName("3"))
 	assert.Contains(t, attrs, semconv.OncRPCVersion(4))
 	assert.Contains(t, attrs, attribute.String(string(attr.OncRPCAuthFlavor), "rpcsec_gss"))
-	assert.Contains(t, attrs, semconv.RPCResponseStatusCode("0"))
+	assert.Contains(t, attrs, attr.RPCResponseStatusCode.OTEL().String("0"))
 }
 
 func TestTraceAttributesSelector_SunRPCResponseStatusCode(t *testing.T) {
@@ -55,7 +55,7 @@ func TestTraceAttributesSelector_SunRPCResponseStatusCode(t *testing.T) {
 	} {
 		span := &request.Span{Type: request.EventTypeSunRPCServer, Path: "nfs", Route: "3", Status: tc.status}
 		attrs := TraceAttributesSelector(span, map[attr.Name]struct{}{})
-		assert.Contains(t, attrs, semconv.RPCResponseStatusCode(tc.expected))
+		assert.Contains(t, attrs, attr.RPCResponseStatusCode.OTEL().String(tc.expected))
 	}
 }
 

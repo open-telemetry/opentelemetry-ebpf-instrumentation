@@ -7,7 +7,7 @@ import (
 	"log/slog"
 
 	"go.opentelemetry.io/otel/sdk/trace"
-	semconv "go.opentelemetry.io/otel/semconv/v1.41.0"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app"
 	"go.opentelemetry.io/obi/pkg/appolly/services"
@@ -150,6 +150,9 @@ type Attrs struct {
 
 	Exceptions services.ExceptionsConfig
 
+	// JobTraces roots the calls running a job taken off a queue at the fetch that took it
+	JobTraces bool
+
 	LogEnricherEnabled bool
 
 	CustomInRouteMatcher  route.Matcher
@@ -223,6 +226,11 @@ func (i *Attrs) SetAutoNamespace() {
 
 func (i *Attrs) AutoNamespace() bool {
 	return i.getFlag(autoNamespace)
+}
+
+func (i *Attrs) SetExplicitNamespace(namespace string) {
+	i.UID.Namespace = namespace
+	i.clearFlag(autoNamespace)
 }
 
 func (i *Attrs) SetExportsOTelMetrics() {

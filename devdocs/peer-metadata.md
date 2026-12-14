@@ -168,8 +168,10 @@ and cannot exchange metadata with newer agents.
 
 `metric_protocols` carries the agent-wide unsigned 64-bit
 [`InstrumentationSelection`](../pkg/export/instrumentations/instr_options.go)
-mask used by the protocol metrics gate. Zero explicitly disables all mapped
-protocols; agents without a protocol restriction advertise the all-protocol mask.
+mask. Config v1 advertises all legacy protocols and includes ISO 8583 when an
+enabled OTLP or Prometheus metrics exporter explicitly selects it. Config v2
+advertises its configured protocol metrics mask. A zero mask disables all mapped
+protocols.
 Agents without a metrics exporter omit this eligibility, retaining client-side
 request counts even for hostname fallbacks. Missing eligibility on older peers
 also retains client-side request counts.

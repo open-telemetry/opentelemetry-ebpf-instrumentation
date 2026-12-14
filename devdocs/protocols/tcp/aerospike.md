@@ -17,7 +17,7 @@ is exact.
 
 All multi-byte integers are big-endian.
 
-```
+```text
 proto header (8 bytes):
   version => UINT8   (byte 0)      always 2
   type    => UINT8   (byte 1)      message type (see below)
@@ -42,7 +42,7 @@ compression is off by default in the clients and only kicks in above 128 bytes).
 
 For type-3 messages the body begins with a fixed 22-byte header:
 
-```
+```text
 as_msg header (22 bytes):
   header_sz       => UINT8   (byte 0)      always 22
   info1           => UINT8   (byte 1)      read-side flags
@@ -59,7 +59,7 @@ as_msg header (22 bytes):
 
 Then `n_fields` variable-length fields, then `n_ops` variable-length operations:
 
-```
+```text
 field:  field_sz => UINT32 (len of type+value), type => UINT8, value => field_sz-1 bytes
 op:     op_sz    => UINT32, op => UINT8, particle_type => UINT8, version => UINT8,
         name_sz  => UINT8, name => name_sz bytes, value => remaining bytes
@@ -218,7 +218,7 @@ otel_traces_export:
 
 or via environment variables:
 
-```
+```shell
 OTEL_EBPF_TRACES_INSTRUMENTATIONS=aerospike
 OTEL_EBPF_METRICS_INSTRUMENTATIONS=aerospike
 ```

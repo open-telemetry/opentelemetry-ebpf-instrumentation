@@ -140,7 +140,7 @@ func (c *Controller) Start(ctx context.Context, _ component.Host) error {
 		defer close(c.shared.runDone)
 		var policy *instrumentations.InstrumentationSelection
 		if c.shared.v2 {
-			selection := instrumentations.NewInstrumentationSelection(c.shared.config.OTELMetrics.Instrumentations)
+			selection := instrumentations.NewMetricInstrumentationSelection(c.shared.config.OTELMetrics.Instrumentations)
 			policy = &selection
 		}
 		c.shared.runErr = runOBI(runCtx, c.shared.config, ctxInfo, policy)

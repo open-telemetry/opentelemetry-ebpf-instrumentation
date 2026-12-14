@@ -1,0 +1,42 @@
+# Tokio task tracking is a Config v2 switch, and a v2 document takes no OTEL_EBPF_*
+# overrides, so every setting of the Tokio suites lives here.
+file_format: "1.0"
+log_level: debug
+tracer_provider:
+  processors:
+    - batch:
+        schedule_delay: 1
+        exporter:
+          otlp_http:
+            endpoint: http://otelcol:4318
+extensions:
+  obi:
+    version: "2.0"
+    capture:
+      policy:
+        default_action: exclude
+        poll_interval: 500ms
+      rules:
+        # the server (8092) and one backend process per port (8093, 8094)
+        - action: include
+          match:
+            process:
+              open_ports: "8092,8093,8094"
+      runtimes:
+        rust:
+          enabled: true
+      instrumentation:
+        http:
+          track_request_headers: true
+      engine:
+        batching:
+          batch_timeout: 10ms
+        propagation:
+          context_propagation: all
+    enrich:
+      enrichers:
+        kubernetes:
+          mode: disabled
+    daemon:
+      logging:
+        debug_trace_output: text

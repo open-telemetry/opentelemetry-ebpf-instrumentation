@@ -51,12 +51,13 @@ typedef struct call_protocol_args {
     unsigned char small_buf[MIN_HTTP2_SIZE];
     protocol_selector_t protocols;
     u8 skip_tp_parsing;
-    u8 use_bpf_loop;
+    u8 _pad1;
     u8 wire_tp_found;
     int bytes_len;
     u16 orig_dport;
     u16 _pad2;
     u64 u_buf;
+    u64 tcp_previous_record_ts;
     u64 self_ref_parent_id;
     u64 sock_ptr;
     lw_thread_t lw_thread;
@@ -167,6 +168,22 @@ static __always_inline u8 is_http_request_buf(const unsigned char *p) {
     } else if (__builtin_memcmp(p, "CONNECT ", 8) == 0) {
         target = p[8];
         return is_http_connect_predicate(target);
+    } else if (__builtin_memcmp(p, "PURGE ", 6) == 0) {
+        target = p[6];
+    } else if (__builtin_memcmp(p, "BAN ", 4) == 0) {
+        target = p[4];
+    } else if (__builtin_memcmp(p, "PROPFIND ", 9) == 0) {
+        target = p[9];
+    } else if (__builtin_memcmp(p, "MKCOL ", 6) == 0) {
+        target = p[6];
+    } else if (__builtin_memcmp(p, "COPY ", 5) == 0) {
+        target = p[5];
+    } else if (__builtin_memcmp(p, "MOVE ", 5) == 0) {
+        target = p[5];
+    } else if (__builtin_memcmp(p, "LOCK ", 5) == 0) {
+        target = p[5];
+    } else if (__builtin_memcmp(p, "REPORT ", 7) == 0) {
+        target = p[7];
     } else {
         return 0;
     }

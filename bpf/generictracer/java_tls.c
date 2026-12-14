@@ -19,16 +19,18 @@
 #include <generictracer/jvm.h>
 #include <generictracer/k_tracer_defs.h>
 #include <generictracer/maps/java_http1_requests.h>
+#include <generictracer/java_http1_reserve.h>
 #include <generictracer/maps/pid_tid_to_conn.h>
 
 #include <logger/bpf_dbg.h>
 
 #include <maps/active_ssl_connections.h>
 #include <maps/java_tasks.h>
+#include <maps/ongoing_http.h>
 #include <maps/java_vt_threads.h>
 #include <maps/tp_char_buf_mem.h>
 
-#include <pid/pid.h>
+#include <pid/valid_pid.h>
 
 #include <shared/obi_ctx.h>
 
@@ -171,22 +173,7 @@ static __always_inline void java_http1_traceparent_release(const unsigned char *
         0) {
         return;
     }
-    java_http1_request_t *request = java_http1_request_lookup(&conn, request_id);
-    unsigned char *scratch = tp_char_buf_mem();
-    if (!request || !scratch) {
-        return;
-    }
-    unsigned char *reserved_traceparent = scratch;
-    unsigned char *released_traceparent = scratch + TP_MAX_VAL_LENGTH;
-    if (bpf_probe_read_user(
-            released_traceparent, TP_MAX_VAL_LENGTH, uarg + k_http1_traceparent_offset) != 0) {
-        return;
-    }
-    make_tp_string(reserved_traceparent, &request->data.tp.tp);
-    // A delayed cleanup must not delete a later request on a reused connection.
-    if (bpf_memcmp(reserved_traceparent, released_traceparent, TP_MAX_VAL_LENGTH) == 0) {
-        java_http1_request_retire(&conn, request, request_id);
-    }
+    java_http1_request_release(&conn, request_id, uarg + k_http1_traceparent_offset);
 }
 
 static __always_inline u8 cmd_to_op(u8 cmd) {
@@ -269,7 +256,7 @@ int BPF_KPROBE_GUARDED(obi_kprobe_sys_ioctl) {
         pid_key_t carrier = {0};
         task_tid(&carrier);
 
-        bpf_dbg_printk("Java VT mount carrier=%d vt=%lld", carrier.tid, vt_id);
+        bpf_dbg_printk("Java VT mount carrier=%d, vt=%lld", carrier.tid, vt_id);
         bpf_map_update_elem(&java_vt_threads, &carrier, &vt_id, BPF_ANY);
 
         return 0;
@@ -300,11 +287,11 @@ int BPF_KPROBE_GUARDED(obi_kprobe_sys_ioctl) {
         parent.tid = parent_tid;
 
         if (parent.tid == child.tid) {
-            bpf_dbg_printk("self referencing thread %d, not recording", child.tid);
+            bpf_dbg_printk("self referencing thread=%d, not recording", child.tid);
             return 0;
         }
 
-        bpf_dbg_printk("Java thread mapping [%d] -> [%d]", parent.tid, child.tid);
+        bpf_dbg_printk("Java thread mapping parent=%d, child=%d", parent.tid, child.tid);
         bpf_map_update_elem(&java_tasks, &child, &parent, BPF_ANY);
 
         // Walk the java_tasks chain to find the parent's server trace and

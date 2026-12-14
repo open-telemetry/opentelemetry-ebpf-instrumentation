@@ -9,18 +9,18 @@ module. Its package import path is the same as before the module split.
 
 - Go 1.26 or later
 - [OTel Collector Builder (`ocb`)](https://opentelemetry.io/docs/collector/extend/ocb/) installed. The `.github/workflows/pull_request.yml` workflow installs the version matching the OpenTelemetry Collector version in `go.mod`.
-- Docker (for generating eBPF files) or a C compiler, clang, and eBPF headers
+- Docker (for generating eBPF files and building the Java agent), or local eBPF and Java build tools
 - Linux system with elevated privileges (sudo) to run the collector
 
 ## Quick Start
 
-1. Generate eBPF files (required for OBI):
+1. Generate the eBPF files and build the Java agent (required for full OBI instrumentation):
 
    ```bash
    cd ../..
-   make docker-generate
+   make docker-generate java-docker-build
    # or if you have build tools installed locally:
-   # make generate
+   # make generate java-build
    cd examples/otel-collector
    ```
 
@@ -41,6 +41,13 @@ module. Its package import path is the same as before the module split.
    ```
 
 The collector requires `sudo` to attach eBPF probes to processes.
+
+The builder config replaces both OBI modules with this checkout. OCB runs Go
+build commands, so it embeds the JAR prepared in step 1 without running Make or
+Gradle itself. Repeat that step after changing Java or JNI sources.
+For a downstream distribution using released modules, prepare the matching OBI
+sources and use a local module replacement as described in
+[Consuming OBI as a Go module](../../CONTRIBUTING.md#consuming-obi-as-a-go-module).
 
 ## Testing the Collector
 
@@ -202,7 +209,7 @@ The included `Dockerfile` builds the collector from source within the container.
 
 ```bash
 cd ../..
-make docker-generate  # Generate eBPF files first
+make docker-generate java-docker-build  # Prepare the embedded artifacts first
 cd examples/otel-collector
 
 docker build -t my-registry/otelcol-obi:v0.5.0 .

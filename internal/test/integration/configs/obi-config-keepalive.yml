@@ -1,14 +1,50 @@
-trace_printer: text
+file_format: "1.0"
 log_level: debug
-routes:
-  unmatched: path
-ebpf:
-  context_propagation: headers
-  bpf_debug: true
-discovery:
-  skip_go_specific_tracers: true
-  services:
-    - name: keepaliveclient
-      exe_path: keepaliveclient
-    - name: tpinjector-server
-      exe_path: tpinjector-server
+extensions:
+  obi:
+    version: "2.0"
+    enrich:
+      service_name:
+        sources: [k8s, ecs]
+    capture:
+      policy:
+        default_action: exclude
+      rules:
+        - action: exclude
+          match:
+            process:
+              exe_path_regex: (?:^|/)(obi$|otelcol[^/]*$)
+        - action: exclude
+          match:
+            process:
+              exports_otlp:
+                port: 4317
+                protocol: protobuf
+        - action: include
+          match:
+            process:
+              exe_path_regex: keepaliveclient
+        - action: include
+          match:
+            process:
+              exe_path_regex: tpinjector-server
+      runtimes:
+        go:
+          enabled: false
+      engine:
+        debug:
+          bpf: true
+        batching:
+          wakeup_len: 1
+        propagation:
+          context_propagation: headers
+      instrumentation:
+        http:
+          routes:
+            incoming:
+              unmatched: path
+            outgoing:
+              unmatched: path
+    daemon:
+      logging:
+        debug_trace_output: text

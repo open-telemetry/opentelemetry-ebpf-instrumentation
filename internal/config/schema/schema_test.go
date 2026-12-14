@@ -201,6 +201,8 @@ extensions:
           filter: {}
         java:
           filter: {}
+        rust:
+          filter: {}
     enrich:
       enrichers:
         dns:
@@ -230,6 +232,7 @@ extensions:
 	require.NotNil(t, cfg.Capture.Runtimes.Go.Filter)
 	require.NotNil(t, cfg.Capture.Runtimes.NodeJS.Filter)
 	require.NotNil(t, cfg.Capture.Runtimes.Java.Filter)
+	require.NotNil(t, cfg.Capture.Runtimes.Rust.Filter)
 	require.Contains(t, cfg.Enrich.Enrichers.AdditionalProperties, "dns")
 	require.Contains(t, cfg.Enrich.ServiceName.AdditionalProperties, "rules")
 	require.Contains(t, cfg.Enrich.Attributes.AdditionalProperties, "rules")
@@ -346,6 +349,58 @@ extensions:
 
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "buffer_length")
+}
+
+func httpEnrichmentMatchYAML(match string) []byte {
+	return []byte(`
+file_format: "1.0"
+extensions:
+  obi:
+    version: "2.0"
+    capture:
+      instrumentation:
+        http:
+          payload_extraction:
+            enrichment:
+              rules:
+                - action: include
+                  type: headers
+                  scope: request
+                  match: ` + match + `
+`)
+}
+
+func TestParseStandaloneYAMLRejectsMalformedHTTPEnrichmentGlobs(t *testing.T) {
+	t.Parallel()
+
+	for _, field := range []string{"patterns", "url_path_patterns"} {
+		t.Run(field, func(t *testing.T) {
+			t.Parallel()
+
+			var err error
+			require.NotPanics(t, func() {
+				_, _, err = ParseStandaloneYAML(httpEnrichmentMatchYAML(`{` + field + `: ["["]}`))
+			})
+			require.Error(t, err)
+			require.Contains(t, err.Error(), field)
+			require.Contains(t, err.Error(), `invalid glob pattern "["`)
+		})
+	}
+}
+
+func TestParseStandaloneYAMLEmptyHTTPEnrichmentGlobMatchesOnlyEmpty(t *testing.T) {
+	t.Parallel()
+
+	_, ext, err := ParseStandaloneYAML(httpEnrichmentMatchYAML(`{patterns: [""]}`))
+	require.NoError(t, err)
+
+	rules := ext.Capture.Instrumentation.HTTP.PayloadExtraction.Enrichment.Rules
+	require.Len(t, rules, 1)
+	require.Len(t, rules[0].Match.Patterns, 1)
+	pattern := rules[0].Match.Patterns[0]
+	require.True(t, pattern.IsSet())
+	require.True(t, pattern.MatchString(""))
+	require.False(t, pattern.MatchString("x-foo"))
 }
 
 func TestParseStandaloneYAMLAllowsUnknownDeclarativeField(t *testing.T) {

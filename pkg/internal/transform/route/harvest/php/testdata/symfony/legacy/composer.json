@@ -1,6 +1,6 @@
 {
   "require": {
-    "symfony/symfony": "8.1.*",
+    "symfony/symfony": "8.2.*",
     "friendsofsymfony/rest-bundle": "^3.0"
   }
 }

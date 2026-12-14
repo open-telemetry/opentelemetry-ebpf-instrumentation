@@ -8,7 +8,7 @@ The current state of the benchmark only has versions for the improvement to hand
 
 To eliminate variability and expose the corrent performance issue, the benchmark setup was designed as follows:
 
-```
+```text
 Load generator -> Service B (the test service) -> Service R (server)
 ```
 
@@ -25,7 +25,7 @@ The Service B comes in three flavours:
 
 First, install the Node dependencies for the benchmark services:
 
-```
+```shell
 npm ci
 ```
 
@@ -35,7 +35,7 @@ It's important to separate each service on their own individual cores, to avoid 
 
 I ran this benchmark on the following hardware:
 
-```
+```text
 AMD Ryzen AI 9 HX PRO 370 with 12 cores and 24 threads, boosting up to approximately 5.16 GHz, running Ubuntu 24.04.5 LTS (Linux 6.17.0-1033-oem) and Node.js v24.14.1.
 ```
 
@@ -47,19 +47,19 @@ Since I had 12 physical cores, I split the benchmark as follows:
 
 First start the service we are not testing, Service R:
 
-```
+```shell
 taskset -c 1,2 node service-r
 ```
 
 Next start Service B in the mode you want to test, e.g. baseline:
 
-```
+```shell
 taskset -c 0 node service-b
 ```
 
 Finally run the load generator:
 
-```
+```shell
 cd loadgen
 taskset -c 3,4,5 ./load.sh
 ```

@@ -6,6 +6,23 @@ access is denied, for example with `kernel.perf_event_paranoid` above 2. Tracefs
 up and we have proper closer path for it. However, in case OBI crashes or is killed (especially while development),
 you may end up with a number of stale/ghost `tracefs` probes that you may want to manually clean up.
 
+An active kernel livepatch can give two functions the same name in `/proc/kallsyms`.
+If the PMU rejects that name with `EADDRNOTAVAIL`, OBI checks `/sys/kernel/livepatch`
+and attaches to the active replacement by its qualified name, such as
+`livepatch_inet_reject:inet_csk_listen_stop`. This works with read-only tracefs. If the
+PMU denies access, OBI uses writable tracefs and resolves the same qualified name.
+
+When several patches have finished enabling for the same function, OBI uses the top
+patch if the kernel exposes `stack_order`. Otherwise it attaches to the qualified
+function in each matching patch module. The Linux livepatch handler
+[selects one replacement per call](https://docs.kernel.org/6.12/livepatch/livepatch.html#enabling).
+
+OBI rechecks replacement and pending probes every 30 seconds and releases retired
+probes. After the last patch rolls back, it tries the original name. A disabled module
+can keep that name ambiguous until it unloads. OBI keeps the probe pending during that gap,
+including at startup. The next scan that finds the original name unique restores tracing.
+Events during the gap can be missed.
+
 Here's how you can check if you have any stale leftover probes:
 
 ```sh

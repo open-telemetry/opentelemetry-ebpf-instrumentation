@@ -15,6 +15,7 @@ import (
 	"github.com/grafana/go-offsets-tracker/pkg/offsets"
 	"github.com/hashicorp/go-version"
 
+	"go.opentelemetry.io/obi/internal/dwarfutil"
 	"go.opentelemetry.io/obi/internal/goabi"
 )
 
@@ -32,7 +33,10 @@ var (
 	http2ZeroFortyFive  = version.Must(version.NewVersion("0.45.0"))
 	mongoOneThirteenOne = version.Must(version.NewVersion("1.13.1"))
 	pqOneElevenZero     = version.Must(version.NewVersion("1.11.0"))
-	otelEmbeddedSDKMin  = version.Must(version.NewVersion("1.35.0"))
+
+	// Starting in 1.48, the embedded SDK calls ContextWithSpan before the start
+	// hook. The deferred span-context write needs those calls in the opposite order.
+	otelEmbeddedSDKVersions = version.MustConstraints(version.NewConstraint(">= 1.35.0, < 1.48.0"))
 )
 
 type activationModule struct {
@@ -48,6 +52,7 @@ var goAutoSDKActivationModules = [...]activationModule{
 			"v1.1.0": "h1:cH53jehLUN6UFLY71z+NDOiNJqDdPRaXzTel0sJySYA=",
 			"v1.2.0": "h1:YpRtUFjvhSymycLS2T81lT6IGhcUP+LUPtv0iv1N8bM=",
 			"v1.2.1": "h1:jXsnJ4Lmnqd11kwkBV2LgLoFMZKizbCi5fNZ/ipaZ64=",
+			"v1.2.2": "h1:ErNn7NW2t1F9CFBLb9iyPMyLRbcEd07l5m/StCe9AEE=",
 		},
 	},
 	{
@@ -68,6 +73,7 @@ var goAutoSDKActivationModules = [...]activationModule{
 			"v1.45.0": "h1:pdrWmLHofpubmArBv1LgFSv1Z0Ie/ppdZzu+kUN5EeU=",
 			"v1.46.0": "h1:FHt5/CDyVxi/8IM1CH7VE/rRgq3kLHa2mSTVMO8AWyc=",
 			"v1.47.0": "h1:j7ALJ/zgkS7Z6aeJW09p8VC9804bC+PpeTfCD4XPnOM=",
+			"v1.48.0": "h1:+B+p9J2Mt8jNFzbQddQzBt5dcwIzjYZVeRE1pPaTI6Y=",
 		},
 	},
 	{
@@ -88,6 +94,7 @@ var goAutoSDKActivationModules = [...]activationModule{
 			"v1.45.0": "h1:l/mP6Uv7oNO7/TblbhpbgMidxhq1uO/rPsikOyVhxag=",
 			"v1.46.0": "h1:OULy7ccdJnZtJ0UDYFOIGaCmiWzJ8Vi2G/Rsu60qs1c=",
 			"v1.47.0": "h1:JOjX/Oci8K94QHddo+bbfya/Ai/nf6/dt9ZfrFNWSrM=",
+			"v1.48.0": "h1:iHfNaHEbGEuR+KbEI9A53POz65oqZN4Et+QcRma2iGk=",
 		},
 	},
 }
@@ -132,6 +139,7 @@ const (
 	CcTLSPos
 	CcTLSVendoredPos
 	ScConnPos
+	ScConnInternalPos
 	CRwcPos
 	CTlsPos
 	TextReaderRPos
@@ -221,6 +229,10 @@ const (
 	MuxTemplatePos
 	GinFullpathPos
 	RestfulRoutePathPos
+	EchoV5ContextPathPos
+	EchoV4ContextPathPos
+	EchoV5ContextRequestPos
+	EchoV4ContextRequestPos
 	// Go runtime metrics
 	RuntimeMemstatsNumGCPos
 	RuntimeGCControllerMemoryLimitPos
@@ -479,10 +491,11 @@ var structMembers = map[string]structInfo{
 			"Fields": MetaHeadersFrameFieldsPtrPos,
 		},
 	},
+	// own constant: the table also answers for the absent vendored serverConn under Go 1.27, with another offset
 	"net/http/internal/http2.serverConn": {
 		lib: "go",
 		fields: map[string]GoOffset{
-			"conn": ScConnPos,
+			"conn": ScConnInternalPos,
 		},
 	},
 	"net.TCPConn": {
@@ -770,6 +783,20 @@ var structMembers = map[string]structInfo{
 			"Path": RestfulRoutePathPos,
 		},
 	},
+	"github.com/labstack/echo/v5.Context": {
+		lib: "github.com/labstack/echo/v5",
+		fields: map[string]GoOffset{
+			"path":    EchoV5ContextPathPos,
+			"request": EchoV5ContextRequestPos,
+		},
+	},
+	"github.com/labstack/echo/v4.context": {
+		lib: "github.com/labstack/echo/v4",
+		fields: map[string]GoOffset{
+			"path":    EchoV4ContextPathPos,
+			"request": EchoV4ContextRequestPos,
+		},
+	},
 	"runtime.mstats": {
 		lib: "go",
 		fields: map[string]GoOffset{
@@ -966,7 +993,7 @@ func setGoAutoSDKActivationSupport(
 	fieldOffsets[EmbeddedSDKActivationSupported] = uint64(0)
 	traceVersion, err := version.NewVersion(modules.versions["go.opentelemetry.io/otel/trace"])
 	if goAutoSDKActivationArchitectureSupported(elfFile) &&
-		err == nil && !traceVersion.LessThan(otelEmbeddedSDKMin) &&
+		err == nil && otelEmbeddedSDKVersions.Check(traceVersion) &&
 		activationModulesSupported(modules, goAutoSDKActivationModules[1:]) {
 		fieldOffsets[EmbeddedSDKActivationSupported] = uint64(1)
 	}
@@ -1239,35 +1266,14 @@ func resolveNestedStructOffsets(
 	if err != nil {
 		return
 	}
-	parent, ok := typeInfo.(*dwarf.StructType)
-	if !ok {
-		return
-	}
 	for _, field := range fields {
-		parentField := dwarfStructFieldByName(parent, field.parentField)
-		if parentField == nil {
+		offset, _, err := dwarfutil.FieldPath(typeInfo, field.parentField, field.childField)
+		if err != nil {
 			continue
 		}
-		child, ok := parentField.Type.(*dwarf.StructType)
-		if !ok {
-			continue
-		}
-		childField := dwarfStructFieldByName(child, field.childField)
-		if childField == nil {
-			continue
-		}
-		offsets[field.offset] = uint64(parentField.ByteOffset + childField.ByteOffset)
+		offsets[field.offset] = uint64(offset)
 		delete(expectedReturns, field.offset)
 	}
-}
-
-func dwarfStructFieldByName(structType *dwarf.StructType, name string) *dwarf.StructField {
-	for _, field := range structType.Field {
-		if field.Name == name {
-			return field
-		}
-	}
-	return nil
 }
 
 type dwarfReader interface {

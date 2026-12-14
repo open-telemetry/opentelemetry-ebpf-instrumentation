@@ -14,7 +14,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
-	semconv "go.opentelemetry.io/otel/semconv/v1.41.0"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app"
 	"go.opentelemetry.io/obi/pkg/appolly/app/svc"
@@ -648,10 +648,10 @@ func recordDotnetRuntimeMetrics(ctx context.Context, metrics *dotnetRuntimeMetri
 	}
 	previous.lastSeen = metrics.clock()
 	recordDotnetCurrentMetrics(ctx, metrics, previous, snapshot.Dotnet)
-	if len(snapshot.Dotnet.Exceptions) > 0 && previous.exceptions == nil {
+	if len(snapshot.DotnetExceptions) > 0 && previous.exceptions == nil {
 		previous.exceptions = make(map[string]runtimeCounterValue)
 	}
-	for label, count := range snapshot.Dotnet.Exceptions {
+	for label, count := range snapshot.DotnetExceptions {
 		baseline := previous.exceptions[label]
 		recordRuntimeCounterWithAttributes(ctx, metrics.exceptions, &baseline, count,
 			attribute.String(string(attr.ErrorType), label))

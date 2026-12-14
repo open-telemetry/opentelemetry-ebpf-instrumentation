@@ -38,8 +38,11 @@ const (
 	GroupNetGeoIP
 	GroupStats
 	GroupStatsKube
+	GroupStatsCIDR
+	GroupStatsGeoIP
 )
 
+// Has reports whether any bit of groups is set, not whether all of them are.
 func (e *AttrGroups) Has(groups AttrGroups) bool {
 	return *e&groups != 0
 }
@@ -60,6 +63,8 @@ func getDefinitions(
 	ifaceDirEnabled := groups.Has(GroupNetIfaceDirection)
 	cidrEnabled := groups.Has(GroupNetCIDR)
 	geoipEnabled := groups.Has(GroupNetGeoIP)
+	statsCIDREnabled := groups.Has(GroupStatsCIDR)
+	statsGeoIPEnabled := groups.Has(GroupStatsGeoIP)
 
 	// attributes to be reported exclusively for prometheus exporters
 	prometheusAttributes := NewAttrReportGroup(
@@ -184,6 +189,31 @@ func getDefinitions(
 		},
 		extraGroupAttributes[GroupStatsKube],
 	)
+
+	// stat CIDR attributes are only enabled if the stats CIDRs configuration
+	// is defined
+	statsCIDR := NewAttrReportGroup(
+		!statsCIDREnabled,
+		nil,
+		map[attr.Name]Default{
+			attr.DstCIDR: true,
+			attr.SrcCIDR: true,
+		},
+		extraGroupAttributes[GroupStatsCIDR],
+	)
+
+	statsGeoIP := NewAttrReportGroup(
+		!statsGeoIPEnabled,
+		nil,
+		map[attr.Name]Default{
+			attr.SrcCountry: true,
+			attr.DstCountry: true,
+			attr.SrcASN:     true,
+			attr.DstASN:     true,
+		},
+		extraGroupAttributes[GroupStatsGeoIP],
+	)
+
 	// network CIDR attributes are only enabled if the CIDRs configuration
 	// is defined
 	networkCIDR := NewAttrReportGroup(
@@ -242,6 +272,8 @@ func getDefinitions(
 		},
 		extraGroupAttributes[GroupAppKube],
 	)
+
+	spanMetricsAttributes := AttrReportGroup{}
 
 	// The semantic conventions define service.name and service.namespace as
 	// resource attributes, and OBI reports them there. They are also available
@@ -365,6 +397,16 @@ func getDefinitions(
 		extraGroupAttributes[GroupServerInfo],
 	)
 
+	httpServerInfo := NewAttrReportGroup(
+		false,
+		nil,
+		map[attr.Name]Default{
+			attr.ServerAddr: false,
+			attr.ServerPort: false,
+		},
+		extraGroupAttributes[GroupServerInfo],
+	)
+
 	httpClientInfo := NewAttrReportGroup(
 		false,
 		nil,
@@ -413,7 +455,7 @@ func getDefinitions(
 		extraGroupAttributes[GroupMessaging],
 	)
 
-	return map[Section]AttrReportGroup{
+	defs := map[Section]AttrReportGroup{
 		NetworkFlow.Section: {
 			SubGroups: []*AttrReportGroup{&networkAttributes, &networkCIDR, &networkGeoIP, &networkKubeAttributes},
 		},
@@ -424,20 +466,20 @@ func getDefinitions(
 			SubGroups: []*AttrReportGroup{&networkInterZone, &networkInterZoneCIDR, &networkGeoIP, &networkInterZoneKube},
 		},
 		HTTPServerDuration.Section: {
-			SubGroups: []*AttrReportGroup{&appAttributes, &httpCommon, &httpRoutes, &serverInfo},
+			SubGroups: []*AttrReportGroup{&appAttributes, &httpCommon, &httpRoutes, &httpServerInfo},
 			Attributes: map[attr.Name]Default{
 				attr.HTTPUrlPath: false,
 				attr.ClientAddr:  false,
 			},
 		},
 		HTTPServerRequestSize.Section: {
-			SubGroups: []*AttrReportGroup{&appAttributes, &httpCommon, &httpRoutes, &serverInfo},
+			SubGroups: []*AttrReportGroup{&appAttributes, &httpCommon, &httpRoutes, &httpServerInfo},
 			Attributes: map[attr.Name]Default{
 				attr.NetworkProtocolVersion: true,
 			},
 		},
 		HTTPServerResponseSize.Section: {
-			SubGroups: []*AttrReportGroup{&appAttributes, &httpCommon, &httpRoutes, &serverInfo},
+			SubGroups: []*AttrReportGroup{&appAttributes, &httpCommon, &httpRoutes, &httpServerInfo},
 			Attributes: map[attr.Name]Default{
 				attr.NetworkProtocolVersion: true,
 			},
@@ -675,6 +717,15 @@ func getDefinitions(
 			Attributes: map[attr.Name]Default{
 				attr.DNSQuestionName: false,
 				attr.ErrorType:       true,
+			},
+		},
+		ISO8583RequestDuration.Section: {
+			SubGroups: []*AttrReportGroup{&appAttributes},
+			Attributes: map[attr.Name]Default{
+				attr.ISO8583MTI:            true,
+				attr.ISO8583DurationSource: true,
+				attr.ISO8583Kind:           true,
+				attr.ISO8583AuthOutcome:    true,
 			},
 		},
 		GenAIClientInputTokenUsage.Section: {
@@ -952,46 +1003,54 @@ func getDefinitions(
 			Attributes: map[attr.Name]Default{},
 		},
 		StatTCPRtt.Section: {
-			SubGroups: []*AttrReportGroup{&statsAttributes, &statsKubeAttributes},
+			SubGroups: []*AttrReportGroup{&statsAttributes, &statsKubeAttributes, &statsCIDR, &statsGeoIP},
 			Attributes: map[attr.Name]Default{
 				attr.NetworkTCPHandshakeRole: false,
 			},
 		},
 		StatTCPFailedConnections.Section: {
-			SubGroups: []*AttrReportGroup{&statsAttributes, &statsKubeAttributes},
+			SubGroups: []*AttrReportGroup{&statsAttributes, &statsKubeAttributes, &statsCIDR, &statsGeoIP},
 			Attributes: map[attr.Name]Default{
 				attr.TCPFailedConnectionReason: false,
 				attr.NetworkTCPHandshakeRole:   false,
 			},
 		},
 		StatTCPRetransmits.Section: {
-			SubGroups:  []*AttrReportGroup{&statsAttributes, &statsKubeAttributes},
+			SubGroups:  []*AttrReportGroup{&statsAttributes, &statsKubeAttributes, &statsCIDR, &statsGeoIP},
 			Attributes: map[attr.Name]Default{},
 		},
 		StatTCPIo.Section: {
-			SubGroups: []*AttrReportGroup{&statsAttributes, &statsKubeAttributes},
+			SubGroups: []*AttrReportGroup{&statsAttributes, &statsKubeAttributes, &statsCIDR, &statsGeoIP},
 			Attributes: map[attr.Name]Default{
-				attr.NetworkIoDirection: true,
+				attr.NetworkIoDirection:      true,
+				attr.NetworkTCPHandshakeRole: false,
 			},
 		},
 		StatTCPSuccessfulConnections.Section: {
-			SubGroups: []*AttrReportGroup{&statsAttributes, &statsKubeAttributes},
+			SubGroups: []*AttrReportGroup{&statsAttributes, &statsKubeAttributes, &statsCIDR, &statsGeoIP},
 			Attributes: map[attr.Name]Default{
 				attr.NetworkTCPHandshakeRole: false,
 			},
 		},
 		StatTCPResets.Section: {
-			SubGroups: []*AttrReportGroup{&statsAttributes, &statsKubeAttributes},
+			SubGroups: []*AttrReportGroup{&statsAttributes, &statsKubeAttributes, &statsCIDR, &statsGeoIP},
 			Attributes: map[attr.Name]Default{
 				attr.NetworkIoDirection:   true,
 				attr.NetworkTCPResetCause: false,
 			},
 		},
 
-		// span and service graph metrics don't yet implement attribute selection,
-		// but their values can still be filtered, so we list them here just to
-		// make the filter recognize its attributes
-		// TODO: when service graph and span metrics implement attribute selection, replace this section by proper metric names
+		SpanMetricsLatencyLegacy.Section: spanMetricsAttributes,
+		SpanMetricsCallsLegacy.Section:   spanMetricsAttributes,
+		SpanMetricsDurationOTel.Section:  spanMetricsAttributes,
+		SpanMetricsCallsOTel.Section:     spanMetricsAttributes,
+		SpanMetricsRequestSize.Section:   spanMetricsAttributes,
+		SpanMetricsResponseSize.Section:  spanMetricsAttributes,
+
+		// service graph metrics don't yet implement attribute selection, and the
+		// fixed span metric dimensions are not selectable, but their values can
+		// still be filtered, so we list them here just to make the filter recognize them
+		// TODO: when service graph metrics implement attribute selection, replace this section by proper metric names
 		"---- temporary placeholder for span and service graph metrics ----": {
 			Attributes: map[attr.Name]Default{
 				attr.Client:               false,
@@ -1008,6 +1067,60 @@ func getDefinitions(
 				attr.TelemetrySDKLanguage: false,
 			},
 		},
+	}
+
+	addGPUDefinitions(defs, &appKubeAttributes)
+
+	return defs
+}
+
+// addGPUDefinitions adds the GPU device metrics. Their process metrics carry
+// the same Kubernetes attributes as the application metrics.
+func addGPUDefinitions(defs map[Section]AttrReportGroup, kubeAttributes *AttrReportGroup) {
+	// the attributes that the semantic conventions define for any hardware
+	// component, and for a sensor or a fan of one
+	hwComponent := NewAttrReportGroup(false, nil, map[attr.Name]Default{attr.HWID: true, attr.HWName: true, attr.HWType: true}, nil)
+	sensor := NewAttrReportGroup(false, nil, map[attr.Name]Default{attr.HWID: true, attr.HWName: true}, nil)
+	device := NewAttrReportGroup(false, nil, map[attr.Name]Default{
+		attr.HWID: true, attr.HWName: true, attr.HWVendor: true, attr.HWModel: false, attr.HWDriverVersion: false,
+	}, nil)
+	process := NewAttrReportGroup(false, []*AttrReportGroup{&device, kubeAttributes}, map[attr.Name]Default{
+		attr.ProcessPID: true, attr.ProcessExecutableName: true,
+		attr.ServiceName: true, attr.ServiceNamespace: true, attr.ServiceInstanceID: false,
+	}, nil)
+
+	// kind is the attribute that tells apart the readings of one metric
+	for section, m := range map[Section]struct {
+		group *AttrReportGroup
+		kind  attr.Name
+	}{
+		HWGPUUtilization.Section:                 {&device, attr.HWGPUTask},
+		HWGPUMemoryUsage.Section:                 {&device, ""},
+		HWGPUMemoryLimit.Section:                 {&device, ""},
+		HWGPUMemoryUtilization.Section:           {&device, ""},
+		HWGPUMemoryControllerUtilization.Section: {&device, ""},
+		HWGPUSpeed.Section:                       {&device, attr.HWGPUClockDomain},
+		HWPower.Section:                          {&hwComponent, ""},
+		HWPowerLimit.Section:                     {&hwComponent, attr.HWLimitType},
+		HWEnergy.Section:                         {&hwComponent, ""},
+		HWFanSpeed.Section:                       {&sensor, ""},
+		HWFanSpeedRatio.Section:                  {&sensor, ""},
+		HWTemperature.Section:                    {&sensor, attr.HWSensorLocation},
+		HWTemperatureLimit.Section:               {&sensor, attr.HWLimitType},
+		HWErrors.Section:                         {&hwComponent, attr.ErrorType},
+		HWStatus.Section:                         {&hwComponent, attr.HWState},
+		HWGPUClockThrottled.Section:              {&device, attr.HWGPUClockThrottleReason},
+		HWGPUMemoryRemappedRows.Section:          {&device, attr.ErrorType},
+		HWGPUMemoryReserved.Section:              {&device, ""},
+		HWGPUXidErrors.Section:                   {&device, attr.HWGPUXidCode},
+		ProcessGPUMemoryUsage.Section:            {&process, ""},
+		ProcessGPUUtilization.Section:            {&process, attr.HWGPUTask},
+	} {
+		attrs := map[attr.Name]Default{}
+		if m.kind != "" {
+			attrs[m.kind] = true
+		}
+		defs[section] = AttrReportGroup{SubGroups: []*AttrReportGroup{m.group}, Attributes: attrs}
 	}
 }
 
@@ -1062,6 +1175,8 @@ func DBResponseErrorAttr(optionalAttrs map[attr.Name]struct{}, description strin
 	return []attribute.KeyValue{attribute.Key(attr.DBResponseError).String(description)}
 }
 
+// AppendUniqueNames returns base followed by extra, keeping only the first
+// occurrence of each name, in order.
 func AppendUniqueNames(base []attr.Name, extra []attr.Name) []attr.Name {
 	seen := make(map[attr.Name]struct{}, len(base)+len(extra))
 	out := make([]attr.Name, 0, len(base)+len(extra))

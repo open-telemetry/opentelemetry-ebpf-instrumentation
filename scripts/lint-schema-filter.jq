@@ -10,9 +10,13 @@
 #    without the flag. `--future` can still surface the deprecation notice, so
 #    it is filtered defensively.
 #
-# Any other diagnostic — including a duplicate attribute or metric, which the
-# definition/2 registry no longer produces for its overrides — is kept and fails
-# the lint. Covered by scripts/lint_schema_filter_test.go.
+# The pinned upstream registries still use older manifest and group formats.
+# Only accept their known migration diagnostics at dependency paths.
+# Every other diagnostic, including a duplicate attribute or metric, fails lint.
+# See scripts/lint_schema_filter_test.go for the accepted and rejected cases.
+def upstream_path:
+  type == "string" and startswith(".deps/upstream-");
+
 map(select(
   (
     (
@@ -21,6 +25,13 @@ map(select(
       | $fail != null
         and $unstable != null
         and $unstable.file_format == "definition/2"
+    )
+    or
+    (
+      .error.FailToResolveDefinition?
+      | ((.MissingManifestFileFormat.path | upstream_path)
+        or (.MissingRequirementLevelWarning.path_or_url | upstream_path)
+        or (.InvalidAttributeWarning.path_or_url | upstream_path))
     )
     or
     (

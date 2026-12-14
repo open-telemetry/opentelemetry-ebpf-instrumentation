@@ -536,6 +536,10 @@
               "$ref": "#/$defs/Exceptions/properties/go"
             }
           }
+        },
+        "group_job_spans": {
+          "type": "boolean",
+          "description": "Group the client spans of each job matched workloads take off a queue into one trace, rooted at the fetch that took the job. Redis fetches are recognized.\nOn when omitted; false keeps each call of a job in a trace of its own. See devdocs/queue-job-traces.md.\n"
         }
       }
     },
@@ -688,7 +692,7 @@
         },
         "runtimes": {
           "$ref": "#/$defs/Runtimes",
-          "description": "Runtime injection mechanisms (Go, Node.js, Java).\nIf omitted, runtime injection defaults are used.\n"
+          "description": "Runtime injection mechanisms (Go, Node.js, Java, Rust).\nIf omitted, runtime injection defaults are used.\n"
         },
         "network": {
           "$ref": "#/$defs/Network",
@@ -710,6 +714,12 @@
               "minimum": 0,
               "default": 100,
               "description": "Maximum tracked span-name cardinality for derived metrics.\nValue must be non-negative.\nA value of `0` disables span-name limiting.\nIf omitted, `100` is used.\n"
+            },
+            "dst_names_per_source": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "description": "Maximum number of `dst.name` values per source in each network and stat metric of the OTLP and Prometheus exporters. Further names of that source are reported as `~other` until the exporter has not reported a name for twice its metrics TTL.\nValue must be non-negative.\nA value of `0` disables destination-name limiting.\nIf omitted, `0` is used.\n"
             }
           }
         },
@@ -1024,6 +1034,18 @@
               },
               "type": "array",
               "description": "Metric features using the same names as Config v1. An explicit list replaces the selection inferred from protocol and network switches; [] disables all metric features. When omitted, protocol and network enablement determines the features."
+            },
+            "target_info": {
+              "type": "object",
+              "description": "Controls the target.info and traces.target.info metrics, exported as target_info and traces_target_info by the Prometheus reader.",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Export the target.info and traces.target.info metrics.\nIf omitted, true is used.\n"
+                }
+              }
             }
           }
         },
@@ -1187,7 +1209,8 @@
                         "type": "string"
                       },
                       "default": [],
-                      "description": "Additional span resource attributes to include in OBI-generated Prometheus span metrics.\nIf omitted, no extra attributes are added.\n"
+                      "deprecated": true,
+                      "description": "Deprecated: select span metric dimensions with `capture.attributes.select`.\nAdditional span resource attributes to include in OBI-generated Prometheus span metrics, in addition to the selection.\nIf omitted, no extra attributes are added.\n"
                     }
                   }
                 }
@@ -1630,7 +1653,7 @@
         "sanitize_query_text": {
           "type": "boolean",
           "default": false,
-          "description": "Replace literal values in `db.query.text` with `?`: string, numeric, hexadecimal and boolean literals of SQL and SQL++ spans, and Redis argument values (keys are kept). Elasticsearch query bodies and Couchbase key-value spans are not sanitized. By default, the query text is emitted as captured.\nIf omitted, false is used.\n"
+          "description": "Replace literal values in `db.query.text` with `?`: string, numeric, hexadecimal and boolean literals of SQL and SQL++ spans, Redis argument values and Couchbase key-value document values (keys are kept), and the values in Elasticsearch and OpenSearch request bodies (field names are kept). By default, the query text is emitted as captured.\nIf omitted, false is used.\n"
         }
       }
     },
@@ -1871,6 +1894,28 @@
           "type": "string",
           "default": "auto",
           "description": "GPU instrumentation mode.\nIf omitted, `auto` is used.\n"
+        },
+        "device_metrics": {
+          "type": "object",
+          "description": "Metrics that describe the GPUs of the host: the NVIDIA ones, read through the NVIDIA Management Library (NVML), and the AMD and Intel ones, read from sysfs.",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": false,
+              "description": "Report the GPU device metrics.\nIf omitted, false is used.\n"
+            },
+            "interval": {
+              "type": "string",
+              "default": "30s",
+              "description": "Time between two readings of the GPUs.\nIf omitted, `30s` is used.\n"
+            },
+            "driver_root": {
+              "type": "string",
+              "default": "",
+              "description": "Host directory where the NVIDIA driver files are installed, such as `/run/nvidia/driver`.\nIf omitted, OBI looks in the loader search path of the host and in the locations it knows.\n"
+            }
+          }
         }
       }
     },
@@ -1883,6 +1928,22 @@
           "type": "boolean",
           "default": true,
           "description": "Enable this runtime injection mechanism.\nIf omitted, true is used.\n"
+        },
+        "filter": {
+          "$ref": "#/$defs/FilterMap",
+          "description": "Optional per-injector refinement filter.\nIf omitted, injection applies to all selected services.\n"
+        }
+      }
+    },
+    "RustRuntime": {
+      "type": "object",
+      "description": "Experimental Rust runtime controls: Tokio task tracking and Rustls plaintext capture.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Enable experimental Tokio task tracking and Rustls plaintext capture.\nIf omitted, false is used.\n"
         },
         "filter": {
           "$ref": "#/$defs/FilterMap",
@@ -1903,6 +1964,11 @@
         "filter": {
           "$ref": "#/$defs/FilterMap",
           "description": "Optional per-injector refinement filter.\nIf omitted, injection applies to all selected services.\n"
+        },
+        "infer_service_namespace": {
+          "type": "boolean",
+          "default": false,
+          "description": "Infer a missing service namespace from the executable's main Go module."
         },
         "channel_links": {
           "type": "boolean",
@@ -1945,6 +2011,11 @@
           "type": "string",
           "default": "10s",
           "description": "Java attach timeout.\nIf omitted, `10s` is used.\n"
+        },
+        "infer_service_namespace": {
+          "type": "boolean",
+          "default": false,
+          "description": "Infer a missing service namespace from Spring Boot and Maven metadata or the main class package."
         }
       }
     },
@@ -1959,7 +2030,8 @@
           "default": {
             "enabled": true,
             "filter": {},
-            "channel_links": true
+            "channel_links": true,
+            "infer_service_namespace": false
           }
         },
         "nodejs": {
@@ -1975,6 +2047,14 @@
           "description": "Java runtime instrumentation controls.\nIf omitted, Java injection defaults are used.\n",
           "default": {
             "enabled": true,
+            "filter": {}
+          }
+        },
+        "rust": {
+          "$ref": "#/$defs/RustRuntime",
+          "description": "Experimental Rust runtime instrumentation controls: Tokio task tracking and Rustls plaintext capture.\nIf omitted, both features are disabled.\n",
+          "default": {
+            "enabled": false,
             "filter": {}
           }
         }
@@ -2041,6 +2121,27 @@
               "metrics": true
             },
             "filters": {}
+          }
+        },
+        "iso8583": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Userspace ISO 8583 decoding is enabled when either signal is explicitly selected.",
+          "properties": {
+            "enabled": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "traces": {"type": "boolean", "default": false},
+                "metrics": {"type": "boolean", "default": false}
+              }
+            },
+            "filters": {"$ref": "#/$defs/SignalFilters"},
+            "transmission_timezone": {
+              "type": "string",
+              "default": "UTC",
+              "description": "IANA timezone of the transmission timestamp echoed in field 7."
+            }
           }
         }
       },
@@ -2115,6 +2216,14 @@
             "metrics": true
           },
           "filters": {}
+        },
+        "iso8583": {
+          "enabled": {
+            "traces": false,
+            "metrics": false
+          },
+          "filters": {},
+          "transmission_timezone": "UTC"
         }
       }
     },
@@ -2262,6 +2371,11 @@
                     "first_come_ttl": {
                       "type": "string",
                       "default": "0s"
+                    },
+                    "follow_nat": {
+                      "type": "boolean",
+                      "default": false,
+                      "description": "Counts flows the node translates (SNAT, Service DNAT) once by following the host's conntrack table.\nRequires the `first_come` strategy and `CAP_NET_ADMIN`.\nIf omitted, `false` is used.\n"
                     }
                   }
                 },
@@ -2373,7 +2487,8 @@
                 "cidrs": {
                   "$ref": "#/$defs/CIDRDefinitions"
                 }
-              }
+              },
+              "description": "Names the IP ranges of stats peers: each source and destination address gets the name of the narrowest matching CIDR as `src.cidr` and `dst.cidr`. It does not drop traffic; use `filters` for that.\nIf omitted, stats telemetry has no CIDR attributes.\n"
             },
             "filters": {
               "$ref": "#/$defs/SignalFilters",
@@ -2467,7 +2582,7 @@
                       "items": {
                         "type": "string"
                       },
-                      "description": "Optional allowlist of discovered hosted zones.\nDiscovery includes account public zones and private zones associated with the detected VPC. Without a detected VPC and region, only public zones are eligible. Explicit IDs retain the same VPC and address filters. All configurations require route53:ListHostedZones and, when the VPC and region are known, route53:ListHostedZonesByVPC.\n"
+                      "description": "Explicit hosted zones are read directly with route53:ListResourceRecordSets permissions.\nWhen omitted, discovery includes account public zones and private zones associated with the detected VPC and additionally requires route53:ListHostedZones and, when the VPC and region are known, route53:ListHostedZonesByVPC.\n"
                     }
                   }
                 }
@@ -2721,6 +2836,14 @@
             "formatted_errors": { "type": "boolean" }
           },
           "description": "Go capture selection. Panics default to enabled and formatted errors to disabled; workload overrides inherit omitted fields."
+        },
+        "python": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" }
+          },
+          "description": "Python exception capture. Enabled by default when exception capture is enabled; workload overrides inherit omitted fields."
         },
         "enabled": {
           "type": "boolean",

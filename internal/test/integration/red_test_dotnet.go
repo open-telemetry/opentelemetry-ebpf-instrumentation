@@ -4,6 +4,8 @@
 package integration // import "go.opentelemetry.io/obi/internal/test/integration"
 
 import (
+	"fmt"
+	"strconv"
 	"testing"
 	"time"
 
@@ -72,6 +74,7 @@ func testREDMetricsDotNetHTTP(t *testing.T) {
 			waitForTestComponents(t, testCaseURL)
 			testREDMetricsForNetHTTPLibrary(t, testCaseURL, "dotnetserver") // reusing what we do for NodeJS
 			testDotnetHarvestedRoute(t, testCaseURL)
+			testDotnetFailureMetrics(t, testCaseURL)
 		})
 	}
 }
@@ -131,6 +134,29 @@ func testREDMetricsDotNetHTTPS(t *testing.T) {
 		t.Run(testCaseURL, func(t *testing.T) {
 			waitForTestComponents(t, testCaseURL)
 			testREDMetricsForNetHTTPSLibrary(t, testCaseURL, "dotnetserver") // reusing what we do for NodeJS
+			testDotnetFailureMetrics(t, testCaseURL)
 		})
 	}
+}
+
+func testDotnetFailureMetrics(t *testing.T, url string) {
+	t.Helper()
+	for range 4 {
+		ti.DoHTTPGet(t, url+"/failure", 500)
+	}
+
+	pq := promtest.Client{HostPort: prometheusHostPort}
+	labels := `{service_name="dotnetserver",http_response_status_code="500"}`
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		counts, err := pq.Query("http_server_request_duration_seconds_count" + labels)
+		require.NoError(ct, err)
+		require.GreaterOrEqual(ct, totalPromCount(ct, counts), 3)
+		durations, err := pq.Query("sum(http_server_request_duration_seconds_sum" + labels + ")")
+		require.NoError(ct, err)
+		require.Len(ct, durations, 1)
+		require.Len(ct, durations[0].Value, 2)
+		seconds, err := strconv.ParseFloat(fmt.Sprint(durations[0].Value[1]), 64)
+		require.NoError(ct, err)
+		require.Positive(ct, seconds)
+	}, testTimeout, 100*time.Millisecond)
 }
