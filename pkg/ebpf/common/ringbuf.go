@@ -75,6 +75,9 @@ type ringBufForwarder[T any] struct {
 	readerLock sync.Mutex
 	ticker     *time.Ticker
 
+	// parse emits zero or more items before the reader reuses the record buffer.
+	// Constructors adapt single-item and sequence parsers to this callback;
+	// parserLoop applies batching and drain cancellation through yield.
 	parse recordSequenceParser[T]
 
 	// filter is optional and runs on each parsed group before it enters the batch
@@ -184,7 +187,8 @@ func ForwardRingbufWithDrainContext[T any](
 
 // ForwardRingbufBatchWithDrainContext forwards a lazy sequence of items per record.
 // Filtering and batching operate on items, so a sequence can span output batches.
-// Sequences must stop when yield returns false to keep shutdown draining bounded.
+// Each iterator must stop when its yield callback returns false, so shutdown
+// can interrupt a large expansion.
 // The parser receives a context that remains live during the shutdown drain period.
 func ForwardRingbufBatchWithDrainContext[T any](
 	cfg *config.EBPFTracer,
@@ -236,6 +240,8 @@ func singleItemParser[T any](parse ContextRecordParserFunc[T]) recordSequencePar
 	}
 }
 
+// Pass the loop's yield callback through so shutdown can stop a sequence without
+// first collecting its items into a slice.
 func sequenceParser[T any](parse ContextRecordParserFunc[iter.Seq[T]]) recordSequenceParser[T] {
 	return func(ctx context.Context, record *ringbuf.Record, yield func(T) bool) error {
 		items, ignore, err := parse(ctx, record)
