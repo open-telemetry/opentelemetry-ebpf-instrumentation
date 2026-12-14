@@ -106,11 +106,11 @@ func TestV2ToRuntimeKubernetesMetadataCacheTLSOverride(t *testing.T) {
 	require.Equal(t, kubecache.ClientTLSConfig{CAFile: "/tls/ca.crt"}, got.Attributes.Kubernetes.MetaCacheTLS)
 }
 
-func TestV2ToRuntimeCloudEnricherRoundTrip(t *testing.T) {
+func TestDocumentToRuntimeCloudEnricherRoundTrip(t *testing.T) {
 	t.Parallel()
 
 	cfg := defaultRuntimeConfig()
-	cfg.CloudMetadata.DetectionEnabled = false
+	cfg.ResourceDetectors = metadata.ResourceDetectors{}
 	cfg.CloudMetadata.ClusterName = "cluster-a"
 	cfg.CloudMetadata.Region = "us-gov-west-1"
 	cfg.CloudMetadata.RefreshInterval = 45 * time.Second
@@ -118,11 +118,12 @@ func TestV2ToRuntimeCloudEnricherRoundTrip(t *testing.T) {
 	cfg.CloudMetadata.Route53.HostedZoneIDs = []string{"Z123", "/hostedzone/Z456"}
 	cfg.NameResolver.Sources = []transform.Source{transform.SourceK8s}
 
-	_, ext := RuntimeToV2(&cfg)
-	got, err := V2ToRuntime(ext)
+	doc, _ := RuntimeToV2(&cfg)
+	got, err := DocumentToRuntime(doc)
 	require.NoError(t, err)
 
 	require.Equal(t, cfg.CloudMetadata, got.CloudMetadata)
+	require.Equal(t, cfg.ResourceDetectors, got.ResourceDetectors)
 }
 
 func TestDocumentToRuntimeCloudEnricher(t *testing.T) {
@@ -149,10 +150,9 @@ extensions:
 	require.NoError(t, err)
 
 	require.Equal(t, transform.CloudMetadataConfig{
-		DetectionEnabled: true,
-		Region:           "us-gov-west-1",
-		RefreshInterval:  obi.DefaultConfig.CloudMetadata.RefreshInterval,
-		Route53:          transform.Route53MetadataConfig{RefreshInterval: 2 * time.Minute, HostedZoneIDs: []string{"Z123", "Z456"}},
+		Region:          "us-gov-west-1",
+		RefreshInterval: obi.DefaultConfig.CloudMetadata.RefreshInterval,
+		Route53:         transform.Route53MetadataConfig{RefreshInterval: 2 * time.Minute, HostedZoneIDs: []string{"Z123", "Z456"}},
 	}, got.CloudMetadata)
 	require.Equal(t, []transform.Source{transform.SourceRoute53}, got.NameResolver.Sources)
 }
@@ -162,53 +162,47 @@ func TestDocumentToRuntimeCloudDetectionDisabled(t *testing.T) {
 
 	doc, _, err := schema.ParseStandaloneYAML([]byte(`
 file_format: "1.0"
+resource:
+  detection/development: {}
 extensions:
   obi:
     version: "2.0"
-    enrich:
-      enrichers:
-        cloud:
-          detection:
-            enabled: false
 `))
 	require.NoError(t, err)
 
 	got, err := DocumentToRuntime(doc)
 	require.NoError(t, err)
 
-	require.False(t, got.CloudMetadata.DetectionEnabled)
-	require.False(t, got.CloudMetadata.Route53.DiscoverHostedZones)
-	require.Equal(t, []transform.Source{transform.SourceK8s}, got.NameResolver.Sources)
+	require.NotNil(t, got.ResourceDetectors)
+	require.Empty(t, got.ResourceDetectors)
+	require.True(t, got.CloudMetadata.Route53.DiscoverHostedZones)
+	require.Equal(t, defaultV2ServiceNameSourcesWithCloud, got.NameResolver.Sources)
 }
 
-func TestDocumentToRuntimeRejectsCloudSourcesWhenDetectionDisabled(t *testing.T) {
+func TestDocumentToRuntimeCloudSourcesWithoutDetection(t *testing.T) {
 	t.Parallel()
 
-	for _, source := range []string{"ecs", "route53", "gce", "azure", "ECS"} {
-		t.Run(source, func(t *testing.T) {
+	for _, source := range []transform.Source{transform.SourceECS, transform.SourceRoute53, transform.SourceGCE, transform.SourceAzure, "ECS"} {
+		t.Run(string(source), func(t *testing.T) {
 			t.Parallel()
-
 			doc, _, err := schema.ParseStandaloneYAML([]byte(fmt.Sprintf(`
 file_format: "1.0"
+resource:
+  detection/development: {}
 extensions:
   obi:
     version: "2.0"
     enrich:
-      enrichers:
-        cloud:
-          detection:
-            enabled: false
       service_name:
         sources: [%s]
 `, source)))
 			require.NoError(t, err)
-
-			_, err = DocumentToRuntime(doc)
-
-			require.ErrorContains(t, err, fmt.Sprintf(
-				"enrich.service_name.sources: %q requires enrich.enrichers.cloud.detection.enabled to be true",
-				source,
-			))
+			cfg, err := DocumentToRuntime(doc)
+			require.NoError(t, err)
+			require.Equal(t, []transform.Source{source}, cfg.NameResolver.Sources)
+			require.True(t, cfg.NameResolver.UseV2CloudSources)
+			require.NotNil(t, cfg.ResourceDetectors)
+			require.Empty(t, cfg.ResourceDetectors)
 		})
 	}
 }
@@ -242,14 +236,12 @@ func TestDocumentToRuntimePreservesNonCloudSourcesWhenDetectionDisabled(t *testi
 
 			doc, _, err := schema.ParseStandaloneYAML([]byte(fmt.Sprintf(`
 file_format: "1.0"
+resource:
+  detection/development: {}
 extensions:
   obi:
     version: "2.0"
     enrich:
-      enrichers:
-        cloud:
-          detection:
-            enabled: false
       service_name:
         sources: %s
 `, tt.sources)))
@@ -375,9 +367,9 @@ func TestV2ToRuntimeRejectsUnsupportedEnrichment(t *testing.T) {
 		},
 		{
 			name: "cloud detection",
-			path: "enrich.enrichers.cloud.detection.enable",
+			path: "enrich.enrichers.cloud.detection",
 			mutate: func(enrich *schema.Enrich) {
-				enrich.Enrichers.Cloud.Detection.AdditionalProperties = map[string]any{"enable": false}
+				enrich.Enrichers.Cloud.AdditionalProperties = map[string]any{"detection": map[string]any{"enabled": false}}
 			},
 		},
 		{
