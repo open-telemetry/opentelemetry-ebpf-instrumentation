@@ -16,27 +16,44 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-var (
-	programType      = reflect.TypeFor[*ebpf.Program]()
-	programGetNextID = ebpf.ProgramGetNextID
-)
+type objectID interface {
+	ebpf.ProgramID | ebpf.MapID
+}
 
-// The IDs of the programs that LoadSpec loads, so that OBI can tell its own programs
-// from those of other tools, even when they run in the same process. The set is shared
+type idSet[ID objectID] struct {
+	kind      string
+	ids       map[ID]struct{}
+	getNextID func(ID) (ID, error)
+	// Set when listing the IDs fails with EPERM, without CAP_SYS_ADMIN or under an LSM or
+	// seccomp policy, so the set can't be pruned.
+	disabled bool
+}
+
+// The IDs of the programs and maps that LoadSpec loads, so that OBI can tell its own objects
+// from those of other tools, even when they run in the same process. The sets are shared
 // by every OBI instance in the process, such as two Collector receivers.
 var (
 	loadedMu       sync.Mutex
-	loadedPrograms = map[ebpf.ProgramID]struct{}{}
-	// Set when listing program IDs fails with EPERM, without CAP_SYS_ADMIN or under an LSM
-	// or seccomp policy, so the set can't be pruned.
-	recordingDisabled bool
+	loadedPrograms = newIDSet("programs", ebpf.ProgramGetNextID)
+	loadedMaps     = newIDSet("maps", ebpf.MapGetNextID)
 )
+
+func newIDSet[ID objectID](kind string, getNextID func(ID) (ID, error)) *idSet[ID] {
+	return &idSet[ID]{kind: kind, ids: map[ID]struct{}{}, getNextID: getNextID}
+}
 
 func LoadedProgramIDs() []ebpf.ProgramID {
 	loadedMu.Lock()
 	defer loadedMu.Unlock()
 
-	return slices.Sorted(maps.Keys(loadedPrograms))
+	return loadedPrograms.sorted()
+}
+
+func LoadedMapIDs() []ebpf.MapID {
+	loadedMu.Lock()
+	defer loadedMu.Unlock()
+
+	return loadedMaps.sorted()
 }
 
 // ForgetLoadedProgram removes a program the kernel no longer has. The kernel allocates
@@ -45,60 +62,75 @@ func ForgetLoadedProgram(id ebpf.ProgramID) {
 	loadedMu.Lock()
 	defer loadedMu.Unlock()
 
-	delete(loadedPrograms, id)
+	delete(loadedPrograms.ids, id)
 }
 
-// recordLoadedPrograms records the programs that LoadAndAssign assigned to objects. It also
-// forgets the recorded programs the kernel no longer has, so the set stays bounded when the
-// internal BPF metrics, the only other caller of ForgetLoadedProgram, are off.
-func recordLoadedPrograms(objects any) {
-	programs := assignedPrograms(objects)
-	ids := make([]ebpf.ProgramID, 0, len(programs))
-	for name, program := range programs {
-		id, err := programID(program)
-		if err != nil {
-			slog.Warn("can't record a loaded BPF program", "program", name, "error", err)
-			continue
-		}
-		ids = append(ids, id)
-	}
+// ForgetLoadedMap removes a map the kernel no longer has. Map IDs are allocated
+// cyclically too.
+func ForgetLoadedMap(id ebpf.MapID) {
+	loadedMu.Lock()
+	defer loadedMu.Unlock()
+
+	delete(loadedMaps.ids, id)
+}
+
+// recordLoadedObjects records the programs and maps that LoadAndAssign assigned to objects.
+// It also forgets the recorded objects the kernel no longer has, so the sets stay bounded
+// when the internal BPF metrics, the only other callers of ForgetLoadedProgram and
+// ForgetLoadedMap, are off.
+func recordLoadedObjects(objects any) {
+	programIDs := objectIDs(assignedObjects[*ebpf.Program](objects), programID)
+	mapIDs := objectIDs(assignedObjects[*ebpf.Map](objects), mapID)
 
 	loadedMu.Lock()
 	defer loadedMu.Unlock()
 
-	if recordingDisabled {
+	loadedPrograms.record(programIDs)
+	loadedMaps.record(mapIDs)
+}
+
+func (s *idSet[ID]) record(ids []ID) {
+	if s.disabled {
 		return
 	}
 
-	if err := forgetRemovedPrograms(); err != nil {
-		slog.Debug("not recording loaded BPF programs: the kernel refused to list program IDs", "error", err)
-		clear(loadedPrograms)
-		recordingDisabled = true
+	if err := s.forgetRemoved(); err != nil {
+		slog.Debug("not recording loaded BPF objects: the kernel refused to list their IDs", "kind", s.kind, "error", err)
+		clear(s.ids)
+		s.disabled = true
 		return
 	}
 
+	s.add(ids)
+}
+
+func (s *idSet[ID]) sorted() []ID {
+	return slices.Sorted(maps.Keys(s.ids))
+}
+
+func (s *idSet[ID]) add(ids []ID) {
 	for _, id := range ids {
-		loadedPrograms[id] = struct{}{}
+		s.ids[id] = struct{}{}
 	}
 }
 
-func forgetRemovedPrograms() error {
-	for id := range loadedPrograms {
-		exists, err := programExists(id)
+func (s *idSet[ID]) forgetRemoved() error {
+	for id := range s.ids {
+		exists, err := s.exists(id)
 		if errors.Is(err, unix.EPERM) {
 			return err
 		}
 
 		if err == nil && !exists {
-			delete(loadedPrograms, id)
+			delete(s.ids, id)
 		}
 	}
 
 	return nil
 }
 
-func programExists(id ebpf.ProgramID) (bool, error) {
-	nextID, err := programGetNextID(id - 1)
+func (s *idSet[ID]) exists(id ID) (bool, error) {
+	nextID, err := s.getNextID(id - 1)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
@@ -108,6 +140,20 @@ func programExists(id ebpf.ProgramID) (bool, error) {
 	}
 
 	return nextID == id, nil
+}
+
+func objectIDs[T any, ID objectID](objects map[string]T, objectID func(T) (ID, error)) []ID {
+	ids := make([]ID, 0, len(objects))
+	for name, object := range objects {
+		id, err := objectID(object)
+		if err != nil {
+			slog.Warn("can't record a loaded BPF object", "name", name, "error", err)
+			continue
+		}
+		ids = append(ids, id)
+	}
+
+	return ids
 }
 
 func programID(program *ebpf.Program) (ebpf.ProgramID, error) {
@@ -124,18 +170,33 @@ func programID(program *ebpf.Program) (ebpf.ProgramID, error) {
 	return id, nil
 }
 
-func assignedPrograms(objects any) map[string]*ebpf.Program {
-	programs := map[string]*ebpf.Program{}
+func mapID(bpfMap *ebpf.Map) (ebpf.MapID, error) {
+	info, err := bpfMap.Info()
+	if err != nil {
+		return 0, err
+	}
+
+	id, ok := info.ID()
+	if !ok {
+		return 0, errors.New("the kernel does not report map IDs")
+	}
+
+	return id, nil
+}
+
+func assignedObjects[T any](objects any) map[string]T {
+	assigned := map[string]T{}
 
 	value := reflect.Indirect(reflect.ValueOf(objects))
 	if value.Kind() == reflect.Struct {
-		collectPrograms(value, programs)
+		collectObjects(value, assigned)
 	}
 
-	return programs
+	return assigned
 }
 
-func collectPrograms(value reflect.Value, programs map[string]*ebpf.Program) {
+func collectObjects[T any](value reflect.Value, assigned map[string]T) {
+	objectType := reflect.TypeFor[T]()
 	for i := range value.NumField() {
 		field := value.Type().Field(i)
 		fieldValue := value.Field(i)
@@ -144,9 +205,9 @@ func collectPrograms(value reflect.Value, programs map[string]*ebpf.Program) {
 		name := field.Tag.Get("ebpf")
 		switch {
 		case name == "" && field.Type.Kind() == reflect.Struct:
-			collectPrograms(fieldValue, programs)
-		case name != "" && field.Type == programType && !fieldValue.IsNil():
-			programs[name] = fieldValue.Interface().(*ebpf.Program)
+			collectObjects(fieldValue, assigned)
+		case name != "" && field.Type == objectType && !fieldValue.IsNil():
+			assigned[name] = fieldValue.Interface().(T)
 		}
 	}
 }

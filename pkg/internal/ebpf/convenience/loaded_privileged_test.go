@@ -17,19 +17,20 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func TestLoadSpecRecordsLoadedPrograms(t *testing.T) {
-	clearLoadedPrograms(t)
+func TestLoadSpecRecordsLoadedObjects(t *testing.T) {
+	clearLoadedObjects(t)
 
 	objects := loadTestObjects(t)
 
 	expected := []ebpf.ProgramID{testProgramID(t, objects.First), testProgramID(t, objects.Second)}
 	slices.Sort(expected)
 	require.Equal(t, expected, LoadedProgramIDs())
+	require.Equal(t, []ebpf.MapID{testMapID(t, objects.Events)}, LoadedMapIDs())
 }
 
 // Two OBI instances in one process, such as two Collector receivers, load into the same set.
-func TestLoadSpecKeepsProgramsOfEarlierLoads(t *testing.T) {
-	clearLoadedPrograms(t)
+func TestLoadSpecKeepsObjectsOfEarlierLoads(t *testing.T) {
+	clearLoadedObjects(t)
 
 	first := loadTestObjects(t)
 	second := loadTestObjects(t)
@@ -38,34 +39,38 @@ func TestLoadSpecKeepsProgramsOfEarlierLoads(t *testing.T) {
 		testProgramID(t, first.First), testProgramID(t, first.Second),
 		testProgramID(t, second.First), testProgramID(t, second.Second),
 	})
+	require.Subset(t, LoadedMapIDs(), []ebpf.MapID{testMapID(t, first.Events), testMapID(t, second.Events)})
 }
 
-func TestLoadSpecForgetsClosedPrograms(t *testing.T) {
-	clearLoadedPrograms(t)
+func TestLoadSpecForgetsClosedObjects(t *testing.T) {
+	clearLoadedObjects(t)
 
 	closed := loadTestObjects(t)
 	require.NoError(t, closed.First.Close())
 	require.NoError(t, closed.Second.Close())
+	require.NoError(t, closed.Events.Close())
 
 	open := loadTestObjects(t)
 
 	expected := []ebpf.ProgramID{testProgramID(t, open.First), testProgramID(t, open.Second)}
 	slices.Sort(expected)
 	require.Equal(t, expected, LoadedProgramIDs())
+	require.Equal(t, []ebpf.MapID{testMapID(t, open.Events)}, LoadedMapIDs())
 }
 
-// The programs of the load that finds listing disabled are not recorded either.
-func TestLoadSpecRecordsNothingWhenListingFailsWithEPERM(t *testing.T) {
-	clearLoadedPrograms(t)
-	stubProgramGetNextID(t, func(ebpf.ProgramID) (ebpf.ProgramID, error) {
+// The programs of the load that finds listing disabled are not recorded either; its maps are.
+func TestLoadSpecRecordsNoProgramsWhenListingFailsWithEPERM(t *testing.T) {
+	clearLoadedObjects(t)
+	stubGetNextID(t, loadedPrograms, func(ebpf.ProgramID) (ebpf.ProgramID, error) {
 		return 0, unix.EPERM
 	})
-	recordTestIDs(1)
+	recordTestIDs(loadedPrograms, 1)
 
-	loadTestObjects(t)
+	objects := loadTestObjects(t)
 
 	require.Empty(t, LoadedProgramIDs())
-	require.True(t, recordingDisabled)
+	require.True(t, loadedPrograms.disabled)
+	require.Equal(t, []ebpf.MapID{testMapID(t, objects.Events)}, LoadedMapIDs())
 }
 
 func loadTestObjects(t *testing.T) *testObjects {
@@ -107,6 +112,17 @@ func testProgramID(t *testing.T, program *ebpf.Program) ebpf.ProgramID {
 	t.Helper()
 
 	info, err := program.Info()
+	require.NoError(t, err)
+	id, ok := info.ID()
+	require.True(t, ok)
+
+	return id
+}
+
+func testMapID(t *testing.T, bpfMap *ebpf.Map) ebpf.MapID {
+	t.Helper()
+
+	info, err := bpfMap.Info()
 	require.NoError(t, err)
 	id, ok := info.ID()
 	require.True(t, ok)
