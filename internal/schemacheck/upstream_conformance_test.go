@@ -18,7 +18,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 const (
@@ -110,9 +110,9 @@ type upstreamRegistry struct {
 
 var registryPathRE = regexp.MustCompile(`^(.+)\[(.+)\]$`)
 
-// pinnedUpstreamModel returns the model directory of the upstream registry the
-// manifest depends on, relative to the registry.
-func pinnedUpstreamModel(t *testing.T) string {
+// pinnedUpstreamModels returns each model directory relative to the OBI registry.
+// Weaver accepts a subdirectory as either path[subdir] or path/subdir.
+func pinnedUpstreamModels(t *testing.T) []string {
 	t.Helper()
 	body, err := os.ReadFile(filepath.Join(registryDir, "manifest.yaml"))
 	require.NoError(t, err)
@@ -122,16 +122,21 @@ func pinnedUpstreamModel(t *testing.T) string {
 		} `yaml:"dependencies"`
 	}
 	require.NoError(t, yaml.Unmarshal(body, &manifest))
-	require.Len(t, manifest.Dependencies, 1, "the manifest should depend on one upstream registry")
-	m := registryPathRE.FindStringSubmatch(manifest.Dependencies[0].RegistryPath)
-	require.Lenf(t, m, 3, "registry_path %q does not name a local model directory", manifest.Dependencies[0].RegistryPath)
-	return filepath.Join(m[1], m[2])
+	require.NotEmpty(t, manifest.Dependencies)
+	var models []string
+	for _, dep := range manifest.Dependencies {
+		path := dep.RegistryPath
+		if m := registryPathRE.FindStringSubmatch(path); m != nil {
+			path = filepath.Join(m[1], m[2])
+		}
+		require.Truef(t, filepath.IsLocal(path), "expected local registry_path, got %q", path)
+		models = append(models, path)
+	}
+	return models
 }
 
 func resolveUpstreamRegistry(t *testing.T) upstreamRegistry {
 	t.Helper()
-	model := pinnedUpstreamModel(t)
-	res := resolveRegistryAt(t, "/obi-registry/"+filepath.ToSlash(model))
 
 	reg := upstreamRegistry{
 		spans:      map[string]resolvedSignal{},
@@ -140,27 +145,38 @@ func resolveUpstreamRegistry(t *testing.T) upstreamRegistry {
 		renamed:    map[string]string{},
 		namespaces: map[string]bool{},
 	}
-	for _, a := range res.Registry.Attributes {
-		reg.attributes[a.Key] = a
-		reg.namespaces[namespaceOf(a.Key)] = true
-		if a.Deprecated != nil && a.Deprecated.RenamedTo != "" {
-			reg.renamed[a.Key] = a.Deprecated.RenamedTo
+	for _, model := range pinnedUpstreamModels(t) {
+		res := resolveRegistryAt(t, "/obi-registry/"+filepath.ToSlash(model))
+		// Resolving a model as the root includes definitions it hides from dependents.
+		for _, a := range res.Registry.Attributes {
+			if a.Annotations.DependencyResolution.Exclude {
+				continue
+			}
+			reg.attributes[a.Key] = a
+			reg.namespaces[namespaceOf(a.Key)] = true
+			if a.Deprecated != nil && a.Deprecated.RenamedTo != "" {
+				reg.renamed[a.Key] = a.Deprecated.RenamedTo
+			}
 		}
-	}
-	for _, s := range res.Registry.Spans {
-		reg.spans[s.Type] = s
-	}
-	for _, s := range res.Refinements.Spans {
-		if _, ok := reg.spans[s.ID]; !ok {
-			reg.spans[s.ID] = s
+		for _, s := range res.Registry.Spans {
+			if !s.Annotations.DependencyResolution.Exclude {
+				reg.spans[s.Type] = s
+			}
 		}
-	}
-	for _, m := range res.Registry.Metrics {
-		reg.metrics[m.metricName(t)] = m
-	}
-	for id, g := range upstreamAttributeGroups(t, filepath.Join(registryDir, model)) {
-		if _, ok := reg.spans[id]; !ok {
-			reg.spans[id] = g
+		for _, s := range res.Refinements.Spans {
+			if _, ok := reg.spans[s.ID]; !ok && !s.Annotations.DependencyResolution.Exclude {
+				reg.spans[s.ID] = s
+			}
+		}
+		for _, m := range res.Registry.Metrics {
+			if !m.Annotations.DependencyResolution.Exclude {
+				reg.metrics[m.metricName(t)] = m
+			}
+		}
+		for id, g := range upstreamAttributeGroups(t, filepath.Join(registryDir, model)) {
+			if _, ok := reg.spans[id]; !ok {
+				reg.spans[id] = g
+			}
 		}
 	}
 	return reg
@@ -168,9 +184,12 @@ func resolveUpstreamRegistry(t *testing.T) upstreamRegistry {
 
 type upstreamGroupsFile struct {
 	Groups []struct {
-		ID         string `yaml:"id"`
-		Type       string `yaml:"type"`
-		Extends    string `yaml:"extends"`
+		ID          string `yaml:"id"`
+		Type        string `yaml:"type"`
+		Extends     string `yaml:"extends"`
+		Annotations struct {
+			DependencyResolution dependencyResolution `yaml:"dependency_resolution"`
+		} `yaml:"annotations"`
 		Attributes []struct {
 			Ref              string    `yaml:"ref"`
 			RequirementLevel yaml.Node `yaml:"requirement_level"`
@@ -179,14 +198,14 @@ type upstreamGroupsFile struct {
 }
 
 type upstreamGroup struct {
-	extends string
-	levels  map[string]string
+	extends  string
+	levels   map[string]string
+	excluded bool
 }
 
 // upstreamAttributeGroups returns the attribute groups of the upstream model
-// with their `extends` chain applied. Some conventions, such as the messaging
-// ones in semconv v1.41.0, are defined only as attribute groups, which weaver
-// drops from the resolved registry, so they are read from the model files.
+// with their `extends` chain applied. Weaver drops internal attribute groups
+// from the resolved registry, so their definitions are read from the model.
 func upstreamAttributeGroups(t *testing.T, model string) map[string]resolvedSignal {
 	t.Helper()
 	groups := map[string]upstreamGroup{}
@@ -206,7 +225,7 @@ func upstreamAttributeGroups(t *testing.T, model string) map[string]resolvedSign
 			if g.Type != "attribute_group" {
 				continue
 			}
-			group := upstreamGroup{extends: g.Extends, levels: map[string]string{}}
+			group := upstreamGroup{extends: g.Extends, levels: map[string]string{}, excluded: g.Annotations.DependencyResolution.Exclude}
 			for _, a := range g.Attributes {
 				if a.Ref != "" {
 					group.levels[a.Ref] = levelWord(a.RequirementLevel)
@@ -218,7 +237,10 @@ func upstreamAttributeGroups(t *testing.T, model string) map[string]resolvedSign
 	}))
 
 	out := map[string]resolvedSignal{}
-	for id := range groups {
+	for id, group := range groups {
+		if group.excluded {
+			continue
+		}
 		levels := map[string]string{}
 		require.NoError(t, applyUpstreamGroup(groups, id, levels, map[string]bool{}))
 		var signal resolvedSignal
@@ -264,6 +286,15 @@ func (reg upstreamRegistry) key(attribute string) string {
 		return renamed
 	}
 	return attribute
+}
+
+func TestUpstreamRegistryExcludesRetiredGenAIDefinitions(t *testing.T) {
+	up := resolveUpstreamRegistry(t)
+	assert.Contains(t, up.spans, "gen_ai.client.inference")
+	assert.NotContains(t, up.spans, "gen_ai.inference.client")
+	assert.NotContains(t, up.spans, "attributes.gen_ai.inference.openai_based")
+	assert.NotContains(t, up.metrics, "gen_ai.client.token.usage")
+	assert.NotContains(t, up.attributes, "gen_ai.token.type")
 }
 
 // localSignal is a span or metric this registry defines, with the upstream
@@ -515,12 +546,15 @@ func overrideProblems(t *testing.T, obi, upstream resolvedAttribute) []string {
 	upType := parseAttributeType(t, upstream.Type)
 	reason := obi.Annotations.OBI.UpstreamDeviation
 
-	retyped := upType.members != nil && obiType.members == nil
+	// OBI v1 exported top_k as a double before GenAI v0.1.0 changed it to int.
+	legacyTopK := obi.Key == "gen_ai.request.top_k" && upstream.Stability == "development" &&
+		obiType.primitive == "double" && upType.primitive == "int"
+	retyped := legacyTopK || (upType.members != nil && obiType.members == nil)
 
 	var problems []string
 	switch {
 	case retyped && reason == "":
-		problems = append(problems, "retypes the upstream enum as "+obiType.primitive+" without an upstream_deviation reason")
+		problems = append(problems, "retypes the upstream attribute as "+obiType.primitive+" without an upstream_deviation reason")
 	case !retyped && reason != "":
 		problems = append(problems, "upstream_deviation on a definition that keeps the upstream type")
 	}
@@ -546,9 +580,8 @@ func overrideProblems(t *testing.T, obi, upstream resolvedAttribute) []string {
 
 // TestAttributeDefinitionsConformToUpstream checks every attribute this
 // registry defines. A definition of an upstream key must keep the upstream
-// type, brief and stability and every upstream enum member, and may only add members or
-// retype an enum as a primitive with a reason. A new attribute outside the obi
-// namespace, in a namespace upstream owns, must give a reason.
+// brief, stability and enum members. overrideProblems checks type exceptions.
+// A new attribute in a namespace upstream owns must give a reason.
 func TestAttributeDefinitionsConformToUpstream(t *testing.T) {
 	obi := resolveRegistry(t)
 	up := resolveUpstreamRegistry(t)

@@ -1094,53 +1094,78 @@ func TestAppMetrics_HTTPErrorType(t *testing.T) {
 	}
 }
 
-func TestAppMetrics_HTTP2ServerAddress(t *testing.T) {
-	ctx := t.Context()
-	metricRecords := make(chan collector.MetricRecord, 20)
-	metrics := msg.NewQueue[[]request.Span](msg.ChannelBufferLen(10))
-	processEvents := msg.NewQueue[exec.ProcessEvent](msg.ChannelBufferLen(10))
-	mcfg := &otelcfg.MetricsConfig{
-		Interval:          50 * time.Millisecond,
-		TTL:               30 * time.Minute,
-		ReportersCacheLen: 10,
-		Instrumentations:  []instrumentations.Instrumentation{instrumentations.InstrumentationHTTP},
-		MetricsExport:     testMetricsConsumer(metricRecords),
-	}
-	reporter, err := newMetricsReporter(
-		ctx,
-		&global.ContextInfo{OTELMetricsExporter: &otelcfg.MetricsExporterInstancer{Cfg: mcfg}},
-		mcfg,
-		&perapp.GlobalMetricsConfig{Features: export.FeatureApplicationRED},
-		&attributes.SelectorConfig{SelectionCfg: attributes.Selection{
-			attributes.HTTPServerDuration.Section: attributes.InclusionLists{Include: []string{string(attr.ServerAddr)}},
-		}},
-		request.UnresolvedNames{}, metrics, processEvents,
-	)
-	require.NoError(t, err)
-	go reporter.reportMetrics(ctx)
-
-	span := request.Span{
-		Type:             request.EventTypeHTTP,
-		Method:           "GET",
-		Path:             "/users",
-		Status:           200,
-		Host:             "10.0.0.1",
-		RequestAuthority: "api.example.com:8443",
-	}
-	span.HostName = "service-name"
-	span.Service = svc.Attrs{Features: export.FeatureApplicationRED, UID: svc.UID{Instance: "foo"}}
-	metrics.Send([]request.Span{span})
-	deadline := time.After(timeout)
-	for {
-		select {
-		case record := <-metricRecords:
-			if record.Name == attributes.HTTPServerDuration.OTEL {
-				assert.Equal(t, "api.example.com", record.Attributes[string(attr.ServerAddr)])
-				return
+func TestAppMetrics_HTTPServerEndpoints(t *testing.T) {
+	const features = export.FeatureApplicationRED | export.FeatureApplicationSizes
+	const hostCount = 8
+	for _, tc := range []struct {
+		name    string
+		include []string
+	}{
+		{name: "default"},
+		{name: "address", include: []string{"server.address"}},
+		{name: "port", include: []string{"server.port"}},
+		{name: "both", include: []string{"server.address", "server.port"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			selector := &attributes.SelectorConfig{UseV2Selection: true}
+			if tc.include != nil {
+				selector.SelectionCfg = attributes.Selection{"http.server.*": {Include: tc.include}}
+				selector.SelectionCfg.Normalize()
 			}
-		case <-deadline:
-			t.Fatal("timeout while waiting for HTTP/2 server metric")
-		}
+			points := map[string][]collector.MetricRecord{}
+			cfg := &otelcfg.MetricsConfig{
+				Interval: noPeriodicExport, TTL: time.Hour, ReportersCacheLen: 1,
+				Instrumentations: []instrumentations.Instrumentation{instrumentations.InstrumentationHTTP},
+				MetricsExport: func(_ context.Context, md pmetric.Metrics) error {
+					collector.VisitMetricRecords(md, func(r collector.MetricRecord) {
+						points[r.Name] = append(points[r.Name], r)
+					})
+					return nil
+				},
+			}
+			reporter, err := newMetricsReporter(t.Context(),
+				&global.ContextInfo{OTELMetricsExporter: &otelcfg.MetricsExporterInstancer{Cfg: cfg}},
+				cfg, &perapp.GlobalMetricsConfig{Features: features}, selector, request.UnresolvedNames{},
+				msg.NewQueue[[]request.Span](), msg.NewQueue[exec.ProcessEvent]())
+			require.NoError(t, err)
+
+			withAddress := slices.Contains(tc.include, "server.address")
+			withPort := slices.Contains(tc.include, "server.port")
+			wantCounts := map[string]int{}
+			var spans []request.Span
+			for i := range hostCount {
+				host := fmt.Sprintf("api-%d.example.com", i)
+				spans = append(spans, request.Span{
+					Service: svc.Attrs{Features: features, UID: svc.UID{Instance: "foo"}},
+					Type:    request.EventTypeHTTP, Method: "GET", Path: "/users", Status: 200,
+					ProtoVersion: request.ProtoVersionHTTP2, RequestStart: 100, End: 200,
+					Host: "10.0.0.1", HostName: "service-name", HostPort: 8080, RequestAuthority: host + ":8443",
+				})
+				if withAddress {
+					wantCounts[host] = 1
+				} else {
+					wantCounts[""]++
+				}
+			}
+
+			reporter.onSpan(spans)
+			reporter.close() // Flush a single collection for this service.
+			for _, metric := range []attributes.Name{attributes.HTTPServerDuration, attributes.HTTPServerRequestSize, attributes.HTTPServerResponseSize} {
+				counts := map[string]int{}
+				for _, point := range points[metric.OTEL] {
+					host, ok := point.Attributes["server.address"]
+					assert.Equal(t, withAddress, ok, metric.OTEL)
+					port, ok := point.Attributes["server.port"]
+					assert.Equal(t, withPort, ok, metric.OTEL)
+					if withPort {
+						assert.Equal(t, "8080", port, metric.OTEL)
+					}
+					require.NotContains(t, counts, host, metric.OTEL)
+					counts[host] = point.Count
+				}
+				assert.Equal(t, wantCounts, counts, metric.OTEL)
+			}
+		})
 	}
 }
 

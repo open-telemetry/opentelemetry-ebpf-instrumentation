@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/invopop/jsonschema"
-	"gopkg.in/yaml.v3"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app"
 	"go.opentelemetry.io/obi/pkg/export/otel/perapp"
@@ -114,7 +113,8 @@ type DiscoveryConfig struct {
 	// This can be enabled to use generic HTTP tracers only, no Go-specifics will be used:
 	SkipGoSpecificTracers bool `yaml:"skip_go_specific_tracers" env:"OTEL_EBPF_SKIP_GO_SPECIFIC_TRACERS"`
 
-	InferGoServiceNamespace bool `yaml:"-" env:"-"`
+	InferGoServiceNamespace   bool `yaml:"-" env:"-"`
+	InferJavaServiceNamespace bool `yaml:"-" env:"-"`
 
 	// Debugging only option. Make sure the kernel side doesn't filter any PIDs, force user space filtering.
 	BPFPidFilterOff bool `yaml:"bpf_pid_filter_off" env:"OTEL_EBPF_BPF_PID_FILTER_OFF"`
@@ -228,22 +228,21 @@ func (p *IntEnum) Len() int {
 // Valid int enum (printer pages-like notation): 8080 | 8000-8999 | 80,443 | 80,443,8000-8999
 var validIntEnum = regexp.MustCompile(`^\s*\d+\s*(-\s*\d+\s*)?(,\s*\d+\s*(-\s*\d+\s*)?)*$`)
 
-func (p *IntEnum) UnmarshalYAML(value *yaml.Node) error {
-	if value.Kind == yaml.SequenceNode {
-		p.Ranges = make([]IntRange, 0, len(value.Content))
-		for _, n := range value.Content {
-			var v int
-			if err := n.Decode(&v); err != nil {
-				return fmt.Errorf("IntEnum: invalid integer in list: %w", err)
-			}
-			p.Ranges = append(p.Ranges, IntRange{Start: v})
-		}
-		return nil
+func (p *IntEnum) UnmarshalYAML(unmarshal func(any) error) error {
+	var text string
+	if err := unmarshal(&text); err == nil {
+		return p.UnmarshalText([]byte(text))
 	}
-	if value.Kind != yaml.ScalarNode {
-		return fmt.Errorf("IntEnum: unexpected YAML node kind %d", value.Kind)
+
+	var values []int
+	if err := unmarshal(&values); err != nil {
+		return fmt.Errorf("IntEnum: expected a port enumeration or a list of integers: %w", err)
 	}
-	return p.UnmarshalText([]byte(value.Value))
+	p.Ranges = make([]IntRange, 0, len(values))
+	for _, v := range values {
+		p.Ranges = append(p.Ranges, IntRange{Start: v})
+	}
+	return nil
 }
 
 func (p IntEnum) MarshalYAML() (any, error) {

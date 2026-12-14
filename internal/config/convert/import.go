@@ -2022,6 +2022,10 @@ func applyV2Runtimes(cfg *obi.Config, runtimes schema.CaptureRuntimes, complete 
 		cfg.Discovery.InferGoServiceNamespace = *infer
 	}
 
+	if infer := runtimes.Java.InferServiceNamespace; infer != nil {
+		cfg.Discovery.InferJavaServiceNamespace = *infer
+	}
+
 	if enabled := runtimes.Go.ChannelLinks; enabled != nil {
 		cfg.EBPF.DisableGoChannelLinks = !*enabled
 	}

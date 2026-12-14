@@ -673,6 +673,18 @@ For SourceHut, `git.sr.ht/~owner/repo` yields `owner`. For custom domains it use
 (for example, `go.opentelemetry.io/obi` yields `opentelemetry`). Docker preserves this value. Explicit and Kubernetes namespaces take precedence.
 The Collector receiver exposes the same option under `runtimes.go`.
 
+`capture.runtimes.java.infer_service_namespace` defaults to `false` and works independently of Java agent injection.
+When enabled, OBI fills a missing `service.namespace` from the first of these sources that yields a value:
+
+1. `spring.application.group`, read from the same sources as `spring.application.name`: program arguments, system properties, the `SPRING_APPLICATION_GROUP` environment variable, and Spring configuration files.
+2. `build.group` in Spring Boot's `META-INF/build-info.properties`.
+3. The groupId in the launch JAR's `META-INF/maven/<groupId>/<artifactId>/pom.properties`, taken from the entry whose artifactId names the JAR file, so shaded dependencies are ignored.
+4. The package of the main class: the manifest `Start-Class` or `Main-Class`, or the class named on the command line. Launcher and application server packages are ignored.
+
+Sources 2 to 4 yield the organization of the reverse-domain name, for example `com.acme.orders` yields `acme` and `io.github.acme` yields `acme`.
+Explicit and Kubernetes namespaces take precedence.
+The Collector receiver exposes the same option under `runtimes.java`.
+
 `capture.runtimes.rust.enabled` controls experimental Tokio task tracking and Rustls plaintext capture.
 Tokio probes carry a request's trace context from task to task; Rustls probes expose HTTP/1 and HTTP/2 plaintext to the generic protocol decoders.
 Both features require retained probe symbols on Linux amd64 or arm64. Rustls capture also requires an identifiable library version and matching recorded layouts; it does not insert HTTPS headers.

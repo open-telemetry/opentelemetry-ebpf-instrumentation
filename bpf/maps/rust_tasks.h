@@ -30,7 +30,9 @@ typedef struct rust_thread_state {
     // Set at the thread's first task poll. Spawning alone also creates this state, but
     // only a polling thread can run unrelated requests in turn.
     u8 polled_task;
-    u8 _pad[7];
+    u8 hyper_handoff;
+    u16 hyper_write_depth;
+    u32 hyper_write_task_depth;
 } rust_thread_state_t;
 
 typedef struct rust_capabilities {

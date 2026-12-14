@@ -2011,6 +2011,11 @@
           "type": "string",
           "default": "10s",
           "description": "Java attach timeout.\nIf omitted, `10s` is used.\n"
+        },
+        "infer_service_namespace": {
+          "type": "boolean",
+          "default": false,
+          "description": "Infer a missing service namespace from Spring Boot and Maven metadata or the main class package."
         }
       }
     },

@@ -46,18 +46,34 @@ const (
 	rustlsFlush
 	rustlsFlushConnection
 	rustlsFlushBuffer
+	rustHyperSend
+	rustHyperReceive
+	rustHyperDrop
+	rustHyperUnboundedReceive
+	rustHyperChannelReceive
+	rustHyperListReceive
+	rustHyperWrite
+	rustHyperPollMessage
+	rustHyperChannelDrop
 	rustProbeCount
 )
 
 type rustProbeSymbols struct {
-	addresses [rustProbeCount][]uint64
-	hasHyper  bool
-	hasTokio  bool
+	hyperChannels map[string]rustProbeSet
+	addresses     [rustProbeCount][]uint64
+	hasHyper      bool
+	hasTokio      bool
 }
 
 func resolveRustProbes(f *elf.File) (rustProbeSymbols, error) {
-	var probes rustProbeSymbols
-	matches := map[string]rustProbeKind{}
+	probes := rustProbeSymbols{hyperChannels: map[string]rustProbeSet{}}
+	type symbolMatch struct {
+		kind     rustProbeKind
+		envelope string
+	}
+
+	matches := map[string]symbolMatch{}
+
 	if f.Class != elf.ELFCLASS64 || f.Data != elf.ELFDATA2LSB ||
 		(f.Machine != elf.EM_X86_64 || runtime.GOARCH != "amd64") &&
 			(f.Machine != elf.EM_AARCH64 || runtime.GOARCH != "arm64") {
@@ -95,7 +111,7 @@ func resolveRustProbes(f *elf.File) (rustProbeSymbols, error) {
 		}
 
 		// The callback's names alias an ELF mapping that closes after the scan.
-		matches[strings.Clone(name)] = kind
+		matches[strings.Clone(name)] = symbolMatch{kind: kind, envelope: rustHyperChannel(decoded)}
 		return true
 	})
 	if err != nil {
@@ -106,8 +122,21 @@ func resolveRustProbes(f *elf.File) (rustProbeSymbols, error) {
 	probes.hasTokio = hasTokio
 
 	for name, sym := range syms {
-		kind := matches[name]
-		probes.addresses[kind] = append(probes.addresses[kind], sym.Off)
+		match := matches[name]
+		if match.kind >= rustHyperSend {
+			if match.envelope == "" {
+				continue
+			}
+
+			if probes.hyperChannels[match.envelope] == nil {
+				probes.hyperChannels[match.envelope] = rustProbeSet{}
+			}
+
+			channel := probes.hyperChannels[match.envelope]
+			channel[match.kind] = append(channel[match.kind], sym.Off)
+		} else {
+			probes.addresses[match.kind] = append(probes.addresses[match.kind], sym.Off)
+		}
 	}
 
 	for kind := range probes.addresses {
@@ -115,11 +144,56 @@ func resolveRustProbes(f *elf.File) (rustProbeSymbols, error) {
 		probes.addresses[kind] = slices.Compact(probes.addresses[kind])
 	}
 
+	for _, channel := range probes.hyperChannels {
+		for kind, addresses := range channel {
+			slices.Sort(addresses)
+			channel[kind] = slices.Compact(addresses)
+		}
+	}
+
 	if len(syms) == 0 {
-		return rustProbeSymbols{}, errors.New("no supported Tokio or Rustls symbols found")
+		return rustProbeSymbols{}, errors.New("no supported Tokio, Hyper or Rustls symbols found")
 	}
 
 	return probes, nil
+}
+
+func rustHyperSymbolKind(name string) (rustProbeKind, bool) {
+	if rustHyperChannel(name) != "" {
+		if strings.HasPrefix(name, "<hyper::client::dispatch::Sender<") &&
+			(strings.HasSuffix(name, ">::send") || strings.HasSuffix(name, ">::try_send")) {
+			return rustHyperSend, true
+		}
+		if strings.HasPrefix(name, "<hyper::client::dispatch::Receiver<") && strings.HasSuffix(name, ">::poll_recv") {
+			return rustHyperReceive, true
+		}
+		if strings.HasPrefix(name, "core::ptr::drop_glue::<") || strings.HasPrefix(name, "core::ptr::drop_in_place::<") ||
+			strings.HasPrefix(name, "<hyper::client::dispatch::Receiver<") && strings.HasSuffix(name, " as core::ops::drop::Drop>::drop") {
+			return rustHyperDrop, true
+		}
+		if strings.HasPrefix(name, "<tokio::sync::mpsc::unbounded::UnboundedReceiver<") && strings.HasSuffix(name, ">::poll_recv") {
+			return rustHyperUnboundedReceive, true
+		}
+		if strings.HasPrefix(name, "<tokio::sync::mpsc::chan::Rx<") {
+			if strings.HasSuffix(name, ", tokio::sync::mpsc::unbounded::Semaphore>>::recv") {
+				return rustHyperChannelReceive, true
+			}
+			if strings.HasSuffix(name, ", tokio::sync::mpsc::unbounded::Semaphore> as core::ops::drop::Drop>::drop") {
+				return rustHyperChannelDrop, true
+			}
+		}
+		if strings.HasPrefix(name, "<tokio::sync::mpsc::list::Rx<") && strings.HasSuffix(name, ">::pop") {
+			return rustHyperListReceive, true
+		}
+		if strings.HasPrefix(name, "<hyper::proto::h1::dispatch::Dispatcher<") && strings.HasSuffix(name, ", hyper::proto::h1::role::Client>>::poll_write") {
+			return rustHyperWrite, true
+		}
+		if strings.HasPrefix(name, "<hyper::proto::h1::dispatch::Client<") && strings.HasSuffix(name, " as hyper::proto::h1::dispatch::Dispatch>::poll_msg") {
+			return rustHyperPollMessage, true
+		}
+	}
+
+	return 0, false
 }
 
 func rustlsSymbolKind(name string) (rustProbeKind, bool) {
@@ -193,6 +267,10 @@ func rustlsSymbolKind(name string) (rustProbeKind, bool) {
 }
 
 func rustSymbolKind(name string) (rustProbeKind, bool) {
+	if kind, ok := rustHyperSymbolKind(name); ok {
+		return kind, true
+	}
+
 	if kind, ok := rustlsSymbolKind(name); ok {
 		return kind, true
 	}
@@ -257,4 +335,51 @@ func rustSymbolKind(name string) (rustProbeKind, bool) {
 	}
 
 	return 0, false
+}
+
+// The channel key pairs only the same request body and response types.
+func rustHyperChannel(name string) string {
+	for _, prefix := range []string{
+		"<hyper::client::dispatch::Sender<", "<hyper::client::dispatch::Receiver<",
+		"core::ptr::drop_glue::<hyper::client::dispatch::Receiver<",
+		"core::ptr::drop_in_place::<hyper::client::dispatch::Receiver<",
+		"<tokio::sync::mpsc::unbounded::UnboundedReceiver<hyper::client::dispatch::Envelope<",
+		"<tokio::sync::mpsc::chan::Rx<hyper::client::dispatch::Envelope<",
+		"<tokio::sync::mpsc::list::Rx<hyper::client::dispatch::Envelope<",
+	} {
+		if args := rustTypeArguments(name, prefix); strings.HasPrefix(args, "http::request::Request<") {
+			return args
+		}
+	}
+	for _, prefix := range []string{
+		"<hyper::proto::h1::dispatch::Dispatcher<hyper::proto::h1::dispatch::Client<",
+		"<hyper::proto::h1::dispatch::Client<",
+	} {
+		if body := rustTypeArguments(name, prefix); body != "" {
+			return "http::request::Request<" + body + ">, http::response::Response<hyper::body::incoming::Incoming>"
+		}
+	}
+	return ""
+}
+
+func rustTypeArguments(name, prefix string) string {
+	if !strings.HasPrefix(name, prefix) {
+		return ""
+	}
+	depth := 1
+	for i := len(prefix); i < len(name); i++ {
+		switch name[i] {
+		case '<':
+			depth++
+		case '>':
+			if name[i-1] == '-' {
+				continue // Function return types use -> inside generic arguments.
+			}
+			depth--
+			if depth == 0 {
+				return name[len(prefix):i]
+			}
+		}
+	}
+	return ""
 }

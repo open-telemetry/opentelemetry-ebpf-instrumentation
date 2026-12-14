@@ -20,7 +20,6 @@ import (
 	"sync"
 
 	"go.yaml.in/yaml/v3"
-	legacyyaml "gopkg.in/yaml.v3"
 
 	"go.opentelemetry.io/collector/pdata/pmetric"
 	"go.opentelemetry.io/collector/pdata/ptrace"
@@ -265,7 +264,6 @@ func migrateConfigForModeWithOptions(
 	if err != nil {
 		return nil, "", false, err
 	}
-	unknown = append(unknown, unknownV1HTTPParsingMatchPaths(replaced)...)
 	if err := validateRuntimeConfig(cfg, mode); err != nil {
 		return nil, "", false, fmt.Errorf("v1 runtime configuration: %w", err)
 	}
@@ -426,8 +424,15 @@ func loadV1ConfigForMode(data []byte, mode validationMode, allowUnknown bool) (*
 
 	err = decodeV1Config(data, cfg, true)
 	var unknown []string
-	if err != nil && allowUnknown {
+	if err != nil {
 		if paths, ok := unknownV1FieldPaths(data, err); ok {
+			if !allowUnknown {
+				return nil, nil, fmt.Errorf(
+					"decode v1 YAML fields at %s: %w",
+					strings.Join(paths, ", "),
+					err,
+				)
+			}
 			cfg, err = newV1Config(mode)
 			if err != nil {
 				return nil, nil, err
@@ -483,7 +488,7 @@ func newV1Config(mode validationMode) (*obi.Config, error) {
 func decodeV1Config(data []byte, cfg *obi.Config, knownFields bool) error {
 	// V1 custom unmarshallers use gopkg.in/yaml.v3.Node, so decoding through
 	// go.yaml.in/yaml/v3 would bypass their compatibility behavior.
-	decoder := legacyyaml.NewDecoder(bytes.NewReader(data))
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(knownFields)
 	if err := decoder.Decode(cfg); err != nil {
 		return err
@@ -507,7 +512,7 @@ type yamlFieldLocation struct {
 // their YAML paths only when every decode error has that shape, so invalid known
 // fields remain hard failures.
 func unknownV1FieldPaths(data []byte, decodeErr error) ([]string, bool) {
-	var typeErr *legacyyaml.TypeError
+	var typeErr *yaml.TypeError
 	if !errors.As(decodeErr, &typeErr) {
 		return nil, false
 	}
@@ -572,74 +577,6 @@ func collectYAMLKeyPaths(
 	case yaml.AliasNode:
 		collectYAMLKeyPaths(node.Alias, prefix, paths)
 	}
-}
-
-func unknownV1HTTPParsingMatchPaths(data []byte) []string {
-	var source any
-	if err := yaml.Unmarshal(data, &source); err != nil {
-		return nil
-	}
-	rawRules, ok := valueAtPath(source, yamlPath{
-		"ebpf", "payload_extraction", "http", "enrichment", "rules",
-	})
-	if !ok {
-		return nil
-	}
-	rules, ok := rawRules.([]any)
-	if !ok {
-		return nil
-	}
-	matchFields := taggedYAMLFields(reflect.TypeFor[obiconfig.HTTPParsingMatch]())
-	rangeFields := taggedYAMLFields(reflect.TypeFor[obiconfig.NumericRange]())
-
-	var paths []string
-	for index, rawRule := range rules {
-		rule, ok := rawRule.(map[string]any)
-		if !ok {
-			continue
-		}
-		match, ok := rule["match"].(map[string]any)
-		if !ok {
-			continue
-		}
-		matchPath := yamlPath{
-			"ebpf", "payload_extraction", "http", "enrichment", "rules", index, "match",
-		}
-		for name, value := range match {
-			if _, ok := matchFields[name]; !ok {
-				paths = append(paths, formatPath(appendPath(matchPath, name)))
-				continue
-			}
-			if name != "response_status_code" {
-				continue
-			}
-			rangeConfig, ok := value.(map[string]any)
-			if !ok {
-				continue
-			}
-			for rangeName := range rangeConfig {
-				if _, ok := rangeFields[rangeName]; !ok {
-					paths = append(paths, formatPath(appendPath(
-						appendPath(matchPath, name),
-						rangeName,
-					)))
-				}
-			}
-		}
-	}
-	sort.Strings(paths)
-	return slices.Compact(paths)
-}
-
-func taggedYAMLFields(structType reflect.Type) map[string]struct{} {
-	fields := make(map[string]struct{}, structType.NumField())
-	for field := range structType.Fields() {
-		name, _, _ := strings.Cut(field.Tag.Get("yaml"), ",")
-		if name != "" && name != "-" {
-			fields[name] = struct{}{}
-		}
-	}
-	return fields
 }
 
 func setReceiverConsumers(cfg *obi.Config) {

@@ -34,6 +34,24 @@ environment variables, so a Config v1 deployment has to migrate first: see the
 switch is off, OBI attaches no Rust probe, shrinks the Rust maps to one entry
 at load, and traces a Rust service like any other native binary.
 
+## Hyper HTTP request handoff
+
+For pooled HTTP/1 clients, OBI copies the caller's context to the connection task
+for each queued request. It records the shared queue address and next send counter
+at Hyper `Sender::send` or `try_send` entry. At `Receiver::poll_recv` return, a
+bumped receive counter identifies which request was taken.
+
+If the Hyper receiver hook is unavailable (because of inlining), OBI tries these
+backup receive hooks in order: Tokio `UnboundedReceiver::poll_recv`, `chan::Rx::recv`,
+and finally `list::Rx::pop`. Each lower hook requires a matching HTTP/1
+`Client::poll_msg` or `Dispatcher::poll_write` scope. Tokio `chan::Rx::drop` can
+replace Hyper's receiver destruction hook. OBI attaches
+one complete path per request/response type and rolls back a failed attachment
+before trying the next path.
+
+This handoff applies only to HTTP/1's non-cloneable sender. HTTP/2's cloneable
+senders can reserve positions concurrently and are not handled by these probes.
+
 ## Tasks that outlive their request
 
 A spawned task keeps the request it inherited until OBI sees that request
@@ -46,9 +64,11 @@ client calls and logs have no parent, so a long-lived task, such as the
 connection task behind a shared `reqwest::Client`, never puts a later
 request's calls in the first request's trace. Known limits:
 
-- A pooled connection reused while the request that spawned it is still running
-  still parents the new call with that request. With HTTP/2 the new call stays
-  in that request's trace until its response stream ends.
+- With HTTP/2, a pooled connection reused while the request that spawned it is
+  still running still parents the new call with that request. The new call stays
+  in that request's trace until its response stream ends. For HTTP/1, the
+  [Hyper HTTP request handoff](#hyper-http-request-handoff) copies the new
+  caller's context for each queued request instead.
 - With HTTP/1.1, a task that calls after the response has started gets no
   parent, also while the response body is still being sent, as a task that
   produces a streamed body does.
@@ -82,16 +102,19 @@ request's calls in the first request's trace. Known limits:
 
 ## Work that task tracking does not follow
 
-OBI passes a request on only when a task is created, and only where it has a
-probe on that creation. In these cases the request does not follow the work,
-and a call can get no parent or the request of another task:
+OBI normally passes a request on when a task is created, and only where it has
+a probe on that creation. The
+[Hyper HTTP request handoff](#hyper-http-request-handoff) also passes context
+to an existing HTTP/1 connection task for each queued request. In these other
+cases the request does not follow the work, and a call can get no parent or the
+request of another task:
 
-- Work handed to a task that outlives the request: a call on a pooled
-  connection of a shared `reqwest::Client` that another request opened, or a
-  job sent over a channel to a long-lived worker task. The hand-off is not a
-  spawn, so the request does not reach that task. The call has no parent once
-  the request that spawned the task has answered, and that request as its
-  parent until then: see
+- Work handed to a task that outlives the request, other than the supported
+  HTTP/1 connection handoff: a call on a pooled HTTP/2 connection of a shared
+  `reqwest::Client` that another request opened, or a job sent over a channel
+  to a long-lived worker task. The hand-off is not a spawn, so the request does
+  not reach that task. The call has no parent once the request that spawned the
+  task has answered, and that request as its parent until then: see
   [Tasks that outlive their request](#tasks-that-outlive-their-request).
 - A `std::thread` that a handler starts, or a thread pool started inside a
   request. The thread never polls a task, so its calls take the request that
@@ -161,7 +184,7 @@ target with its build tools installed.
 The CI update has a four-hour generation budget and saves completed measurements
 and Cargo dependencies even after failure. A later run on the same checked-in
 baseline restores that checkpoint and skips completed cases; incomplete updates
-do not open a PR or prune the database. Logs include measurement timings.
+do not open a PR. Logs include measurement timings.
 `-clean-builds` bounds disk use by removing previous Rustls build products and
 each generated fixture directory after its target measurements finish, including
 already measured cases and failed or cancelled measurements. Dependency snapshots and saved

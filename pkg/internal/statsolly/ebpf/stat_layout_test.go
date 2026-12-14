@@ -20,7 +20,9 @@ func TestTCPIoAccumMatchesTheKernelLayout(t *testing.T) {
 	assert.Equal(t, unsafe.Offsetof(generated.TransmitBytes), unsafe.Offsetof(mirror.TransmitBytes))
 	assert.Equal(t, unsafe.Offsetof(generated.ReceiveBytes), unsafe.Offsetof(mirror.ReceiveBytes))
 	assert.Equal(t, unsafe.Offsetof(generated.StartNs), unsafe.Offsetof(mirror.StartNs))
+	assert.Equal(t, unsafe.Offsetof(generated.CgroupId), unsafe.Offsetof(mirror.CgroupID))
 	assert.Equal(t, unsafe.Offsetof(generated.Conn), unsafe.Offsetof(mirror.Conn))
+	assert.Equal(t, unsafe.Offsetof(generated.Pid), unsafe.Offsetof(mirror.PID))
 	assert.Equal(t, unsafe.Offsetof(generated.Role), unsafe.Offsetof(mirror.Role))
 }
 
@@ -34,5 +36,7 @@ func TestStatsTCPIoMatchesTheKernelLayout(t *testing.T) {
 	assert.Equal(t, unsafe.Offsetof(generated.SockPtr), unsafe.Offsetof(mirror.SockPtr))
 	assert.Equal(t, unsafe.Offsetof(generated.StartNs), unsafe.Offsetof(mirror.StartNs))
 	assert.Equal(t, unsafe.Offsetof(generated.Bytes), unsafe.Offsetof(mirror.Bytes))
+	assert.Equal(t, unsafe.Offsetof(generated.CgroupId), unsafe.Offsetof(mirror.CgroupID))
 	assert.Equal(t, unsafe.Offsetof(generated.Conn), unsafe.Offsetof(mirror.Conn))
+	assert.Equal(t, unsafe.Offsetof(generated.Pid), unsafe.Offsetof(mirror.PID))
 }

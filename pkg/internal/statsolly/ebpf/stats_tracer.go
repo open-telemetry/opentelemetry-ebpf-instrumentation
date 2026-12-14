@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -150,12 +151,16 @@ func NewStatsFetcher(cfg *config.EBPFTracer, features *export.Features, selector
 
 	ebpfconvenience.SetupMapSizes(spec, cfg.MapsConfig.GlobalScaleFactor)
 
-	sharedMaps := map[string]*ebpf.Map{}
-	var mu sync.Mutex
-	if err := ebpfconvenience.LoadSpec(spec, &objects, map[string]any{
+	constants := map[string]any{
 		"g_bpf_debug":             cfg.BpfDebug,
 		"stats_wakeup_data_bytes": uint32(cfg.StatsWakeupDataBytes),
-	}, sharedMaps, &mu, "", nil); err != nil {
+	}
+	// tcp_io records the socket's pid in OBI's pid namespace, which these constants describe
+	maps.Copy(constants, ebpfcommon.PIDFilterConstants())
+
+	sharedMaps := map[string]*ebpf.Map{}
+	var mu sync.Mutex
+	if err := ebpfconvenience.LoadSpec(spec, &objects, constants, sharedMaps, &mu, "", nil); err != nil {
 		return nil, fmt.Errorf("loading stats eBPF spec: %w", err)
 	}
 

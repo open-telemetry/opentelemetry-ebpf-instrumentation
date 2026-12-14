@@ -13,7 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 const (
@@ -26,15 +26,14 @@ type metricFields struct {
 	Instrument  string `yaml:"instrument"`
 	Stability   string `yaml:"stability"`
 	Annotations struct {
-		OBI struct {
+		DependencyResolution dependencyResolution `yaml:"dependency_resolution"`
+		OBI                  struct {
 			Upstream upstreamLink `yaml:"upstream"`
 		} `yaml:"obi"`
 	} `yaml:"annotations"`
 }
 
-// metricGroupsFile reads metrics from both definition formats: OBI's registry
-// is definition/2 (`metrics:`), while the upstream semconv release it pins is
-// still the groups format (`groups:` of `type: metric`).
+// The pinned models contain definition/2 metrics and older groups of type metric.
 type metricGroupsFile struct {
 	Groups []struct {
 		Type         string `yaml:"type"`
@@ -55,13 +54,16 @@ type metricDef struct {
 	source     string
 }
 
-func metricsFromFile(t *testing.T, path string, out map[string]metricDef) {
+func metricsFromFile(t *testing.T, path string, out map[string]metricDef, asDependency bool) {
 	t.Helper()
 	body, err := os.ReadFile(path)
 	require.NoError(t, err)
 	var f metricGroupsFile
 	require.NoErrorf(t, yaml.Unmarshal(body, &f), "parsing %s", path)
 	add := func(name string, m metricFields) {
+		if asDependency && m.Annotations.DependencyResolution.Exclude {
+			return
+		}
 		out[name] = metricDef{
 			unit:       m.Unit,
 			instrument: m.Instrument,
@@ -90,7 +92,7 @@ func obiMetrics(t *testing.T) map[string]metricDef {
 		if d.IsDir() || filepath.Ext(path) != ".yaml" {
 			return nil
 		}
-		metricsFromFile(t, path, out)
+		metricsFromFile(t, path, out, false)
 		return nil
 	})
 	require.NoError(t, err)
@@ -132,17 +134,19 @@ func upstreamMetrics(t *testing.T) map[string]metricDef {
 		t.Skipf("%s is not populated; run `make fetch-upstream-semconv`", upstreamDeps)
 	}
 	out := map[string]metricDef{}
-	err := filepath.WalkDir(upstreamDeps, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() || filepath.Ext(path) != ".yaml" {
+	for _, model := range pinnedUpstreamModels(t) {
+		err := filepath.WalkDir(filepath.Join(registryDir, model), func(path string, d os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() || filepath.Ext(path) != ".yaml" {
+				return nil
+			}
+			metricsFromFile(t, path, out, true)
 			return nil
-		}
-		metricsFromFile(t, path, out)
-		return nil
-	})
-	require.NoError(t, err)
+		})
+		require.NoError(t, err)
+	}
 	return out
 }
 

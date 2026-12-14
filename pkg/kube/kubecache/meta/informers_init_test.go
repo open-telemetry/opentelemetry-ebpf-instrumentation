@@ -560,6 +560,15 @@ func TestPodToIndexableEntityFinished(t *testing.T) {
 	}
 }
 
+func TestPodToIndexableEntityHostNetwork(t *testing.T) {
+	inf := &Informers{config: &informersConfig{}}
+	for _, hostNetwork := range []bool{false, true} {
+		entity, err := inf.podToIndexableEntity(&v1.Pod{Spec: v1.PodSpec{HostNetwork: hostNetwork}})
+		require.NoError(t, err)
+		assert.Equal(t, hostNetwork, entity.(*indexableEntity).EncodedMeta.Pod.HostNetwork)
+	}
+}
+
 func TestUnchangedDetectsFinishedPod(t *testing.T) {
 	running := &informer.ObjectMeta{Name: "pod", Pod: &informer.PodInfo{}}
 	finished := &informer.ObjectMeta{Name: "pod", Pod: &informer.PodInfo{Finished: true}}

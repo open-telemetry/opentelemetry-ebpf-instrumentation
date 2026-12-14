@@ -807,7 +807,7 @@ RegexSelector that specify a given instrumented service. Each instance has to de
 
 ### SensitiveQueryParamsConfig
 
-SensitiveQueryParamsConfig controls which query-parameter keys are redacted. The effective list is DefaultSensitiveQueryParams + Add - Remove. When both Add and Remove are empty, DefaultSensitiveQueryParams is used unchanged.
+SensitiveQueryParamsConfig controls which query-parameter keys are redacted. The effective list is DefaultSensitiveQueryParams - Remove + Add. When both Add and Remove are empty, DefaultSensitiveQueryParams is used unchanged.
 
 | Field | Type | Values | Description |
 |---|---|---|---|

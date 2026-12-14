@@ -487,6 +487,9 @@ extensions:
             bytecode_instrumentation: false
           # Timeout for Java agent attachment.
           attach_timeout: 10s
+          # Infer a missing service namespace from Spring Boot and Maven metadata
+          # or the main class package.
+          infer_service_namespace: false
         # Experimental Tokio task tracking and Rustls plaintext capture.
         # Carries trace context across Tokio tasks and exposes Rustls plaintext to
         # generic protocol decoders.

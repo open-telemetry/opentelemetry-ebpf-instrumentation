@@ -62,12 +62,12 @@ Attributes carried on OBI's GPU device metrics.
 
 ## `registry.obi.http`
 
-HTTP attributes OBI emits that are not part of upstream semconv (captured request/response bodies).
+HTTP body capture and response observation attributes.
 
 | Attribute | Type | Stability | Description | Examples |
 | --- | --- | --- | --- | --- |
-| `http.request.body.content` | string | development | Captured HTTP request body content. Only populated when OBI's body capture is enabled and subject to OBI's body-extraction rules (size limits, content-type filtering, obfuscation). | {"user":"alice"} |
-| `http.response.body.content` | string | development | Captured HTTP response body content. Only populated when OBI's body capture is enabled and subject to OBI's body-extraction rules (size limits, content-type filtering, obfuscation). | {"status":"ok"} |
+| `http.request.body.content` | any | development | The content of the HTTP request body, with any content coding indicated by [Content-Encoding](https://www.rfc-editor.org/rfc/rfc9110.html#field.content-encoding) removed, captured as a string when the request content is textual or as byte array otherwise. | Hello world!; {"foo": "bar"} |
+| `http.response.body.content` | any | development | The content of the HTTP response body, with any content coding indicated by [Content-Encoding](https://www.rfc-editor.org/rfc/rfc9110.html#field.content-encoding) removed, captured as a string when the response content is textual or as byte array otherwise. | Hello world!; {"foo": "bar"} |
 | `obi.http.response.observed` | boolean | development | Present and false on an HTTP span whose response was never seen; absent otherwise. `http.response.status_code` is emitted instead once a response is observed. | false |
 
 ## `registry.obi.internal_metrics`
@@ -243,7 +243,7 @@ OBI override of `messaging.system` extending the upstream enum with the messagin
 
 | Attribute | Type | Stability | Description | Examples |
 | --- | --- | --- | --- | --- |
-| `messaging.system` | enum | development | The messaging system as identified by the client instrumentation. | activemq; aws.sns; aws_sqs; eventgrid; eventhubs; servicebus; gcp_pubsub; jms; … |
+| `messaging.system` | enum | development | Deprecated, use `messaging.system.name` instead. | activemq; aws.sns; aws_sqs; eventgrid; eventhubs; servicebus; gcp_pubsub; jms; … |
 
 ## `x.obi.network`
 
@@ -267,7 +267,7 @@ OBI override of `rpc.system.name` extending the upstream enum with the RPC syste
 
 | Attribute | Type | Stability | Description | Examples |
 | --- | --- | --- | --- | --- |
-| `rpc.system.name` | enum | release_candidate | The Remote Procedure Call (RPC) system. | grpc; dubbo; connectrpc; jsonrpc; aws-api; onc_rpc |
+| `rpc.system.name` | enum | stable | The Remote Procedure Call (RPC) system. | grpc; dubbo; connectrpc; jsonrpc; aws-api; onc_rpc |
 
 ## `x.obi.telemetry`
 
@@ -275,4 +275,4 @@ OBI override of `telemetry.sdk.language` extending the upstream enum with the `g
 
 | Attribute | Type | Stability | Description | Examples |
 | --- | --- | --- | --- | --- |
-| `telemetry.sdk.language` | enum | stable | The language of the telemetry SDK. | cpp; dotnet; erlang; go; java; nodejs; php; python; … |
+| `telemetry.sdk.language` | enum | stable | The language of the telemetry SDK. | cpp; dotnet; erlang; go; java; kotlin; nodejs; php; … |

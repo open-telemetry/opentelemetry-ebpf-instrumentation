@@ -63,7 +63,7 @@ OBI-emitted db.client.operation.duration
 | `db.response.status_code` | string | `conditionally_required`: if the operation failed and the status code is available | stable | Database response status code. | 102; ORA-17002; 08P01; 404 |
 | `db.system.name` | enum | `required` | stable | The database management system (DBMS) product as identified by the client instrumentation. | other_sql; softwareag.adabas; actian.ingres; aws.dynamodb; aws.redshift; azure.cosmosdb; intersystems.cache; cassandra; … |
 | `error.type` | string | `conditionally_required`: if the operation ended in an error | stable | Describes a class of error the operation ended with. | timeout; java.net.UnknownHostException; server_certificate_invalid; 500 |
-| `server.address` | string | `recommended` | stable | Server domain name if available without reverse DNS lookup; otherwise, IP address or Unix domain socket name. | example.com; 10.1.2.80; /tmp/my.sock |
+| `server.address` | string | `recommended` | stable | Server domain name if available without reverse DNS lookup; otherwise, IP address or UNIX domain socket name. | example.com; 10.1.2.80; /tmp/my.sock |
 | `server.port` | int | `conditionally_required`: if the port was observed on the connection | stable | Server port number. | 80; 8080; 443 |
 
 ## `db.server.operation.duration`
@@ -76,14 +76,14 @@ Duration of database operations observed from the server side.
 
 | Attribute | Type | Requirement level | Stability | Description | Examples |
 | --- | --- | --- | --- | --- | --- |
-| `client.address` | string | `opt_in` | stable | Client address - domain name if available without reverse DNS lookup; otherwise, IP address or Unix domain socket name. | client.example.com; 10.1.2.80; /tmp/my.sock |
+| `client.address` | string | `opt_in` | stable | Client address - domain name if available without reverse DNS lookup; otherwise, IP address or UNIX domain socket name. | client.example.com; 10.1.2.80; /tmp/my.sock |
 | `db.collection.name` | string | `conditionally_required`: if the operation targets a single collection | stable | The name of a collection (table, container) within the database. | public.users; customers |
 | `db.namespace` | string | `conditionally_required`: if the exchange named a database | stable | The name of the database, fully qualified within the server address and port. | customers; test.users |
 | `db.operation.name` | string | `conditionally_required`: if the operation could be parsed from the exchange | stable | The name of the operation or command being executed. | findAndModify; HMSET; SELECT |
 | `db.response.status_code` | string | `conditionally_required`: if the database reported a status code | stable | Database response status code. | 102; ORA-17002; 08P01; 404 |
 | `db.system.name` | enum | `required` | stable | The database management system (DBMS) product as identified by the client instrumentation. | other_sql; softwareag.adabas; actian.ingres; aws.dynamodb; aws.redshift; azure.cosmosdb; intersystems.cache; cassandra; … |
 | `error.type` | string | `conditionally_required`: if the operation ended in an error | stable | Describes a class of error the operation ended with. | timeout; java.net.UnknownHostException; server_certificate_invalid; 500 |
-| `server.address` | string | `recommended` | stable | Server domain name if available without reverse DNS lookup; otherwise, IP address or Unix domain socket name. | example.com; 10.1.2.80; /tmp/my.sock |
+| `server.address` | string | `recommended` | stable | Server domain name if available without reverse DNS lookup; otherwise, IP address or UNIX domain socket name. | example.com; 10.1.2.80; /tmp/my.sock |
 | `server.port` | int | `recommended` | stable | Server port number. | 80; 8080; 443 |
 
 ## `dns.lookup.duration`
@@ -211,7 +211,7 @@ CPU time consumed by the .NET process.
 
 | Attribute | Type | Requirement level | Stability | Description | Examples |
 | --- | --- | --- | --- | --- | --- |
-| `cpu.mode` | enum | `required` | development | The mode of the CPU | user; system |
+| `cpu.mode` | enum | `required` | release_candidate | The mode of the CPU | user; system |
 
 ## `dotnet.process.memory.working_set`
 
@@ -278,7 +278,7 @@ OBI-emitted gen_ai.client.operation.duration
 | `gen_ai.provider.name` | enum | `required` | development | The Generative AI provider as identified by the client or server instrumentation. | openai; gcp.gen_ai; gcp.vertex_ai; gcp.gemini; anthropic; cohere; azure.ai.inference; azure.ai.openai; … |
 | `gen_ai.request.model` | string | `conditionally_required`: if the request named a model | development | The name of the GenAI model a request is being made to. | gpt-4 |
 | `gen_ai.response.model` | string | `recommended`: if the provider returned it | development | The name of the model that generated the response. | gpt-4-0613 |
-| `server.address` | string | `conditionally_required`: if the server address could be resolved | stable | Server domain name if available without reverse DNS lookup; otherwise, IP address or Unix domain socket name. | example.com; 10.1.2.80; /tmp/my.sock |
+| `server.address` | string | `conditionally_required`: if the server address could be resolved | stable | Server domain name if available without reverse DNS lookup; otherwise, IP address or UNIX domain socket name. | example.com; 10.1.2.80; /tmp/my.sock |
 | `server.port` | int | `conditionally_required`: if `server.address` is set | stable | Server port number. | 80; 8080; 443 |
 
 ## `gen_ai.client.token.usage`
@@ -296,7 +296,7 @@ OBI-emitted gen_ai.client.token.usage
 | `gen_ai.request.model` | string | `conditionally_required`: if the request named a model | development | The name of the GenAI model a request is being made to. | gpt-4 |
 | `gen_ai.response.model` | string | `recommended`: if the provider returned it | development | The name of the model that generated the response. | gpt-4-0613 |
 | `gen_ai.token.type` | enum | `required` | development | The type of token being counted. | input; output |
-| `server.address` | string | `conditionally_required`: if the server address could be resolved | stable | Server domain name if available without reverse DNS lookup; otherwise, IP address or Unix domain socket name. | example.com; 10.1.2.80; /tmp/my.sock |
+| `server.address` | string | `conditionally_required`: if the server address could be resolved | stable | Server domain name if available without reverse DNS lookup; otherwise, IP address or UNIX domain socket name. | example.com; 10.1.2.80; /tmp/my.sock |
 | `server.port` | int | `conditionally_required`: if `server.address` is set | stable | Server port number. | 80; 8080; 443 |
 
 ## `go.config.gogc`
@@ -649,7 +649,7 @@ OBI-emitted http.client.request.body.size
 | `http.request.method` | enum | `required` | stable | HTTP request method. | GET; POST; HEAD |
 | `http.response.status_code` | int | `conditionally_required`: if a response was observed | stable | [HTTP response status code](https://tools.ietf.org/html/rfc7231#section-6). | 200 |
 | `network.protocol.version` | string | `recommended` | stable | The actual version of the protocol used for network communication. | 1.1; 2 |
-| `server.address` | string | `conditionally_required`: if the peer address was resolved from the connection | stable | Server domain name if available without reverse DNS lookup; otherwise, IP address or Unix domain socket name. | example.com; 10.1.2.80; /tmp/my.sock |
+| `server.address` | string | `conditionally_required`: if the peer address was resolved from the connection | stable | Server domain name if available without reverse DNS lookup; otherwise, IP address or UNIX domain socket name. | example.com; 10.1.2.80; /tmp/my.sock |
 | `server.port` | int | `conditionally_required`: if the port was observed on the connection | stable | Server port number. | 80; 8080; 443 |
 | `url.scheme` | string | `recommended` | stable | The [URI scheme](https://www.rfc-editor.org/rfc/rfc3986#section-3.1) component identifying the used protocol. | https; ftp; telnet |
 | `url.template` | string | `conditionally_required`: if route collection is enabled and the route was matched | development | The low-cardinality template of an [absolute path reference](https://www.rfc-editor.org/rfc/rfc3986#section-4.2). | /users/{id}; /users/:id; /users?id={id} |
@@ -668,7 +668,7 @@ OBI-emitted http.client.request.duration
 | `http.request.method` | enum | `required` | stable | HTTP request method. | GET; POST; HEAD |
 | `http.response.status_code` | int | `conditionally_required`: if a response was observed | stable | [HTTP response status code](https://tools.ietf.org/html/rfc7231#section-6). | 200 |
 | `network.protocol.version` | string | `opt_in` | stable | The actual version of the protocol used for network communication. | 1.1; 2 |
-| `server.address` | string | `conditionally_required`: if the peer address was resolved from the connection | stable | Server domain name if available without reverse DNS lookup; otherwise, IP address or Unix domain socket name. | example.com; 10.1.2.80; /tmp/my.sock |
+| `server.address` | string | `conditionally_required`: if the peer address was resolved from the connection | stable | Server domain name if available without reverse DNS lookup; otherwise, IP address or UNIX domain socket name. | example.com; 10.1.2.80; /tmp/my.sock |
 | `server.port` | int | `conditionally_required`: if the port was observed on the connection | stable | Server port number. | 80; 8080; 443 |
 | `url.path` | string | `opt_in` | stable | The [URI path](https://www.rfc-editor.org/rfc/rfc3986#section-3.3) component. Deprecated on this metric: this high-cardinality OBI extension is outside the HTTP metric semantic conventions. It remains opt-in and supported throughout OBI v1, with removal planned for OBI v2. Use `url.template` for route aggregation instead. | /search |
 | `url.scheme` | string | `recommended` | stable | The [URI scheme](https://www.rfc-editor.org/rfc/rfc3986#section-3.1) component identifying the used protocol. | https; ftp; telnet |
@@ -688,7 +688,7 @@ OBI-emitted http.client.response.body.size
 | `http.request.method` | enum | `required` | stable | HTTP request method. | GET; POST; HEAD |
 | `http.response.status_code` | int | `conditionally_required`: if a response was observed | stable | [HTTP response status code](https://tools.ietf.org/html/rfc7231#section-6). | 200 |
 | `network.protocol.version` | string | `recommended` | stable | The actual version of the protocol used for network communication. | 1.1; 2 |
-| `server.address` | string | `conditionally_required`: if the peer address was resolved from the connection | stable | Server domain name if available without reverse DNS lookup; otherwise, IP address or Unix domain socket name. | example.com; 10.1.2.80; /tmp/my.sock |
+| `server.address` | string | `conditionally_required`: if the peer address was resolved from the connection | stable | Server domain name if available without reverse DNS lookup; otherwise, IP address or UNIX domain socket name. | example.com; 10.1.2.80; /tmp/my.sock |
 | `server.port` | int | `conditionally_required`: if the port was observed on the connection | stable | Server port number. | 80; 8080; 443 |
 | `url.scheme` | string | `recommended` | stable | The [URI scheme](https://www.rfc-editor.org/rfc/rfc3986#section-3.1) component identifying the used protocol. | https; ftp; telnet |
 | `url.template` | string | `conditionally_required`: if route collection is enabled and the route was matched | development | The low-cardinality template of an [absolute path reference](https://www.rfc-editor.org/rfc/rfc3986#section-4.2). | /users/{id}; /users/:id; /users?id={id} |
@@ -708,8 +708,8 @@ OBI-emitted http.server.request.body.size
 | `http.response.status_code` | int | `conditionally_required`: if a response was observed | stable | [HTTP response status code](https://tools.ietf.org/html/rfc7231#section-6). | 200 |
 | `http.route` | string | `conditionally_required`: if route collection is enabled and the route was matched | stable | The matched route template for the request. This MUST be low-cardinality and include all static path segments, with dynamic path segments represented with placeholders. | /users/:userID?; my-controller/my-action/{id?} |
 | `network.protocol.version` | string | `recommended` | stable | The actual version of the protocol used for network communication. | 1.1; 2 |
-| `server.address` | string | `recommended` | stable | Server domain name if available without reverse DNS lookup; otherwise, IP address or Unix domain socket name. | example.com; 10.1.2.80; /tmp/my.sock |
-| `server.port` | int | `recommended` | stable | Server port number. | 80; 8080; 443 |
+| `server.address` | string | `opt_in` | stable | Server domain name if available without reverse DNS lookup; otherwise, IP address or UNIX domain socket name. | example.com; 10.1.2.80; /tmp/my.sock |
+| `server.port` | int | `opt_in` | stable | Server port number. | 80; 8080; 443 |
 | `url.scheme` | string | `conditionally_required`: if the front end reported a scheme, and the params frame carrying it was captured whole | stable | The [URI scheme](https://www.rfc-editor.org/rfc/rfc3986#section-3.1) component identifying the used protocol. | https; ftp; telnet |
 
 ## `http.server.request.duration`
@@ -728,8 +728,8 @@ OBI-emitted http.server.request.duration
 | `http.response.status_code` | int | `conditionally_required`: if a response was observed | stable | [HTTP response status code](https://tools.ietf.org/html/rfc7231#section-6). | 200 |
 | `http.route` | string | `conditionally_required`: if route collection is enabled and the route was matched | stable | The matched route template for the request. This MUST be low-cardinality and include all static path segments, with dynamic path segments represented with placeholders. | /users/:userID?; my-controller/my-action/{id?} |
 | `network.protocol.version` | string | `opt_in` | stable | The actual version of the protocol used for network communication. | 1.1; 2 |
-| `server.address` | string | `recommended` | stable | Server domain name if available without reverse DNS lookup; otherwise, IP address or Unix domain socket name. | example.com; 10.1.2.80; /tmp/my.sock |
-| `server.port` | int | `recommended` | stable | Server port number. | 80; 8080; 443 |
+| `server.address` | string | `opt_in` | stable | Server domain name if available without reverse DNS lookup; otherwise, IP address or UNIX domain socket name. | example.com; 10.1.2.80; /tmp/my.sock |
+| `server.port` | int | `opt_in` | stable | Server port number. | 80; 8080; 443 |
 | `url.path` | string | `opt_in` | stable | The [URI path](https://www.rfc-editor.org/rfc/rfc3986#section-3.3) component. Deprecated on this metric: this high-cardinality OBI extension is outside the HTTP metric semantic conventions. It remains opt-in and supported throughout OBI v1, with removal planned for OBI v2. Use `http.route` for route aggregation instead. | /search |
 | `url.scheme` | string | `conditionally_required`: if the front end reported a scheme, and the params frame carrying it was captured whole | stable | The [URI scheme](https://www.rfc-editor.org/rfc/rfc3986#section-3.1) component identifying the used protocol. | https; ftp; telnet |
 
@@ -748,8 +748,8 @@ OBI-emitted http.server.response.body.size
 | `http.response.status_code` | int | `conditionally_required`: if a response was observed | stable | [HTTP response status code](https://tools.ietf.org/html/rfc7231#section-6). | 200 |
 | `http.route` | string | `conditionally_required`: if route collection is enabled and the route was matched | stable | The matched route template for the request. This MUST be low-cardinality and include all static path segments, with dynamic path segments represented with placeholders. | /users/:userID?; my-controller/my-action/{id?} |
 | `network.protocol.version` | string | `recommended` | stable | The actual version of the protocol used for network communication. | 1.1; 2 |
-| `server.address` | string | `recommended` | stable | Server domain name if available without reverse DNS lookup; otherwise, IP address or Unix domain socket name. | example.com; 10.1.2.80; /tmp/my.sock |
-| `server.port` | int | `recommended` | stable | Server port number. | 80; 8080; 443 |
+| `server.address` | string | `opt_in` | stable | Server domain name if available without reverse DNS lookup; otherwise, IP address or UNIX domain socket name. | example.com; 10.1.2.80; /tmp/my.sock |
+| `server.port` | int | `opt_in` | stable | Server port number. | 80; 8080; 443 |
 | `url.scheme` | string | `conditionally_required`: if the front end reported a scheme, and the params frame carrying it was captured whole | stable | The [URI scheme](https://www.rfc-editor.org/rfc/rfc3986#section-3.1) component identifying the used protocol. | https; ftp; telnet |
 
 ## `hw.errors`
@@ -880,6 +880,22 @@ Power that the GPU is allowed to draw.
 | `hw.id` | string | `required` | development | An identifier for the hardware component, unique within the monitored host | win32battery_battery_testsysa33_1 |
 | `hw.limit_type` | enum | `recommended` | development | Type of limit for hardware components | critical; degraded; high.critical; high.degraded; low.critical; low.degraded; max; throttled; … |
 | `hw.name` | string | `recommended` | development | An easily-recognizable name for the hardware component | eth0 |
+| `hw.type` | enum | `required` | development | Type of the component | battery; cpu; disk_controller; enclosure; fan; gpu; logical_disk; memory; … |
+
+## `hw.status`
+
+Operational status of the GPU for each possible state.
+
+| Instrument | Unit | Stability |
+| --- | --- | --- |
+| updowncounter | 1 | development |
+
+| Attribute | Type | Requirement level | Stability | Description | Examples |
+| --- | --- | --- | --- | --- | --- |
+| `hw.id` | string | `required` | development | An identifier for the hardware component, unique within the monitored host | win32battery_battery_testsysa33_1 |
+| `hw.name` | string | `recommended` | development | An easily-recognizable name for the hardware component | eth0 |
+| `hw.parent` | string | `recommended` | development | Unique identifier of the parent component (typically the `hw.id` attribute of the enclosure, or disk controller) | dellStorage_perc_0 |
+| `hw.state` | enum | `required` | development | The current state of the component | degraded; failed; needs_cleaning; ok; predicted_failure |
 | `hw.type` | enum | `required` | development | Type of the component | battery; cpu; disk_controller; enclosure; fan; gpu; logical_disk; memory; … |
 
 ## `iso8583.request.duration`
@@ -1050,8 +1066,8 @@ OBI-emitted mcp.client.operation.duration
 | `mcp.method.name` | enum | `required` | development | The name of the request or notification method. | notifications/cancelled; initialize; notifications/initialized; notifications/progress; ping; resources/list; resources/templates/list; resources/read; … |
 | `mcp.protocol.version` | string | `recommended`: if the peer reported a protocol version | development | The [version](https://modelcontextprotocol.io/specification/versioning) of the Model Context Protocol used. | 2025-06-18 |
 | `mcp.resource.uri` | string | `opt_in` | development | The value of the resource uri. | postgres://database/customers/schema; file:///home/user/documents/report.pdf |
-| `rpc.response.status_code` | string | `conditionally_required`: if the response carried a JSON-RPC error code | release_candidate | Status code of the RPC returned by the RPC server or generated by the client | OK; DEADLINE_EXCEEDED; -32602 |
-| `server.address` | string | `recommended` | stable | Server domain name if available without reverse DNS lookup; otherwise, IP address or Unix domain socket name. | example.com; 10.1.2.80; /tmp/my.sock |
+| `rpc.response.status_code` | string | `conditionally_required`: if the response carried a JSON-RPC error code | release_candidate | **renamed** — use `rpc.status_code` instead. Deprecated, use `rpc.status_code` instead. | OK; DEADLINE_EXCEEDED; -32602 |
+| `server.address` | string | `recommended` | stable | Server domain name if available without reverse DNS lookup; otherwise, IP address or UNIX domain socket name. | example.com; 10.1.2.80; /tmp/my.sock |
 | `server.port` | int | `recommended` | stable | Server port number. | 80; 8080; 443 |
 
 ## `mcp.client.session.duration`
@@ -1066,7 +1082,7 @@ The duration of the MCP session as observed on the MCP client.
 | --- | --- | --- | --- | --- | --- |
 | `error.type` | string | `conditionally_required`: If and only if the session ends with an error. | stable | Describes a class of error the operation ended with. | timeout; java.net.UnknownHostException; server_certificate_invalid; 500 |
 | `mcp.protocol.version` | string | `recommended`: if the peer reported a protocol version | development | The [version](https://modelcontextprotocol.io/specification/versioning) of the Model Context Protocol used. | 2025-06-18 |
-| `server.address` | string | `recommended` | stable | Server domain name if available without reverse DNS lookup; otherwise, IP address or Unix domain socket name. | example.com; 10.1.2.80; /tmp/my.sock |
+| `server.address` | string | `recommended` | stable | Server domain name if available without reverse DNS lookup; otherwise, IP address or UNIX domain socket name. | example.com; 10.1.2.80; /tmp/my.sock |
 | `server.port` | int | `recommended` | stable | Server port number. | 80; 8080; 443 |
 
 ## `mcp.server.operation.duration`
@@ -1085,7 +1101,7 @@ OBI-emitted mcp.server.operation.duration
 | `mcp.method.name` | enum | `required` | development | The name of the request or notification method. | notifications/cancelled; initialize; notifications/initialized; notifications/progress; ping; resources/list; resources/templates/list; resources/read; … |
 | `mcp.protocol.version` | string | `recommended`: if the peer reported a protocol version | development | The [version](https://modelcontextprotocol.io/specification/versioning) of the Model Context Protocol used. | 2025-06-18 |
 | `mcp.resource.uri` | string | `opt_in` | development | The value of the resource uri. | postgres://database/customers/schema; file:///home/user/documents/report.pdf |
-| `rpc.response.status_code` | string | `conditionally_required`: if the response carried a JSON-RPC error code | release_candidate | Status code of the RPC returned by the RPC server or generated by the client | OK; DEADLINE_EXCEEDED; -32602 |
+| `rpc.response.status_code` | string | `conditionally_required`: if the response carried a JSON-RPC error code | release_candidate | **renamed** — use `rpc.status_code` instead. Deprecated, use `rpc.status_code` instead. | OK; DEADLINE_EXCEEDED; -32602 |
 
 ## `mcp.server.session.duration`
 
@@ -1115,8 +1131,8 @@ OBI-emitted messaging.client.operation.duration
 | `messaging.destination.subscription.name` | string | `conditionally_required`: if the operation named a subscription, which no client operation OBI records does yet | development | The name of the destination subscription from which a message is consumed. | subscription-a |
 | `messaging.operation.name` | string | `required` | development | The system-specific name of the messaging operation. | ack; nack; send |
 | `messaging.operation.type` | enum | `conditionally_required`: if the operation maps to a semantic-convention operation type | development | A string identifying the type of the messaging operation. | create; send; receive; process; settle; deliver; publish |
-| `messaging.system` | enum | `required` | development | The messaging system as identified by the client instrumentation. | activemq; aws.sns; aws_sqs; eventgrid; eventhubs; servicebus; gcp_pubsub; jms; … |
-| `server.address` | string | `conditionally_required`: if the server address could be resolved | stable | Server domain name if available without reverse DNS lookup; otherwise, IP address or Unix domain socket name. | example.com; 10.1.2.80; /tmp/my.sock |
+| `messaging.system` | enum | `required` | development | Deprecated, use `messaging.system.name` instead. | activemq; aws.sns; aws_sqs; eventgrid; eventhubs; servicebus; gcp_pubsub; jms; … |
+| `server.address` | string | `conditionally_required`: if the server address could be resolved | stable | Server domain name if available without reverse DNS lookup; otherwise, IP address or UNIX domain socket name. | example.com; 10.1.2.80; /tmp/my.sock |
 
 ## `messaging.process.duration`
 
@@ -1133,8 +1149,8 @@ OBI-emitted messaging.process.duration
 | `messaging.destination.name` | string | `conditionally_required`: if the exchange named a destination | development | The message destination name | MyQueue; MyTopic |
 | `messaging.destination.subscription.name` | string | `conditionally_required`: if the operation is an MQTT SUBSCRIBE, whose topic filter names the subscription | development | The name of the destination subscription from which a message is consumed. | subscription-a |
 | `messaging.operation.name` | string | `required` | development | The system-specific name of the messaging operation. | ack; nack; send |
-| `messaging.system` | enum | `required` | development | The messaging system as identified by the client instrumentation. | activemq; aws.sns; aws_sqs; eventgrid; eventhubs; servicebus; gcp_pubsub; jms; … |
-| `server.address` | string | `conditionally_required`: if the server address could be resolved | stable | Server domain name if available without reverse DNS lookup; otherwise, IP address or Unix domain socket name. | example.com; 10.1.2.80; /tmp/my.sock |
+| `messaging.system` | enum | `required` | development | Deprecated, use `messaging.system.name` instead. | activemq; aws.sns; aws_sqs; eventgrid; eventhubs; servicebus; gcp_pubsub; jms; … |
+| `server.address` | string | `conditionally_required`: if the server address could be resolved | stable | Server domain name if available without reverse DNS lookup; otherwise, IP address or UNIX domain socket name. | example.com; 10.1.2.80; /tmp/my.sock |
 
 ## `obi.avoided.services`
 
@@ -1258,7 +1274,7 @@ Total number of instrumentation errors, by process name and error type.
 | Attribute | Type | Requirement level | Stability | Description | Examples |
 | --- | --- | --- | --- | --- | --- |
 | `error.type` | string | `conditionally_required`: if the operation ended in an error | stable | Describes a class of error the operation ended with. | timeout; java.net.UnknownHostException; server_certificate_invalid; 500 |
-| `process.executable.name` | string | `conditionally_required`: if the executable name could be resolved | development | The name of the process executable. On Linux based systems, this SHOULD be set to the base name of the target of `/proc/[pid]/exe`. On Windows, this SHOULD be set to the base name of `GetProcessImageFileNameW`. | otelcol |
+| `process.executable.name` | string | `conditionally_required`: if the executable name could be resolved | release_candidate | The name of the process executable. On Linux based systems, this SHOULD be set to the base name of the target of `/proc/[pid]/exe`. On Windows, this SHOULD be set to the base name of `GetProcessImageFileNameW`. | otelcol |
 
 ## `obi.instrumented.processes`
 
@@ -1270,7 +1286,7 @@ Total number of instrumented processes, by process name.
 
 | Attribute | Type | Requirement level | Stability | Description | Examples |
 | --- | --- | --- | --- | --- | --- |
-| `process.executable.name` | string | `conditionally_required`: if the executable name could be resolved | development | The name of the process executable. On Linux based systems, this SHOULD be set to the base name of the target of `/proc/[pid]/exe`. On Windows, this SHOULD be set to the base name of `GetProcessImageFileNameW`. | otelcol |
+| `process.executable.name` | string | `conditionally_required`: if the executable name could be resolved | release_candidate | The name of the process executable. On Linux based systems, this SHOULD be set to the base name of the target of `/proc/[pid]/exe`. On Windows, this SHOULD be set to the base name of `GetProcessImageFileNameW`. | otelcol |
 
 ## `obi.internal.build.info`
 
@@ -1319,7 +1335,7 @@ Total bytes observed per network flow, grouped by the configured attribute selec
 | `dst.zone` | string | `opt_in` | development | Zone label attached to the destination side. | us-east-1b |
 | `iface.direction` | enum | `recommended`: if flow deduplication is disabled | development | Direction of the flow relative to the interface. | ingress; egress |
 | `iface` | string | `recommended`: if flow deduplication is disabled | development | Network interface the flow was observed on. | eth0 |
-| `k8s.cluster.name` | string | `recommended`: if Kubernetes decoration is enabled | release_candidate | The name of the cluster. | opentelemetry-cluster |
+| `k8s.cluster.name` | string | `recommended`: if Kubernetes decoration is enabled | stable | The name of the cluster. | opentelemetry-cluster |
 | `k8s.dst.name` | string | `opt_in` | development | Name of the destination Kubernetes object (e.g. Pod name). | users-api-65b8-fghij |
 | `k8s.dst.namespace` | string | `conditionally_required`: if Kubernetes decoration is enabled | development | Kubernetes namespace of the destination workload. | integration-test |
 | `k8s.dst.node.ip` | string | `opt_in` | development | IP address of the node hosting the destination workload. | 10.0.1.6 |
@@ -1340,8 +1356,8 @@ Total bytes observed per network flow, grouped by the configured attribute selec
 | `server.port` | int | `opt_in` | stable | Server port number. | 80; 8080; 443 |
 | `service.name` | string | `opt_in` | stable | Logical name of the service. | shoppingcart |
 | `service.namespace` | string | `opt_in` | stable | A namespace for `service.name`. | Shop |
-| `service.peer.name` | string | `opt_in` | development | Logical name of the service on the other side of the connection. SHOULD be equal to the actual [`service.name`](/docs/resource/README.md#service) resource attribute of the remote service if any. | shoppingcart |
-| `service.peer.namespace` | string | `opt_in` | development | Logical namespace of the service on the other side of the connection. SHOULD be equal to the actual [`service.namespace`](/docs/resource/README.md#service) resource attribute of the remote service if any. | Shop |
+| `service.peer.name` | string | `opt_in` | development | **deprecated** — Use `server.service.name` on the client side or `client.service.name` on the server side. Logical name of the service on the other side of the connection. SHOULD be equal to the actual [`service.name`](/docs/resource/README.md#service) resource attribute of the remote service if any. | shoppingcart |
+| `service.peer.namespace` | string | `opt_in` | development | **deprecated** — Use `server.service.namespace` on the client side or `client.service.namespace` on the server side. Logical namespace of the service on the other side of the connection. SHOULD be equal to the actual [`service.namespace`](/docs/resource/README.md#service) resource attribute of the remote service if any. | Shop |
 | `src.address` | string | `opt_in` | development | Source IP address of the flow. | 10.0.0.5 |
 | `src.asn` | string | `conditionally_required`: if the GeoIP database is configured | development | Autonomous System Number of the source endpoint, from GeoIP lookup. | AS15169 |
 | `src.cidr` | string | `conditionally_required`: if network.cidrs is configured | development | CIDR block matched against the source IP. | 10.0.0.0/8 |
@@ -1372,7 +1388,7 @@ Total packets observed per network flow, grouped by the configured attribute sel
 | `dst.zone` | string | `opt_in` | development | Zone label attached to the destination side. | us-east-1b |
 | `iface.direction` | enum | `recommended`: if flow deduplication is disabled | development | Direction of the flow relative to the interface. | ingress; egress |
 | `iface` | string | `recommended`: if flow deduplication is disabled | development | Network interface the flow was observed on. | eth0 |
-| `k8s.cluster.name` | string | `recommended`: if Kubernetes decoration is enabled | release_candidate | The name of the cluster. | opentelemetry-cluster |
+| `k8s.cluster.name` | string | `recommended`: if Kubernetes decoration is enabled | stable | The name of the cluster. | opentelemetry-cluster |
 | `k8s.dst.name` | string | `opt_in` | development | Name of the destination Kubernetes object (e.g. Pod name). | users-api-65b8-fghij |
 | `k8s.dst.namespace` | string | `conditionally_required`: if Kubernetes decoration is enabled | development | Kubernetes namespace of the destination workload. | integration-test |
 | `k8s.dst.node.ip` | string | `opt_in` | development | IP address of the node hosting the destination workload. | 10.0.1.6 |
@@ -1393,8 +1409,8 @@ Total packets observed per network flow, grouped by the configured attribute sel
 | `server.port` | int | `opt_in` | stable | Server port number. | 80; 8080; 443 |
 | `service.name` | string | `opt_in` | stable | Logical name of the service. | shoppingcart |
 | `service.namespace` | string | `opt_in` | stable | A namespace for `service.name`. | Shop |
-| `service.peer.name` | string | `opt_in` | development | Logical name of the service on the other side of the connection. SHOULD be equal to the actual [`service.name`](/docs/resource/README.md#service) resource attribute of the remote service if any. | shoppingcart |
-| `service.peer.namespace` | string | `opt_in` | development | Logical namespace of the service on the other side of the connection. SHOULD be equal to the actual [`service.namespace`](/docs/resource/README.md#service) resource attribute of the remote service if any. | Shop |
+| `service.peer.name` | string | `opt_in` | development | **deprecated** — Use `server.service.name` on the client side or `client.service.name` on the server side. Logical name of the service on the other side of the connection. SHOULD be equal to the actual [`service.name`](/docs/resource/README.md#service) resource attribute of the remote service if any. | shoppingcart |
+| `service.peer.namespace` | string | `opt_in` | development | **deprecated** — Use `server.service.namespace` on the client side or `client.service.namespace` on the server side. Logical namespace of the service on the other side of the connection. SHOULD be equal to the actual [`service.namespace`](/docs/resource/README.md#service) resource attribute of the remote service if any. | Shop |
 | `src.address` | string | `opt_in` | development | Source IP address of the flow. | 10.0.0.5 |
 | `src.asn` | string | `conditionally_required`: if the GeoIP database is configured | development | Autonomous System Number of the source endpoint, from GeoIP lookup. | AS15169 |
 | `src.cidr` | string | `conditionally_required`: if network.cidrs is configured | development | CIDR block matched against the source IP. | 10.0.0.0/8 |
@@ -1425,7 +1441,7 @@ Total bytes for flows between two different known zones (`src.zone` and `dst.zon
 | `dst.zone` | string | `conditionally_required`: if availability-zone decoration is enabled | development | Zone label attached to the destination side. | us-east-1b |
 | `iface.direction` | enum | `opt_in` | development | Direction of the flow relative to the interface. | ingress; egress |
 | `iface` | string | `opt_in` | development | Network interface the flow was observed on. | eth0 |
-| `k8s.cluster.name` | string | `recommended`: if Kubernetes decoration is enabled | release_candidate | The name of the cluster. | opentelemetry-cluster |
+| `k8s.cluster.name` | string | `recommended`: if Kubernetes decoration is enabled | stable | The name of the cluster. | opentelemetry-cluster |
 | `k8s.dst.name` | string | `opt_in` | development | Name of the destination Kubernetes object (e.g. Pod name). | users-api-65b8-fghij |
 | `k8s.dst.namespace` | string | `opt_in` | development | Kubernetes namespace of the destination workload. | integration-test |
 | `k8s.dst.node.ip` | string | `opt_in` | development | IP address of the node hosting the destination workload. | 10.0.1.6 |
@@ -1446,8 +1462,8 @@ Total bytes for flows between two different known zones (`src.zone` and `dst.zon
 | `server.port` | int | `opt_in` | stable | Server port number. | 80; 8080; 443 |
 | `service.name` | string | `opt_in` | stable | Logical name of the service. | shoppingcart |
 | `service.namespace` | string | `opt_in` | stable | A namespace for `service.name`. | Shop |
-| `service.peer.name` | string | `opt_in` | development | Logical name of the service on the other side of the connection. SHOULD be equal to the actual [`service.name`](/docs/resource/README.md#service) resource attribute of the remote service if any. | shoppingcart |
-| `service.peer.namespace` | string | `opt_in` | development | Logical namespace of the service on the other side of the connection. SHOULD be equal to the actual [`service.namespace`](/docs/resource/README.md#service) resource attribute of the remote service if any. | Shop |
+| `service.peer.name` | string | `opt_in` | development | **deprecated** — Use `server.service.name` on the client side or `client.service.name` on the server side. Logical name of the service on the other side of the connection. SHOULD be equal to the actual [`service.name`](/docs/resource/README.md#service) resource attribute of the remote service if any. | shoppingcart |
+| `service.peer.namespace` | string | `opt_in` | development | **deprecated** — Use `server.service.namespace` on the client side or `client.service.namespace` on the server side. Logical namespace of the service on the other side of the connection. SHOULD be equal to the actual [`service.namespace`](/docs/resource/README.md#service) resource attribute of the remote service if any. | Shop |
 | `src.address` | string | `opt_in` | development | Source IP address of the flow. | 10.0.0.5 |
 | `src.asn` | string | `conditionally_required`: if the GeoIP database is configured | development | Autonomous System Number of the source endpoint, from GeoIP lookup. | AS15169 |
 | `src.cidr` | string | `opt_in` | development | CIDR block matched against the source IP. | 10.0.0.0/8 |
@@ -1530,7 +1546,7 @@ Count of TCP connections that failed to establish, broken down by `reason`.
 | `dst.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the destination endpoint. `~other` when the source reached the `capture.limits.dst_names_per_source` limit. | users-api |
 | `dst.port` | int | `opt_in` | development | Destination TCP/UDP port. |  |
 | `dst.zone` | string | `opt_in` | development | Zone label attached to the destination side. | us-east-1b |
-| `k8s.cluster.name` | string | `recommended`: if Kubernetes decoration is enabled | release_candidate | The name of the cluster. | opentelemetry-cluster |
+| `k8s.cluster.name` | string | `recommended`: if Kubernetes decoration is enabled | stable | The name of the cluster. | opentelemetry-cluster |
 | `k8s.dst.name` | string | `opt_in` | development | Name of the destination Kubernetes object (e.g. Pod name). | users-api-65b8-fghij |
 | `k8s.dst.namespace` | string | `conditionally_required`: if Kubernetes decoration is enabled | development | Kubernetes namespace of the destination workload. | integration-test |
 | `k8s.dst.node.ip` | string | `opt_in` | development | IP address of the node hosting the destination workload. | 10.0.1.6 |
@@ -1550,8 +1566,8 @@ Count of TCP connections that failed to establish, broken down by `reason`.
 | `reason` | enum | `opt_in` | development | Classification of why a TCP connection failed. | refused; reset; timed-out; host-unreachable; net-unreachable; other; unknown |
 | `service.name` | string | `opt_in` | stable | Logical name of the service. | shoppingcart |
 | `service.namespace` | string | `opt_in` | stable | A namespace for `service.name`. | Shop |
-| `service.peer.name` | string | `opt_in` | development | Logical name of the service on the other side of the connection. SHOULD be equal to the actual [`service.name`](/docs/resource/README.md#service) resource attribute of the remote service if any. | shoppingcart |
-| `service.peer.namespace` | string | `opt_in` | development | Logical namespace of the service on the other side of the connection. SHOULD be equal to the actual [`service.namespace`](/docs/resource/README.md#service) resource attribute of the remote service if any. | Shop |
+| `service.peer.name` | string | `opt_in` | development | **deprecated** — Use `server.service.name` on the client side or `client.service.name` on the server side. Logical name of the service on the other side of the connection. SHOULD be equal to the actual [`service.name`](/docs/resource/README.md#service) resource attribute of the remote service if any. | shoppingcart |
+| `service.peer.namespace` | string | `opt_in` | development | **deprecated** — Use `server.service.namespace` on the client side or `client.service.namespace` on the server side. Logical namespace of the service on the other side of the connection. SHOULD be equal to the actual [`service.namespace`](/docs/resource/README.md#service) resource attribute of the remote service if any. | Shop |
 | `src.address` | string | `recommended` | development | Source IP address of the flow. | 10.0.0.5 |
 | `src.asn` | string | `conditionally_required`: if the stats GeoIP database is configured | development | Autonomous System Number of the source endpoint, from GeoIP lookup. | AS15169 |
 | `src.cidr` | string | `conditionally_required`: if stats.cidrs is configured | development | CIDR block matched against the source IP. | 10.0.0.0/8 |
@@ -1577,7 +1593,7 @@ Count of bytes transferred at the socket layer per TCP connection, broken down b
 | `dst.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the destination endpoint. `~other` when the source reached the `capture.limits.dst_names_per_source` limit. | users-api |
 | `dst.port` | int | `opt_in` | development | Destination TCP/UDP port. |  |
 | `dst.zone` | string | `opt_in` | development | Zone label attached to the destination side. | us-east-1b |
-| `k8s.cluster.name` | string | `recommended`: if Kubernetes decoration is enabled | release_candidate | The name of the cluster. | opentelemetry-cluster |
+| `k8s.cluster.name` | string | `recommended`: if Kubernetes decoration is enabled | stable | The name of the cluster. | opentelemetry-cluster |
 | `k8s.dst.name` | string | `opt_in` | development | Name of the destination Kubernetes object (e.g. Pod name). | users-api-65b8-fghij |
 | `k8s.dst.namespace` | string | `conditionally_required`: if Kubernetes decoration is enabled | development | Kubernetes namespace of the destination workload. | integration-test |
 | `k8s.dst.node.ip` | string | `opt_in` | development | IP address of the node hosting the destination workload. | 10.0.1.6 |
@@ -1592,13 +1608,13 @@ Count of bytes transferred at the socket layer per TCP connection, broken down b
 | `k8s.src.owner.name` | string | `conditionally_required`: if Kubernetes decoration is enabled | development | Name of the top-level Kubernetes owner of the source workload. | frontend |
 | `k8s.src.owner.type` | string | `conditionally_required`: if Kubernetes decoration is enabled | development | Kind of the top-level Kubernetes owner of the source workload. | Deployment |
 | `k8s.src.type` | string | `opt_in` | development | Type of the source Kubernetes object. | Pod |
-| `network.io.direction` | enum | `recommended` | development | The network IO operation direction. | transmit |
+| `network.io.direction` | enum | `recommended` | release_candidate | The direction of traffic from the perspective of the observing host's physical or virtual network interface. It should not be used to represent the logical direction of a stateful connection or network flow. | transmit |
 | `network.tcp.handshake.role` | enum | `opt_in` | development | Role of the local endpoint in the TCP three-way handshake (`client` initiated the SYN, `server` was awaiting it). | client; server; unknown |
 | `obi.ip` | string | `opt_in` | development | IP address of the host running OBI. | 10.0.0.5 |
 | `service.name` | string | `opt_in` | stable | Logical name of the service. | shoppingcart |
 | `service.namespace` | string | `opt_in` | stable | A namespace for `service.name`. | Shop |
-| `service.peer.name` | string | `opt_in` | development | Logical name of the service on the other side of the connection. SHOULD be equal to the actual [`service.name`](/docs/resource/README.md#service) resource attribute of the remote service if any. | shoppingcart |
-| `service.peer.namespace` | string | `opt_in` | development | Logical namespace of the service on the other side of the connection. SHOULD be equal to the actual [`service.namespace`](/docs/resource/README.md#service) resource attribute of the remote service if any. | Shop |
+| `service.peer.name` | string | `opt_in` | development | **deprecated** — Use `server.service.name` on the client side or `client.service.name` on the server side. Logical name of the service on the other side of the connection. SHOULD be equal to the actual [`service.name`](/docs/resource/README.md#service) resource attribute of the remote service if any. | shoppingcart |
+| `service.peer.namespace` | string | `opt_in` | development | **deprecated** — Use `server.service.namespace` on the client side or `client.service.namespace` on the server side. Logical namespace of the service on the other side of the connection. SHOULD be equal to the actual [`service.namespace`](/docs/resource/README.md#service) resource attribute of the remote service if any. | Shop |
 | `src.address` | string | `recommended` | development | Source IP address of the flow. | 10.0.0.5 |
 | `src.asn` | string | `conditionally_required`: if the stats GeoIP database is configured | development | Autonomous System Number of the source endpoint, from GeoIP lookup. | AS15169 |
 | `src.cidr` | string | `conditionally_required`: if stats.cidrs is configured | development | CIDR block matched against the source IP. | 10.0.0.0/8 |
@@ -1624,7 +1640,7 @@ Count of TCP RST segments sent or received after the connection handshake. Reset
 | `dst.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the destination endpoint. `~other` when the source reached the `capture.limits.dst_names_per_source` limit. | users-api |
 | `dst.port` | int | `opt_in` | development | Destination TCP/UDP port. |  |
 | `dst.zone` | string | `opt_in` | development | Zone label attached to the destination side. | us-east-1b |
-| `k8s.cluster.name` | string | `recommended`: if Kubernetes decoration is enabled | release_candidate | The name of the cluster. | opentelemetry-cluster |
+| `k8s.cluster.name` | string | `recommended`: if Kubernetes decoration is enabled | stable | The name of the cluster. | opentelemetry-cluster |
 | `k8s.dst.name` | string | `opt_in` | development | Name of the destination Kubernetes object (e.g. Pod name). | users-api-65b8-fghij |
 | `k8s.dst.namespace` | string | `conditionally_required`: if Kubernetes decoration is enabled | development | Kubernetes namespace of the destination workload. | integration-test |
 | `k8s.dst.node.ip` | string | `opt_in` | development | IP address of the node hosting the destination workload. | 10.0.1.6 |
@@ -1639,13 +1655,13 @@ Count of TCP RST segments sent or received after the connection handshake. Reset
 | `k8s.src.owner.name` | string | `conditionally_required`: if Kubernetes decoration is enabled | development | Name of the top-level Kubernetes owner of the source workload. | frontend |
 | `k8s.src.owner.type` | string | `conditionally_required`: if Kubernetes decoration is enabled | development | Kind of the top-level Kubernetes owner of the source workload. | Deployment |
 | `k8s.src.type` | string | `opt_in` | development | Type of the source Kubernetes object. | Pod |
-| `network.io.direction` | enum | `recommended` | development | The network IO operation direction. | transmit |
+| `network.io.direction` | enum | `recommended` | release_candidate | The direction of traffic from the perspective of the observing host's physical or virtual network interface. It should not be used to represent the logical direction of a stateful connection or network flow. | transmit |
 | `network.tcp.reset.cause` | enum | `opt_in` | development | Inferred cause of a TCP reset sent by the local endpoint, from the code path that sent it: `application` when the socket was closed before the reset (close() with unread data, SO_LINGER{0}), `timeout` when the reset was sent with the connection still open, by a keepalive, user-timeout or orphan timer, or by a forced socket destroy such as `ss -K`. Not set when the cause cannot be inferred: received resets, and sent resets that answer an incoming segment. | application; timeout |
 | `obi.ip` | string | `opt_in` | development | IP address of the host running OBI. | 10.0.0.5 |
 | `service.name` | string | `opt_in` | stable | Logical name of the service. | shoppingcart |
 | `service.namespace` | string | `opt_in` | stable | A namespace for `service.name`. | Shop |
-| `service.peer.name` | string | `opt_in` | development | Logical name of the service on the other side of the connection. SHOULD be equal to the actual [`service.name`](/docs/resource/README.md#service) resource attribute of the remote service if any. | shoppingcart |
-| `service.peer.namespace` | string | `opt_in` | development | Logical namespace of the service on the other side of the connection. SHOULD be equal to the actual [`service.namespace`](/docs/resource/README.md#service) resource attribute of the remote service if any. | Shop |
+| `service.peer.name` | string | `opt_in` | development | **deprecated** — Use `server.service.name` on the client side or `client.service.name` on the server side. Logical name of the service on the other side of the connection. SHOULD be equal to the actual [`service.name`](/docs/resource/README.md#service) resource attribute of the remote service if any. | shoppingcart |
+| `service.peer.namespace` | string | `opt_in` | development | **deprecated** — Use `server.service.namespace` on the client side or `client.service.namespace` on the server side. Logical namespace of the service on the other side of the connection. SHOULD be equal to the actual [`service.namespace`](/docs/resource/README.md#service) resource attribute of the remote service if any. | Shop |
 | `src.address` | string | `recommended` | development | Source IP address of the flow. | 10.0.0.5 |
 | `src.asn` | string | `conditionally_required`: if the stats GeoIP database is configured | development | Autonomous System Number of the source endpoint, from GeoIP lookup. | AS15169 |
 | `src.cidr` | string | `conditionally_required`: if stats.cidrs is configured | development | CIDR block matched against the source IP. | 10.0.0.0/8 |
@@ -1671,7 +1687,7 @@ Count of TCP retransmissions observed per connection.
 | `dst.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the destination endpoint. `~other` when the source reached the `capture.limits.dst_names_per_source` limit. | users-api |
 | `dst.port` | int | `opt_in` | development | Destination TCP/UDP port. |  |
 | `dst.zone` | string | `opt_in` | development | Zone label attached to the destination side. | us-east-1b |
-| `k8s.cluster.name` | string | `recommended`: if Kubernetes decoration is enabled | release_candidate | The name of the cluster. | opentelemetry-cluster |
+| `k8s.cluster.name` | string | `recommended`: if Kubernetes decoration is enabled | stable | The name of the cluster. | opentelemetry-cluster |
 | `k8s.dst.name` | string | `opt_in` | development | Name of the destination Kubernetes object (e.g. Pod name). | users-api-65b8-fghij |
 | `k8s.dst.namespace` | string | `conditionally_required`: if Kubernetes decoration is enabled | development | Kubernetes namespace of the destination workload. | integration-test |
 | `k8s.dst.node.ip` | string | `opt_in` | development | IP address of the node hosting the destination workload. | 10.0.1.6 |
@@ -1689,8 +1705,8 @@ Count of TCP retransmissions observed per connection.
 | `obi.ip` | string | `opt_in` | development | IP address of the host running OBI. | 10.0.0.5 |
 | `service.name` | string | `opt_in` | stable | Logical name of the service. | shoppingcart |
 | `service.namespace` | string | `opt_in` | stable | A namespace for `service.name`. | Shop |
-| `service.peer.name` | string | `opt_in` | development | Logical name of the service on the other side of the connection. SHOULD be equal to the actual [`service.name`](/docs/resource/README.md#service) resource attribute of the remote service if any. | shoppingcart |
-| `service.peer.namespace` | string | `opt_in` | development | Logical namespace of the service on the other side of the connection. SHOULD be equal to the actual [`service.namespace`](/docs/resource/README.md#service) resource attribute of the remote service if any. | Shop |
+| `service.peer.name` | string | `opt_in` | development | **deprecated** — Use `server.service.name` on the client side or `client.service.name` on the server side. Logical name of the service on the other side of the connection. SHOULD be equal to the actual [`service.name`](/docs/resource/README.md#service) resource attribute of the remote service if any. | shoppingcart |
+| `service.peer.namespace` | string | `opt_in` | development | **deprecated** — Use `server.service.namespace` on the client side or `client.service.namespace` on the server side. Logical namespace of the service on the other side of the connection. SHOULD be equal to the actual [`service.namespace`](/docs/resource/README.md#service) resource attribute of the remote service if any. | Shop |
 | `src.address` | string | `recommended` | development | Source IP address of the flow. | 10.0.0.5 |
 | `src.asn` | string | `conditionally_required`: if the stats GeoIP database is configured | development | Autonomous System Number of the source endpoint, from GeoIP lookup. | AS15169 |
 | `src.cidr` | string | `conditionally_required`: if stats.cidrs is configured | development | CIDR block matched against the source IP. | 10.0.0.0/8 |
@@ -1716,7 +1732,7 @@ Smoothed round-trip time observed per TCP connection.
 | `dst.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the destination endpoint. `~other` when the source reached the `capture.limits.dst_names_per_source` limit. | users-api |
 | `dst.port` | int | `opt_in` | development | Destination TCP/UDP port. |  |
 | `dst.zone` | string | `opt_in` | development | Zone label attached to the destination side. | us-east-1b |
-| `k8s.cluster.name` | string | `recommended`: if Kubernetes decoration is enabled | release_candidate | The name of the cluster. | opentelemetry-cluster |
+| `k8s.cluster.name` | string | `recommended`: if Kubernetes decoration is enabled | stable | The name of the cluster. | opentelemetry-cluster |
 | `k8s.dst.name` | string | `opt_in` | development | Name of the destination Kubernetes object (e.g. Pod name). | users-api-65b8-fghij |
 | `k8s.dst.namespace` | string | `conditionally_required`: if Kubernetes decoration is enabled | development | Kubernetes namespace of the destination workload. | integration-test |
 | `k8s.dst.node.ip` | string | `opt_in` | development | IP address of the node hosting the destination workload. | 10.0.1.6 |
@@ -1735,8 +1751,8 @@ Smoothed round-trip time observed per TCP connection.
 | `obi.ip` | string | `opt_in` | development | IP address of the host running OBI. | 10.0.0.5 |
 | `service.name` | string | `opt_in` | stable | Logical name of the service. | shoppingcart |
 | `service.namespace` | string | `opt_in` | stable | A namespace for `service.name`. | Shop |
-| `service.peer.name` | string | `opt_in` | development | Logical name of the service on the other side of the connection. SHOULD be equal to the actual [`service.name`](/docs/resource/README.md#service) resource attribute of the remote service if any. | shoppingcart |
-| `service.peer.namespace` | string | `opt_in` | development | Logical namespace of the service on the other side of the connection. SHOULD be equal to the actual [`service.namespace`](/docs/resource/README.md#service) resource attribute of the remote service if any. | Shop |
+| `service.peer.name` | string | `opt_in` | development | **deprecated** — Use `server.service.name` on the client side or `client.service.name` on the server side. Logical name of the service on the other side of the connection. SHOULD be equal to the actual [`service.name`](/docs/resource/README.md#service) resource attribute of the remote service if any. | shoppingcart |
+| `service.peer.namespace` | string | `opt_in` | development | **deprecated** — Use `server.service.namespace` on the client side or `client.service.namespace` on the server side. Logical namespace of the service on the other side of the connection. SHOULD be equal to the actual [`service.namespace`](/docs/resource/README.md#service) resource attribute of the remote service if any. | Shop |
 | `src.address` | string | `recommended` | development | Source IP address of the flow. | 10.0.0.5 |
 | `src.asn` | string | `conditionally_required`: if the stats GeoIP database is configured | development | Autonomous System Number of the source endpoint, from GeoIP lookup. | AS15169 |
 | `src.cidr` | string | `conditionally_required`: if stats.cidrs is configured | development | CIDR block matched against the source IP. | 10.0.0.0/8 |
@@ -1762,7 +1778,7 @@ Count of TCP connections that completed the three-way handshake, broken down by 
 | `dst.name` | string | `opt_in` | development | Resolved name (DNS or workload) for the destination endpoint. `~other` when the source reached the `capture.limits.dst_names_per_source` limit. | users-api |
 | `dst.port` | int | `opt_in` | development | Destination TCP/UDP port. |  |
 | `dst.zone` | string | `opt_in` | development | Zone label attached to the destination side. | us-east-1b |
-| `k8s.cluster.name` | string | `recommended`: if Kubernetes decoration is enabled | release_candidate | The name of the cluster. | opentelemetry-cluster |
+| `k8s.cluster.name` | string | `recommended`: if Kubernetes decoration is enabled | stable | The name of the cluster. | opentelemetry-cluster |
 | `k8s.dst.name` | string | `opt_in` | development | Name of the destination Kubernetes object (e.g. Pod name). | users-api-65b8-fghij |
 | `k8s.dst.namespace` | string | `conditionally_required`: if Kubernetes decoration is enabled | development | Kubernetes namespace of the destination workload. | integration-test |
 | `k8s.dst.node.ip` | string | `opt_in` | development | IP address of the node hosting the destination workload. | 10.0.1.6 |
@@ -1781,8 +1797,8 @@ Count of TCP connections that completed the three-way handshake, broken down by 
 | `obi.ip` | string | `opt_in` | development | IP address of the host running OBI. | 10.0.0.5 |
 | `service.name` | string | `opt_in` | stable | Logical name of the service. | shoppingcart |
 | `service.namespace` | string | `opt_in` | stable | A namespace for `service.name`. | Shop |
-| `service.peer.name` | string | `opt_in` | development | Logical name of the service on the other side of the connection. SHOULD be equal to the actual [`service.name`](/docs/resource/README.md#service) resource attribute of the remote service if any. | shoppingcart |
-| `service.peer.namespace` | string | `opt_in` | development | Logical namespace of the service on the other side of the connection. SHOULD be equal to the actual [`service.namespace`](/docs/resource/README.md#service) resource attribute of the remote service if any. | Shop |
+| `service.peer.name` | string | `opt_in` | development | **deprecated** — Use `server.service.name` on the client side or `client.service.name` on the server side. Logical name of the service on the other side of the connection. SHOULD be equal to the actual [`service.name`](/docs/resource/README.md#service) resource attribute of the remote service if any. | shoppingcart |
+| `service.peer.namespace` | string | `opt_in` | development | **deprecated** — Use `server.service.namespace` on the client side or `client.service.namespace` on the server side. Logical namespace of the service on the other side of the connection. SHOULD be equal to the actual [`service.namespace`](/docs/resource/README.md#service) resource attribute of the remote service if any. | Shop |
 | `src.address` | string | `recommended` | development | Source IP address of the flow. | 10.0.0.5 |
 | `src.asn` | string | `conditionally_required`: if the stats GeoIP database is configured | development | Autonomous System Number of the source endpoint, from GeoIP lookup. | AS15169 |
 | `src.cidr` | string | `conditionally_required`: if stats.cidrs is configured | development | CIDR block matched against the source IP. | 10.0.0.0/8 |
@@ -1806,23 +1822,23 @@ GPU memory that an instrumented process is using.
 | `hw.model` | string | `opt_in` | development | Descriptive model name of the hardware component | PERC H740P; Intel(R) Core(TM) i7-10700K; Dell XPS 15 Battery |
 | `hw.name` | string | `recommended` | development | An easily-recognizable name for the hardware component | eth0 |
 | `hw.vendor` | string | `recommended` | development | Vendor name of the hardware component | Dell; HP; Intel; AMD; LSI; Lenovo |
-| `k8s.cluster.name` | string | `recommended` | release_candidate | The name of the cluster. | opentelemetry-cluster |
-| `k8s.container.name` | string | `recommended` | release_candidate | The name of the Container from Pod specification, must be unique within a Pod. Container runtime usually uses different globally unique name (`container.name`). | redis |
-| `k8s.cronjob.name` | string | `recommended` | release_candidate | The name of the CronJob. | opentelemetry |
-| `k8s.daemonset.name` | string | `recommended` | release_candidate | The name of the DaemonSet. | opentelemetry |
-| `k8s.deployment.name` | string | `recommended` | release_candidate | The name of the Deployment. | opentelemetry |
-| `k8s.job.name` | string | `recommended` | release_candidate | The name of the Job. | opentelemetry |
+| `k8s.cluster.name` | string | `recommended` | stable | The name of the cluster. | opentelemetry-cluster |
+| `k8s.container.name` | string | `recommended` | stable | The name of the Container from Pod specification, must be unique within a Pod. Container runtime usually uses different globally unique name (`container.name`). | redis |
+| `k8s.cronjob.name` | string | `recommended` | stable | The name of the CronJob. | opentelemetry |
+| `k8s.daemonset.name` | string | `recommended` | stable | The name of the DaemonSet. | opentelemetry |
+| `k8s.deployment.name` | string | `recommended` | stable | The name of the Deployment. | opentelemetry |
+| `k8s.job.name` | string | `recommended` | stable | The name of the Job. | opentelemetry |
 | `k8s.kind` | string | `recommended` | development | Kind of the top-level Kubernetes owner of the decorated Pod (falls back to the direct owner's kind when no top-level owner is resolved). Deliberately never `Pod`, to bound label cardinality. | Deployment; StatefulSet |
-| `k8s.namespace.name` | string | `recommended` | release_candidate | The name of the namespace that the pod is running in. | default |
-| `k8s.node.name` | string | `recommended` | release_candidate | The name of the Node. | node-1 |
+| `k8s.namespace.name` | string | `recommended` | stable | The name of the namespace that the pod is running in. | default |
+| `k8s.node.name` | string | `recommended` | stable | The name of the Node. | node-1 |
 | `k8s.owner.name` | string | `recommended` | development | Name of the top-level Kubernetes owner (Deployment, StatefulSet, DaemonSet, CronJob, …) of the Pod OBI decorated the signal with. | frontend |
-| `k8s.pod.name` | string | `recommended` | release_candidate | The name of the Pod. | opentelemetry-pod-autoconf |
-| `k8s.pod.start_time` | string | `recommended` | release_candidate | The start timestamp of the Pod. | 2025-12-04T08:41:03Z |
-| `k8s.pod.uid` | string | `recommended` | release_candidate | The UID of the Pod. | 275ecb36-5aa8-4c2a-9c47-d8bb681b9aff |
-| `k8s.replicaset.name` | string | `recommended` | release_candidate | The name of the ReplicaSet. | opentelemetry |
-| `k8s.statefulset.name` | string | `recommended` | release_candidate | The name of the StatefulSet. | opentelemetry |
-| `process.executable.name` | string | `recommended` | development | The name of the process executable. On Linux based systems, this SHOULD be set to the base name of the target of `/proc/[pid]/exe`. On Windows, this SHOULD be set to the base name of `GetProcessImageFileNameW`. | otelcol |
-| `process.pid` | int | `recommended` | development | Process identifier (PID). | 1234 |
+| `k8s.pod.name` | string | `recommended` | stable | The name of the Pod. | opentelemetry-pod-autoconf |
+| `k8s.pod.start_time` | string | `recommended` | stable | The start timestamp of the Pod. | 2025-12-04T08:41:03Z |
+| `k8s.pod.uid` | string | `recommended` | stable | The UID of the Pod. | 275ecb36-5aa8-4c2a-9c47-d8bb681b9aff |
+| `k8s.replicaset.name` | string | `recommended` | stable | The name of the ReplicaSet. | opentelemetry |
+| `k8s.statefulset.name` | string | `recommended` | stable | The name of the StatefulSet. | opentelemetry |
+| `process.executable.name` | string | `recommended` | release_candidate | The name of the process executable. On Linux based systems, this SHOULD be set to the base name of the target of `/proc/[pid]/exe`. On Windows, this SHOULD be set to the base name of `GetProcessImageFileNameW`. | otelcol |
+| `process.pid` | int | `recommended` | release_candidate | Process identifier (PID). | 1234 |
 | `service.instance.id` | string | `opt_in` | stable | The string ID of the service instance. | 627cc493-f310-47de-96bd-71410b7dec09 |
 | `service.name` | string | `recommended` | stable | Logical name of the service. | shoppingcart |
 | `service.namespace` | string | `recommended` | stable | A namespace for `service.name`. | Shop |
@@ -1843,23 +1859,23 @@ Fraction of time the GPU spent on a task of an instrumented process.
 | `hw.model` | string | `opt_in` | development | Descriptive model name of the hardware component | PERC H740P; Intel(R) Core(TM) i7-10700K; Dell XPS 15 Battery |
 | `hw.name` | string | `recommended` | development | An easily-recognizable name for the hardware component | eth0 |
 | `hw.vendor` | string | `recommended` | development | Vendor name of the hardware component | Dell; HP; Intel; AMD; LSI; Lenovo |
-| `k8s.cluster.name` | string | `recommended` | release_candidate | The name of the cluster. | opentelemetry-cluster |
-| `k8s.container.name` | string | `recommended` | release_candidate | The name of the Container from Pod specification, must be unique within a Pod. Container runtime usually uses different globally unique name (`container.name`). | redis |
-| `k8s.cronjob.name` | string | `recommended` | release_candidate | The name of the CronJob. | opentelemetry |
-| `k8s.daemonset.name` | string | `recommended` | release_candidate | The name of the DaemonSet. | opentelemetry |
-| `k8s.deployment.name` | string | `recommended` | release_candidate | The name of the Deployment. | opentelemetry |
-| `k8s.job.name` | string | `recommended` | release_candidate | The name of the Job. | opentelemetry |
+| `k8s.cluster.name` | string | `recommended` | stable | The name of the cluster. | opentelemetry-cluster |
+| `k8s.container.name` | string | `recommended` | stable | The name of the Container from Pod specification, must be unique within a Pod. Container runtime usually uses different globally unique name (`container.name`). | redis |
+| `k8s.cronjob.name` | string | `recommended` | stable | The name of the CronJob. | opentelemetry |
+| `k8s.daemonset.name` | string | `recommended` | stable | The name of the DaemonSet. | opentelemetry |
+| `k8s.deployment.name` | string | `recommended` | stable | The name of the Deployment. | opentelemetry |
+| `k8s.job.name` | string | `recommended` | stable | The name of the Job. | opentelemetry |
 | `k8s.kind` | string | `recommended` | development | Kind of the top-level Kubernetes owner of the decorated Pod (falls back to the direct owner's kind when no top-level owner is resolved). Deliberately never `Pod`, to bound label cardinality. | Deployment; StatefulSet |
-| `k8s.namespace.name` | string | `recommended` | release_candidate | The name of the namespace that the pod is running in. | default |
-| `k8s.node.name` | string | `recommended` | release_candidate | The name of the Node. | node-1 |
+| `k8s.namespace.name` | string | `recommended` | stable | The name of the namespace that the pod is running in. | default |
+| `k8s.node.name` | string | `recommended` | stable | The name of the Node. | node-1 |
 | `k8s.owner.name` | string | `recommended` | development | Name of the top-level Kubernetes owner (Deployment, StatefulSet, DaemonSet, CronJob, …) of the Pod OBI decorated the signal with. | frontend |
-| `k8s.pod.name` | string | `recommended` | release_candidate | The name of the Pod. | opentelemetry-pod-autoconf |
-| `k8s.pod.start_time` | string | `recommended` | release_candidate | The start timestamp of the Pod. | 2025-12-04T08:41:03Z |
-| `k8s.pod.uid` | string | `recommended` | release_candidate | The UID of the Pod. | 275ecb36-5aa8-4c2a-9c47-d8bb681b9aff |
-| `k8s.replicaset.name` | string | `recommended` | release_candidate | The name of the ReplicaSet. | opentelemetry |
-| `k8s.statefulset.name` | string | `recommended` | release_candidate | The name of the StatefulSet. | opentelemetry |
-| `process.executable.name` | string | `recommended` | development | The name of the process executable. On Linux based systems, this SHOULD be set to the base name of the target of `/proc/[pid]/exe`. On Windows, this SHOULD be set to the base name of `GetProcessImageFileNameW`. | otelcol |
-| `process.pid` | int | `recommended` | development | Process identifier (PID). | 1234 |
+| `k8s.pod.name` | string | `recommended` | stable | The name of the Pod. | opentelemetry-pod-autoconf |
+| `k8s.pod.start_time` | string | `recommended` | stable | The start timestamp of the Pod. | 2025-12-04T08:41:03Z |
+| `k8s.pod.uid` | string | `recommended` | stable | The UID of the Pod. | 275ecb36-5aa8-4c2a-9c47-d8bb681b9aff |
+| `k8s.replicaset.name` | string | `recommended` | stable | The name of the ReplicaSet. | opentelemetry |
+| `k8s.statefulset.name` | string | `recommended` | stable | The name of the StatefulSet. | opentelemetry |
+| `process.executable.name` | string | `recommended` | release_candidate | The name of the process executable. On Linux based systems, this SHOULD be set to the base name of the target of `/proc/[pid]/exe`. On Windows, this SHOULD be set to the base name of `GetProcessImageFileNameW`. | otelcol |
+| `process.pid` | int | `recommended` | release_candidate | Process identifier (PID). | 1234 |
 | `service.instance.id` | string | `opt_in` | stable | The string ID of the service instance. | 627cc493-f310-47de-96bd-71410b7dec09 |
 | `service.name` | string | `recommended` | stable | Logical name of the service. | shoppingcart |
 | `service.namespace` | string | `recommended` | stable | A namespace for `service.name`. | Shop |
@@ -1870,15 +1886,15 @@ OBI-emitted rpc.client.call.duration
 
 | Instrument | Unit | Stability |
 | --- | --- | --- |
-| histogram | s | release_candidate |
+| histogram | s | stable |
 
 | Attribute | Type | Requirement level | Stability | Description | Examples |
 | --- | --- | --- | --- | --- | --- |
 | `error.type` | string | `conditionally_required`: if the operation ended in an error | stable | Describes a class of error the operation ended with. | timeout; java.net.UnknownHostException; server_certificate_invalid; 500 |
-| `rpc.method` | string | `conditionally_required`: if the call was captured | release_candidate | The fully-qualified logical name of the method from the RPC interface perspective. | com.example.ExampleService/exampleMethod; EchoService/Echo; _OTHER |
-| `rpc.response.status_code` | string | `conditionally_required`: if the status is inside the gRPC enum, or an ONC RPC REPLY was captured | release_candidate | Status code of the RPC returned by the RPC server or generated by the client | OK; DEADLINE_EXCEEDED; -32602 |
-| `rpc.system.name` | enum | `required` | release_candidate | The Remote Procedure Call (RPC) system. | grpc; dubbo; connectrpc; jsonrpc; aws-api; onc_rpc |
-| `server.address` | string | `conditionally_required`: if the server address could be resolved | stable | Server domain name if available without reverse DNS lookup; otherwise, IP address or Unix domain socket name. | example.com; 10.1.2.80; /tmp/my.sock |
+| `rpc.method` | string | `conditionally_required`: if the call was captured | stable | The fully-qualified logical name of the method from the RPC interface perspective. | com.example.ExampleService/exampleMethod; EchoService/Echo; _OTHER |
+| `rpc.response.status_code` | string | `conditionally_required`: if the status is inside the gRPC enum, or an ONC RPC REPLY was captured | release_candidate | **renamed** — use `rpc.status_code` instead. Deprecated, use `rpc.status_code` instead. | OK; DEADLINE_EXCEEDED; -32602 |
+| `rpc.system.name` | enum | `required` | stable | The Remote Procedure Call (RPC) system. | grpc; dubbo; connectrpc; jsonrpc; aws-api; onc_rpc |
+| `server.address` | string | `conditionally_required`: if the server address could be resolved | stable | Server domain name if available without reverse DNS lookup; otherwise, IP address or UNIX domain socket name. | example.com; 10.1.2.80; /tmp/my.sock |
 | `server.port` | int | `conditionally_required`: if the port was observed on the connection | stable | Server port number. | 80; 8080; 443 |
 
 ## `rpc.server.call.duration`
@@ -1887,15 +1903,15 @@ OBI-emitted rpc.server.call.duration
 
 | Instrument | Unit | Stability |
 | --- | --- | --- |
-| histogram | s | release_candidate |
+| histogram | s | stable |
 
 | Attribute | Type | Requirement level | Stability | Description | Examples |
 | --- | --- | --- | --- | --- | --- |
 | `error.type` | string | `conditionally_required`: if the operation ended in an error | stable | Describes a class of error the operation ended with. | timeout; java.net.UnknownHostException; server_certificate_invalid; 500 |
-| `rpc.method` | string | `conditionally_required`: if the call was captured | release_candidate | The fully-qualified logical name of the method from the RPC interface perspective. | com.example.ExampleService/exampleMethod; EchoService/Echo; _OTHER |
-| `rpc.response.status_code` | string | `conditionally_required`: if the status is inside the gRPC enum, or an ONC RPC REPLY was captured | release_candidate | Status code of the RPC returned by the RPC server or generated by the client | OK; DEADLINE_EXCEEDED; -32602 |
-| `rpc.system.name` | enum | `required` | release_candidate | The Remote Procedure Call (RPC) system. | grpc; dubbo; connectrpc; jsonrpc; aws-api; onc_rpc |
-| `server.address` | string | `recommended` | stable | Server domain name if available without reverse DNS lookup; otherwise, IP address or Unix domain socket name. | example.com; 10.1.2.80; /tmp/my.sock |
+| `rpc.method` | string | `conditionally_required`: if the call was captured | stable | The fully-qualified logical name of the method from the RPC interface perspective. | com.example.ExampleService/exampleMethod; EchoService/Echo; _OTHER |
+| `rpc.response.status_code` | string | `conditionally_required`: if the status is inside the gRPC enum, or an ONC RPC REPLY was captured | release_candidate | **renamed** — use `rpc.status_code` instead. Deprecated, use `rpc.status_code` instead. | OK; DEADLINE_EXCEEDED; -32602 |
+| `rpc.system.name` | enum | `required` | stable | The Remote Procedure Call (RPC) system. | grpc; dubbo; connectrpc; jsonrpc; aws-api; onc_rpc |
+| `server.address` | string | `recommended` | stable | Server domain name if available without reverse DNS lookup; otherwise, IP address or UNIX domain socket name. | example.com; 10.1.2.80; /tmp/my.sock |
 | `server.port` | int | `recommended` | stable | Server port number. | 80; 8080; 443 |
 
 ## `target.info`
@@ -1908,37 +1924,37 @@ OBI-emitted rpc.server.call.duration
 
 | Attribute | Type | Requirement level | Stability | Description | Examples |
 | --- | --- | --- | --- | --- | --- |
-| `cloud.account.id` | string | `recommended`: if cloud metadata could be resolved | development | The cloud account ID the resource is assigned to. | 111111111111; opentelemetry |
+| `cloud.account.id` | string | `recommended`: if cloud metadata could be resolved | development | The cloud account ID the resource is assigned to. | 111111111111; opentelemetry; 22222222-2222-2222-2222-222222222222 |
 | `cloud.availability_zone` | string | `recommended`: if cloud metadata could be resolved | development | Cloud regions often have multiple, isolated locations known as zones to increase availability. Availability zone represents the zone where the resource is running. | us-east-1c |
 | `cloud.platform` | enum | `recommended`: if cloud metadata could be resolved | development | The cloud platform in use. | akamai_cloud.compute; alibaba_cloud_ecs; alibaba_cloud_fc; alibaba_cloud_openshift; aws_ec2; aws_ecs; aws_eks; aws_lambda; … |
 | `cloud.provider` | enum | `recommended`: if cloud metadata could be resolved | development | Name of the cloud provider. | akamai_cloud; alibaba_cloud; aws; azure; gcp; heroku; hetzner; ibm_cloud; … |
 | `cloud.region` | string | `recommended`: if cloud metadata could be resolved | development | The geographical region within a cloud provider. When associated with a resource, this attribute specifies the region where the resource operates. When calling services or APIs deployed on a cloud, this attribute identifies the region where the called destination is deployed. | us-central1; us-east-1 |
 | `cloud.resource_id` | string | `recommended`: if cloud metadata could be resolved | development | Cloud provider-specific native identifier of the monitored cloud resource (e.g. an [ARN](https://docs.aws.amazon.com/general/latest/gr/aws-arns-and-namespaces.html) on AWS, a [fully qualified resource ID](https://learn.microsoft.com/rest/api/resources/resources/get-by-id) on Azure, a [full resource name](https://google.aip.dev/122#full-resource-names) on GCP) | arn:aws:lambda:REGION:ACCOUNT_ID:function:my-function; //run.googleapis.com/projects/PROJECT_ID/locations/LOCATION_ID/services/SERVICE_ID; /subscriptions/<SUBSCRIPTION_GUID>/resourceGroups/<RG>/providers/Microsoft.Web/sites/<FUNCAPP>/functions/<FUNC> |
-| `container.id` | string | `recommended`: if container metadata is available | release_candidate | Container ID. Usually a UUID, as for example used to [identify Docker containers](https://docs.docker.com/engine/containers/run/#container-identification). The UUID might be abbreviated. | a3bf90e006b2 |
+| `container.id` | string | `recommended`: if container metadata is available | stable | Container ID. Usually a UUID, as for example used to [identify Docker containers](https://docs.docker.com/engine/containers/run/#container-identification). The UUID might be abbreviated. | a3bf90e006b2 |
 | `container.name` | string | `recommended`: if container metadata is available | development | Container name used by container runtime. | opentelemetry-autoconf |
 | `gcp.gce.instance.hostname` | string | `recommended`: if the host is a GCE instance and cloud metadata could be resolved | development | The hostname of a GCE instance. This is the full value of the default or [custom hostname](https://cloud.google.com/compute/docs/instances/custom-hostname-vm). | my-host1234.example.com; sample-vm.us-west1-b.c.my-project.internal |
 | `gcp.gce.instance.name` | string | `recommended`: if the host is a GCE instance and cloud metadata could be resolved | development | The instance name of a GCE instance. This is the value provided by `host.name`, the visible name of the instance in the Cloud Console UI, and the prefix for the default hostname of the instance as defined by the [default internal DNS name](https://cloud.google.com/compute/docs/internal-dns#instance-fully-qualified-domain-names). | instance-1; my-vm-name |
-| `host.id` | string | `recommended` | development | Unique host ID. For Cloud, this must be the instance_id assigned by the cloud provider. For non-containerized systems, this should be the `machine-id`. See the table below for the sources to use to determine the `machine-id` based on operating system. | fdbf79e8af94cb7f9e8df36789187052 |
+| `host.id` | string | `recommended` | development | Unique host ID, determined by the first matching source in the priority order. | fdbf79e8af94cb7f9e8df36789187052 |
 | `host.image.id` | string | `recommended`: if host metadata could be resolved | development | VM image ID or host OS image ID. For Cloud, this value is from the provider. | ami-07b06b442921831e5 |
-| `host.name` | string | `recommended`: if host metadata could be resolved | development | Name of the host. On Unix systems, it may contain what the hostname command returns, or the fully qualified hostname, or another name specified by the user. | opentelemetry-test |
+| `host.name` | string | `recommended`: if host metadata could be resolved | development | Name of the host. On UNIX systems, it may contain what the hostname command returns, or the fully qualified hostname, or another name specified by the user. | opentelemetry-test |
 | `host.type` | string | `recommended`: if host metadata could be resolved | development | Type of host. For Cloud, this must be the machine type. | n1-standard-1 |
 | `instance` | string | `recommended` | development | Instance identifier of the reporting service, carried on target.info and on every Prometheus span-metrics series. | host.local:9090 |
 | `job` | string | `recommended` | development | Job identifier of the reporting service, carried on target.info and on every Prometheus span-metrics series. | my-service |
-| `k8s.cluster.name` | string | `recommended`: if Kubernetes decoration is enabled | release_candidate | The name of the cluster. | opentelemetry-cluster |
-| `k8s.container.name` | string | `conditionally_required`: if Kubernetes decoration is enabled | release_candidate | The name of the Container from Pod specification, must be unique within a Pod. Container runtime usually uses different globally unique name (`container.name`). | redis |
-| `k8s.cronjob.name` | string | `recommended`: if Kubernetes decoration is enabled and the pod's owner chain includes a CronJob | release_candidate | The name of the CronJob. | opentelemetry |
-| `k8s.daemonset.name` | string | `recommended`: if Kubernetes decoration is enabled and the pod's owner chain includes a DaemonSet | release_candidate | The name of the DaemonSet. | opentelemetry |
-| `k8s.deployment.name` | string | `recommended`: if Kubernetes decoration is enabled and the pod's owner chain includes a Deployment | release_candidate | The name of the Deployment. | opentelemetry |
-| `k8s.job.name` | string | `recommended`: if Kubernetes decoration is enabled and the pod's owner chain includes a Job | release_candidate | The name of the Job. | opentelemetry |
+| `k8s.cluster.name` | string | `recommended`: if Kubernetes decoration is enabled | stable | The name of the cluster. | opentelemetry-cluster |
+| `k8s.container.name` | string | `conditionally_required`: if Kubernetes decoration is enabled | stable | The name of the Container from Pod specification, must be unique within a Pod. Container runtime usually uses different globally unique name (`container.name`). | redis |
+| `k8s.cronjob.name` | string | `recommended`: if Kubernetes decoration is enabled and the pod's owner chain includes a CronJob | stable | The name of the CronJob. | opentelemetry |
+| `k8s.daemonset.name` | string | `recommended`: if Kubernetes decoration is enabled and the pod's owner chain includes a DaemonSet | stable | The name of the DaemonSet. | opentelemetry |
+| `k8s.deployment.name` | string | `recommended`: if Kubernetes decoration is enabled and the pod's owner chain includes a Deployment | stable | The name of the Deployment. | opentelemetry |
+| `k8s.job.name` | string | `recommended`: if Kubernetes decoration is enabled and the pod's owner chain includes a Job | stable | The name of the Job. | opentelemetry |
 | `k8s.kind` | string | `conditionally_required`: if Kubernetes decoration is enabled and the pod has an owner | development | Kind of the top-level Kubernetes owner of the decorated Pod (falls back to the direct owner's kind when no top-level owner is resolved). Deliberately never `Pod`, to bound label cardinality. | Deployment; StatefulSet |
-| `k8s.namespace.name` | string | `recommended`: if Kubernetes decoration is enabled | release_candidate | The name of the namespace that the pod is running in. | default |
-| `k8s.node.name` | string | `recommended`: if Kubernetes decoration is enabled | release_candidate | The name of the Node. | node-1 |
+| `k8s.namespace.name` | string | `recommended`: if Kubernetes decoration is enabled | stable | The name of the namespace that the pod is running in. | default |
+| `k8s.node.name` | string | `recommended`: if Kubernetes decoration is enabled | stable | The name of the Node. | node-1 |
 | `k8s.owner.name` | string | `conditionally_required`: if Kubernetes decoration is enabled and the pod has an owner | development | Name of the top-level Kubernetes owner (Deployment, StatefulSet, DaemonSet, CronJob, …) of the Pod OBI decorated the signal with. | frontend |
-| `k8s.pod.name` | string | `recommended`: if Kubernetes decoration is enabled | release_candidate | The name of the Pod. | opentelemetry-pod-autoconf |
-| `k8s.pod.start_time` | string | `recommended`: if Kubernetes decoration is enabled | release_candidate | The start timestamp of the Pod. | 2025-12-04T08:41:03Z |
-| `k8s.pod.uid` | string | `recommended`: if Kubernetes decoration is enabled | release_candidate | The UID of the Pod. | 275ecb36-5aa8-4c2a-9c47-d8bb681b9aff |
-| `k8s.replicaset.name` | string | `recommended`: if Kubernetes decoration is enabled and the pod's owner chain includes a ReplicaSet | release_candidate | The name of the ReplicaSet. | opentelemetry |
-| `k8s.statefulset.name` | string | `recommended`: if Kubernetes decoration is enabled and the pod's owner chain includes a StatefulSet | release_candidate | The name of the StatefulSet. | opentelemetry |
+| `k8s.pod.name` | string | `recommended`: if Kubernetes decoration is enabled | stable | The name of the Pod. | opentelemetry-pod-autoconf |
+| `k8s.pod.start_time` | string | `recommended`: if Kubernetes decoration is enabled | stable | The start timestamp of the Pod. | 2025-12-04T08:41:03Z |
+| `k8s.pod.uid` | string | `recommended`: if Kubernetes decoration is enabled | stable | The UID of the Pod. | 275ecb36-5aa8-4c2a-9c47-d8bb681b9aff |
+| `k8s.replicaset.name` | string | `recommended`: if Kubernetes decoration is enabled and the pod's owner chain includes a ReplicaSet | stable | The name of the ReplicaSet. | opentelemetry |
+| `k8s.statefulset.name` | string | `recommended`: if Kubernetes decoration is enabled and the pod's owner chain includes a StatefulSet | stable | The name of the StatefulSet. | opentelemetry |
 | `os.type` | enum | `required` | development | The operating system type. | windows; linux; darwin; freebsd; netbsd; openbsd; dragonflybsd; hpux; … |
 | `os.version` | string | `recommended`: if host metadata could be resolved | development | The version string of the operating system as defined in [Version Attributes](/docs/resource/README.md#version-attributes). | 14.2.1; 18.04.1 |
 | `service.instance.id` | string | `required` | stable | The string ID of the service instance. | 627cc493-f310-47de-96bd-71410b7dec09 |
@@ -1947,7 +1963,7 @@ OBI-emitted rpc.server.call.duration
 | `service.version` | string | `conditionally_required`: if the workload reported a version | stable | The version string of the service component. The format is not defined by these conventions. | 2.0.0; a01dbef8a |
 | `telemetry.distro.name` | string | `recommended` | stable | The name of the auto instrumentation agent or distribution, if used. | parts-unlimited-java |
 | `telemetry.distro.version` | string | `recommended` | stable | The version string of the auto instrumentation agent or distribution, if used. | 1.2.3 |
-| `telemetry.sdk.language` | enum | `required` | stable | The language of the telemetry SDK. | cpp; dotnet; erlang; go; java; nodejs; php; python; … |
+| `telemetry.sdk.language` | enum | `required` | stable | The language of the telemetry SDK. | cpp; dotnet; erlang; go; java; kotlin; nodejs; php; … |
 | `telemetry.sdk.name` | string | `required` | stable | The name of the telemetry SDK as defined above. | opentelemetry |
 | `telemetry.sdk.version` | string | `required` | stable | The version string of the telemetry SDK. | 1.2.3 |
 
@@ -1968,7 +1984,7 @@ Total number of spans observed, grouped by span name / kind / status.
 | `span.kind` | enum | `required` | development | The span kind, mirrored from the originating span. | SPAN_KIND_SERVER; SPAN_KIND_CLIENT; SPAN_KIND_PRODUCER; SPAN_KIND_CONSUMER; SPAN_KIND_INTERNAL |
 | `span.name` | string | `required` | development | The span name (matches the OTLP span name field). | GET /api/users |
 | `status.code` | enum | `required` | development | The span status code, mirrored from the originating span. | STATUS_CODE_OK; STATUS_CODE_ERROR; STATUS_CODE_UNSET |
-| `telemetry.sdk.language` | enum | `required` | stable | The language of the telemetry SDK. | cpp; dotnet; erlang; go; java; nodejs; php; python; … |
+| `telemetry.sdk.language` | enum | `required` | stable | The language of the telemetry SDK. | cpp; dotnet; erlang; go; java; kotlin; nodejs; php; … |
 
 ## `traces.span.metrics.duration`
 
@@ -1987,7 +2003,7 @@ Duration distribution for observed spans, grouped by span name / kind / status.
 | `span.kind` | enum | `required` | development | The span kind, mirrored from the originating span. | SPAN_KIND_SERVER; SPAN_KIND_CLIENT; SPAN_KIND_PRODUCER; SPAN_KIND_CONSUMER; SPAN_KIND_INTERNAL |
 | `span.name` | string | `required` | development | The span name (matches the OTLP span name field). | GET /api/users |
 | `status.code` | enum | `required` | development | The span status code, mirrored from the originating span. | STATUS_CODE_OK; STATUS_CODE_ERROR; STATUS_CODE_UNSET |
-| `telemetry.sdk.language` | enum | `required` | stable | The language of the telemetry SDK. | cpp; dotnet; erlang; go; java; nodejs; php; python; … |
+| `telemetry.sdk.language` | enum | `required` | stable | The language of the telemetry SDK. | cpp; dotnet; erlang; go; java; kotlin; nodejs; php; … |
 
 ## `traces.target.info`
 
@@ -1999,34 +2015,34 @@ OBI counterpart of `target.info` for the traces pipeline. Carries the resource a
 
 | Attribute | Type | Requirement level | Stability | Description | Examples |
 | --- | --- | --- | --- | --- | --- |
-| `cloud.account.id` | string | `recommended`: if cloud metadata could be resolved | development | The cloud account ID the resource is assigned to. | 111111111111; opentelemetry |
+| `cloud.account.id` | string | `recommended`: if cloud metadata could be resolved | development | The cloud account ID the resource is assigned to. | 111111111111; opentelemetry; 22222222-2222-2222-2222-222222222222 |
 | `cloud.availability_zone` | string | `recommended`: if cloud metadata could be resolved | development | Cloud regions often have multiple, isolated locations known as zones to increase availability. Availability zone represents the zone where the resource is running. | us-east-1c |
 | `cloud.platform` | enum | `recommended`: if cloud metadata could be resolved | development | The cloud platform in use. | akamai_cloud.compute; alibaba_cloud_ecs; alibaba_cloud_fc; alibaba_cloud_openshift; aws_ec2; aws_ecs; aws_eks; aws_lambda; … |
 | `cloud.provider` | enum | `recommended`: if cloud metadata could be resolved | development | Name of the cloud provider. | akamai_cloud; alibaba_cloud; aws; azure; gcp; heroku; hetzner; ibm_cloud; … |
 | `cloud.region` | string | `recommended`: if cloud metadata could be resolved | development | The geographical region within a cloud provider. When associated with a resource, this attribute specifies the region where the resource operates. When calling services or APIs deployed on a cloud, this attribute identifies the region where the called destination is deployed. | us-central1; us-east-1 |
 | `cloud.resource_id` | string | `recommended`: if cloud metadata could be resolved | development | Cloud provider-specific native identifier of the monitored cloud resource (e.g. an [ARN](https://docs.aws.amazon.com/general/latest/gr/aws-arns-and-namespaces.html) on AWS, a [fully qualified resource ID](https://learn.microsoft.com/rest/api/resources/resources/get-by-id) on Azure, a [full resource name](https://google.aip.dev/122#full-resource-names) on GCP) | arn:aws:lambda:REGION:ACCOUNT_ID:function:my-function; //run.googleapis.com/projects/PROJECT_ID/locations/LOCATION_ID/services/SERVICE_ID; /subscriptions/<SUBSCRIPTION_GUID>/resourceGroups/<RG>/providers/Microsoft.Web/sites/<FUNCAPP>/functions/<FUNC> |
-| `container.id` | string | `recommended`: if container metadata is available | release_candidate | Container ID. Usually a UUID, as for example used to [identify Docker containers](https://docs.docker.com/engine/containers/run/#container-identification). The UUID might be abbreviated. | a3bf90e006b2 |
+| `container.id` | string | `recommended`: if container metadata is available | stable | Container ID. Usually a UUID, as for example used to [identify Docker containers](https://docs.docker.com/engine/containers/run/#container-identification). The UUID might be abbreviated. | a3bf90e006b2 |
 | `container.name` | string | `recommended`: if container metadata is available | development | Container name used by container runtime. | opentelemetry-autoconf |
 | `gcp.gce.instance.hostname` | string | `recommended`: if the host is a GCE instance and cloud metadata could be resolved | development | The hostname of a GCE instance. This is the full value of the default or [custom hostname](https://cloud.google.com/compute/docs/instances/custom-hostname-vm). | my-host1234.example.com; sample-vm.us-west1-b.c.my-project.internal |
 | `gcp.gce.instance.name` | string | `recommended`: if the host is a GCE instance and cloud metadata could be resolved | development | The instance name of a GCE instance. This is the value provided by `host.name`, the visible name of the instance in the Cloud Console UI, and the prefix for the default hostname of the instance as defined by the [default internal DNS name](https://cloud.google.com/compute/docs/internal-dns#instance-fully-qualified-domain-names). | instance-1; my-vm-name |
-| `host.id` | string | `recommended` | development | Unique host ID. For Cloud, this must be the instance_id assigned by the cloud provider. For non-containerized systems, this should be the `machine-id`. See the table below for the sources to use to determine the `machine-id` based on operating system. | fdbf79e8af94cb7f9e8df36789187052 |
+| `host.id` | string | `recommended` | development | Unique host ID, determined by the first matching source in the priority order. | fdbf79e8af94cb7f9e8df36789187052 |
 | `host.image.id` | string | `recommended`: if host metadata could be resolved | development | VM image ID or host OS image ID. For Cloud, this value is from the provider. | ami-07b06b442921831e5 |
 | `host.type` | string | `recommended`: if host metadata could be resolved | development | Type of host. For Cloud, this must be the machine type. | n1-standard-1 |
-| `k8s.cluster.name` | string | `recommended`: if Kubernetes decoration is enabled | release_candidate | The name of the cluster. | opentelemetry-cluster |
-| `k8s.container.name` | string | `conditionally_required`: if Kubernetes decoration is enabled | release_candidate | The name of the Container from Pod specification, must be unique within a Pod. Container runtime usually uses different globally unique name (`container.name`). | redis |
-| `k8s.cronjob.name` | string | `recommended`: if Kubernetes decoration is enabled and the pod's owner chain includes a CronJob | release_candidate | The name of the CronJob. | opentelemetry |
-| `k8s.daemonset.name` | string | `recommended`: if Kubernetes decoration is enabled and the pod's owner chain includes a DaemonSet | release_candidate | The name of the DaemonSet. | opentelemetry |
-| `k8s.deployment.name` | string | `recommended`: if Kubernetes decoration is enabled and the pod's owner chain includes a Deployment | release_candidate | The name of the Deployment. | opentelemetry |
-| `k8s.job.name` | string | `recommended`: if Kubernetes decoration is enabled and the pod's owner chain includes a Job | release_candidate | The name of the Job. | opentelemetry |
+| `k8s.cluster.name` | string | `recommended`: if Kubernetes decoration is enabled | stable | The name of the cluster. | opentelemetry-cluster |
+| `k8s.container.name` | string | `conditionally_required`: if Kubernetes decoration is enabled | stable | The name of the Container from Pod specification, must be unique within a Pod. Container runtime usually uses different globally unique name (`container.name`). | redis |
+| `k8s.cronjob.name` | string | `recommended`: if Kubernetes decoration is enabled and the pod's owner chain includes a CronJob | stable | The name of the CronJob. | opentelemetry |
+| `k8s.daemonset.name` | string | `recommended`: if Kubernetes decoration is enabled and the pod's owner chain includes a DaemonSet | stable | The name of the DaemonSet. | opentelemetry |
+| `k8s.deployment.name` | string | `recommended`: if Kubernetes decoration is enabled and the pod's owner chain includes a Deployment | stable | The name of the Deployment. | opentelemetry |
+| `k8s.job.name` | string | `recommended`: if Kubernetes decoration is enabled and the pod's owner chain includes a Job | stable | The name of the Job. | opentelemetry |
 | `k8s.kind` | string | `conditionally_required`: if Kubernetes decoration is enabled and the pod has an owner | development | Kind of the top-level Kubernetes owner of the decorated Pod (falls back to the direct owner's kind when no top-level owner is resolved). Deliberately never `Pod`, to bound label cardinality. | Deployment; StatefulSet |
-| `k8s.namespace.name` | string | `recommended`: if Kubernetes decoration is enabled | release_candidate | The name of the namespace that the pod is running in. | default |
-| `k8s.node.name` | string | `recommended`: if Kubernetes decoration is enabled | release_candidate | The name of the Node. | node-1 |
+| `k8s.namespace.name` | string | `recommended`: if Kubernetes decoration is enabled | stable | The name of the namespace that the pod is running in. | default |
+| `k8s.node.name` | string | `recommended`: if Kubernetes decoration is enabled | stable | The name of the Node. | node-1 |
 | `k8s.owner.name` | string | `conditionally_required`: if Kubernetes decoration is enabled and the pod has an owner | development | Name of the top-level Kubernetes owner (Deployment, StatefulSet, DaemonSet, CronJob, …) of the Pod OBI decorated the signal with. | frontend |
-| `k8s.pod.name` | string | `recommended`: if Kubernetes decoration is enabled | release_candidate | The name of the Pod. | opentelemetry-pod-autoconf |
-| `k8s.pod.start_time` | string | `recommended`: if Kubernetes decoration is enabled | release_candidate | The start timestamp of the Pod. | 2025-12-04T08:41:03Z |
-| `k8s.pod.uid` | string | `recommended`: if Kubernetes decoration is enabled | release_candidate | The UID of the Pod. | 275ecb36-5aa8-4c2a-9c47-d8bb681b9aff |
-| `k8s.replicaset.name` | string | `recommended`: if Kubernetes decoration is enabled and the pod's owner chain includes a ReplicaSet | release_candidate | The name of the ReplicaSet. | opentelemetry |
-| `k8s.statefulset.name` | string | `recommended`: if Kubernetes decoration is enabled and the pod's owner chain includes a StatefulSet | release_candidate | The name of the StatefulSet. | opentelemetry |
+| `k8s.pod.name` | string | `recommended`: if Kubernetes decoration is enabled | stable | The name of the Pod. | opentelemetry-pod-autoconf |
+| `k8s.pod.start_time` | string | `recommended`: if Kubernetes decoration is enabled | stable | The start timestamp of the Pod. | 2025-12-04T08:41:03Z |
+| `k8s.pod.uid` | string | `recommended`: if Kubernetes decoration is enabled | stable | The UID of the Pod. | 275ecb36-5aa8-4c2a-9c47-d8bb681b9aff |
+| `k8s.replicaset.name` | string | `recommended`: if Kubernetes decoration is enabled and the pod's owner chain includes a ReplicaSet | stable | The name of the ReplicaSet. | opentelemetry |
+| `k8s.statefulset.name` | string | `recommended`: if Kubernetes decoration is enabled and the pod's owner chain includes a StatefulSet | stable | The name of the StatefulSet. | opentelemetry |
 | `os.type` | enum | `required` | development | The operating system type. | windows; linux; darwin; freebsd; netbsd; openbsd; dragonflybsd; hpux; … |
 | `os.version` | string | `recommended`: if host metadata could be resolved | development | The version string of the operating system as defined in [Version Attributes](/docs/resource/README.md#version-attributes). | 14.2.1; 18.04.1 |
 | `service.instance.id` | string | `required` | stable | The string ID of the service instance. | 627cc493-f310-47de-96bd-71410b7dec09 |
@@ -2036,7 +2052,7 @@ OBI counterpart of `target.info` for the traces pipeline. Carries the resource a
 | `source` | string | `recommended` | development | Identifier of the vendor / SDK that produced the metric. OBI sets this to `obi`. Used by the spanmetrics and service-graph emissions to disambiguate from collector-contrib connector output. | obi |
 | `telemetry.distro.name` | string | `recommended` | stable | The name of the auto instrumentation agent or distribution, if used. | parts-unlimited-java |
 | `telemetry.distro.version` | string | `recommended` | stable | The version string of the auto instrumentation agent or distribution, if used. | 1.2.3 |
-| `telemetry.sdk.language` | enum | `required` | stable | The language of the telemetry SDK. | cpp; dotnet; erlang; go; java; nodejs; php; python; … |
+| `telemetry.sdk.language` | enum | `required` | stable | The language of the telemetry SDK. | cpp; dotnet; erlang; go; java; kotlin; nodejs; php; … |
 | `telemetry.sdk.name` | string | `required` | stable | The name of the telemetry SDK as defined above. | opentelemetry |
 | `telemetry.sdk.version` | string | `required` | stable | The version string of the telemetry SDK. | 1.2.3 |
 
@@ -2164,7 +2180,7 @@ Total number of spans observed, grouped by span name / kind / status (legacy nam
 | `span.kind` | enum | `required` | development | The span kind, mirrored from the originating span. | SPAN_KIND_SERVER; SPAN_KIND_CLIENT; SPAN_KIND_PRODUCER; SPAN_KIND_CONSUMER; SPAN_KIND_INTERNAL |
 | `span.name` | string | `required` | development | The span name (matches the OTLP span name field). | GET /api/users |
 | `status.code` | enum | `required` | development | The span status code, mirrored from the originating span. | STATUS_CODE_OK; STATUS_CODE_ERROR; STATUS_CODE_UNSET |
-| `telemetry.sdk.language` | enum | `required` | stable | The language of the telemetry SDK. | cpp; dotnet; erlang; go; java; nodejs; php; python; … |
+| `telemetry.sdk.language` | enum | `required` | stable | The language of the telemetry SDK. | cpp; dotnet; erlang; go; java; kotlin; nodejs; php; … |
 
 ## `traces_spanmetrics_latency`
 
@@ -2185,7 +2201,7 @@ Duration distribution for observed spans, grouped by span name / kind / status (
 | `span.kind` | enum | `required` | development | The span kind, mirrored from the originating span. | SPAN_KIND_SERVER; SPAN_KIND_CLIENT; SPAN_KIND_PRODUCER; SPAN_KIND_CONSUMER; SPAN_KIND_INTERNAL |
 | `span.name` | string | `required` | development | The span name (matches the OTLP span name field). | GET /api/users |
 | `status.code` | enum | `required` | development | The span status code, mirrored from the originating span. | STATUS_CODE_OK; STATUS_CODE_ERROR; STATUS_CODE_UNSET |
-| `telemetry.sdk.language` | enum | `required` | stable | The language of the telemetry SDK. | cpp; dotnet; erlang; go; java; nodejs; php; python; … |
+| `telemetry.sdk.language` | enum | `required` | stable | The language of the telemetry SDK. | cpp; dotnet; erlang; go; java; kotlin; nodejs; php; … |
 
 ## `traces_spanmetrics_response_size_total`
 
@@ -2206,7 +2222,7 @@ Total response size observed for spans, grouped by span name / kind / status (le
 | `span.kind` | enum | `required` | development | The span kind, mirrored from the originating span. | SPAN_KIND_SERVER; SPAN_KIND_CLIENT; SPAN_KIND_PRODUCER; SPAN_KIND_CONSUMER; SPAN_KIND_INTERNAL |
 | `span.name` | string | `required` | development | The span name (matches the OTLP span name field). | GET /api/users |
 | `status.code` | enum | `required` | development | The span status code, mirrored from the originating span. | STATUS_CODE_OK; STATUS_CODE_ERROR; STATUS_CODE_UNSET |
-| `telemetry.sdk.language` | enum | `required` | stable | The language of the telemetry SDK. | cpp; dotnet; erlang; go; java; nodejs; php; python; … |
+| `telemetry.sdk.language` | enum | `required` | stable | The language of the telemetry SDK. | cpp; dotnet; erlang; go; java; kotlin; nodejs; php; … |
 
 ## `traces_spanmetrics_size_total`
 
@@ -2227,4 +2243,16 @@ Total request size observed for spans, grouped by span name / kind / status (leg
 | `span.kind` | enum | `required` | development | The span kind, mirrored from the originating span. | SPAN_KIND_SERVER; SPAN_KIND_CLIENT; SPAN_KIND_PRODUCER; SPAN_KIND_CONSUMER; SPAN_KIND_INTERNAL |
 | `span.name` | string | `required` | development | The span name (matches the OTLP span name field). | GET /api/users |
 | `status.code` | enum | `required` | development | The span status code, mirrored from the originating span. | STATUS_CODE_OK; STATUS_CODE_ERROR; STATUS_CODE_UNSET |
-| `telemetry.sdk.language` | enum | `required` | stable | The language of the telemetry SDK. | cpp; dotnet; erlang; go; java; nodejs; php; python; … |
+| `telemetry.sdk.language` | enum | `required` | stable | The language of the telemetry SDK. | cpp; dotnet; erlang; go; java; kotlin; nodejs; php; … |
+
+## `v8js.memory.heap.limit`
+
+Total heap memory size pre-allocated for a heap space.
+
+| Instrument | Unit | Stability |
+| --- | --- | --- |
+| updowncounter | By | development |
+
+| Attribute | Type | Requirement level | Stability | Description | Examples |
+| --- | --- | --- | --- | --- | --- |
+| `v8js.heap.space.name` | enum | `required` | development | The name of the space type of heap memory. | new_space; old_space; code_space; map_space; large_object_space; read_only_space; shared_space; trusted_space; … |

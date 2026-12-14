@@ -528,7 +528,7 @@ func TestPrefetchedGoAutoSDKSpanContextOffsets(t *testing.T) {
 	track, err := offsets.Read(bytes.NewBufferString(prefetchedOffsets))
 	require.NoError(t, err)
 
-	for _, sdkVersion := range []string{"1.1.0", "1.2.1"} {
+	for _, sdkVersion := range []string{"1.1.0", "1.2.1", "1.2.2"} {
 		offset, found := track.Find(
 			"go.opentelemetry.io/auto/sdk.span",
 			"spanContext",
@@ -1075,7 +1075,8 @@ func TestEmbeddedSDKActivationEligibility(t *testing.T) {
 			}
 			offsets := FieldOffsets{}
 			setGoAutoSDKActivationSupport(offsets, modules, elfFile)
-			assert.Equal(t, semver.Compare(traceVersion, "v1.35.0") >= 0, offsets[EmbeddedSDKActivationSupported] == uint64(1))
+			wantEmbedded := semver.Compare(traceVersion, "v1.35.0") >= 0 && semver.Compare(traceVersion, "v1.47.0") <= 0
+			assert.Equal(t, wantEmbedded, offsets[EmbeddedSDKActivationSupported] == uint64(1))
 			assert.Equal(t, uint64(0), offsets[AutoSDKActivationSupported])
 			modules.sums["go.opentelemetry.io/otel/trace"] = "invalid"
 			setGoAutoSDKActivationSupport(offsets, modules, elfFile)

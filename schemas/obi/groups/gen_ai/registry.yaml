@@ -67,6 +67,14 @@ attributes:
           stability: development
           value: "groq"
           brief: '[Groq](https://groq.com/)'
+        - id: mistral
+          stability: development
+          value: "mistral"
+          brief: '[Mistral](https://mistral.ai/)'
+        - id: moonshot_ai
+          stability: development
+          value: "moonshot_ai"
+          brief: '[Moonshot AI](https://www.moonshot.ai/)'
         - id: mistral_ai
           stability: development
           value: "mistral_ai"
@@ -186,6 +194,17 @@ attributes:
       attribute for every other method.
     examples: ['chat', 'embeddings', 'response', 'conversation', 'invoke_model', 'rerank', 'execute_tool', '_OTHER']
 
+  - key: gen_ai.request.top_k
+    annotations:
+      obi:
+        upstream_deviation: OBI v1 keeps the double it exported before the GenAI convention changed this attribute to int.
+    type: double
+    stability: development
+    brief: >-
+      The top-K sampling setting for the GenAI request: restricts token
+      generation at each step to the K most likely next tokens.
+    examples: [40.0]
+
   - key: gen_ai.metadata
     annotations:
       obi:
@@ -226,6 +245,40 @@ attributes:
       OBI extension attribute, emitted on embedding spans until upstream
       semconv defines an official embedding input-count attribute.
 
+  # OBI retains the token dimensions and cache counts from its v1 registry.
+  - key: gen_ai.token.type
+    annotations:
+      obi:
+        upstream_deviation: OBI v1 distinguishes input and output on its combined token usage histogram.
+    stability: development
+    type:
+      members:
+        - id: input
+          value: "input"
+          stability: development
+          brief: Input tokens
+        - id: output
+          value: "output"
+          stability: development
+          brief: Output tokens
+    brief: The type of token being counted.
+  - key: gen_ai.usage.cache_creation.input_tokens
+    annotations:
+      obi:
+        upstream_deviation: OBI v1 retains the cache creation key for consumers that query it. GenAI now uses gen_ai.usage.cache_write.input_tokens.
+    stability: development
+    type: int
+    brief: The number of input tokens written to a provider-managed cache.
+
+  # Both dependencies define this key. A local definition disambiguates it.
+  - key: aws.bedrock.guardrail.id
+    type: string
+    brief: >
+      The unique identifier of the AWS Bedrock Guardrail.
+      A [guardrail](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails.html) helps safeguard and prevent unwanted behavior from model responses or user messages.
+    examples: ["sgi5gkybzqak"]
+    stability: development
+
 attribute_groups:
   # Overrides two `gen_ai.*` attributes:
   #
@@ -241,11 +294,9 @@ attribute_groups:
   #   One value is user-configured rather than detected:
   #   `payload_extraction.http.genai.openai_compatible.gateways[].provider`.
   #   It is free-form, so `openAICompatibleProviderName` in
-  #   pkg/appolly/app/request/span.go normalizes it onto this enum: a name with
-  #   no member below reports as `custom`, the same shape upstream gives
-  #   `http.request.method`, whose `_OTHER` absorbs methods the instrumentation
-  #   does not know. Adding a member here requires adding it to
-  #   `genAIProviderNames` too; a test asserts the two agree.
+  #   pkg/appolly/app/request/span.go preserves OBI v1's gateway names.
+  #   Newly introduced upstream providers still map to `custom` there.
+  #   Add new enum members to `genAIProviderNames` as well. A test checks both lists.
   # - `gen_ai.operation.name`: re-typed as a plain string. Upstream's note
   #   explicitly recommends system-specific operation names, and OBI emits the
   #   provider's own vocabulary ('invoke_model' for Bedrock,
