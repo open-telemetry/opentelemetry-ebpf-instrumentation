@@ -187,9 +187,9 @@ func (t *TCPIoTotals) sweepDirection(
 	}, total-last.total))
 }
 
-// Deltas can exceed the uint32 byte count exposed by the public stats queue.
-// Split them lazily so close events do not allocate a slice for the full delta.
-// Exporters add the chunks, which retain the connection attributes, direction, and role.
+// tcpIoStats splits a 64-bit byte delta into records with uint32 byte counts.
+// Lazy iteration avoids allocating all chunks before forwarding a close event.
+// Each chunk keeps the same metadata so exporters add it to the same counter.
 // A zero delta returns nil; callers must skip iteration in that case.
 func tcpIoStats(stat ebpf.Stat, bytes uint64) iter.Seq[*ebpf.Stat] {
 	if bytes == 0 {

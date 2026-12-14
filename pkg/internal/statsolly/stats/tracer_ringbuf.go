@@ -38,8 +38,8 @@ type RingBufTracer struct {
 // NewRingBufTracer exports the tcp io close events through ioTotals, which the TCPIoSweeper
 // shares, so the bytes a sweep already exported are not exported again.
 func NewRingBufTracer(statsMap *ciliumebpf.Map, cfg *config.EBPFTracer, shutdownTimeout time.Duration, ioTotals *TCPIoTotals) *RingBufTracer {
-	// Close events can require several records with uint32 byte counts. Consume
-	// them lazily while keeping the public stats queue's element type unchanged.
+	// Close events can require several records with uint32 byte counts.
+	// The sequence keeps expansion lazy without changing the public queue type.
 	parse := func(_ context.Context, record *ringbuf.Record) (iter.Seq[*ebpf.Stat], bool, error) {
 		return parseStat(ioTotals, record)
 	}

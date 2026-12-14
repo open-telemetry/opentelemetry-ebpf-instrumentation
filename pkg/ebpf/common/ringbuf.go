@@ -228,7 +228,8 @@ func ignoreContext[T any](parse RecordParserFunc[T]) ContextRecordParserFunc[T] 
 	}
 }
 
-// Yield directly so single-item parsers do not allocate an iterator per record.
+// singleItemParser adapts a single-item parser to the forwarder's callback contract.
+// Calling yield directly avoids allocating an iterator for every parsed record.
 func singleItemParser[T any](parse ContextRecordParserFunc[T]) recordSequenceParser[T] {
 	return func(ctx context.Context, record *ringbuf.Record, yield func(T) bool) error {
 		item, ignore, err := parse(ctx, record)
@@ -240,8 +241,8 @@ func singleItemParser[T any](parse ContextRecordParserFunc[T]) recordSequencePar
 	}
 }
 
-// Pass the loop's yield callback through so shutdown can stop a sequence without
-// first collecting its items into a slice.
+// sequenceParser adapts a sequence parser to the forwarder's callback contract.
+// It forwards yield directly, so shutdown can stop iteration without buffering.
 func sequenceParser[T any](parse ContextRecordParserFunc[iter.Seq[T]]) recordSequenceParser[T] {
 	return func(ctx context.Context, record *ringbuf.Record, yield func(T) bool) error {
 		items, ignore, err := parse(ctx, record)
@@ -452,7 +453,8 @@ func (rbf *ringBufForwarder[T]) parserLoop(
 ) {
 	pending := make([]int, 0, cap(workIdx))
 	parsed := make([]T, 0, cap(workIdx))
-	// Flush while consuming a sequence so one record cannot grow parsed without bound.
+	// Incremental flushing bounds the staging buffer even when a single record
+	// expands into many output items.
 	yield := func(item T) bool {
 		if ctx.Err() != nil {
 			return false
