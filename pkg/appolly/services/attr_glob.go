@@ -10,6 +10,7 @@ import (
 	"github.com/gobwas/glob"
 	"github.com/invopop/jsonschema"
 	orderedmap "github.com/wk8/go-ordered-map/v2"
+	"gopkg.in/yaml.v3"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app"
 	"go.opentelemetry.io/obi/pkg/export/otel/perapp"
@@ -155,16 +156,6 @@ func NewGlob(pattern string) GlobAttr {
 	return GlobAttr{str: pattern, glob: glob.MustCompile(pattern)}
 }
 
-// CompileGlob is like [NewGlob], but returns an error instead of panicking
-// when the pattern is invalid.
-func CompileGlob(pattern string) (GlobAttr, error) {
-	compiled, err := glob.Compile(pattern)
-	if err != nil {
-		return GlobAttr{}, fmt.Errorf("invalid glob pattern %q: %w", pattern, err)
-	}
-	return GlobAttr{str: pattern, glob: compiled}, nil
-}
-
 // IsSet reports whether p holds a compiled glob. A zero or unset GlobAttr has
 // no compiled matcher, so IsSet returns false and MatchString accepts every
 // input. This is different from a glob compiled from an empty pattern, which
@@ -173,21 +164,20 @@ func (p *GlobAttr) IsSet() bool {
 	return p.glob != nil
 }
 
-func (p *GlobAttr) UnmarshalYAML(unmarshal func(any) error) error {
-	var pattern string
-	if err := unmarshal(&pattern); err != nil {
-		return fmt.Errorf("GlobAttr: %w", err)
+func (p *GlobAttr) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind != yaml.ScalarNode {
+		return fmt.Errorf("GlobAttr: unexpected YAML node kind %d", value.Kind)
 	}
-	if len(pattern) == 0 {
+	if len(value.Value) == 0 {
 		p.glob = nil
 		return nil
 	}
 
-	re, err := glob.Compile(pattern)
+	re, err := glob.Compile(value.Value)
 	if err != nil {
-		return fmt.Errorf("invalid glob pattern %q: %w", pattern, err)
+		return fmt.Errorf("invalid regular expression in node %s: %w", value.Tag, err)
 	}
-	p.str = pattern
+	p.str = value.Value
 	p.glob = re
 	return nil
 }
