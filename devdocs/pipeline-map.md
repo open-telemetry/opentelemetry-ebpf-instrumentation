@@ -113,11 +113,12 @@ flowchart TD
     RDNS(Reverse DNS):::optional --> GeoIP
     GeoIP(Geo IP Provider):::optional --> CIDRS
     CIDRS(CIDRs<br/>redecorator):::optional --> FLTR
-    FLTR(Attributes<br/>filter):::optional --> OTEL(OpenTelemetry<br/>metrics<br/>export):::optional
-    FLTR --> PROM(Prometheus<br/>metrics<br/>export):::optional
-    FLTR --> StatPrinter(Stat Printer):::optional
-    FLTR --> LEGACY(Legacy record<br/>adapter):::optional
-    LEGACY --> CUSTOM(Custom export<br/>queue):::optional
+    FLTR(Attributes<br/>filter):::optional --> COMPAT(Export record<br/>adapter)
+    COMPAT --> OUT(Shared export<br/>queue)
+    OUT --> OTEL(OpenTelemetry<br/>metrics<br/>export):::optional
+    OUT --> PROM(Prometheus<br/>metrics<br/>export):::optional
+    OUT --> StatPrinter(Stat Printer):::optional
+    OUT --> CUSTOM(Custom stat<br/>exporter):::optional
 ```
 
 ## GPU device metrics pipeline

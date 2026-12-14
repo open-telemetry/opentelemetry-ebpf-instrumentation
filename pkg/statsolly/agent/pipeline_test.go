@@ -5,6 +5,7 @@ package agent
 
 import (
 	"context"
+	"math"
 	"net"
 	"testing"
 	"time"
@@ -164,7 +165,7 @@ func TestCIDRAttributes(t *testing.T) {
 	ringBuf, promURL := startIoPipeline(t, attributes.GroupStatsCIDR, &obi.Config{Stats: obi.StatsConfig{CIDRs: cidr.Definitions{
 		{CIDR: "0.0.0.0/0", Name: "external"},
 		{CIDR: "10.0.0.0/8", Name: "internal"},
-	}}})
+	}}}, nil)
 
 	ringBuf <- []*ebpf.Record{
 		fakeIoRecordWithAddrs("10.0.0.5", "140.82.112.3", 1500),
@@ -193,7 +194,7 @@ func TestGeoIPAttributes(t *testing.T) {
 		},
 		CacheLen: 16,
 		CacheTTL: time.Hour,
-	}}})
+	}}}, nil)
 
 	ringBuf <- []*ebpf.Record{
 		fakeIoRecordWithAddrs("10.0.0.5", "216.160.83.57", 5<<30),
@@ -215,7 +216,7 @@ func TestDstNamesLimit(t *testing.T) {
 		Select: attributes.Selection{
 			attributes.StatTCPIo.Section: attributes.InclusionLists{Include: []string{"src.name", "dst.name"}},
 		},
-	}})
+	}}, nil)
 
 	ringBuf <- []*ebpf.Record{
 		fakeIoRecordWithAddrs("10.0.0.5", "10.0.0.9", 700),
@@ -232,7 +233,56 @@ func TestDstNamesLimit(t *testing.T) {
 	}, timeout, 100*time.Millisecond)
 }
 
-func startIoPipeline(t *testing.T, groups attributes.AttrGroups, cfg *obi.Config) (chan<- []*ebpf.Record, string) {
+func TestSharedStatsExportQueuePreservesLargeDelta(t *testing.T) {
+	for _, name := range []string{"default", "override"} {
+		t.Run(name, func(t *testing.T) {
+			var queue *msg.Queue[[]*ebpf.Stat]
+			var exported <-chan []*ebpf.Stat
+			if name == "override" {
+				queue = msg.NewQueue[[]*ebpf.Stat](msg.ChannelBufferLen(3))
+				exported = queue.Subscribe()
+			}
+			ringBuf, promURL := startIoPipeline(t, 0, &obi.Config{}, queue)
+			defer close(ringBuf)
+			record := fakeIoRecordWithAddrs("10.0.0.5", "10.0.0.9", 5<<30)
+			record.TCPIo.Role = uint8(ebpf.CodeRoleClient)
+			ringBuf <- []*ebpf.Record{record}
+
+			want := float64(5 << 30)
+			if exported != nil {
+				var chunks []*ebpf.Stat
+				for range 2 {
+					chunks = append(chunks, testutil.ReadChannel(t, exported, timeout)...)
+				}
+				require.Len(t, chunks, 2)
+				assert.Equal(t, uint32(math.MaxUint32), chunks[0].TCPIo.Bytes)
+				assert.Equal(t, uint32((5<<30)-math.MaxUint32), chunks[1].TCPIo.Bytes)
+				for _, chunk := range chunks {
+					assert.Equal(t, record.CommonAttrs, chunk.CommonAttrs)
+					assert.Equal(t, record.TCPIo.Role, chunk.TCPIo.Role)
+					assert.Equal(t, record.TCPIo.Direction, chunk.TCPIo.Direction)
+				}
+
+				// The supplied queue remains the input to the built-in exporters.
+				injected := *chunks[0]
+				io := *injected.TCPIo
+				io.Bytes = 7
+				injected.TCPIo = &io
+				queue.SendCtx(t.Context(), []*ebpf.Stat{&injected})
+				want += float64(io.Bytes)
+			}
+			require.EventuallyWithT(t, func(ct *assert.CollectT) {
+				metrics := scrapeIo(ct, promURL)
+				require.Len(ct, metrics, 1)
+				assert.InDelta(ct, want, metrics[0].Value, 0.001)
+			}, timeout, 10*time.Millisecond)
+		})
+	}
+}
+
+func startIoPipeline(t *testing.T, groups attributes.AttrGroups, cfg *obi.Config,
+	override *msg.Queue[[]*ebpf.Stat],
+) (chan<- []*ebpf.Record, string) {
 	ctx := t.Context()
 	promServer := testutil.NewPrometheusServer(t)
 
@@ -245,8 +295,9 @@ func startIoPipeline(t *testing.T, groups attributes.AttrGroups, cfg *obi.Config
 	stats := Stats{
 		agentIP: net.ParseIP("1.2.3.4"),
 		ctxInfo: &global.ContextInfo{
-			Prometheus:            promServer.Manager,
-			MetricAttributeGroups: groups,
+			Prometheus:               promServer.Manager,
+			MetricAttributeGroups:    groups,
+			OverrideStatsExportQueue: override,
 		},
 		cfg: cfg,
 	}
@@ -256,6 +307,7 @@ func startIoPipeline(t *testing.T, groups attributes.AttrGroups, cfg *obi.Config
 	t.Cleanup(func() { newRingBufTracer = origRingBufTracer })
 	newRingBufTracer = func(_ *Stats, out *msg.Queue[[]*ebpf.Record]) swarm.RunFunc {
 		return func(ctx context.Context) {
+			defer out.MarkCloseable()
 			for i := range ringBuf {
 				out.SendCtx(ctx, i)
 			}

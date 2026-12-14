@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"time"
 
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/sdk/instrumentation"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
 	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
@@ -28,7 +30,7 @@ import (
 	instrument "go.opentelemetry.io/obi/pkg/export/otel/metric/api/metric"
 	"go.opentelemetry.io/obi/pkg/export/otel/otelcfg"
 	"go.opentelemetry.io/obi/pkg/export/otel/perapp"
-	otelinternal "go.opentelemetry.io/obi/pkg/internal/export/otel"
+	"go.opentelemetry.io/obi/pkg/internal/shutdown"
 	"go.opentelemetry.io/obi/pkg/metadata"
 	"go.opentelemetry.io/obi/pkg/pipe/global"
 	"go.opentelemetry.io/obi/pkg/pipe/msg"
@@ -987,12 +989,16 @@ func (mr *MetricsReporter) isExponentialAggregation() bool {
 	return false
 }
 
+// shutdownTimeout bounds the final collection/export. It matches the default
+// export timeout the SDK PeriodicReader applies when the caller sets no deadline.
+const shutdownTimeout = 30 * time.Second
+
 // shutdownContext returns a context for a reporter's final collection/export.
 // On the normal shutdown path ctx.Done() is what exits the reporter, so its context is
 // already canceled and would abort the flush; the returned context is detached from
 // it and bounded by the remaining shutdown budget instead.
 func shutdownContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	return otelinternal.ShutdownContext(ctx)
+	return shutdown.Bounded(ctx, shutdownTimeout)
 }
 
 func waitWithin(ctx context.Context, wg *sync.WaitGroup) {
@@ -1042,7 +1048,10 @@ func (mr *MetricsReporter) close() {
 }
 
 func obiMeterOptions() []instrument.MeterOption {
-	return otelinternal.MeterOptions()
+	return []instrument.MeterOption{
+		instrument.WithInstrumentationVersion(attr.TelemetryDistroVersion()),
+		instrument.WithSchemaURL(attr.OBISchemaURL),
+	}
 }
 
 // sharedExporter wraps an sdkmetric.Exporter so that Shutdown is a no-op.
@@ -1055,13 +1064,23 @@ type sharedExporter struct{ sdkmetric.Exporter }
 func (sharedExporter) Shutdown(_ context.Context) error { return nil }
 
 func releaseExporterOnError(ctx context.Context, exporter sdkmetric.Exporter, err *error) {
-	otelinternal.ReleaseExporterOnError(ctx, exporter, err)
+	if *err != nil {
+		_ = exporter.Shutdown(ctx)
+	}
 }
 
 // instrumentMetricsExporter checks whether the context is configured to report internal metrics and,
 // in this case, wraps the passed metrics exporter inside an instrumented exporter
 func instrumentMetricsExporter(internalMetrics imetrics.Reporter, in sdkmetric.Exporter) sdkmetric.Exporter {
-	return otelinternal.InstrumentMetricsExporter(internalMetrics, in)
+	// avoid wrapping the instrumented exporter if we don't have
+	// internal instrumentation (NoopReporter)
+	if internalMetrics == nil || imetrics.IsBuiltinNoopReporter(internalMetrics) {
+		return in
+	}
+	return &instrumentedMetricsExporter{
+		Exporter: in,
+		internal: internalMetrics,
+	}
 }
 
 func (mr *MetricsReporter) otelHistogramConfig(
@@ -1072,7 +1091,31 @@ func (mr *MetricsReporter) otelHistogramConfig(
 }
 
 func newHistogramView(metricName, scopeName string, buckets []float64, isExponential bool, expCfg otelcfg.ExponentialHistogramConfig) metric.View {
-	return otelinternal.NewHistogramView(metricName, scopeName, buckets, isExponential, expCfg)
+	if isExponential {
+		return metric.NewView(
+			metric.Instrument{
+				Name:  metricName,
+				Scope: instrumentation.Scope{Name: scopeName},
+			},
+			metric.Stream{
+				Name: metricName,
+				Aggregation: sdkmetric.AggregationBase2ExponentialHistogram{
+					MaxScale: expCfg.MaxScale,
+					MaxSize:  expCfg.MaxSize,
+				},
+			})
+	}
+	return metric.NewView(
+		metric.Instrument{
+			Name:  metricName,
+			Scope: instrumentation.Scope{Name: scopeName},
+		},
+		metric.Stream{
+			Name: metricName,
+			Aggregation: sdkmetric.AggregationExplicitBucketHistogram{
+				Boundaries: buckets,
+			},
+		})
 }
 
 func (mr *MetricsReporter) tracesResourceAttributes(service *svc.Attrs) attribute.Set {

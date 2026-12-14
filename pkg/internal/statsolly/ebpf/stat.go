@@ -104,11 +104,11 @@ const (
 type Stat statFields[TCPIo]
 
 // Record carries full-width TCP byte deltas through the stats pipeline. Stat
-// retains the released layout for consumers of the external export queue.
+// retains the released layout for existing exporters and custom queue consumers.
 type Record statFields[TCPIo64]
 
 // statFields keeps the two layouts identical except for their TCP IO payloads.
-// New fields also need attribute getters and legacy record conversions.
+// New fields also need attribute getters and the export record conversion.
 type statFields[IO any] struct {
 	Type                    StatType                 `json:"type"`
 	TCPRtt                  *TCPRtt                  `json:"-"`

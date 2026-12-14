@@ -114,7 +114,7 @@ func (c *dotnetRuntimeMetricsCollector) delete(values []string) {
 		c.collections.DeleteLabelValues(labels...)
 	}
 	// Series outlive process baselines, so find them in the exporter cache.
-	for _, entry := range c.exceptions.cache().Entries() {
+	for _, entry := range c.exceptions.entries.All() {
 		if slices.Equal(entry.LabelVals[:len(entry.LabelVals)-1], labels[:len(labels)-1]) {
 			c.exceptions.DeleteLabelValues(entry.LabelVals...)
 		}

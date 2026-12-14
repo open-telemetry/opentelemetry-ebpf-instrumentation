@@ -7,9 +7,9 @@ import (
 	"context"
 
 	"go.opentelemetry.io/obi/pkg/export/attributes"
+	"go.opentelemetry.io/obi/pkg/export/otel"
+	"go.opentelemetry.io/obi/pkg/export/prom"
 	"go.opentelemetry.io/obi/pkg/filter"
-	"go.opentelemetry.io/obi/pkg/internal/export/otel"
-	"go.opentelemetry.io/obi/pkg/internal/export/prom"
 	msgh "go.opentelemetry.io/obi/pkg/internal/helpers/msg"
 	"go.opentelemetry.io/obi/pkg/internal/pipe"
 	"go.opentelemetry.io/obi/pkg/internal/pipe/cidr"
@@ -95,10 +95,12 @@ func (s *Stats) buildPipeline(ctx, readerCtx context.Context) (*swarm.Runner, er
 	filteredStats := msgh.QueueFromConfig[[]*ebpf.Record](s.cfg, s.ctxInfo.Metrics, "filteredStats")
 	swi.Add(filter.ByAttribute(s.cfg.Filters.Stats, nil, selectorCfg.ExtraGroupAttributesCfg, ebpf.RecordStringGetters, dynamicFilteredStats, filteredStats),
 		swarm.WithID("AttributeFilter"))
-	if legacy := s.ctxInfo.OverrideStatsExportQueue; legacy != nil {
-		swi.Add(swarm.DirectInstance(forwardLegacyStats(readerCtx, s.cfg.ShutdownTimeout,
-			s.cfg.EBPF.BatchLength, filteredStats, legacy)), swarm.WithID("LegacyStatsExport"))
+	exportedStats := s.ctxInfo.OverrideStatsExportQueue
+	if exportedStats == nil {
+		exportedStats = msgh.QueueFromConfig[[]*ebpf.Stat](s.cfg, s.ctxInfo.Metrics, "statsExport")
 	}
+	swi.Add(swarm.DirectInstance(forwardLegacyStats(readerCtx, s.cfg.ShutdownTimeout,
+		s.cfg.EBPF.BatchLength, filteredStats, exportedStats)), swarm.WithID("StatsExportAdapter"))
 
 	// Terminal nodes export the stats record information out of the pipeline: OTEL, Prom and printer.
 	// Not all the nodes are mandatory here. Is the responsibility of each Provider function to decide
@@ -108,22 +110,16 @@ func (s *Stats) buildPipeline(ctx, readerCtx context.Context) (*swarm.Runner, er
 		SelectorCfg:       selectorCfg,
 		CommonCfg:         &s.cfg.Metrics,
 		DstNamesPerSource: s.cfg.Attributes.DstNamesPerSource,
-	}, filteredStats), swarm.WithID("OTelExporter"))
+	}, exportedStats), swarm.WithID("OTelExporter"))
 
 	swi.Add(prom.StatsPrometheusEndpoint(s.ctxInfo, &prom.StatsPrometheusConfig{
-		Config: &prom.PrometheusConfig{
-			Port:            s.cfg.Prometheus.Port,
-			Path:            s.cfg.Prometheus.Path,
-			TTL:             s.cfg.Prometheus.TTL,
-			Buckets:         s.cfg.Prometheus.Buckets,
-			NativeHistogram: prom.NativeHistogramConfig(s.cfg.Prometheus.NativeHistogram),
-		},
+		Config:            &s.cfg.Prometheus,
 		SelectorCfg:       selectorCfg,
 		CommonCfg:         &s.cfg.Metrics,
 		DstNamesPerSource: s.cfg.Attributes.DstNamesPerSource,
-	}, filteredStats), swarm.WithID("PrometheusExporter"))
+	}, exportedStats), swarm.WithID("PrometheusExporter"))
 
-	swi.Add(swarm.DirectInstance(export.StatPrinterProvider(s.cfg.Stats.Print, filteredStats)),
+	swi.Add(swarm.DirectInstance(export.StatPrinterProvider(s.cfg.Stats.Print, exportedStats)),
 		swarm.WithID("StatPrinter"))
 
 	return swi.Instance(ctx)

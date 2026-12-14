@@ -14,7 +14,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/pipe/swarm"
 )
 
-func StatPrinterProvider(enabled bool, input *msg.Queue[[]*ebpf.Record]) swarm.RunFunc {
+func StatPrinterProvider(enabled bool, input *msg.Queue[[]*ebpf.Stat]) swarm.RunFunc {
 	if !enabled {
 		// just return a no-op
 		return func(_ context.Context) {}
@@ -30,7 +30,7 @@ func StatPrinterProvider(enabled bool, input *msg.Queue[[]*ebpf.Record]) swarm.R
 	}
 }
 
-func printStat(s *ebpf.Record) {
+func printStat(s *ebpf.Stat) {
 	sb := strings.Builder{}
 	sb.WriteString("ip=")
 	sb.WriteString(s.CommonAttrs.OBIIP)

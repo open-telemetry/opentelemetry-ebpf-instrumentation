@@ -15,7 +15,7 @@ import (
 )
 
 func TestLegacyStatsPreservesBytesAndMetadata(t *testing.T) {
-	for _, bytes := range []uint64{0, math.MaxUint32, math.MaxUint32 + 1, 5 << 30, 2 * math.MaxUint32} {
+	for _, bytes := range []uint64{0, 1, math.MaxUint32 - 1, math.MaxUint32, math.MaxUint32 + 1, 5 << 30, 2*math.MaxUint32 + 1} {
 		record := &Record{
 			Type:  StatTypeTCPIo,
 			TCPIo: &TCPIo64{Direction: uint8(CodeDirectionTransmit), Role: uint8(CodeRoleClient), Bytes: bytes},
@@ -51,22 +51,23 @@ func TestLegacyStatsStopsLargeExpansion(t *testing.T) {
 	t.Fatal("missing TCP IO record")
 }
 
-func TestLegacyRecordsPreserveOtherPayloads(t *testing.T) {
-	stats := []*Stat{
-		{Type: StatTypeTCPIo, TCPIo: &TCPIo{Bytes: math.MaxUint32, Direction: uint8(CodeDirectionReceive), Role: uint8(CodeRoleClient)}},
+func TestLegacyStatsPreservesOtherPayloads(t *testing.T) {
+	records := []*Record{
 		{Type: StatTypeTCPRtt, TCPRtt: &TCPRtt{SrttUs: 123, Role: uint8(CodeRoleClient)}},
 		{Type: StatTypeTCPFailedConnection, TCPFailedConnection: &TCPFailedConnection{Reason: uint8(CodeTimedOut)}},
 		{Type: StatTypeTCPSuccessfulConnection, TCPSuccessfulConnection: &TCPSuccessfulConnection{Role: uint8(CodeRoleServer)}},
 		{Type: StatTypeTCPRetransmit, TCPRetransmit: true},
 		{Type: StatTypeTCPReset, TCPReset: &TCPReset{Direction: uint8(CodeDirectionReceive), Cause: uint8(CodeResetCauseTimeout)}},
 	}
-	in := make(chan []*Stat, 1)
-	in <- stats
-	close(in)
-	for records := range LegacyRecordBatches(in) {
-		require.Len(t, records, len(stats))
-		for i, record := range records {
-			assert.Equal(t, []*Stat{stats[i]}, slices.Collect(LegacyStats(record)))
-		}
+	for _, record := range records {
+		stats := slices.Collect(LegacyStats(record))
+		require.Len(t, stats, 1)
+		assert.Equal(t, record.Type, stats[0].Type)
+		assert.Equal(t, record.TCPRtt, stats[0].TCPRtt)
+		assert.Equal(t, record.TCPFailedConnection, stats[0].TCPFailedConnection)
+		assert.Equal(t, record.TCPSuccessfulConnection, stats[0].TCPSuccessfulConnection)
+		assert.Equal(t, record.TCPRetransmit, stats[0].TCPRetransmit)
+		assert.Equal(t, record.TCPReset, stats[0].TCPReset)
+		assert.Nil(t, stats[0].TCPIo)
 	}
 }

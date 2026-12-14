@@ -7,11 +7,14 @@ import (
 	"context"
 	"math"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.opentelemetry.io/obi/pkg/internal/ebpf/tracefs"
+	"go.opentelemetry.io/obi/pkg/internal/shutdown"
 	"go.opentelemetry.io/obi/pkg/internal/statsolly/ebpf"
 	"go.opentelemetry.io/obi/pkg/pipe/msg"
 )
@@ -41,25 +44,30 @@ func TestLegacyExportBoundsBatchesAndPreservesRecords(t *testing.T) {
 	assert.Equal(t, uint64(2*math.MaxUint32+1), record.TCPIo.Bytes)
 }
 
-func TestLegacyExportStopsExpansionAndDrainsInputOnShutdown(t *testing.T) {
-	input := msg.NewQueue[[]*ebpf.Record](msg.ChannelBufferLen(2))
-	output := msg.NewQueue[[]*ebpf.Stat](msg.ChannelBufferLen(0))
-	output.Subscribe()
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	run := forwardLegacyStats(ctx, 100*time.Millisecond, 2, input, output)
-	input.SendCtx(t.Context(), []*ebpf.Record{fakeIoRecord(1234, 443, 0, math.MaxUint64)})
-	input.SendCtx(t.Context(), []*ebpf.Record{fakeRetransmitRecord(1234, 443)})
-	input.MarkCloseable()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		run(t.Context())
-	}()
-	cancel()
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("legacy conversion exceeded its shutdown budget")
-	}
+func TestLegacyExportReservesFlushTimeAndDrainsInputOnShutdown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		input := msg.NewQueue[[]*ebpf.Record](msg.ChannelBufferLen(2))
+		output := msg.NewQueue[[]*ebpf.Stat](msg.ChannelBufferLen(0))
+		exported := output.Subscribe()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		const shutdownTimeout = 8 * time.Second
+		run := forwardLegacyStats(ctx, shutdownTimeout, 2, input, output)
+		input.SendCtx(t.Context(), []*ebpf.Record{fakeIoRecord(1234, 443, 0, math.MaxUint64)})
+		input.SendCtx(t.Context(), []*ebpf.Record{fakeRetransmitRecord(1234, 443)})
+		input.MarkCloseable()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			run(t.Context())
+		}()
+		synctest.Wait()
+		start := time.Now()
+		cancel()
+		<-done
+		remaining := shutdown.ExportBudget(tracefs.EffectiveShutdownTimeout(shutdownTimeout)) - time.Since(start)
+		assert.Equal(t, shutdown.DrainTimeout(shutdownTimeout), remaining)
+		_, open := <-exported
+		assert.False(t, open, "the shared export queue must close after input is drained")
+	})
 }

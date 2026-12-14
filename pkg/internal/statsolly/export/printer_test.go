@@ -15,7 +15,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/internal/statsolly/ebpf"
 )
 
-func capturePrintStat(s *ebpf.Record) string {
+func capturePrintStat(s *ebpf.Stat) string {
 	r, w, _ := os.Pipe()
 	old := os.Stdout
 	os.Stdout = w
@@ -36,7 +36,7 @@ func ipv4Addr(ip string) pipe.IPAddr {
 }
 
 func TestPrintStat_TCPRtt(t *testing.T) {
-	s := &ebpf.Record{
+	s := &ebpf.Stat{
 		Type: ebpf.StatTypeTCPRtt,
 		TCPRtt: &ebpf.TCPRtt{
 			SrttUs: 42,
@@ -71,7 +71,7 @@ func TestPrintStat_TCPRtt(t *testing.T) {
 }
 
 func TestPrintStat_WithMetadata(t *testing.T) {
-	s := &ebpf.Record{
+	s := &ebpf.Stat{
 		Type:   ebpf.StatTypeTCPRtt,
 		TCPRtt: &ebpf.TCPRtt{SrttUs: 10},
 		CommonAttrs: pipe.CommonAttrs{
@@ -92,7 +92,7 @@ func TestPrintStat_WithMetadata(t *testing.T) {
 }
 
 func TestPrintStat_NoTCPRtt(t *testing.T) {
-	s := &ebpf.Record{
+	s := &ebpf.Stat{
 		CommonAttrs: pipe.CommonAttrs{
 			OBIIP:   "1.2.3.4",
 			SrcName: "a",
@@ -111,7 +111,7 @@ func TestPrintStat_NoTCPRtt(t *testing.T) {
 }
 
 func TestPrintStat_ZeroIPAddrs(t *testing.T) {
-	s := &ebpf.Record{
+	s := &ebpf.Stat{
 		CommonAttrs: pipe.CommonAttrs{
 			SrcAddr: pipe.IPAddr{}, // zero
 			DstAddr: pipe.IPAddr{}, // zero
@@ -131,7 +131,7 @@ func TestPrintStat_IPv6(t *testing.T) {
 	var addr pipe.IPAddr
 	copy(addr[:], parsed.To16())
 
-	s := &ebpf.Record{
+	s := &ebpf.Stat{
 		CommonAttrs: pipe.CommonAttrs{
 			SrcAddr: addr,
 		},

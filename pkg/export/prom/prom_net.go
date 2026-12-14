@@ -7,13 +7,14 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/prometheus/client_golang/prometheus"
 
 	"go.opentelemetry.io/obi/pkg/export/attributes"
+	attr "go.opentelemetry.io/obi/pkg/export/attributes/names"
 	"go.opentelemetry.io/obi/pkg/export/connector"
 	"go.opentelemetry.io/obi/pkg/export/otel/perapp"
-	prominternal "go.opentelemetry.io/obi/pkg/internal/export/prom"
 	"go.opentelemetry.io/obi/pkg/internal/netolly/ebpf"
 	"go.opentelemetry.io/obi/pkg/internal/pipe"
 	"go.opentelemetry.io/obi/pkg/internal/pipe/dstlimit"
@@ -168,7 +169,9 @@ func (r *netMetricsReporter) collectMetrics(_ context.Context) {
 
 // reportsDstName returns whether a metric with these labels reports the destination name.
 func reportsDstName[T any](labels []attributes.Field[T, string]) bool {
-	return prominternal.ReportsDstName(labels)
+	return slices.ContainsFunc(labels, func(label attributes.Field[T, string]) bool {
+		return label.ExposedName == attr.DstName.Prom()
+	})
 }
 
 func (r *netMetricsReporter) observeFlowBytes(flow *ebpf.Record) bool {

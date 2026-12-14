@@ -26,7 +26,7 @@ func TestExpirerDeleteLabelValues(t *testing.T) {
 
 	expirer.DeleteLabelValues("orders")
 	assert.Nil(t, gatheredMetric(t, registry, "expirer_delete_test", map[string]string{"service": "orders"}))
-	assert.Empty(t, expirer.cache().Entries())
+	assert.Empty(t, expirer.entries.All())
 }
 
 func TestExpirerDistinctServiceLabelsWithColons(t *testing.T) {

@@ -14,16 +14,18 @@ import (
 	"go.opentelemetry.io/obi/pkg/pipe/swarm"
 )
 
-// forwardLegacyStats narrows only the external queue's copy of each filtered
-// record. Expansion is bounded by the batch size and the shutdown export budget.
+// forwardLegacyStats converts filtered records for the shared export queue.
+// It bounds large TCP IO deltas by the batch size and shutdown drain deadline.
 func forwardLegacyStats(readerCtx context.Context, shutdownTimeout time.Duration, batchLength int,
 	input *msg.Queue[[]*ebpf.Record], output *msg.Queue[[]*ebpf.Stat],
 ) swarm.RunFunc {
-	in := input.Subscribe(msg.SubscriberName("LegacyStatsExport"))
+	in := input.Subscribe(msg.SubscriberName("StatsExportAdapter"))
 	return func(ctx context.Context) {
 		defer output.MarkCloseable()
-		drainCtx, cancel := shutdown.DrainContext(readerCtx,
-			shutdown.ExportBudget(tracefs.EffectiveShutdownTimeout(shutdownTimeout)))
+		// Leave one drain interval for exporters to flush after conversion stops.
+		drainTimeout := shutdown.ExportBudget(tracefs.EffectiveShutdownTimeout(shutdownTimeout)) -
+			shutdown.DrainTimeout(shutdownTimeout)
+		drainCtx, cancel := shutdown.DrainContext(readerCtx, drainTimeout)
 		defer cancel()
 		stop := context.AfterFunc(ctx, cancel)
 		defer stop()
