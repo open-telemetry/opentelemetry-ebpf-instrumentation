@@ -319,7 +319,39 @@ func TestDirectionalRoutesPerServiceOverrides(t *testing.T) {
 	assert.Equal(t, "/service/{id}", spans[0].Route)
 	assert.Empty(t, spans[1].Route)
 	assert.Equal(t, "/outgoing/123", spans[2].Route)
-	assert.Equal(t, "/harvested/{id}", spans[3].Route)
+	assert.Equal(t, "/harvested/123", spans[3].Route)
+}
+
+func TestHarvestedRoutesOnlyApplyToServerSpans(t *testing.T) {
+	service := svc.Attrs{HarvestedRouteMatcher: route.NewMatcher([]string{"/harvested/{id}"})}
+	heuristic := services.RoutePolicy{Unmatch: services.UnmatchHeuristic, WildcardChar: "*"}
+
+	for name, config := range map[string]*RoutesConfig{
+		"legacy": {Unmatch: UnmatchHeuristic, WildcardChar: "*"},
+		"directional": {Directional: &services.DirectionalRoutePolicies{
+			Incoming: heuristic,
+			Outgoing: heuristic,
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			input := msg.NewQueue[[]request.Span](msg.ChannelBufferLen(10))
+			output := msg.NewQueue[[]request.Span](msg.ChannelBufferLen(10))
+			router, err := RoutesProvider(config, input, output)(t.Context())
+			require.NoError(t, err)
+			out := output.Subscribe()
+			defer input.Close()
+			go router(t.Context())
+
+			input.Send([]request.Span{
+				{Type: request.EventTypeHTTP, Path: "/harvested/123", Service: service},
+				{Type: request.EventTypeHTTPClient, Path: "/harvested/123", Service: service},
+			})
+			spans := testutil.ReadChannel(t, out, testTimeout)
+			require.Len(t, spans, 2)
+			assert.Equal(t, "/harvested/{id}", spans[0].Route)
+			assert.Equal(t, "/harvested/*", spans[1].Route)
+		})
+	}
 }
 
 func TestDirectionalRoutesRuleOnlyPolicyScope(t *testing.T) {
