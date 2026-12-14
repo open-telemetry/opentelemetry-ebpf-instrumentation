@@ -1,6 +1,6 @@
 # Development container
 
-DevContainers development environment bundling Bash, Go, Make, Git, and the Docker CLI.
+DevContainers development environment bundling Bash, Go, Make, Git, Clang/LLVM, and the Docker CLI.
 
 ## Requirements
 
@@ -51,6 +51,12 @@ Development sessions run as the non-root `vscode` user so permission-sensitive
 unit tests work correctly. On startup, this user joins the mounted Docker socket's
 group, allowing `make docker-generate` without running tests as root. Use `sudo`
 only for commands that need elevated permissions.
+
+Git worktrees are supported. Before the container is created, a host command
+links the repository's shared Git directory as `.devcontainer/.git-common`, which
+is mounted into the container. This requires `sh` and `git` on the host. Other
+worktrees of the repository are not mounted, so avoid running
+`git worktree prune` inside the container.
 
 After updating an existing root-based container, rebuild it in your IDE or run
 `devcontainer up --workspace-folder . --remove-existing-container` from the host.
