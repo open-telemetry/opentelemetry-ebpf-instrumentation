@@ -241,11 +241,11 @@ func TestConnectionInfoScheduledExpiryIsIndependentFromGraphMetrics(t *testing.T
 			require.NoError(t, err)
 			graphOnlyMetrics, err = reporter.reporters.For(&graphOnly)
 			require.NoError(t, err)
-			require.Len(t, frontendMetrics.connectionInfo.entries.All(), 1)
-			require.Len(t, frontendMetrics.serviceGraphClient.entries.All(), 1)
-			require.Len(t, graphOnlyMetrics.serviceGraphClient.entries.All(), 1)
-			require.Len(t, frontendMetrics.serviceGraphTotal.entries.All(), 1)
-			require.Len(t, graphOnlyMetrics.serviceGraphTotal.entries.All(), 1)
+			require.Len(t, frontendMetrics.connectionInfo.cache().AttributeSets(), 1)
+			require.Len(t, frontendMetrics.serviceGraphClient.cache().AttributeSets(), 1)
+			require.Len(t, graphOnlyMetrics.serviceGraphClient.cache().AttributeSets(), 1)
+			require.Len(t, frontendMetrics.serviceGraphTotal.cache().AttributeSets(), 1)
+			require.Len(t, graphOnlyMetrics.serviceGraphTotal.cache().AttributeSets(), 1)
 
 			loopStarted = true
 			go func() {
@@ -267,12 +267,12 @@ func TestConnectionInfoScheduledExpiryIsIndependentFromGraphMetrics(t *testing.T
 					wantFrontendTotal = 1
 					wantServer = 1
 				}
-				return len(frontendMetrics.serviceGraphTotal.entries.All()) == wantFrontendTotal &&
-					len(graphOnlyMetrics.serviceGraphTotal.entries.All()) == 0 &&
-					len(frontendMetrics.serviceGraphClient.entries.All()) == 0 &&
-					len(graphOnlyMetrics.serviceGraphClient.entries.All()) == 0 &&
-					len(frontendMetrics.connectionInfo.entries.All()) == 1 &&
-					len(frontendMetrics.serviceGraphServer.entries.All()) == wantServer
+				return len(frontendMetrics.serviceGraphTotal.cache().AttributeSets()) == wantFrontendTotal &&
+					len(graphOnlyMetrics.serviceGraphTotal.cache().AttributeSets()) == 0 &&
+					len(frontendMetrics.serviceGraphClient.cache().AttributeSets()) == 0 &&
+					len(graphOnlyMetrics.serviceGraphClient.cache().AttributeSets()) == 0 &&
+					len(frontendMetrics.connectionInfo.cache().AttributeSets()) == 1 &&
+					len(frontendMetrics.serviceGraphServer.cache().AttributeSets()) == wantServer
 			}, timeout, 10*time.Millisecond, "graph series should expire while the connection edge remains")
 
 			now.Add(int64(210 * time.Millisecond))
@@ -283,7 +283,7 @@ func TestConnectionInfoScheduledExpiryIsIndependentFromGraphMetrics(t *testing.T
 				}})
 			}
 			require.Eventually(t, func() bool {
-				return len(frontendMetrics.connectionInfo.entries.All()) == 0
+				return len(frontendMetrics.connectionInfo.cache().AttributeSets()) == 0
 			}, timeout, 10*time.Millisecond, "connection edge must expire on timer without another client observation")
 		})
 	}
@@ -345,10 +345,10 @@ func TestConnectionInfoTTLIsIndependentFromMetricsTTL(t *testing.T) {
 	}
 	metrics := reporter.newSvcGraphMetricsInstance(nil)
 	require.NoError(t, reporter.setupGraphMeters(metrics, metrics.provider.Meter(reporterName)))
-	assert.Equal(t, 15*time.Minute, metrics.connectionInfo.ttl)
+	assert.Equal(t, 15*time.Minute, metrics.connectionInfo.cache().TTL())
 	assert.Equal(t, 5*time.Minute, metricCfg.TTL)
-	assert.Equal(t, 5*time.Minute, metrics.serviceGraphClient.ttl)
-	assert.Equal(t, 5*time.Minute, metrics.serviceGraphTotal.ttl)
+	assert.Equal(t, 5*time.Minute, metrics.serviceGraphClient.cache().TTL())
+	assert.Equal(t, 5*time.Minute, metrics.serviceGraphTotal.cache().TTL())
 
 	assert.Equal(t, 15*time.Minute, serviceGraphReporterTTL(metricCfg.TTL, metricCfg.ConnectionInfoTTL, true))
 	t.Cleanup(func() { _ = metrics.provider.Shutdown(t.Context()) })

@@ -125,8 +125,8 @@ To add a new metric, follow these guidelines:
 10. If new attributes are introduced, add them to the shared getters in [stat_getters.go](../pkg/internal/statsolly/ebpf/stat_getters.go), used by both `RecordGetters` and the legacy `StatGetters`.
 11. Wire up the metric in the exporters. Each exporter translates the `ebpf.Record` into an observation, with its attribute set resolved through the attribute selector's `For` method:
 
-    - `newRecordStatsReporter` in [pkg/export/prom/prom_stats.go](../pkg/export/prom/prom_stats.go) for Prometheus
-    - `newRecordStatMetricsExporter` in [pkg/export/otel/metrics_stats.go](../pkg/export/otel/metrics_stats.go) for OTEL
+    - `NewStatsReporter` in [pkg/internal/export/prom/prom_stats.go](../pkg/internal/export/prom/prom_stats.go) for Prometheus
+    - `NewStatMetricsExporter` in [pkg/internal/export/otel/metrics_stats.go](../pkg/internal/export/otel/metrics_stats.go) for OTEL
 
 12. Register the metric in the schema registry: add the metric to the `metrics:` list in [schemas/obi/groups/stats/metrics.yaml](../schemas/obi/groups/stats/metrics.yaml).
 

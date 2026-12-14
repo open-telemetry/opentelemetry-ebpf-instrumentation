@@ -77,7 +77,7 @@ func TestExpirerExpireRemovesMetricsWithoutAnotherRecord(t *testing.T) {
 	exp.Expire()
 
 	assert.Equal(t, 1, metric.removals)
-	assert.Equal(t, exp.lastExpiration, now)
+	assert.Equal(t, exp.cache().LastExpiration(), now)
 }
 
 func TestNetMetricsExpiration(t *testing.T) {

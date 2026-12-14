@@ -256,11 +256,11 @@ func TestDo(t *testing.T) {
 	})
 
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
-		assert.Len(ct, me.flowBytes.entries.All(), 3,
+		assert.Len(ct, me.flowBytes.cache().AttributeSets(), 3,
 			"expected 3 flow entries (all records)")
-		assert.Len(ct, me.flowPackets.entries.All(), 3,
+		assert.Len(ct, me.flowPackets.cache().AttributeSets(), 3,
 			"expected 3 flow packets entries (all records)")
-		assert.Len(ct, me.interZoneBytes.entries.All(), 1,
+		assert.Len(ct, me.interZoneBytes.cache().AttributeSets(), 1,
 			"expected 1 inter-zone entry (only cross-zone record)")
 	}, 5*time.Second, 10*time.Millisecond)
 }
@@ -277,7 +277,7 @@ func TestDoLimitsDstNames(t *testing.T) {
 	input.Send(batch)
 
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
-		assert.ElementsMatch(ct, []string{"svc-b", dstlimit.OtherName}, dstNames(me.flowBytes.entries.All()))
+		assert.ElementsMatch(ct, []string{"svc-b", dstlimit.OtherName}, dstNames(me.flowBytes.cache().AttributeSets()))
 	}, 5*time.Second, 10*time.Millisecond)
 	// other exporters read the same records
 	assert.Equal(t, "svc-c", batch[1].CommonAttrs.DstName)
@@ -301,7 +301,7 @@ func TestDoLimitsInterZoneDstNames(t *testing.T) {
 	})
 
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
-		assert.ElementsMatch(ct, []string{"svc-b"}, dstNames(me.interZoneBytes.entries.All()))
+		assert.ElementsMatch(ct, []string{"svc-b"}, dstNames(me.interZoneBytes.cache().AttributeSets()))
 	}, 5*time.Second, 10*time.Millisecond)
 }
 

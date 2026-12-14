@@ -7,9 +7,9 @@ import (
 	"context"
 
 	"go.opentelemetry.io/obi/pkg/export/attributes"
-	"go.opentelemetry.io/obi/pkg/export/otel"
-	"go.opentelemetry.io/obi/pkg/export/prom"
 	"go.opentelemetry.io/obi/pkg/filter"
+	"go.opentelemetry.io/obi/pkg/internal/export/otel"
+	"go.opentelemetry.io/obi/pkg/internal/export/prom"
 	msgh "go.opentelemetry.io/obi/pkg/internal/helpers/msg"
 	"go.opentelemetry.io/obi/pkg/internal/pipe"
 	"go.opentelemetry.io/obi/pkg/internal/pipe/cidr"
@@ -103,15 +103,21 @@ func (s *Stats) buildPipeline(ctx, readerCtx context.Context) (*swarm.Runner, er
 	// Terminal nodes export the stats record information out of the pipeline: OTEL, Prom and printer.
 	// Not all the nodes are mandatory here. Is the responsibility of each Provider function to decide
 	// whether each node is going to be instantiated or just ignored.
-	swi.Add(otel.StatRecordMetricsExporterProvider(s.ctxInfo, &otel.StatMetricsConfig{
+	swi.Add(otel.StatMetricsExporterProvider(s.ctxInfo, &otel.StatMetricsConfig{
 		Metrics:           &s.cfg.OTELMetrics,
 		SelectorCfg:       selectorCfg,
 		CommonCfg:         &s.cfg.Metrics,
 		DstNamesPerSource: s.cfg.Attributes.DstNamesPerSource,
 	}, filteredStats), swarm.WithID("OTelExporter"))
 
-	swi.Add(prom.StatRecordsPrometheusEndpoint(s.ctxInfo, &prom.StatsPrometheusConfig{
-		Config:            &s.cfg.Prometheus,
+	swi.Add(prom.StatsPrometheusEndpoint(s.ctxInfo, &prom.StatsPrometheusConfig{
+		Config: &prom.PrometheusConfig{
+			Port:            s.cfg.Prometheus.Port,
+			Path:            s.cfg.Prometheus.Path,
+			TTL:             s.cfg.Prometheus.TTL,
+			Buckets:         s.cfg.Prometheus.Buckets,
+			NativeHistogram: prom.NativeHistogramConfig(s.cfg.Prometheus.NativeHistogram),
+		},
 		SelectorCfg:       selectorCfg,
 		CommonCfg:         &s.cfg.Metrics,
 		DstNamesPerSource: s.cfg.Attributes.DstNamesPerSource,
