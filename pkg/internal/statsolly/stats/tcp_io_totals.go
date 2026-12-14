@@ -197,15 +197,20 @@ func tcpIoStats(stat ebpf.Stat, bytes uint64) iter.Seq[*ebpf.Stat] {
 	}
 	return func(yield func(*ebpf.Stat) bool) {
 		for remaining := bytes; remaining > 0; {
-			chunk := stat
-			// Each chunk needs its own payload; a shallow Stat copy shares TCPIo.
-			io := *stat.TCPIo
-			io.Bytes = uint32(min(remaining, uint64(math.MaxUint32)))
-			chunk.TCPIo = &io
-			if !yield(&chunk) {
+			// Queued chunks retain both values, so allocate them together.
+			chunk := &struct {
+				stat ebpf.Stat
+				io   ebpf.TCPIo
+			}{
+				stat: stat,
+				io:   *stat.TCPIo,
+			}
+			chunk.io.Bytes = uint32(min(remaining, uint64(math.MaxUint32)))
+			chunk.stat.TCPIo = &chunk.io
+			if !yield(&chunk.stat) {
 				return
 			}
-			remaining -= uint64(io.Bytes)
+			remaining -= uint64(chunk.io.Bytes)
 		}
 	}
 }
