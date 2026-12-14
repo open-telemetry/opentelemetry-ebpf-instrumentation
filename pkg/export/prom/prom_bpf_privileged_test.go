@@ -117,6 +117,33 @@ func TestInternalCollectorForgetsClosedPrograms(t *testing.T) {
 	require.NotContains(t, collector.progs, id)
 }
 
+func TestInternalCollectorReportsOnlyMapsLoadedThroughLoadSpec(t *testing.T) {
+	collector := newPrivilegedInternalCollector(t)
+	ownedID := mapID(t, loadOwnedMap(t, "metric_owned", 1))
+	// Held by this process like the eBPF profiler's maps in a Collector, but not loaded
+	// through LoadSpec.
+	otherID := mapID(t, loadTestMaps(t, 1, ebpf.LRUHash, 1)[0])
+
+	metrics := collector.getMapMetrics()
+
+	requireMapMetric(t, metrics, ownedID, "metric_owned", ebpf.LRUHash, 2, 1)
+	requireNoMapMetric(t, metrics, otherID)
+}
+
+func TestInternalCollectorForgetsClosedMaps(t *testing.T) {
+	collector := newPrivilegedInternalCollector(t)
+	bpfMap := loadOwnedMap(t, "metric_owned", 1)
+	id := mapID(t, bpfMap)
+	requireMapMetric(t, collector.getMapMetrics(), id, "metric_owned", ebpf.LRUHash, 2, 1)
+
+	require.NoError(t, bpfMap.Close())
+	requireNoMapMetric(t, collector.getMapMetrics(), id)
+
+	require.NotContains(t, ebpfconvenience.LoadedMapIDs(), id)
+	collector.getMapMetrics()
+	require.NotContains(t, collector.mapCache, id)
+}
+
 func TestInternalCollectorReportsIterators(t *testing.T) {
 	collector := newPrivilegedInternalCollector(t)
 	id := programID(t, loadOwnedProgram(t, iterSpec()))
@@ -137,7 +164,7 @@ func TestCollectorShutdownClearsState(t *testing.T) {
 	)
 	program := loadOwnedProgram(t, socketFilterSpec("metric_owned"))
 	id := programID(t, program)
-	loadTestMaps(t, 1, ebpf.LRUHash, 1)
+	loadOwnedMap(t, "metric_owned", 1)
 
 	collector.getProbeMetrics()
 	collector.getMapMetrics()
@@ -293,6 +320,33 @@ func loadOwnedProgram(tb testing.TB, spec *ebpf.ProgramSpec) *ebpf.Program {
 	return objects.Program
 }
 
+// loadOwnedMap loads an LRU hash map the way OBI's tracers do, so the registry records it.
+func loadOwnedMap(tb testing.TB, name string, entries int) *ebpf.Map {
+	tb.Helper()
+
+	var objects struct {
+		Map *ebpf.Map `ebpf:"owned"`
+	}
+	collection := &ebpf.CollectionSpec{Maps: map[string]*ebpf.MapSpec{"owned": {
+		Name:       name,
+		Type:       ebpf.LRUHash,
+		KeySize:    4,
+		ValueSize:  4,
+		MaxEntries: uint32(entries * 2),
+	}}}
+	var mu sync.Mutex
+	require.NoError(tb, ebpfconvenience.LoadSpec(collection, &objects, nil, map[string]*ebpf.Map{}, &mu, "", nil))
+	tb.Cleanup(func() {
+		_ = objects.Map.Close()
+	})
+
+	for entry := range entries {
+		require.NoError(tb, objects.Map.Put(uint32(entry), uint32(entry)))
+	}
+
+	return objects.Map
+}
+
 func socketFilterSpec(name string) *ebpf.ProgramSpec {
 	return &ebpf.ProgramSpec{
 		Name:         name,
@@ -408,6 +462,17 @@ func requireNoProbeMetric(t *testing.T, metrics []ProbeMetrics, id ebpf.ProgramI
 	for _, metric := range metrics {
 		if metric.probeID == idString {
 			require.Failf(t, "unexpected probe metric", "program ID %d", id)
+		}
+	}
+}
+
+func requireNoMapMetric(t *testing.T, metrics []BpfMapMetrics, id ebpf.MapID) {
+	t.Helper()
+
+	idString := fmt.Sprintf("%d", id)
+	for _, metric := range metrics {
+		if metric.mapID == idString {
+			require.Failf(t, "unexpected map metric", "map ID %d", id)
 		}
 	}
 }

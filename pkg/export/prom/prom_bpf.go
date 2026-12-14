@@ -158,7 +158,7 @@ func newBPFCollector(ctxInfo *global.ContextInfo, cfg *PrometheusConfig, mpCfg *
 	return newCollector(ctxInfo, cfg, mpCfg, true)
 }
 
-// newInternalBPFCollector reports how OBI is doing, so it covers only OBI's own programs.
+// newInternalBPFCollector reports how OBI is doing, so it covers only OBI's own programs and maps.
 func newInternalBPFCollector(ctxInfo *global.ContextInfo, cfg *PrometheusConfig, mpCfg *perapp.GlobalMetricsConfig) *BPFCollector {
 	c := newCollector(ctxInfo, cfg, mpCfg, false)
 	c.obiOnly = true
@@ -517,17 +517,11 @@ func getFuncName(info *ebpf.ProgramInfo, id ebpf.ProgramID, log *slog.Logger) st
 }
 
 func (bc *BPFCollector) getMapMetrics() []BpfMapMetrics {
-	mapMetrics := make([]BpfMapMetrics, 0, len(bc.mapCache))
-	seen := make(map[ebpf.MapID]struct{}, len(bc.mapCache))
-	completeWalk := false
+	ids, completeWalk := bc.mapIDs()
+	mapMetrics := make([]BpfMapMetrics, 0, len(ids))
+	seen := make(map[ebpf.MapID]struct{}, len(ids))
 
-	for id := ebpf.MapID(0); ; {
-		nextID, err := ebpf.MapGetNextID(id)
-		if err != nil {
-			completeWalk = errors.Is(err, os.ErrNotExist)
-			break
-		}
-		id = nextID
+	for _, id := range ids {
 		seen[id] = struct{}{}
 
 		cached, ok := bc.mapCache[id]
@@ -541,6 +535,7 @@ func (bc *BPFCollector) getMapMetrics() []BpfMapMetrics {
 		m, err := ebpf.NewMapFromID(id)
 		if err != nil {
 			bc.log.Debug("failed to load map for entry iteration", "ID", id, "error", err)
+			bc.forgetRemovedMap(id, err)
 			continue
 		}
 		count, err := countMapEntries(m)
@@ -571,10 +566,39 @@ func (bc *BPFCollector) getMapMetrics() []BpfMapMetrics {
 	return mapMetrics
 }
 
+// mapIDs returns the maps to report and whether the list is complete, so that maps
+// missing from it can be evicted from the cache.
+func (bc *BPFCollector) mapIDs() ([]ebpf.MapID, bool) {
+	if !bc.obiOnly {
+		return nodeMapIDs()
+	}
+
+	return ebpfconvenience.LoadedMapIDs(), true
+}
+
+func nodeMapIDs() ([]ebpf.MapID, bool) {
+	var ids []ebpf.MapID
+	for id := ebpf.MapID(0); ; {
+		nextID, err := ebpf.MapGetNextID(id)
+		if err != nil {
+			return ids, errors.Is(err, os.ErrNotExist)
+		}
+		id = nextID
+		ids = append(ids, id)
+	}
+}
+
+func (bc *BPFCollector) forgetRemovedMap(id ebpf.MapID, err error) {
+	if bc.obiOnly && errors.Is(err, os.ErrNotExist) {
+		ebpfconvenience.ForgetLoadedMap(id)
+	}
+}
+
 func (bc *BPFCollector) cacheMap(id ebpf.MapID) *cachedMap {
 	m, err := ebpf.NewMapFromID(id)
 	if err != nil {
 		bc.log.Debug("failed to load map", "ID", id, "error", err)
+		bc.forgetRemovedMap(id, err)
 		return nil
 	}
 
