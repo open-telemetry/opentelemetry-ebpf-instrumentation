@@ -1,7 +1,7 @@
 // Copyright The OpenTelemetry Authors
 // SPDX-License-Identifier: Apache-2.0
 
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::TcpListener;
 
 async fn serve() {
@@ -22,10 +22,13 @@ async fn serve() {
         }
         tokio::spawn(async move {
             tokio::task::yield_now().await;
-            println!("CHILD");
-            // Keep both tasks live while the test inspects their contexts.
+            // /proc/thread-self links to <pid>/task/<tid>
+            let thread = std::fs::read_link("/proc/thread-self").unwrap();
+            println!("CHILD {}", thread.file_name().unwrap().to_string_lossy());
+            // Block inside this poll, so the worker keeps the context OBI published for
+            // this task while the test reads it.
             let mut ack = [0; 1];
-            let _ = stream.read_exact(&mut ack).await;
+            let _ = std::io::Read::read_exact(&mut std::io::stdin(), &mut ack);
         })
         .await
         .unwrap();

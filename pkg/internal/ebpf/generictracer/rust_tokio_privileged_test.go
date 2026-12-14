@@ -14,6 +14,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -46,6 +47,9 @@ func TestRustTokioTaskInheritance(t *testing.T) {
 			}
 			stdout, err := cmd.StdoutPipe()
 			require.NoError(t, err)
+			// The child blocks on stdin inside its poll until it is killed.
+			_, err = cmd.StdinPipe()
+			require.NoError(t, err)
 			cmd.Stderr = os.Stderr
 			require.NoError(t, cmd.Start())
 			defer func() { cancel(); _ = cmd.Wait() }()
@@ -58,6 +62,7 @@ func TestRustTokioTaskInheritance(t *testing.T) {
 			cfg.Rust.Enabled = true
 			cfg.EBPF.BPFFSPath = privateBPFFSPath(t, cfg.EBPF.BPFFSPath)
 			cfg.EBPF.TrackRequestHeaders = true
+			cfg.EBPF.PopulateTraceContext = true
 			pids := ebpfcommon.NewPIDsFilter(&cfg.Discovery, slog.Default(), rustTestReporter{})
 			tracer := New(pids, &cfg, rustTestReporter{})
 			process := ebpftracer.NewProcessTracer(ebpftracer.Generic, []ebpftracer.Tracer{tracer}, &cfg, rustTestReporter{})
@@ -90,10 +95,14 @@ func TestRustTokioTaskInheritance(t *testing.T) {
 			_, err = io.WriteString(conn, "GET /spawn HTTP/1.1\r\nHost: localhost\r\ntraceparent: 00-"+traceID+"-1111111111111111-01\r\n\r\n")
 			require.NoError(t, err)
 			require.True(t, output.Scan())
-			require.Equal(t, "CHILD", output.Text())
+			childTID, ok := strings.CutPrefix(output.Text(), "CHILD ")
+			require.True(t, ok, output.Text())
+			tid, err := strconv.ParseUint(childTID, 10, 32)
+			require.NoError(t, err)
 			var parent, child BpfTpInfoPidT
 			var key BpfRustTaskKeyT
 			var value BpfTpInfoPidT
+			copies := 0
 			tasks := tracer.bpfObjects.RustTaskContext.Iterate()
 			for tasks.Next(&key, &value) {
 				if key.Pid != uint32(pid) || fmt.Sprintf("%x", value.Tp.TraceId) != traceID {
@@ -101,6 +110,7 @@ func TestRustTokioTaskInheritance(t *testing.T) {
 				}
 				if value.ResponseSent != 0 {
 					child = value
+					copies++
 				} else {
 					parent = value
 				}
@@ -109,6 +119,27 @@ func TestRustTokioTaskInheritance(t *testing.T) {
 			require.NotZero(t, parent.Valid, "server task must own the incoming trace")
 			require.NotZero(t, child.Valid, "spawned task must inherit the server context")
 			require.Equal(t, parent.Tp.SpanId, child.Tp.SpanId)
+			// A creation probe that misreads its argument stores a second copy under another address.
+			require.Equal(t, 1, copies, "creation probes must agree on the child's address")
+
+			// The loop matched entries by trace ID, not by key; the poll probe publishes this
+			// entry only when its own key finds one of them.
+			var polled BpfObiCtxInfoT
+			worker := uint64(pid)<<32 | tid
+			require.NoError(t, tracer.bpfObjects.TracesCtxV1.Lookup(worker, &polled),
+				"the polled child must publish its inherited context")
+			require.Equal(t, traceID, fmt.Sprintf("%x", polled.TraceId))
+			require.Equal(t, parent.Tp.SpanId, polled.SpanId)
+
+			// The server context has the same trace and span: the poll key must hold the copy.
+			var thread BpfRustThreadStateT
+			require.NoError(t, tracer.bpfObjects.RustThreads.Lookup(worker, &thread), "the child's worker must have a poll stack")
+			require.NotZero(t, thread.Depth)
+			require.LessOrEqual(t, int(thread.Depth), len(thread.Tasks))
+			childKey := BpfRustTaskKeyT{Pid: uint32(pid), Addr: thread.Tasks[thread.Depth-1]}
+			var polledTask BpfTpInfoPidT
+			require.NoError(t, tracer.bpfObjects.RustTaskContext.Lookup(childKey, &polledTask), "the child's poll key must have a context")
+			require.NotZero(t, polledTask.ResponseSent, "the child's poll key must hold its copy")
 		})
 	}
 }
