@@ -71,6 +71,132 @@ func TestOTLPTraceClientReportsPartialSuccess(t *testing.T) {
 	require.Equal(t, "test", (<-received).ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Name())
 }
 
+func TestHTTPTraceClientDecodesPartialSuccessResponses(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		contentType string
+		json        bool
+		gzip        bool
+	}{
+		{name: "json with parameters", contentType: "application/json; charset=utf-8", json: true},
+		{name: "protobuf with mixed case", contentType: "Application/X-Protobuf"},
+		{name: "gzip requested by configured headers", contentType: "application/x-protobuf", gzip: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.gzip {
+				t.Setenv("OTEL_EXPORTER_OTLP_TRACES_HEADERS", "Accept-Encoding=gzip")
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				response := ptraceotlp.NewExportResponse()
+				response.PartialSuccess().SetRejectedSpans(1)
+				var data []byte
+				var err error
+				if tc.json {
+					data, err = response.MarshalJSON()
+				} else {
+					data, err = response.MarshalProto()
+				}
+				if err == nil && tc.gzip {
+					data, err = gzipBytes(data)
+					w.Header().Set("Content-Encoding", "gzip")
+				}
+				if err != nil {
+					http.Error(w, err.Error(), http.StatusInternalServerError)
+					return
+				}
+				w.Header().Set("Content-Type", tc.contentType)
+				_, _ = w.Write(data)
+			}))
+			defer server.Close()
+
+			exp, err := getTracesExporter(t.Context(), otelcfg.TracesConfig{CommonEndpoint: server.URL}, nil)
+			require.NoError(t, err)
+			require.NoError(t, exp.Start(t.Context()))
+			defer func() { require.NoError(t, exp.Shutdown(context.Background())) }()
+
+			require.ErrorContains(t, exp.ConsumeTraces(t.Context(), oneSpan()), "1 spans rejected")
+		})
+	}
+}
+
+func TestTraceClientsHonorInsecureEnvironment(t *testing.T) {
+	t.Run("http", func(t *testing.T) {
+		t.Setenv("OTEL_EXPORTER_OTLP_TRACES_INSECURE", "true")
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer server.Close()
+
+		cfg := otelcfg.TracesConfig{CommonEndpoint: "https://" + server.Listener.Addr().String()}
+		exp, err := getTracesExporter(t.Context(), cfg, nil)
+		require.NoError(t, err)
+		require.NoError(t, exp.Start(t.Context()))
+		defer func() { require.NoError(t, exp.Shutdown(context.Background())) }()
+
+		require.NoError(t, exp.ConsumeTraces(t.Context(), oneSpan()))
+	})
+
+	t.Run("grpc", func(t *testing.T) {
+		t.Setenv("OTEL_EXPORTER_OTLP_INSECURE", "true")
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		server := grpc.NewServer()
+		receiver := &failingTraceGRPCServer{}
+		ptraceotlp.RegisterGRPCServer(server, receiver)
+		go func() { _ = server.Serve(listener) }()
+		defer server.Stop()
+
+		cfg := fastRetryTracesConfig("https://" + listener.Addr().String())
+		cfg.Protocol = otelcfg.ProtocolGRPC
+		exp, err := getTracesExporter(t.Context(), cfg, nil)
+		require.NoError(t, err)
+		require.NoError(t, exp.Start(t.Context()))
+		defer func() { require.NoError(t, exp.Shutdown(context.Background())) }()
+
+		require.NoError(t, exp.ConsumeTraces(t.Context(), oneSpan()))
+		require.EqualValues(t, 1, receiver.attempts.Load())
+	})
+}
+
+func TestTraceInsecureFromEnv(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		env      map[string]string
+		expected bool
+	}{
+		{name: "unset"},
+		{name: "common", env: map[string]string{"OTEL_EXPORTER_OTLP_INSECURE": "TRUE"}, expected: true},
+		{name: "traces", env: map[string]string{"OTEL_EXPORTER_OTLP_TRACES_INSECURE": "true"}, expected: true},
+		{name: "traces overrides common", env: map[string]string{
+			"OTEL_EXPORTER_OTLP_INSECURE":        "true",
+			"OTEL_EXPORTER_OTLP_TRACES_INSECURE": "false",
+		}},
+		{name: "https endpoint scheme decides", env: map[string]string{
+			"OTEL_EXPORTER_OTLP_ENDPOINT":        "https://collector:4318",
+			"OTEL_EXPORTER_OTLP_TRACES_INSECURE": "true",
+		}},
+		{name: "schemeless traces endpoint does not decide", env: map[string]string{
+			"OTEL_EXPORTER_OTLP_ENDPOINT":        "https://collector:4318",
+			"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "collector:4317",
+			"OTEL_EXPORTER_OTLP_INSECURE":        "true",
+		}, expected: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, name := range []string{
+				"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+				"OTEL_EXPORTER_OTLP_INSECURE", "OTEL_EXPORTER_OTLP_TRACES_INSECURE",
+			} {
+				t.Setenv(name, "")
+				require.NoError(t, os.Unsetenv(name))
+			}
+			for name, value := range tc.env {
+				t.Setenv(name, value)
+			}
+			require.Equal(t, tc.expected, traceInsecureFromEnv())
+		})
+	}
+}
+
 func TestHTTPTraceClientRetriesStalledRequest(t *testing.T) {
 	var attempts atomic.Int32
 	releaseFirst := make(chan struct{})

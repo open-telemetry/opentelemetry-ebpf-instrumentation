@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"mime"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -271,7 +272,7 @@ func (c *httpTraceClient) post(ctx context.Context, body []byte) error {
 	}
 	defer response.Body.Close()
 
-	data, err := readTraceResponse(response.Body)
+	data, err := readTraceResponse(response)
 	if err != nil {
 		return err
 	}
@@ -317,7 +318,19 @@ func httpRetryableError(err error) error {
 	return err
 }
 
-func readTraceResponse(body io.Reader) ([]byte, error) {
+func readTraceResponse(response *http.Response) ([]byte, error) {
+	var body io.Reader = response.Body
+	// The transport removes Content-Encoding when it decompresses the body itself,
+	// so a remaining gzip encoding means the configured headers requested it.
+	if strings.EqualFold(strings.TrimSpace(response.Header.Get("Content-Encoding")), "gzip") {
+		reader, err := gzip.NewReader(body)
+		if err != nil {
+			return nil, err
+		}
+		defer reader.Close()
+		body = reader
+	}
+
 	data, err := io.ReadAll(io.LimitReader(body, traceMaxResponseBytes+1))
 	if err != nil {
 		return nil, err
@@ -333,9 +346,13 @@ func httpPartialSuccess(contentType string, data []byte) error {
 		return nil
 	}
 
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return nil
+	}
+
 	response := ptraceotlp.NewExportResponse()
-	var err error
-	switch contentType {
+	switch mediaType {
 	case traceContentTypeProto:
 		err = response.UnmarshalProto(data)
 	case traceContentTypeJSON:

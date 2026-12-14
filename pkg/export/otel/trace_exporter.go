@@ -10,6 +10,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -384,6 +386,7 @@ func newHTTPTraceClient(cfg otelcfg.TracesConfig, reporter imetrics.Reporter) (t
 	if err != nil {
 		return nil, err
 	}
+	opts.Insecure = opts.Insecure || traceInsecureFromEnv()
 	transport, err := httpTraceTransport(opts)
 	if err != nil {
 		return nil, err
@@ -412,6 +415,33 @@ func newHTTPTraceClient(cfg otelcfg.TracesConfig, reporter imetrics.Reporter) (t
 	}, nil
 }
 
+// traceInsecureFromEnv keeps the insecure settings the otel-go exporters read
+// from the environment: they are ignored when an endpoint variable has an http or
+// https scheme, and the traces-specific variable wins over the common one.
+func traceInsecureFromEnv() bool {
+	for _, name := range []string{"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT"} {
+		value, ok := os.LookupEnv(name)
+		if !ok {
+			continue
+		}
+		endpoint, err := url.Parse(strings.TrimSpace(value))
+		if err != nil {
+			continue
+		}
+		scheme := strings.ToLower(endpoint.Scheme)
+		if scheme == "http" || scheme == "https" {
+			return false
+		}
+		break
+	}
+
+	value, ok := os.LookupEnv("OTEL_EXPORTER_OTLP_TRACES_INSECURE")
+	if !ok {
+		value = os.Getenv("OTEL_EXPORTER_OTLP_INSECURE")
+	}
+	return strings.EqualFold(strings.TrimSpace(value), "true")
+}
+
 var errInsecureTraceEndpointWithTLS = errors.New("insecure HTTP endpoint cannot use TLS client configuration")
 
 func httpTraceTransport(opts otelcfg.OTLPOptions) (*http.Transport, error) {
@@ -435,6 +465,7 @@ func newGRPCTraceClient(cfg otelcfg.TracesConfig, reporter imetrics.Reporter) (t
 	if err != nil {
 		return nil, err
 	}
+	opts.Insecure = opts.Insecure || traceInsecureFromEnv()
 	creds, err := grpcTraceCredentials(opts)
 	if err != nil {
 		return nil, err
