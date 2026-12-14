@@ -30,7 +30,7 @@ func (p *Tracer) ResolveUprobeTarget(
 	defer runtime.UnlockOSThread()
 
 	tid := uint32(unix.Gettid())
-	identity := BpfExecutableKeyT{}
+	identity := BpfGoExecutableKeyT{}
 	if err := p.bpfObjects.GoExecutableIdentityRequests.Put(&tid, &identity); err != nil {
 		return 0, 0, fmt.Errorf("requesting Go executable identity: %w", err)
 	}

@@ -1,8 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
-    <DotnetVersion Condition="'$(DotnetVersion)' == ''">7.0</DotnetVersion>
-    <TargetFramework>net$(DotnetVersion)</TargetFramework>
+    <TargetFramework>net7.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <Version>2.3.4-beta.1</Version>

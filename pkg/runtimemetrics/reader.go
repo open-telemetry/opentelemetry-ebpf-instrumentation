@@ -29,9 +29,6 @@ func IsGoRuntimeMetricRecord(record *ringbuf.Record) bool {
 	return ebpfcommon.IsGoRuntimeMetricRecord(record)
 }
 
-// RuntimeMetricSnapshot is one reading from the process identified by Service
-// and PID, taken at Time. The non-nil payload fields tell which runtime it
-// belongs to.
 type RuntimeMetricSnapshot struct {
 	Service    svc.Attrs
 	PID        app.PID
@@ -77,13 +74,10 @@ type GoRuntimeHistogramSnapshot struct {
 // CPythonGCGenerationCount matches the entries returned by gc.get_stats.
 const CPythonGCGenerationCount = 3
 
-// PythonRuntimeMetricSnapshot holds the GC counters of the main CPython
-// interpreter, indexed by generation 0, 1 and 2.
 type PythonRuntimeMetricSnapshot struct {
 	Generations [CPythonGCGenerationCount]PythonGCGenerationMetrics
 }
 
-// PythonGCGenerationMetrics holds the cumulative GC counters of one generation.
 type PythonGCGenerationMetrics struct {
 	Collections          uint64
 	CollectedObjects     uint64
@@ -95,9 +89,6 @@ const DotnetGCGenerationCount = 3
 // DotnetHeapGenerationCount includes the large and pinned object heaps.
 const DotnetHeapGenerationCount = 5
 
-// DotnetHeapGenerations returns the heap names in the order used by the
-// snapshot arrays: gen0, gen1, gen2, loh (large object heap) and poh (pinned
-// object heap).
 func DotnetHeapGenerations() [DotnetHeapGenerationCount]string {
 	return [DotnetHeapGenerationCount]string{"gen0", "gen1", "gen2", "loh", "poh"}
 }
@@ -210,15 +201,11 @@ type NodejsRuntimeMetricSnapshot struct {
 	appruntime.NodejsEventLoopValues
 }
 
-// NodejsGCSnapshot is one Node.js GC event: its kind and its duration in
-// nanoseconds. See devdocs/runtimes/nodejs.md for the exported histogram.
 type NodejsGCSnapshot struct {
 	GCType     appruntime.NodejsGCType
 	DurationNs uint64
 }
 
-// NodejsHeapSpaceSnapshot holds the memory of one V8 heap space, in bytes.
-// It is not a process-wide heap total.
 type NodejsHeapSpaceSnapshot struct {
 	SpaceName string
 	appruntime.NodejsHeapSpaceValues

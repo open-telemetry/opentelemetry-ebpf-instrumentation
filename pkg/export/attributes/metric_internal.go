@@ -35,7 +35,6 @@ type InternalMetrics struct {
 	QueueCapacityRatio       Name
 }
 
-// NewInternalMetrics builds names at call time, so an overridden VendorPrefix applies.
 func NewInternalMetrics(prefix string) InternalMetrics {
 	return InternalMetrics{
 		TracerFlushes: metric(Name{

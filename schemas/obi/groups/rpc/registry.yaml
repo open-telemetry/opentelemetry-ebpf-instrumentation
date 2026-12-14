@@ -12,11 +12,11 @@ attributes:
         - id: grpc
           value: 'grpc'
           brief: '[gRPC](https://grpc.io/)'
-          stability: stable
+          stability: release_candidate
         - id: dubbo
           value: 'dubbo'
           brief: '[Apache Dubbo](https://dubbo.apache.org/)'
-          stability: stable
+          stability: release_candidate
         - id: connectrpc
           value: 'connectrpc'
           brief: '[Connect RPC](https://connectrpc.com/)'
@@ -38,7 +38,7 @@ attributes:
           brief: >
             ONC/Sun RPC, detected by OBI's SunRPC instrumentation.
           stability: development
-    stability: stable
+    stability: release_candidate
 
   - key: onc_rpc.auth.flavor
     annotations:

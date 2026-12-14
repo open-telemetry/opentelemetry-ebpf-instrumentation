@@ -308,7 +308,6 @@ runtimes:
             enabled: false
             bytecode_instrumentation: false
         attach_timeout: 10s
-        infer_service_namespace: false
     rust:
         enabled: false
 network:

@@ -484,7 +484,7 @@ func TestGoRuntimeMetricTargetABIAppendsGCGoalCache(t *testing.T) {
 }
 
 func TestGoExecutableKeyABI(t *testing.T) {
-	var key BpfExecutableKeyT
+	var key BpfGoExecutableKeyT
 
 	assert.Equal(t, uintptr(16), unsafe.Sizeof(key))
 	assert.Equal(t, uintptr(0), unsafe.Offsetof(key.Dev))

@@ -22,9 +22,8 @@ import (
 // ProcessResourceDetector finds resources like the service.name, service.namespace and service.version,
 // from the process binary or the process deployment directory.
 type ProcessResourceDetector struct {
-	log                       *slog.Logger
-	inferGoServiceNamespace   bool
-	inferJavaServiceNamespace bool
+	log                     *slog.Logger
+	inferGoServiceNamespace bool
 }
 
 // Deprecated: Use NewProcessResourceDetectorWithConfig(nil) for the default settings.
@@ -35,9 +34,8 @@ func NewProcessResourceDetector() *ProcessResourceDetector {
 // NewProcessResourceDetectorWithConfig uses the default discovery settings when cfg is nil.
 func NewProcessResourceDetectorWithConfig(cfg *services.DiscoveryConfig) *ProcessResourceDetector {
 	return &ProcessResourceDetector{
-		log:                       slog.With("component", "process.resource.detector"),
-		inferGoServiceNamespace:   cfg != nil && cfg.InferGoServiceNamespace,
-		inferJavaServiceNamespace: cfg != nil && cfg.InferJavaServiceNamespace,
+		log:                     slog.With("component", "process.resource.detector"),
+		inferGoServiceNamespace: cfg != nil && cfg.InferGoServiceNamespace,
 	}
 }
 
@@ -52,7 +50,7 @@ func (r *ProcessResourceDetector) ResolveMetadata(t svc.InstrumentableType, fi *
 			err = goexec.ResolveServiceMetadata(fi)
 		}
 	case svc.InstrumentableJava:
-		err = jvmtools.ResolveServiceMetadata(fi, r.inferJavaServiceNamespace)
+		err = jvmtools.ResolveServiceMetadata(fi)
 	case svc.InstrumentableNodejs:
 		err = nodejstools.ResolveServiceMetadata(fi)
 	case svc.InstrumentablePython:

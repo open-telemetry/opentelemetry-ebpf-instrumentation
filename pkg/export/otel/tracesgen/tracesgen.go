@@ -25,7 +25,7 @@ import (
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/sdk/trace"
-	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
+	semconv "go.opentelemetry.io/otel/semconv/v1.41.0"
 	trace2 "go.opentelemetry.io/otel/trace"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app/request"
@@ -35,7 +35,6 @@ import (
 	"go.opentelemetry.io/obi/pkg/export/instrumentations"
 	"go.opentelemetry.io/obi/pkg/export/otel/idgen"
 	"go.opentelemetry.io/obi/pkg/export/otel/otelcfg"
-	obiconv "go.opentelemetry.io/obi/pkg/internal/semconv"
 	"go.opentelemetry.io/obi/pkg/internal/sqlprune"
 	"go.opentelemetry.io/obi/pkg/metadata"
 )
@@ -99,12 +98,9 @@ func httpMethodAttributes(method string, optionalAttrs map[attr.Name]struct{}) [
 	return attrs
 }
 
-// GenAI conventions are maintained separately from the core Go semconv package.
-const (
-	genAIOutputTypeKey                 = attribute.Key("gen_ai.output.type")
-	openAIRequestServiceTierKey        = attribute.Key("openai.request.service_tier")
-	openAIResponseServiceTierKey       = attribute.Key("openai.response.service_tier")
-	openAIResponseSystemFingerprintKey = attribute.Key("openai.response.system_fingerprint")
+// Attribute keys not yet available in semconv v1.41.0.
+// Replace with semconv helpers when the package is updated.
+var (
 	genAIRequestStreamKey              = attribute.Key("gen_ai.request.stream")
 	genAIUsageCacheCreationInputTokens = attribute.Key("gen_ai.usage.cache_creation.input_tokens")
 	genAIUsageCacheReadInputTokens     = attribute.Key("gen_ai.usage.cache_read.input_tokens")
@@ -586,7 +582,7 @@ func mcpAttributes(span *request.Span, optionalAttrs map[attr.Name]struct{}) []a
 	attrs := []attribute.KeyValue{
 		attribute.String(string(attr.MCPMethodName), mcp.Method),
 	}
-	attrs = appendIfSet(attrs, attr.GenAIOperationName.OTEL().String, mcp.GenAIOperationName())
+	attrs = appendIfSet(attrs, semconv.GenAIOperationNameKey.String, mcp.GenAIOperationName())
 	if mcp.ToolName != "" {
 		attrs = append(attrs, attribute.String(string(attr.GenAIToolName), mcp.ToolName))
 	}
@@ -689,10 +685,10 @@ func httpBodyContentAttributes(span *request.Span) []attribute.KeyValue {
 func genAIUsageAttributes(span *request.Span) []attribute.KeyValue {
 	attrs := make([]attribute.KeyValue, 0, 2)
 	if tokens, reported := span.GenAIInputTokenCount(); reported {
-		attrs = append(attrs, obiconv.GenAIUsageInputTokensKey.Int(tokens))
+		attrs = append(attrs, semconv.GenAIUsageInputTokens(tokens))
 	}
 	if tokens, reported := span.GenAIOutputTokenCount(); reported {
-		attrs = append(attrs, obiconv.GenAIUsageOutputTokensKey.Int(tokens))
+		attrs = append(attrs, semconv.GenAIUsageOutputTokens(tokens))
 	}
 	return attrs
 }
@@ -926,7 +922,7 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 		// GRPCStatusCodeString returns "" for statuses outside the gRPC enum
 		// (e.g. an HTTP code that leaked through protocol detection): omit
 		// the attribute instead of inventing a value.
-		attrs = appendIfSet(attrs, attr.RPCResponseStatusCode.OTEL().String, request.GRPCStatusCodeString(span.Status))
+		attrs = appendIfSet(attrs, semconv.RPCResponseStatusCode, request.GRPCStatusCodeString(span.Status))
 	case request.EventTypeHTTPClient:
 		// SQL++ spans should only have DB attributes, not HTTP attributes
 		if span.SubType == request.HTTPSubtypeSQLPP {
@@ -1025,7 +1021,7 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 
 		if span.SubType == request.HTTPSubtypeAWSSQS && span.AWS != nil {
 			sqs := span.AWS.SQS
-			attrs = append(attrs, attr.MessagingSystem.OTEL().String(obiconv.MessagingSystemAWSSQS))
+			attrs = append(attrs, semconv.MessagingSystemAWSSQS)
 			attrs = appendIfSet(attrs, request.MessagingOperationName, sqs.OperationName)
 			// messaging.operation.type is a semconv enum: omit it instead of
 			// emitting an empty (invalid) variant when the type is unknown.
@@ -1039,7 +1035,7 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 
 		if span.SubType == request.HTTPSubtypeAWSSNS && span.AWS != nil {
 			sns := span.AWS.SNS
-			attrs = append(attrs, attr.MessagingSystem.OTEL().String(obiconv.MessagingSystemAWSSNS))
+			attrs = append(attrs, semconv.MessagingSystemAWSSNS)
 			attrs = appendIfSet(attrs, request.MessagingOperationName, sns.OperationName)
 			attrs = appendIfSet(attrs, request.MessagingOperationType, sns.OperationType)
 			if sns.TopicARN != "" {
@@ -1056,52 +1052,52 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 
 		if span.SubType == request.HTTPSubtypeOpenAI && span.GenAI != nil && span.GenAI.OpenAI != nil {
 			ai := span.GenAI.OpenAI
-			attrs = append(attrs, attr.GenAIProviderName.OTEL().String(obiconv.GenAIProviderOpenAI))
-			attrs = append(attrs, attr.GenAIOperationName.OTEL().String(genAIOperationName(ai.OperationName)))
+			attrs = append(attrs, semconv.GenAIProviderNameOpenAI)
+			attrs = append(attrs, semconv.GenAIOperationNameKey.String(genAIOperationName(ai.OperationName)))
 			if ai.ID != "" {
-				attrs = append(attrs, obiconv.GenAIResponseIDKey.String(ai.ID))
+				attrs = append(attrs, semconv.GenAIResponseID(ai.ID))
 				if ai.OperationName == request.ConversationOperationName ||
 					ai.OperationName == request.ChatKitSessionOperationName ||
 					ai.OperationName == request.ChatKitThreadOperationName {
-					attrs = append(attrs, obiconv.GenAIConversationIDKey.String(ai.ID))
+					attrs = append(attrs, semconv.GenAIConversationID(ai.ID))
 				}
 			}
-			attrs = appendIfSet(attrs, attr.GenAIRequestModel.OTEL().String, ai.Request.Model)
-			attrs = appendIfSet(attrs, attr.GenAIResponseModel.OTEL().String, ai.ResponseModel)
+			attrs = appendIfSet(attrs, semconv.GenAIRequestModel, ai.Request.Model)
+			attrs = appendIfSet(attrs, semconv.GenAIResponseModel, ai.ResponseModel)
 			if ai.FrequencyPenalty != 0.0 {
-				attrs = append(attrs, obiconv.GenAIRequestFrequencyPenaltyKey.Float64(ai.FrequencyPenalty))
+				attrs = append(attrs, semconv.GenAIRequestFrequencyPenalty(ai.FrequencyPenalty))
 			} else if ai.Request.FrequencyPenalty != 0 {
-				attrs = append(attrs, obiconv.GenAIRequestFrequencyPenaltyKey.Float64(ai.Request.FrequencyPenalty))
+				attrs = append(attrs, semconv.GenAIRequestFrequencyPenalty(ai.Request.FrequencyPenalty))
 			}
 			if ai.Temperature > 0.0 {
-				attrs = append(attrs, obiconv.GenAIRequestTemperatureKey.Float64(ai.Temperature))
+				attrs = append(attrs, semconv.GenAIRequestTemperature(ai.Temperature))
 			} else if ai.Request.Temperature != 0 {
-				attrs = append(attrs, obiconv.GenAIRequestTemperatureKey.Float64(ai.Request.Temperature))
+				attrs = append(attrs, semconv.GenAIRequestTemperature(ai.Request.Temperature))
 			}
 			if ai.TopP > 0.0 {
-				attrs = append(attrs, obiconv.GenAIRequestTopPKey.Float64(ai.TopP))
+				attrs = append(attrs, semconv.GenAIRequestTopP(ai.TopP))
 			}
 			attrs = append(attrs, genAIUsageAttributes(span)...)
 			if reasons := ai.GetFinishReasons(); len(reasons) > 0 {
-				attrs = append(attrs, obiconv.GenAIResponseFinishReasonsKey.StringSlice(reasons))
+				attrs = append(attrs, semconv.GenAIResponseFinishReasons(reasons...))
 			}
 			if ai.Request.MaxTokens > 0 {
-				attrs = append(attrs, obiconv.GenAIRequestMaxTokensKey.Int(ai.Request.MaxTokens))
+				attrs = append(attrs, semconv.GenAIRequestMaxTokens(ai.Request.MaxTokens))
 			}
 			if ai.Request.PresencePenalty != 0 {
-				attrs = append(attrs, obiconv.GenAIRequestPresencePenaltyKey.Float64(ai.Request.PresencePenalty))
+				attrs = append(attrs, semconv.GenAIRequestPresencePenalty(ai.Request.PresencePenalty))
 			}
 			if ai.Request.N > 1 {
-				attrs = append(attrs, obiconv.GenAIRequestChoiceCountKey.Int(ai.Request.N))
+				attrs = append(attrs, semconv.GenAIRequestChoiceCount(ai.Request.N))
 			}
 			if ai.Request.Stream {
 				attrs = append(attrs, genAIRequestStreamKey.Bool(true))
 			}
 			if ai.Request.Seed != nil {
-				attrs = append(attrs, obiconv.GenAIRequestSeedKey.Int(*ai.Request.Seed))
+				attrs = append(attrs, semconv.GenAIRequestSeed(*ai.Request.Seed))
 			}
 			if stopSeqs := ai.Request.GetStopSequences(); len(stopSeqs) > 0 {
-				attrs = append(attrs, obiconv.GenAIRequestStopSequencesKey.StringSlice(stopSeqs))
+				attrs = append(attrs, semconv.GenAIRequestStopSequences(stopSeqs...))
 			}
 			if ai.Usage.OutputDetails != nil {
 				attrs = appendGenAITokenCount(attrs, genAIUsageReasoningOutputTokens, ai.Usage.OutputDetails.ReasoningTokens)
@@ -1111,10 +1107,10 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 				attrs = appendGenAITokenCount(attrs, genAIUsageCacheCreationInputTokens, ai.Usage.InputDetails.CacheCreationTokens)
 			}
 			if ai.Request.ServiceTier != "" && ai.Request.ServiceTier != "auto" {
-				attrs = appendIfSet(attrs, openAIRequestServiceTierKey.String, ai.Request.ServiceTier)
+				attrs = appendIfSet(attrs, semconv.OpenAIRequestServiceTierKey.String, ai.Request.ServiceTier)
 			}
-			attrs = appendIfSet(attrs, openAIResponseServiceTierKey.String, ai.ServiceTier)
-			attrs = appendIfSet(attrs, openAIResponseSystemFingerprintKey.String, ai.SystemFingerprint)
+			attrs = appendIfSet(attrs, semconv.OpenAIResponseServiceTier, ai.ServiceTier)
+			attrs = appendIfSet(attrs, semconv.OpenAIResponseSystemFingerprint, ai.SystemFingerprint)
 			attrs = appendIfSet(attrs, openAIAPITypeKey.String, ai.APIType)
 			if ai.OperationName == request.DecisionOperationName {
 				if _, ok := optionalAttrs[attr.OpenAIRequestQuestions]; ok {
@@ -1122,21 +1118,21 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 				}
 			}
 			if _, ok := optionalAttrs[attr.GenAIInput]; ok {
-				attrs = appendIfSet(attrs, attr.GenAIInput.OTEL().String, ai.Request.GetInput())
+				attrs = appendIfSet(attrs, semconv.GenAIInputMessagesKey.String, ai.Request.GetInput())
 			}
 			if _, ok := optionalAttrs[attr.GenAIOutput]; ok {
 				if ai.OperationName != request.EmbeddingOperationName {
-					attrs = appendIfSet(attrs, attr.GenAIOutput.OTEL().String, ai.GetOutput())
+					attrs = appendIfSet(attrs, semconv.GenAIOutputMessagesKey.String, ai.GetOutput())
 				}
 			}
 			if _, ok := optionalAttrs[attr.GenAIInstructions]; ok {
 				if ai.Request.Instructions != "" {
-					attrs = appendIfSet(attrs, attr.GenAIInstructions.OTEL().String, request.NormalizeSystemInstructions(ai.Request.Instructions))
+					attrs = appendIfSet(attrs, semconv.GenAISystemInstructionsKey.String, request.NormalizeSystemInstructions(ai.Request.Instructions))
 				}
 			}
 			if _, ok := optionalAttrs[attr.GenAITools]; ok {
 				if len(ai.Request.Tools) > 0 {
-					attrs = appendIfSet(attrs, attr.GenAITools.OTEL().String, request.NormalizeToolDefinitions(ai.Request.Tools))
+					attrs = appendIfSet(attrs, semconv.GenAIToolDefinitionsKey.String, request.NormalizeToolDefinitions(ai.Request.Tools))
 				}
 			}
 			if _, ok := optionalAttrs[attr.GenAIMetadata]; ok {
@@ -1146,43 +1142,43 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 			}
 			if ai.OperationName == request.EmbeddingOperationName {
 				if dims := ai.GetEmbeddingDimensions(); dims > 0 {
-					attrs = append(attrs, obiconv.GenAIEmbeddingsDimensionCountKey.Int(dims))
+					attrs = append(attrs, semconv.GenAIEmbeddingsDimensionCount(dims))
 				}
 				if ai.Request.EncodingFormat != "" {
-					attrs = append(attrs, obiconv.GenAIRequestEncodingFormatsKey.StringSlice([]string{ai.Request.EncodingFormat}))
+					attrs = append(attrs, semconv.GenAIRequestEncodingFormats(ai.Request.EncodingFormat))
 				}
 			}
 		}
 
 		if span.SubType == request.HTTPSubtypeAnthropic && span.GenAI != nil && span.GenAI.Anthropic != nil {
 			ai := span.GenAI.Anthropic
-			attrs = append(attrs, attr.GenAIProviderName.OTEL().String(obiconv.GenAIProviderAnthropic))
-			attrs = append(attrs, attr.GenAIOperationName.OTEL().String(genAIOperationName(ai.Output.Type)))
+			attrs = append(attrs, semconv.GenAIProviderNameAnthropic)
+			attrs = append(attrs, semconv.GenAIOperationNameKey.String(genAIOperationName(ai.Output.Type)))
 			if ai.Output.Error != nil && ai.Output.Error.Type != "" {
-				attrs = appendIfSet(attrs, obiconv.GenAIResponseIDKey.String, ai.Output.RequestID)
+				attrs = appendIfSet(attrs, semconv.GenAIResponseID, ai.Output.RequestID)
 			} else if ai.Output.ID != "" {
-				attrs = append(attrs, obiconv.GenAIResponseIDKey.String(ai.Output.ID))
+				attrs = append(attrs, semconv.GenAIResponseID(ai.Output.ID))
 			}
-			attrs = appendIfSet(attrs, attr.GenAIRequestModel.OTEL().String, ai.Input.Model)
-			attrs = appendIfSet(attrs, attr.GenAIResponseModel.OTEL().String, ai.Output.Model)
+			attrs = appendIfSet(attrs, semconv.GenAIRequestModel, ai.Input.Model)
+			attrs = appendIfSet(attrs, semconv.GenAIResponseModel, ai.Output.Model)
 			attrs = append(attrs, genAIUsageAttributes(span)...)
 			if ai.Input.MaxTokens > 0 {
-				attrs = append(attrs, obiconv.GenAIRequestMaxTokensKey.Int(ai.Input.MaxTokens))
+				attrs = append(attrs, semconv.GenAIRequestMaxTokens(ai.Input.MaxTokens))
 			}
 			if ai.Input.Temperature != nil {
-				attrs = append(attrs, obiconv.GenAIRequestTemperatureKey.Float64(*ai.Input.Temperature))
+				attrs = append(attrs, semconv.GenAIRequestTemperature(*ai.Input.Temperature))
 			}
 			if ai.Input.TopP != nil {
-				attrs = append(attrs, obiconv.GenAIRequestTopPKey.Float64(*ai.Input.TopP))
+				attrs = append(attrs, semconv.GenAIRequestTopP(*ai.Input.TopP))
 			}
 			if ai.Input.TopK > 0 {
-				attrs = append(attrs, obiconv.GenAIRequestTopKKey.Float64(float64(ai.Input.TopK)))
+				attrs = append(attrs, semconv.GenAIRequestTopK(float64(ai.Input.TopK)))
 			}
 			if len(ai.Input.StopSequences) > 0 {
-				attrs = append(attrs, obiconv.GenAIRequestStopSequencesKey.StringSlice(ai.Input.StopSequences))
+				attrs = append(attrs, semconv.GenAIRequestStopSequences(ai.Input.StopSequences...))
 			}
 			if ai.Output.StopReason != "" {
-				attrs = append(attrs, obiconv.GenAIResponseFinishReasonsKey.StringSlice([]string{ai.Output.StopReason}))
+				attrs = append(attrs, semconv.GenAIResponseFinishReasons(ai.Output.StopReason))
 			}
 			attrs = append(attrs, genAIRequestStreamKey.Bool(ai.Input.Stream))
 			attrs = appendGenAITokenCount(attrs, genAIUsageCacheCreationInputTokens, ai.Output.Usage.CacheCreationInputTokens)
@@ -1190,22 +1186,22 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 			attrs = appendGenAITokenCount(attrs, genAIUsageReasoningOutputTokens, ai.Output.Usage.ReasoningOutputTokens)
 			if _, ok := optionalAttrs[attr.GenAIInput]; ok {
 				if len(ai.Input.Messages) > 0 {
-					attrs = appendIfSet(attrs, attr.GenAIInput.OTEL().String, request.NormalizeAnthropicInput(ai.Input.Messages))
+					attrs = appendIfSet(attrs, semconv.GenAIInputMessagesKey.String, request.NormalizeAnthropicInput(ai.Input.Messages))
 				}
 			}
 			if _, ok := optionalAttrs[attr.GenAIOutput]; ok {
 				if len(ai.Output.Content) > 0 {
-					attrs = appendIfSet(attrs, attr.GenAIOutput.OTEL().String, request.NormalizeAnthropicOutput(&ai.Output))
+					attrs = appendIfSet(attrs, semconv.GenAIOutputMessagesKey.String, request.NormalizeAnthropicOutput(&ai.Output))
 				}
 			}
 			if _, ok := optionalAttrs[attr.GenAIInstructions]; ok {
 				if ai.Input.System != "" {
-					attrs = appendIfSet(attrs, attr.GenAIInstructions.OTEL().String, request.NormalizeSystemInstructions(ai.Input.System))
+					attrs = appendIfSet(attrs, semconv.GenAISystemInstructionsKey.String, request.NormalizeSystemInstructions(ai.Input.System))
 				}
 			}
 			if _, ok := optionalAttrs[attr.GenAITools]; ok {
 				if len(ai.Input.Tools) > 0 {
-					attrs = appendIfSet(attrs, attr.GenAITools.OTEL().String, request.NormalizeToolDefinitions(ai.Input.Tools))
+					attrs = appendIfSet(attrs, semconv.GenAIToolDefinitionsKey.String, request.NormalizeToolDefinitions(ai.Input.Tools))
 				}
 			}
 			// add error info
@@ -1213,49 +1209,49 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 
 		if span.SubType == request.HTTPSubtypeGemini && span.GenAI != nil && span.GenAI.Gemini != nil {
 			ai := span.GenAI.Gemini
-			attrs = append(attrs, attr.GenAIProviderName.OTEL().String(obiconv.GenAIProviderGCPGemini))
-			attrs = appendIfSet(attrs, attr.GenAIOperationName.OTEL().String, ai.OperationName())
-			attrs = appendIfSet(attrs, obiconv.GenAIResponseIDKey.String, ai.Output.ResponseID)
-			attrs = appendIfSet(attrs, attr.GenAIRequestModel.OTEL().String, ai.Model)
+			attrs = append(attrs, semconv.GenAIProviderNameGCPGemini)
+			attrs = appendIfSet(attrs, semconv.GenAIOperationNameKey.String, ai.OperationName())
+			attrs = appendIfSet(attrs, semconv.GenAIResponseID, ai.Output.ResponseID)
+			attrs = appendIfSet(attrs, semconv.GenAIRequestModel, ai.Model)
 			if ai.Output.ModelVersion != "" {
-				attrs = append(attrs, attr.GenAIResponseModel.OTEL().String(ai.Output.ModelVersion))
+				attrs = append(attrs, semconv.GenAIResponseModel(ai.Output.ModelVersion))
 			} else if ai.Model != "" {
-				attrs = append(attrs, attr.GenAIResponseModel.OTEL().String(ai.Model))
+				attrs = append(attrs, semconv.GenAIResponseModel(ai.Model))
 			}
 			if cfg := ai.Input.GenerationConfig; cfg != nil {
 				if cfg.Temperature > 0.0 {
-					attrs = append(attrs, obiconv.GenAIRequestTemperatureKey.Float64(cfg.Temperature))
+					attrs = append(attrs, semconv.GenAIRequestTemperature(cfg.Temperature))
 				}
 				if cfg.TopP > 0.0 {
-					attrs = append(attrs, obiconv.GenAIRequestTopPKey.Float64(cfg.TopP))
+					attrs = append(attrs, semconv.GenAIRequestTopP(cfg.TopP))
 				}
 				if cfg.TopK > 0 {
-					attrs = append(attrs, obiconv.GenAIRequestTopKKey.Float64(float64(cfg.TopK)))
+					attrs = append(attrs, semconv.GenAIRequestTopK(float64(cfg.TopK)))
 				}
 				if cfg.MaxOutputTokens > 0 {
-					attrs = append(attrs, obiconv.GenAIRequestMaxTokensKey.Int(cfg.MaxOutputTokens))
+					attrs = append(attrs, semconv.GenAIRequestMaxTokens(cfg.MaxOutputTokens))
 				}
 				if cfg.FrequencyPenalty > 0.0 {
-					attrs = append(attrs, obiconv.GenAIRequestFrequencyPenaltyKey.Float64(cfg.FrequencyPenalty))
+					attrs = append(attrs, semconv.GenAIRequestFrequencyPenalty(cfg.FrequencyPenalty))
 				}
 				if cfg.PresencePenalty > 0.0 {
-					attrs = append(attrs, obiconv.GenAIRequestPresencePenaltyKey.Float64(cfg.PresencePenalty))
+					attrs = append(attrs, semconv.GenAIRequestPresencePenalty(cfg.PresencePenalty))
 				}
 				if len(cfg.StopSequences) > 0 {
-					attrs = append(attrs, obiconv.GenAIRequestStopSequencesKey.StringSlice(cfg.StopSequences))
+					attrs = append(attrs, semconv.GenAIRequestStopSequences(cfg.StopSequences...))
 				}
 				if cfg.Seed != nil {
-					attrs = append(attrs, obiconv.GenAIRequestSeedKey.Int(*cfg.Seed))
+					attrs = append(attrs, semconv.GenAIRequestSeed(*cfg.Seed))
 				}
 				if cfg.CandidateCount > 0 {
-					attrs = append(attrs, obiconv.GenAIRequestChoiceCountKey.Int(cfg.CandidateCount))
+					attrs = append(attrs, semconv.GenAIRequestChoiceCount(cfg.CandidateCount))
 				}
 				if cfg.ResponseMimeType != "" {
 					switch cfg.ResponseMimeType {
 					case "application/json":
-						attrs = append(attrs, genAIOutputTypeKey.String("json"))
+						attrs = append(attrs, semconv.GenAIOutputTypeJSON)
 					case "text/plain":
-						attrs = append(attrs, genAIOutputTypeKey.String("text"))
+						attrs = append(attrs, semconv.GenAIOutputTypeText)
 					}
 				}
 			}
@@ -1264,69 +1260,69 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 			attrs = appendGenAITokenCount(attrs, genAIUsageCacheReadInputTokens, ai.Output.UsageMetadata.CachedContentTokenCount)
 			attrs = appendGenAITokenCount(attrs, genAIUsageReasoningOutputTokens, ai.Output.UsageMetadata.ThoughtsTokenCount)
 			if reasons := ai.GetFinishReasons(); len(reasons) > 0 {
-				attrs = append(attrs, obiconv.GenAIResponseFinishReasonsKey.StringSlice(reasons))
+				attrs = append(attrs, semconv.GenAIResponseFinishReasons(reasons...))
 			}
 			if _, ok := optionalAttrs[attr.GenAIInput]; ok {
-				attrs = appendIfSet(attrs, attr.GenAIInput.OTEL().String, ai.GetInput())
+				attrs = appendIfSet(attrs, semconv.GenAIInputMessagesKey.String, ai.GetInput())
 			}
 			if _, ok := optionalAttrs[attr.GenAIOutput]; ok {
-				attrs = appendIfSet(attrs, attr.GenAIOutput.OTEL().String, ai.GetOutput())
+				attrs = appendIfSet(attrs, semconv.GenAIOutputMessagesKey.String, ai.GetOutput())
 			}
 			if _, ok := optionalAttrs[attr.GenAIInstructions]; ok {
-				attrs = appendIfSet(attrs, attr.GenAIInstructions.OTEL().String, ai.GetSystemInstruction())
+				attrs = appendIfSet(attrs, semconv.GenAISystemInstructionsKey.String, ai.GetSystemInstruction())
 			}
 			if _, ok := optionalAttrs[attr.GenAITools]; ok {
 				if len(ai.Input.Tools) > 0 {
-					attrs = appendIfSet(attrs, attr.GenAITools.OTEL().String, request.NormalizeToolDefinitions(ai.Input.Tools))
+					attrs = appendIfSet(attrs, semconv.GenAIToolDefinitionsKey.String, request.NormalizeToolDefinitions(ai.Input.Tools))
 				}
 			}
 		}
 
 		if span.SubType == request.HTTPSubtypeQwen && span.GenAI != nil && span.GenAI.Qwen != nil {
 			ai := span.GenAI.Qwen
-			attrs = append(attrs, attr.GenAIProviderName.OTEL().String(attr.QwenProviderName))
-			attrs = append(attrs, attr.GenAIOperationName.OTEL().String(genAIOperationName(ai.OperationName)))
-			attrs = appendIfSet(attrs, obiconv.GenAIResponseIDKey.String, ai.ID)
-			attrs = appendIfSet(attrs, attr.GenAIRequestModel.OTEL().String, ai.Request.Model)
+			attrs = append(attrs, semconv.GenAIProviderNameKey.String(attr.QwenProviderName))
+			attrs = append(attrs, semconv.GenAIOperationNameKey.String(genAIOperationName(ai.OperationName)))
+			attrs = appendIfSet(attrs, semconv.GenAIResponseID, ai.ID)
+			attrs = appendIfSet(attrs, semconv.GenAIRequestModel, ai.Request.Model)
 			if ai.ResponseModel != "" {
-				attrs = append(attrs, attr.GenAIResponseModel.OTEL().String(ai.ResponseModel))
+				attrs = append(attrs, semconv.GenAIResponseModel(ai.ResponseModel))
 			} else if ai.Request.Model != "" {
-				attrs = append(attrs, attr.GenAIResponseModel.OTEL().String(ai.Request.Model))
+				attrs = append(attrs, semconv.GenAIResponseModel(ai.Request.Model))
 			}
 			if ai.FrequencyPenalty != 0.0 {
-				attrs = append(attrs, obiconv.GenAIRequestFrequencyPenaltyKey.Float64(ai.FrequencyPenalty))
+				attrs = append(attrs, semconv.GenAIRequestFrequencyPenalty(ai.FrequencyPenalty))
 			} else if ai.Request.FrequencyPenalty != 0 {
-				attrs = append(attrs, obiconv.GenAIRequestFrequencyPenaltyKey.Float64(ai.Request.FrequencyPenalty))
+				attrs = append(attrs, semconv.GenAIRequestFrequencyPenalty(ai.Request.FrequencyPenalty))
 			}
 			if ai.Temperature > 0.0 {
-				attrs = append(attrs, obiconv.GenAIRequestTemperatureKey.Float64(ai.Temperature))
+				attrs = append(attrs, semconv.GenAIRequestTemperature(ai.Temperature))
 			} else if ai.Request.Temperature != 0 {
-				attrs = append(attrs, obiconv.GenAIRequestTemperatureKey.Float64(ai.Request.Temperature))
+				attrs = append(attrs, semconv.GenAIRequestTemperature(ai.Request.Temperature))
 			}
 			if ai.TopP > 0.0 {
-				attrs = append(attrs, obiconv.GenAIRequestTopPKey.Float64(ai.TopP))
+				attrs = append(attrs, semconv.GenAIRequestTopP(ai.TopP))
 			}
 			attrs = append(attrs, genAIUsageAttributes(span)...)
 			if reasons := ai.GetFinishReasons(); len(reasons) > 0 {
-				attrs = append(attrs, obiconv.GenAIResponseFinishReasonsKey.StringSlice(reasons))
+				attrs = append(attrs, semconv.GenAIResponseFinishReasons(reasons...))
 			}
 			if ai.Request.MaxTokens > 0 {
-				attrs = append(attrs, obiconv.GenAIRequestMaxTokensKey.Int(ai.Request.MaxTokens))
+				attrs = append(attrs, semconv.GenAIRequestMaxTokens(ai.Request.MaxTokens))
 			}
 			if ai.Request.PresencePenalty != 0 {
-				attrs = append(attrs, obiconv.GenAIRequestPresencePenaltyKey.Float64(ai.Request.PresencePenalty))
+				attrs = append(attrs, semconv.GenAIRequestPresencePenalty(ai.Request.PresencePenalty))
 			}
 			if ai.Request.N > 1 {
-				attrs = append(attrs, obiconv.GenAIRequestChoiceCountKey.Int(ai.Request.N))
+				attrs = append(attrs, semconv.GenAIRequestChoiceCount(ai.Request.N))
 			}
 			if ai.Request.Stream {
 				attrs = append(attrs, genAIRequestStreamKey.Bool(true))
 			}
 			if ai.Request.Seed != nil {
-				attrs = append(attrs, obiconv.GenAIRequestSeedKey.Int(*ai.Request.Seed))
+				attrs = append(attrs, semconv.GenAIRequestSeed(*ai.Request.Seed))
 			}
 			if stopSeqs := ai.Request.GetStopSequences(); len(stopSeqs) > 0 {
-				attrs = append(attrs, obiconv.GenAIRequestStopSequencesKey.StringSlice(stopSeqs))
+				attrs = append(attrs, semconv.GenAIRequestStopSequences(stopSeqs...))
 			}
 			if ai.Usage.OutputDetails != nil {
 				attrs = appendGenAITokenCount(attrs, genAIUsageReasoningOutputTokens, ai.Usage.OutputDetails.ReasoningTokens)
@@ -1336,21 +1332,21 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 				attrs = appendGenAITokenCount(attrs, genAIUsageCacheCreationInputTokens, ai.Usage.InputDetails.CacheCreationTokens)
 			}
 			if _, ok := optionalAttrs[attr.GenAIInput]; ok {
-				attrs = appendIfSet(attrs, attr.GenAIInput.OTEL().String, ai.Request.GetInput())
+				attrs = appendIfSet(attrs, semconv.GenAIInputMessagesKey.String, ai.Request.GetInput())
 			}
 			if _, ok := optionalAttrs[attr.GenAIOutput]; ok {
 				if ai.OperationName != request.EmbeddingOperationName {
-					attrs = appendIfSet(attrs, attr.GenAIOutput.OTEL().String, ai.GetOutput())
+					attrs = appendIfSet(attrs, semconv.GenAIOutputMessagesKey.String, ai.GetOutput())
 				}
 			}
 			if _, ok := optionalAttrs[attr.GenAIInstructions]; ok {
 				if ai.Request.Instructions != "" {
-					attrs = appendIfSet(attrs, attr.GenAIInstructions.OTEL().String, request.NormalizeSystemInstructions(ai.Request.Instructions))
+					attrs = appendIfSet(attrs, semconv.GenAISystemInstructionsKey.String, request.NormalizeSystemInstructions(ai.Request.Instructions))
 				}
 			}
 			if _, ok := optionalAttrs[attr.GenAITools]; ok {
 				if len(ai.Request.Tools) > 0 {
-					attrs = appendIfSet(attrs, attr.GenAITools.OTEL().String, request.NormalizeToolDefinitions(ai.Request.Tools))
+					attrs = appendIfSet(attrs, semconv.GenAIToolDefinitionsKey.String, request.NormalizeToolDefinitions(ai.Request.Tools))
 				}
 			}
 			if _, ok := optionalAttrs[attr.GenAIMetadata]; ok {
@@ -1360,155 +1356,155 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 			}
 			if ai.OperationName == request.EmbeddingOperationName {
 				if dims := ai.GetEmbeddingDimensions(); dims > 0 {
-					attrs = append(attrs, obiconv.GenAIEmbeddingsDimensionCountKey.Int(dims))
+					attrs = append(attrs, semconv.GenAIEmbeddingsDimensionCount(dims))
 				}
 				if ai.Request.EncodingFormat != "" {
-					attrs = append(attrs, obiconv.GenAIRequestEncodingFormatsKey.StringSlice([]string{ai.Request.EncodingFormat}))
+					attrs = append(attrs, semconv.GenAIRequestEncodingFormats(ai.Request.EncodingFormat))
 				}
 			}
 		}
 
 		if span.SubType == request.HTTPSubtypeOllama && span.GenAI != nil && span.GenAI.Ollama != nil {
 			ai := span.GenAI.Ollama
-			attrs = append(attrs, attr.GenAIProviderName.OTEL().String(obiconv.GenAIProviderOllama))
-			attrs = append(attrs, attr.GenAIOperationName.OTEL().String(genAIOperationName(ai.OperationName)))
-			attrs = appendIfSet(attrs, attr.GenAIRequestModel.OTEL().String, ai.Request.Model)
+			attrs = append(attrs, semconv.GenAIProviderNameKey.String("ollama"))
+			attrs = append(attrs, semconv.GenAIOperationNameKey.String(genAIOperationName(ai.OperationName)))
+			attrs = appendIfSet(attrs, semconv.GenAIRequestModel, ai.Request.Model)
 			if ai.ResponseModel != "" {
-				attrs = append(attrs, attr.GenAIResponseModel.OTEL().String(ai.ResponseModel))
+				attrs = append(attrs, semconv.GenAIResponseModel(ai.ResponseModel))
 			} else if ai.Request.Model != "" {
-				attrs = append(attrs, attr.GenAIResponseModel.OTEL().String(ai.Request.Model))
+				attrs = append(attrs, semconv.GenAIResponseModel(ai.Request.Model))
 			}
 			attrs = append(attrs, genAIUsageAttributes(span)...)
 			if ai.Usage.InputDetails != nil {
 				attrs = appendGenAITokenCount(attrs, genAIUsageCacheReadInputTokens, ai.Usage.InputDetails.CachedTokens)
 			}
 			if reasons := ai.GetFinishReasons(); len(reasons) > 0 {
-				attrs = append(attrs, obiconv.GenAIResponseFinishReasonsKey.StringSlice(reasons))
+				attrs = append(attrs, semconv.GenAIResponseFinishReasons(reasons...))
 			}
 			if ai.Request.Stream {
 				attrs = append(attrs, genAIRequestStreamKey.Bool(true))
 			}
 			if _, ok := optionalAttrs[attr.GenAIInput]; ok {
-				attrs = appendIfSet(attrs, attr.GenAIInput.OTEL().String, ai.Request.GetInput())
+				attrs = appendIfSet(attrs, semconv.GenAIInputMessagesKey.String, ai.Request.GetInput())
 			}
 			if _, ok := optionalAttrs[attr.GenAIOutput]; ok {
 				if ai.OperationName != request.EmbeddingOperationName {
-					attrs = appendIfSet(attrs, attr.GenAIOutput.OTEL().String, ai.GetOutput())
+					attrs = appendIfSet(attrs, semconv.GenAIOutputMessagesKey.String, ai.GetOutput())
 				}
 			}
 			if _, ok := optionalAttrs[attr.GenAIInstructions]; ok {
 				if ai.Request.Instructions != "" {
-					attrs = appendIfSet(attrs, attr.GenAIInstructions.OTEL().String, request.NormalizeSystemInstructions(ai.Request.Instructions))
+					attrs = appendIfSet(attrs, semconv.GenAISystemInstructionsKey.String, request.NormalizeSystemInstructions(ai.Request.Instructions))
 				}
 			}
 			if _, ok := optionalAttrs[attr.GenAITools]; ok {
 				if len(ai.Request.Tools) > 0 {
-					attrs = appendIfSet(attrs, attr.GenAITools.OTEL().String, request.NormalizeToolDefinitions(ai.Request.Tools))
+					attrs = appendIfSet(attrs, semconv.GenAIToolDefinitionsKey.String, request.NormalizeToolDefinitions(ai.Request.Tools))
 				}
 			}
 			if ai.OperationName == request.EmbeddingOperationName {
 				if dims := ai.GetEmbeddingDimensions(); dims > 0 {
-					attrs = append(attrs, obiconv.GenAIEmbeddingsDimensionCountKey.Int(dims))
+					attrs = append(attrs, semconv.GenAIEmbeddingsDimensionCount(dims))
 				}
 			}
 		}
 
 		if span.SubType == request.HTTPSubtypeCohere && span.GenAI != nil && span.GenAI.Cohere != nil {
 			ai := span.GenAI.Cohere
-			attrs = append(attrs, attr.GenAIProviderName.OTEL().String(obiconv.GenAIProviderCohere))
-			attrs = append(attrs, attr.GenAIOperationName.OTEL().String(genAIOperationName(ai.OperationName)))
-			attrs = appendIfSet(attrs, obiconv.GenAIResponseIDKey.String, ai.ID)
-			attrs = appendIfSet(attrs, attr.GenAIRequestModel.OTEL().String, ai.Request.Model)
-			attrs = appendIfSet(attrs, attr.GenAIResponseModel.OTEL().String, span.GenAIResponseModel())
+			attrs = append(attrs, semconv.GenAIProviderNameCohere)
+			attrs = append(attrs, semconv.GenAIOperationNameKey.String(genAIOperationName(ai.OperationName)))
+			attrs = appendIfSet(attrs, semconv.GenAIResponseID, ai.ID)
+			attrs = appendIfSet(attrs, semconv.GenAIRequestModel, ai.Request.Model)
+			attrs = appendIfSet(attrs, semconv.GenAIResponseModel, span.GenAIResponseModel())
 			attrs = append(attrs, genAIUsageAttributes(span)...)
 			if reasons := ai.GetFinishReasons(); len(reasons) > 0 {
-				attrs = append(attrs, obiconv.GenAIResponseFinishReasonsKey.StringSlice(reasons))
+				attrs = append(attrs, semconv.GenAIResponseFinishReasons(reasons...))
 			}
 			if ai.Request.MaxTokens > 0 {
-				attrs = append(attrs, obiconv.GenAIRequestMaxTokensKey.Int(ai.Request.MaxTokens))
+				attrs = append(attrs, semconv.GenAIRequestMaxTokens(ai.Request.MaxTokens))
 			}
 			if ai.Request.Temperature != 0 {
-				attrs = append(attrs, obiconv.GenAIRequestTemperatureKey.Float64(ai.Request.Temperature))
+				attrs = append(attrs, semconv.GenAIRequestTemperature(ai.Request.Temperature))
 			}
 			if ai.TopP > 0.0 {
-				attrs = append(attrs, obiconv.GenAIRequestTopPKey.Float64(ai.TopP))
+				attrs = append(attrs, semconv.GenAIRequestTopP(ai.TopP))
 			}
 			if ai.Request.TopK > 0 {
-				attrs = append(attrs, obiconv.GenAIRequestTopKKey.Float64(float64(ai.Request.TopK)))
+				attrs = append(attrs, semconv.GenAIRequestTopK(float64(ai.Request.TopK)))
 			}
 			if ai.Request.FrequencyPenalty != 0 {
-				attrs = append(attrs, obiconv.GenAIRequestFrequencyPenaltyKey.Float64(ai.Request.FrequencyPenalty))
+				attrs = append(attrs, semconv.GenAIRequestFrequencyPenalty(ai.Request.FrequencyPenalty))
 			}
 			if ai.Request.PresencePenalty != 0 {
-				attrs = append(attrs, obiconv.GenAIRequestPresencePenaltyKey.Float64(ai.Request.PresencePenalty))
+				attrs = append(attrs, semconv.GenAIRequestPresencePenalty(ai.Request.PresencePenalty))
 			}
 			if ai.Request.Seed != nil {
-				attrs = append(attrs, obiconv.GenAIRequestSeedKey.Int(*ai.Request.Seed))
+				attrs = append(attrs, semconv.GenAIRequestSeed(*ai.Request.Seed))
 			}
 			if stopSeqs := ai.Request.GetStopSequences(); len(stopSeqs) > 0 {
-				attrs = append(attrs, obiconv.GenAIRequestStopSequencesKey.StringSlice(stopSeqs))
+				attrs = append(attrs, semconv.GenAIRequestStopSequences(stopSeqs...))
 			}
 			if ai.Request.Stream {
 				attrs = append(attrs, genAIRequestStreamKey.Bool(true))
 			}
 			if _, ok := optionalAttrs[attr.GenAIInput]; ok {
-				attrs = appendIfSet(attrs, attr.GenAIInput.OTEL().String, ai.Request.GetInput())
+				attrs = appendIfSet(attrs, semconv.GenAIInputMessagesKey.String, ai.Request.GetInput())
 			}
 			if _, ok := optionalAttrs[attr.GenAIOutput]; ok {
-				attrs = appendIfSet(attrs, attr.GenAIOutput.OTEL().String, ai.GetOutput())
+				attrs = appendIfSet(attrs, semconv.GenAIOutputMessagesKey.String, ai.GetOutput())
 			}
 			if _, ok := optionalAttrs[attr.GenAITools]; ok {
 				if len(ai.Request.Tools) > 0 {
-					attrs = appendIfSet(attrs, attr.GenAITools.OTEL().String, request.NormalizeToolDefinitions(ai.Request.Tools))
+					attrs = appendIfSet(attrs, semconv.GenAIToolDefinitionsKey.String, request.NormalizeToolDefinitions(ai.Request.Tools))
 				}
 			}
 		}
 
 		if span.SubType == request.HTTPSubtypeOpenAICompatible && span.GenAI != nil && span.GenAI.OpenAICompatible != nil {
 			ai := span.GenAI.OpenAICompatible
-			attrs = appendIfSet(attrs, attr.GenAIProviderName.OTEL().String, span.GenAIProviderName())
-			attrs = append(attrs, attr.GenAIOperationName.OTEL().String(genAIOperationName(ai.OperationName)))
-			attrs = appendIfSet(attrs, obiconv.GenAIResponseIDKey.String, ai.ID)
-			attrs = appendIfSet(attrs, attr.GenAIRequestModel.OTEL().String, ai.Request.Model)
+			attrs = appendIfSet(attrs, semconv.GenAIProviderNameKey.String, span.GenAIProviderName())
+			attrs = append(attrs, semconv.GenAIOperationNameKey.String(genAIOperationName(ai.OperationName)))
+			attrs = appendIfSet(attrs, semconv.GenAIResponseID, ai.ID)
+			attrs = appendIfSet(attrs, semconv.GenAIRequestModel, ai.Request.Model)
 			if ai.ResponseModel != "" {
-				attrs = append(attrs, attr.GenAIResponseModel.OTEL().String(ai.ResponseModel))
+				attrs = append(attrs, semconv.GenAIResponseModel(ai.ResponseModel))
 			} else if ai.Request.Model != "" {
-				attrs = append(attrs, attr.GenAIResponseModel.OTEL().String(ai.Request.Model))
+				attrs = append(attrs, semconv.GenAIResponseModel(ai.Request.Model))
 			}
 			if ai.FrequencyPenalty != 0.0 {
-				attrs = append(attrs, obiconv.GenAIRequestFrequencyPenaltyKey.Float64(ai.FrequencyPenalty))
+				attrs = append(attrs, semconv.GenAIRequestFrequencyPenalty(ai.FrequencyPenalty))
 			} else if ai.Request.FrequencyPenalty != 0 {
-				attrs = append(attrs, obiconv.GenAIRequestFrequencyPenaltyKey.Float64(ai.Request.FrequencyPenalty))
+				attrs = append(attrs, semconv.GenAIRequestFrequencyPenalty(ai.Request.FrequencyPenalty))
 			}
 			if ai.Temperature > 0.0 {
-				attrs = append(attrs, obiconv.GenAIRequestTemperatureKey.Float64(ai.Temperature))
+				attrs = append(attrs, semconv.GenAIRequestTemperature(ai.Temperature))
 			} else if ai.Request.Temperature != 0 {
-				attrs = append(attrs, obiconv.GenAIRequestTemperatureKey.Float64(ai.Request.Temperature))
+				attrs = append(attrs, semconv.GenAIRequestTemperature(ai.Request.Temperature))
 			}
 			if ai.TopP > 0.0 {
-				attrs = append(attrs, obiconv.GenAIRequestTopPKey.Float64(ai.TopP))
+				attrs = append(attrs, semconv.GenAIRequestTopP(ai.TopP))
 			}
 			attrs = append(attrs, genAIUsageAttributes(span)...)
 			if reasons := ai.GetFinishReasons(); len(reasons) > 0 {
-				attrs = append(attrs, obiconv.GenAIResponseFinishReasonsKey.StringSlice(reasons))
+				attrs = append(attrs, semconv.GenAIResponseFinishReasons(reasons...))
 			}
 			if ai.Request.MaxTokens > 0 {
-				attrs = append(attrs, obiconv.GenAIRequestMaxTokensKey.Int(ai.Request.MaxTokens))
+				attrs = append(attrs, semconv.GenAIRequestMaxTokens(ai.Request.MaxTokens))
 			}
 			if ai.Request.PresencePenalty != 0 {
-				attrs = append(attrs, obiconv.GenAIRequestPresencePenaltyKey.Float64(ai.Request.PresencePenalty))
+				attrs = append(attrs, semconv.GenAIRequestPresencePenalty(ai.Request.PresencePenalty))
 			}
 			if ai.Request.N > 1 {
-				attrs = append(attrs, obiconv.GenAIRequestChoiceCountKey.Int(ai.Request.N))
+				attrs = append(attrs, semconv.GenAIRequestChoiceCount(ai.Request.N))
 			}
 			if ai.Request.Stream {
 				attrs = append(attrs, genAIRequestStreamKey.Bool(true))
 			}
 			if ai.Request.Seed != nil {
-				attrs = append(attrs, obiconv.GenAIRequestSeedKey.Int(*ai.Request.Seed))
+				attrs = append(attrs, semconv.GenAIRequestSeed(*ai.Request.Seed))
 			}
 			if stopSeqs := ai.Request.GetStopSequences(); len(stopSeqs) > 0 {
-				attrs = append(attrs, obiconv.GenAIRequestStopSequencesKey.StringSlice(stopSeqs))
+				attrs = append(attrs, semconv.GenAIRequestStopSequences(stopSeqs...))
 			}
 			if ai.Usage.OutputDetails != nil {
 				attrs = appendGenAITokenCount(attrs, genAIUsageReasoningOutputTokens, ai.Usage.OutputDetails.ReasoningTokens)
@@ -1518,21 +1514,21 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 				attrs = appendGenAITokenCount(attrs, genAIUsageCacheCreationInputTokens, ai.Usage.InputDetails.CacheCreationTokens)
 			}
 			if _, ok := optionalAttrs[attr.GenAIInput]; ok {
-				attrs = appendIfSet(attrs, attr.GenAIInput.OTEL().String, ai.Request.GetInput())
+				attrs = appendIfSet(attrs, semconv.GenAIInputMessagesKey.String, ai.Request.GetInput())
 			}
 			if _, ok := optionalAttrs[attr.GenAIOutput]; ok {
 				if ai.OperationName != request.EmbeddingOperationName {
-					attrs = appendIfSet(attrs, attr.GenAIOutput.OTEL().String, ai.GetOutput())
+					attrs = appendIfSet(attrs, semconv.GenAIOutputMessagesKey.String, ai.GetOutput())
 				}
 			}
 			if _, ok := optionalAttrs[attr.GenAIInstructions]; ok {
 				if ai.Request.Instructions != "" {
-					attrs = appendIfSet(attrs, attr.GenAIInstructions.OTEL().String, request.NormalizeSystemInstructions(ai.Request.Instructions))
+					attrs = appendIfSet(attrs, semconv.GenAISystemInstructionsKey.String, request.NormalizeSystemInstructions(ai.Request.Instructions))
 				}
 			}
 			if _, ok := optionalAttrs[attr.GenAITools]; ok {
 				if len(ai.Request.Tools) > 0 {
-					attrs = appendIfSet(attrs, attr.GenAITools.OTEL().String, request.NormalizeToolDefinitions(ai.Request.Tools))
+					attrs = appendIfSet(attrs, semconv.GenAIToolDefinitionsKey.String, request.NormalizeToolDefinitions(ai.Request.Tools))
 				}
 			}
 			if _, ok := optionalAttrs[attr.GenAIMetadata]; ok {
@@ -1542,82 +1538,82 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 			}
 			if ai.OperationName == request.EmbeddingOperationName {
 				if dims := ai.GetEmbeddingDimensions(); dims > 0 {
-					attrs = append(attrs, obiconv.GenAIEmbeddingsDimensionCountKey.Int(dims))
+					attrs = append(attrs, semconv.GenAIEmbeddingsDimensionCount(dims))
 				}
 				if ai.Request.EncodingFormat != "" {
-					attrs = append(attrs, obiconv.GenAIRequestEncodingFormatsKey.StringSlice([]string{ai.Request.EncodingFormat}))
+					attrs = append(attrs, semconv.GenAIRequestEncodingFormats(ai.Request.EncodingFormat))
 				}
 			}
 		}
 
 		if span.SubType == request.HTTPSubtypeAWSBedrock && span.GenAI != nil && span.GenAI.Bedrock != nil {
 			ai := span.GenAI.Bedrock
-			attrs = append(attrs, attr.GenAIProviderName.OTEL().String(obiconv.GenAIProviderAWSBedrock))
-			attrs = append(attrs, attr.GenAIOperationName.OTEL().String(request.InvokeModelOperationName))
+			attrs = append(attrs, semconv.GenAIProviderNameAWSBedrock)
+			attrs = append(attrs, semconv.GenAIOperationNameKey.String("invoke_model"))
 			if ai.Model != "" {
-				attrs = append(attrs, attr.GenAIRequestModel.OTEL().String(ai.Model))
-				attrs = append(attrs, attr.GenAIResponseModel.OTEL().String(ai.Model))
+				attrs = append(attrs, semconv.GenAIRequestModel(ai.Model))
+				attrs = append(attrs, semconv.GenAIResponseModel(ai.Model))
 			}
 			if ai.Input.MaxTokens > 0 {
-				attrs = append(attrs, obiconv.GenAIRequestMaxTokensKey.Int(ai.Input.MaxTokens))
+				attrs = append(attrs, semconv.GenAIRequestMaxTokens(ai.Input.MaxTokens))
 			}
 			if ai.Input.Temperature > 0.0 {
-				attrs = append(attrs, obiconv.GenAIRequestTemperatureKey.Float64(ai.Input.Temperature))
+				attrs = append(attrs, semconv.GenAIRequestTemperature(ai.Input.Temperature))
 			}
 			if ai.Input.TopP > 0.0 {
-				attrs = append(attrs, obiconv.GenAIRequestTopPKey.Float64(ai.Input.TopP))
+				attrs = append(attrs, semconv.GenAIRequestTopP(ai.Input.TopP))
 			}
 			if ai.Input.TopK > 0 {
-				attrs = append(attrs, obiconv.GenAIRequestTopKKey.Float64(float64(ai.Input.TopK)))
+				attrs = append(attrs, semconv.GenAIRequestTopK(float64(ai.Input.TopK)))
 			}
 			if len(ai.Input.StopSequences) > 0 {
-				attrs = append(attrs, obiconv.GenAIRequestStopSequencesKey.StringSlice(ai.Input.StopSequences))
+				attrs = append(attrs, semconv.GenAIRequestStopSequences(ai.Input.StopSequences...))
 			}
 			attrs = append(attrs, genAIRequestStreamKey.Bool(ai.IsStream))
 			attrs = append(attrs, genAIUsageAttributes(span)...)
 			attrs = appendGenAITokenCount(attrs, genAIUsageCacheReadInputTokens, ai.Output.Usage.CacheReadInputTokens)
 			attrs = appendGenAITokenCount(attrs, genAIUsageCacheCreationInputTokens, ai.Output.Usage.CacheWriteInputTokens)
 			if stopReason := ai.GetStopReason(); stopReason != "" {
-				attrs = append(attrs, obiconv.GenAIResponseFinishReasonsKey.StringSlice([]string{stopReason}))
+				attrs = append(attrs, semconv.GenAIResponseFinishReasons(stopReason))
 			}
 			attrs = appendIfSet(attrs, awsBedrockGuardrailIDKey.String, ai.GuardrailID)
 			if _, ok := optionalAttrs[attr.GenAIInput]; ok {
-				attrs = appendIfSet(attrs, attr.GenAIInput.OTEL().String, ai.GetInput())
+				attrs = appendIfSet(attrs, semconv.GenAIInputMessagesKey.String, ai.GetInput())
 			}
 			if _, ok := optionalAttrs[attr.GenAIOutput]; ok {
 				if len(ai.Output.Content) > 0 {
-					attrs = appendIfSet(attrs, attr.GenAIOutput.OTEL().String, request.NormalizeBedrockOutput(&ai.Output))
+					attrs = appendIfSet(attrs, semconv.GenAIOutputMessagesKey.String, request.NormalizeBedrockOutput(&ai.Output))
 				} else {
-					attrs = appendIfSet(attrs, attr.GenAIOutput.OTEL().String, ai.GetOutput())
+					attrs = appendIfSet(attrs, semconv.GenAIOutputMessagesKey.String, ai.GetOutput())
 				}
 			}
 			if _, ok := optionalAttrs[attr.GenAIInstructions]; ok {
-				attrs = appendIfSet(attrs, attr.GenAIInstructions.OTEL().String, ai.GetSystemInstruction())
+				attrs = appendIfSet(attrs, semconv.GenAISystemInstructionsKey.String, ai.GetSystemInstruction())
 			}
 			if _, ok := optionalAttrs[attr.GenAITools]; ok {
 				if len(ai.Input.Tools) > 0 {
-					attrs = appendIfSet(attrs, attr.GenAITools.OTEL().String, request.NormalizeToolDefinitions(ai.Input.Tools))
+					attrs = appendIfSet(attrs, semconv.GenAIToolDefinitionsKey.String, request.NormalizeToolDefinitions(ai.Input.Tools))
 				}
 			}
 		}
 
 		if span.SubType == request.HTTPSubtypeRerank && span.GenAI != nil && span.GenAI.Rerank != nil {
 			ai := span.GenAI.Rerank
-			attrs = appendIfSet(attrs, attr.GenAIProviderName.OTEL().String, ai.Provider)
-			attrs = append(attrs, attr.GenAIOperationName.OTEL().String("rerank"))
-			attrs = appendIfSet(attrs, attr.GenAIRequestModel.OTEL().String, ai.Input.Model)
+			attrs = appendIfSet(attrs, semconv.GenAIProviderNameKey.String, ai.Provider)
+			attrs = append(attrs, semconv.GenAIOperationNameKey.String("rerank"))
+			attrs = appendIfSet(attrs, semconv.GenAIRequestModel, ai.Input.Model)
 			if ai.Output.Model != "" {
-				attrs = append(attrs, attr.GenAIResponseModel.OTEL().String(ai.Output.Model))
+				attrs = append(attrs, semconv.GenAIResponseModel(ai.Output.Model))
 			} else if ai.Input.Model != "" {
-				attrs = append(attrs, attr.GenAIResponseModel.OTEL().String(ai.Input.Model))
+				attrs = append(attrs, semconv.GenAIResponseModel(ai.Input.Model))
 			}
-			attrs = appendIfSet(attrs, obiconv.GenAIResponseIDKey.String, ai.Output.GetID())
+			attrs = appendIfSet(attrs, semconv.GenAIResponseID, ai.Output.GetID())
 			attrs = append(attrs, genAIUsageAttributes(span)...)
 			if _, ok := optionalAttrs[attr.GenAIInput]; ok {
-				attrs = appendIfSet(attrs, attr.GenAIInput.OTEL().String, ai.GetInput())
+				attrs = appendIfSet(attrs, semconv.GenAIInputMessagesKey.String, ai.GetInput())
 			}
 			if _, ok := optionalAttrs[attr.GenAIOutput]; ok {
-				attrs = appendIfSet(attrs, attr.GenAIOutput.OTEL().String, ai.GetOutput())
+				attrs = appendIfSet(attrs, semconv.GenAIOutputMessagesKey.String, ai.GetOutput())
 			}
 			if ai.Input.GetTopN() > 0 {
 				attrs = append(attrs, attribute.Int("gen_ai.rerank.top_n", ai.Input.GetTopN()))
@@ -1628,24 +1624,24 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 
 		if span.SubType == request.HTTPSubtypeEmbedding && span.GenAI != nil && span.GenAI.Embedding != nil {
 			ai := span.GenAI.Embedding
-			attrs = appendIfSet(attrs, attr.GenAIProviderName.OTEL().String, ai.Provider)
-			attrs = appendIfSet(attrs, attr.GenAIOperationName.OTEL().String, ai.OperationName())
+			attrs = appendIfSet(attrs, semconv.GenAIProviderNameKey.String, ai.Provider)
+			attrs = appendIfSet(attrs, semconv.GenAIOperationNameKey.String, ai.OperationName())
 			model := ai.Input.Model
 			if model == "" {
 				model = ai.Model
 			}
-			attrs = appendIfSet(attrs, attr.GenAIRequestModel.OTEL().String, model)
+			attrs = appendIfSet(attrs, semconv.GenAIRequestModel, model)
 			if ai.Output.Model != "" {
-				attrs = append(attrs, attr.GenAIResponseModel.OTEL().String(ai.Output.Model))
+				attrs = append(attrs, semconv.GenAIResponseModel(ai.Output.Model))
 			} else if model != "" {
-				attrs = append(attrs, attr.GenAIResponseModel.OTEL().String(model))
+				attrs = append(attrs, semconv.GenAIResponseModel(model))
 			}
 			attrs = append(attrs, genAIUsageAttributes(span)...)
 			if dims := ai.Dimensions(); dims > 0 {
-				attrs = append(attrs, obiconv.GenAIEmbeddingsDimensionCountKey.Int(dims))
+				attrs = append(attrs, semconv.GenAIEmbeddingsDimensionCount(dims))
 			}
 			if formats := ai.Input.EncodingFormats(); len(formats) > 0 {
-				attrs = append(attrs, obiconv.GenAIRequestEncodingFormatsKey.StringSlice(formats))
+				attrs = append(attrs, semconv.GenAIRequestEncodingFormats(formats...))
 			}
 			if count := ai.Input.InputCount(); count > 0 {
 				attrs = append(attrs, attribute.Int("gen_ai.request.embedding.input_count", count))
@@ -1654,19 +1650,19 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 
 		if span.SubType == request.HTTPSubtypeRetrieval && span.GenAI != nil && span.GenAI.Retrieval != nil {
 			ai := span.GenAI.Retrieval
-			attrs = appendIfSet(attrs, attr.GenAIProviderName.OTEL().String, ai.Provider)
-			attrs = appendIfSet(attrs, attr.GenAIOperationName.OTEL().String, ai.OperationName())
-			attrs = appendIfSet(attrs, attr.GenAIRequestModel.OTEL().String, ai.Input.Model)
+			attrs = appendIfSet(attrs, semconv.GenAIProviderNameKey.String, ai.Provider)
+			attrs = appendIfSet(attrs, semconv.GenAIOperationNameKey.String, ai.OperationName())
+			attrs = appendIfSet(attrs, semconv.GenAIRequestModel, ai.Input.Model)
 			if ai.Output.Model != "" {
-				attrs = append(attrs, attr.GenAIResponseModel.OTEL().String(ai.Output.Model))
+				attrs = append(attrs, semconv.GenAIResponseModel(ai.Output.Model))
 			} else if ai.Input.Model != "" {
-				attrs = append(attrs, attr.GenAIResponseModel.OTEL().String(ai.Input.Model))
+				attrs = append(attrs, semconv.GenAIResponseModel(ai.Input.Model))
 			}
-			attrs = appendIfSet(attrs, obiconv.GenAIResponseIDKey.String, ai.Output.ID)
+			attrs = appendIfSet(attrs, semconv.GenAIResponseID, ai.Output.ID)
 			attrs = append(attrs, genAIUsageAttributes(span)...)
-			attrs = appendIfSet(attrs, obiconv.GenAIDataSourceIDKey.String, ai.GetCollection())
+			attrs = appendIfSet(attrs, semconv.GenAIDataSourceID, ai.GetCollection())
 			if topK := ai.Input.GetTopK(); topK > 0 {
-				attrs = append(attrs, obiconv.GenAIRequestTopKKey.Float64(float64(topK)))
+				attrs = append(attrs, semconv.GenAIRequestTopK(float64(topK)))
 			}
 		}
 
@@ -1690,7 +1686,7 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 		attrs = appendPeerService(attrs, span, optionalAttrs)
 		// See the EventTypeGRPC case: omit the status code attribute when the
 		// span status is not a valid gRPC code.
-		attrs = appendIfSet(attrs, attr.RPCResponseStatusCode.OTEL().String, request.GRPCStatusCodeString(span.Status))
+		attrs = appendIfSet(attrs, semconv.RPCResponseStatusCode, request.GRPCStatusCodeString(span.Status))
 	case request.EventTypeSQLClient, request.EventTypeSQLServer:
 		attrs = []attribute.KeyValue{
 			request.ServerPort(span.HostPort),
@@ -1741,7 +1737,7 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 	case request.EventTypeKafkaServer, request.EventTypeKafkaClient:
 		attrs = []attribute.KeyValue{
 			request.ServerPort(span.HostPort),
-			attr.MessagingSystem.OTEL().String(obiconv.MessagingSystemKafka),
+			semconv.MessagingSystemKafka,
 			semconv.MessagingClientID(span.Statement),
 		}
 		attrs = appendIfSet(attrs, semconv.MessagingDestinationName, span.Path)
@@ -1824,7 +1820,7 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 			request.RPCSystem(request.RPCSystemONCRPC),
 		}
 		if span.ResponseObservation == request.ResponseParsed {
-			attrs = append(attrs, attr.RPCResponseStatusCode.OTEL().String(request.SunRPCResponseStatusCode(span.Status)))
+			attrs = append(attrs, semconv.RPCResponseStatusCode(request.SunRPCResponseStatusCode(span.Status)))
 		}
 		attrs = appendIfSet(attrs, request.ServerAddr, request.HostAsServer(span))
 		attrs = appendIfSet(attrs, semconv.RPCMethod, span.SunRPCMethodForExport())

@@ -20,7 +20,7 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
-	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
+	semconv "go.opentelemetry.io/otel/semconv/v1.41.0"
 	"go.opentelemetry.io/otel/trace"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app"
@@ -28,7 +28,6 @@ import (
 	"go.opentelemetry.io/obi/pkg/ebpf/common/dnsparser"
 	"go.opentelemetry.io/obi/pkg/ebpf/timing"
 	attr "go.opentelemetry.io/obi/pkg/export/attributes/names"
-	obiconv "go.opentelemetry.io/obi/pkg/internal/semconv"
 )
 
 type EventType uint8
@@ -2720,18 +2719,17 @@ func (s *Span) GenAIOperationName() string {
 	return ""
 }
 
-// genAIProviderNames mirrors the gen_ai.provider.name enum in schemas/obi/groups/gen_ai/registry.yaml.
-// A true value preserves the configured gateway name. Members added after OBI v1
-// keep the historical "custom" fallback. A test checks both lists stay in sync.
-var genAIProviderNames = map[string]bool{
-	obiconv.GenAIProviderOpenAI: true, "gcp.gen_ai": true, "gcp.vertex_ai": true, obiconv.GenAIProviderGCPGemini: true,
-	obiconv.GenAIProviderAnthropic: true, obiconv.GenAIProviderCohere: true, "azure.ai.inference": true, "azure.ai.openai": true,
-	"ibm.watsonx.ai": true, obiconv.GenAIProviderAWSBedrock: true, "perplexity": true, "x_ai": true,
-	"deepseek": true, "groq": true, "mistral_ai": true, attr.QwenProviderName: true, "voyage": true,
-	"jina": true, "pinecone": true, "qdrant": true, "milvus": true, "zilliz": true,
-	"chroma": true, "weaviate": true, "generic": true, obiconv.GenAIProviderOllama: true, "litellm": true,
-	"vllm": true, "localai": true, "openrouter": true, "custom": true,
-	"mistral": false, "moonshot_ai": false,
+// genAIProviderNames is the value space of `gen_ai.provider.name`, mirroring the
+// enum declared in schemas/obi/groups/gen_ai/registry.yaml. Adding a provider
+// requires adding its member there too; a test asserts the two agree.
+var genAIProviderNames = map[string]struct{}{
+	"openai": {}, "gcp.gen_ai": {}, "gcp.vertex_ai": {}, "gcp.gemini": {},
+	"anthropic": {}, "cohere": {}, "azure.ai.inference": {}, "azure.ai.openai": {},
+	"ibm.watsonx.ai": {}, "aws.bedrock": {}, "perplexity": {}, "x_ai": {},
+	"deepseek": {}, "groq": {}, "mistral_ai": {}, "qwen": {}, "voyage": {},
+	"jina": {}, "pinecone": {}, "qdrant": {}, "milvus": {}, "zilliz": {},
+	"chroma": {}, "weaviate": {}, "generic": {}, "ollama": {}, "litellm": {},
+	"vllm": {}, "localai": {}, "openrouter": {}, "custom": {},
 }
 
 // openAICompatibleProviderName maps a configured gateway provider onto the
@@ -2739,7 +2737,7 @@ var genAIProviderNames = map[string]bool{
 // attribute is a closed enum, so a gateway with no member reports as `custom`;
 // the gateway itself stays identifiable through `server.address`.
 func openAICompatibleProviderName(configured string) string {
-	if genAIProviderNames[configured] {
+	if _, ok := genAIProviderNames[configured]; ok {
 		return configured
 	}
 	return "custom"
@@ -2750,28 +2748,28 @@ func (s *Span) GenAIProviderName() string {
 		return ""
 	}
 	if s.GenAI.OpenAI != nil {
-		return obiconv.GenAIProviderOpenAI
+		return semconv.GenAIProviderNameOpenAI.Value.AsString()
 	}
 	if s.GenAI.Anthropic != nil {
-		return obiconv.GenAIProviderAnthropic
+		return semconv.GenAIProviderNameAnthropic.Value.AsString()
 	}
 	if s.GenAI.Gemini != nil {
-		return obiconv.GenAIProviderGCPGemini
+		return semconv.GenAIProviderNameGCPGemini.Value.AsString()
 	}
 	if s.GenAI.Qwen != nil {
 		return attr.QwenProviderName
 	}
 	if s.GenAI.Ollama != nil {
-		return obiconv.GenAIProviderOllama
+		return "ollama"
 	}
 	if s.GenAI.Cohere != nil {
-		return obiconv.GenAIProviderCohere
+		return semconv.GenAIProviderNameCohere.Value.AsString()
 	}
 	if s.GenAI.OpenAICompatible != nil {
 		return openAICompatibleProviderName(s.GenAI.OpenAICompatible.ProviderName)
 	}
 	if s.GenAI.Bedrock != nil {
-		return obiconv.GenAIProviderAWSBedrock
+		return semconv.GenAIProviderNameAWSBedrock.Value.AsString()
 	}
 	if s.GenAI.Embedding != nil {
 		return s.GenAI.Embedding.Provider

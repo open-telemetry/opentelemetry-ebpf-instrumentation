@@ -57,9 +57,9 @@ func TestAddPathCrateVersions(t *testing.T) {
 			want: map[string][]string{},
 		},
 		{
-			name: "tracked libraries only",
+			name: "unrelated libraries",
 			data: "/tokio-1.48.0/src /reqwest-0.12.24/src /hyper-1.7.0/src /h2-0.4.12/src /http-1.4.0/src /bytes-1.10.1/src",
-			want: map[string][]string{"hyper": {"1.7.0"}, "tokio": {"1.48.0"}},
+			want: map[string][]string{},
 		},
 		{
 			name: "untracked and incomplete paths",
@@ -95,7 +95,7 @@ func TestAddAuditableCrateVersions(t *testing.T) {
 			want: map[string][]string{"rustls": {"0.23.47", "0.22.4", "0.21.12"}},
 		},
 		{
-			name: "tracked libraries only",
+			name: "unrelated libraries",
 			packages: []rustAuditablePackage{
 				{Name: "tokio", Version: "1.48.0", Source: jsonString("crates.io"), Kind: "runtime"},
 				{Name: "reqwest", Version: "0.12.24", Source: jsonString("crates.io"), Kind: "runtime"},
@@ -104,7 +104,7 @@ func TestAddAuditableCrateVersions(t *testing.T) {
 				{Name: "http", Version: "1.4.0", Source: jsonString("crates.io"), Kind: "runtime"},
 				{Name: "bytes", Version: "1.10.1", Source: jsonString("crates.io"), Kind: "runtime"},
 			},
-			want: map[string][]string{"hyper": {"1.7.0"}, "tokio": {"1.48.0"}},
+			want: map[string][]string{},
 		},
 		{
 			name:    "non registry runtime packages",
@@ -137,18 +137,17 @@ func TestAddAuditableCrateVersions(t *testing.T) {
 			}{Packages: test.packages})
 			require.NoError(t, err)
 
-			crates := CrateMetadata{Versions: test.initial, SourceErrors: map[string]error{}}
-			if crates.Versions == nil {
-				crates.Versions = map[string][]string{}
+			crates := test.initial
+			if crates == nil {
+				crates = map[string][]string{}
 			}
 			err = addAuditableCrateVersions(crates, zlibData(t, data))
-			require.NoError(t, err)
 			if test.wantErr != "" {
-				require.ErrorContains(t, crates.SourceErrors["rustls"], test.wantErr)
-			} else {
-				require.Empty(t, crates.SourceErrors)
+				require.ErrorContains(t, err, test.wantErr)
+				return
 			}
-			require.Equal(t, test.want, crates.Versions)
+			require.NoError(t, err)
+			require.Equal(t, test.want, crates)
 		})
 	}
 }
@@ -179,10 +178,10 @@ func TestReadCratesPrefersAuditableMetadata(t *testing.T) {
 		want    map[string][]string
 		wantErr string
 	}{
-		{"local", jsonString("local"), "runtime", map[string][]string{}, "unsupported runtime source"},
-		{"git", jsonString("git"), "runtime", map[string][]string{}, "unsupported runtime source"},
-		{"unknown source", jsonString("other"), "runtime", map[string][]string{}, "unsupported runtime source"},
-		{"object source", json.RawMessage(`{"Other":"unknown"}`), "runtime", map[string][]string{}, "unsupported runtime source"},
+		{"local", jsonString("local"), "runtime", nil, "unsupported runtime source"},
+		{"git", jsonString("git"), "runtime", nil, "unsupported runtime source"},
+		{"unknown source", jsonString("other"), "runtime", nil, "unsupported runtime source"},
+		{"object source", json.RawMessage(`{"Other":"unknown"}`), "runtime", nil, "unsupported runtime source"},
 		{"build dependency", jsonString("registry"), "build", map[string][]string{}, ""},
 		{"unknown dependency kind", jsonString("registry"), "unknown", map[string][]string{}, ""},
 		{"runtime dependency", jsonString("registry"), "runtime", map[string][]string{"rustls": {"0.23.48"}}, ""},
@@ -196,13 +195,12 @@ func TestReadCratesPrefersAuditableMetadata(t *testing.T) {
 			for _, sections := range [][]testELFSection{{paths, metadata}, {metadata, paths}} {
 				t.Run(sections[0].Name+" first", func(t *testing.T) {
 					crates, err := ReadCrates(testELF(t, sections))
-					require.NoError(t, err)
 					if tc.wantErr != "" {
-						require.ErrorContains(t, crates.SourceErrors["rustls"], tc.wantErr)
+						require.ErrorContains(t, err, tc.wantErr)
 					} else {
-						require.Empty(t, crates.SourceErrors)
+						require.NoError(t, err)
 					}
-					require.Equal(t, tc.want, crates.Versions)
+					require.Equal(t, tc.want, crates)
 				})
 			}
 		})
@@ -269,8 +267,7 @@ func TestReadCrates(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			f := testELF(t, test.sections)
 			crates, err := ReadCrates(f)
-			require.Equal(t, test.want, crates.Versions)
-			require.Empty(t, crates.SourceErrors)
+			require.Equal(t, test.want, crates)
 			if test.wantErr == "" {
 				require.NoError(t, err)
 			} else {
@@ -426,15 +423,14 @@ func TestMixedRustlsSourcesCannotSelectRegistryOffsets(t *testing.T) {
 				})
 				database, build := measuredDatabase(t)
 				crates, err := ReadCrates(f)
-				require.NoError(t, err)
 				if tc.reject {
-					require.ErrorContains(t, crates.SourceErrors["rustls"], "unsupported runtime source")
-					require.NotContains(t, crates.Versions, "rustls", "do not return a registry subset after rejecting another runtime copy")
+					require.ErrorContains(t, err, "unsupported runtime source")
+					require.Nil(t, crates, "do not return a usable registry subset after rejecting another runtime copy")
 				} else {
-					require.Empty(t, crates.SourceErrors)
+					require.NoError(t, err)
 				}
-				build.Crates = crates.Versions
-				config, err := SelectRustlsLayouts(build, database)
+				build.Crates = crates
+				config, err := SelectLayouts(build, database)
 				require.NoError(t, err)
 				require.NotNil(t, config, "unsupported Rustls sources must preserve Tokio tracking")
 				if tc.reject {
@@ -445,21 +441,4 @@ func TestMixedRustlsSourcesCannotSelectRegistryOffsets(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestReadCratesReportsSourcesPerLibrary(t *testing.T) {
-	packages := []rustAuditablePackage{
-		{Name: "hyper", Version: "1.10.1", Source: jsonString("local")},
-		{Name: "tokio", Version: "1.54.1", Source: jsonString("registry")},
-		{Name: "rustls", Version: "0.23.48", Source: jsonString("registry")},
-		{Name: "hyper", Version: "1.10.1", Source: jsonString("registry")},
-		{Name: "tokio", Version: "1.54.1", Source: jsonString("git")},
-	}
-	f := testELF(t, []testELFSection{{Name: rustAuditableSection, Data: zlibData(t, auditableData(t, packages...))}})
-	crates, err := ReadCrates(f)
-	require.NoError(t, err)
-	require.Equal(t, map[string][]string{"rustls": {"0.23.48"}}, crates.Versions)
-	require.Len(t, crates.SourceErrors, 2)
-	require.ErrorContains(t, crates.SourceErrors["hyper"], `hyper 1.10.1 has unsupported runtime source "local"`)
-	require.ErrorContains(t, crates.SourceErrors["tokio"], `tokio 1.54.1 has unsupported runtime source "git"`)
 }

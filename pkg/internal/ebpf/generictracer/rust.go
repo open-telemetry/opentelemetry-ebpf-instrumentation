@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 	"sync"
 
 	"github.com/cilium/ebpf"
@@ -25,13 +24,11 @@ import (
 )
 
 type rustTarget struct {
-	hyperExecutable BpfExecutableKeyT
-	lifecycle       *exec.FileInfo
-	links           []io.Closer
+	lifecycle *exec.FileInfo
+	links     []io.Closer
 }
 
 type rustController struct {
-	hyperUsers  map[BpfExecutableKeyT]uint32
 	tracer      *Tracer
 	mu          sync.Mutex
 	targets     map[app.PID]*rustTarget
@@ -41,13 +38,11 @@ type rustController struct {
 }
 
 // rustAttachment is prepared without the controller lock. Only the PID's current
-// target may publish capabilities or acquire a reference to shared executable offsets.
+// target may publish it, because the BPF maps it writes are keyed by PID alone.
 type rustAttachment struct {
-	executable        BpfExecutableKeyT
 	links             []io.Closer
 	capabilities      BpfRustCapabilitiesT
 	tls               BpfRustlsConfigT
-	hyper             *BpfRustHyperOffsetsT
 	expectedStartTime uint64
 }
 
@@ -113,17 +108,13 @@ func (c *rustController) commit(pid app.PID, target *rustTarget, attachment rust
 		return
 	}
 
-	if err := c.publish(pid, target, attachment); err != nil {
+	if err := c.publish(pid, attachment); err != nil {
 		_ = c.tracer.bpfObjects.RustCapabilities.Delete(uint32(pid))
 		_ = c.tracer.bpfObjects.RustlsConfigs.Delete(uint32(pid))
-		c.releaseHyperOffsets(target, c.tracer.bpfObjects.RustHyperOffsets)
 		closeRustLinks(attachment.links)
 		cause = errors.Join(cause, err)
 	} else {
 		target.links = attachment.links
-		if target.hyperExecutable.Ino != 0 {
-			c.tracer.log.Info("Enabled Hyper HTTP handoff", "pid", pid)
-		}
 		if attachment.tls.Enabled != 0 {
 			c.tracer.log.Info("Enabled Rustls plaintext capture", "pid", pid)
 		}
@@ -139,7 +130,7 @@ func (c *rustController) commit(pid app.PID, target *rustTarget, attachment rust
 	}
 }
 
-func (c *rustController) publish(pid app.PID, target *rustTarget, attachment rustAttachment) error {
+func (c *rustController) publish(pid app.PID, attachment rustAttachment) error {
 	if attachment.capabilities.TaskContext == 0 && attachment.tls.Enabled == 0 {
 		return nil
 	}
@@ -152,11 +143,6 @@ func (c *rustController) publish(pid app.PID, target *rustTarget, attachment rus
 	if attachment.tls.Enabled != 0 {
 		if err := objects.RustlsConfigs.Put(uint32(pid), attachment.tls); err != nil {
 			return err
-		}
-	}
-	if attachment.hyper != nil && attachment.capabilities.TaskContext != 0 {
-		if err := c.retainHyperOffsets(target, attachment, objects.RustHyperOffsets); err != nil {
-			c.tracer.log.Debug("Hyper HTTP/1 offsets unavailable", "pid", pid, "error", err)
 		}
 	}
 	return objects.RustCapabilities.Put(uint32(pid), attachment.capabilities)
@@ -194,12 +180,6 @@ func (c *rustController) attach(pid app.PID, fi *exec.FileInfo) (rustAttachment,
 	}
 
 	probes := executable.probes
-	if executable.hyper == nil {
-		probes.hyperChannels = nil
-	}
-	if executable.hyperErr != nil {
-		c.tracer.log.Debug("Hyper HTTP handoff unavailable", "pid", pid, "error", executable.hyperErr)
-	}
 	tls := executable.tls
 	if executable.tlsErr != nil {
 		c.tracer.log.Debug("Rustls layout unavailable", "pid", pid, "error", executable.tlsErr)
@@ -234,22 +214,6 @@ func (c *rustController) attach(pid app.PID, fi *exec.FileInfo) (rustAttachment,
 		{rustTaskScheduleLocal, objects.ObiRustTaskScheduleLocal, false},
 
 		{rustTaskDealloc, objects.ObiRustTaskDealloc, false},
-		{rustHyperSend, objects.ObiRustHyperSendRet, true},
-		{rustHyperSend, objects.ObiRustHyperSend, false},
-		{rustHyperReceive, objects.ObiRustHyperReceiveRet, true},
-		{rustHyperReceive, objects.ObiRustHyperReceive, false},
-		{rustHyperDrop, objects.ObiRustHyperDrop, false},
-		{rustHyperUnboundedReceive, objects.ObiRustHyperReceiveRet, true},
-		{rustHyperUnboundedReceive, objects.ObiRustHyperUnboundedReceive, false},
-		{rustHyperChannelReceive, objects.ObiRustHyperReceiveRet, true},
-		{rustHyperChannelReceive, objects.ObiRustHyperChannelReceive, false},
-		{rustHyperListReceive, objects.ObiRustHyperReceiveRet, true},
-		{rustHyperListReceive, objects.ObiRustHyperListReceive, false},
-		{rustHyperPollMessage, objects.ObiRustHyperWriteRet, true},
-		{rustHyperPollMessage, objects.ObiRustHyperWrite, false},
-		{rustHyperWrite, objects.ObiRustHyperWriteRet, true},
-		{rustHyperWrite, objects.ObiRustHyperWrite, false},
-		{rustHyperChannelDrop, objects.ObiRustHyperChannelDrop, false},
 
 		{rustlsFlush, objects.ObiRustlsFlushRet, true},
 		{rustlsFlush, objects.ObiRustlsFlush, false},
@@ -298,16 +262,6 @@ func (c *rustController) attach(pid app.PID, fi *exec.FileInfo) (rustAttachment,
 			attached = append(attached, l)
 		}
 
-		for kind, name := range map[rustProbeKind]string{
-			rustHyperReceive:          "hyper::Receiver::poll_recv",
-			rustHyperUnboundedReceive: "tokio::UnboundedReceiver::poll_recv",
-			rustHyperChannelReceive:   "tokio::chan::Rx::recv",
-			rustHyperListReceive:      "tokio::list::Rx::pop",
-		} {
-			if len(alternative[kind]) > 0 {
-				c.tracer.log.Debug("Attached Hyper HTTP receive path", "pid", pid, "probe", name)
-			}
-		}
 		return attached, nil
 	}
 
@@ -339,19 +293,7 @@ func (c *rustController) attach(pid app.PID, fi *exec.FileInfo) (rustAttachment,
 		return rustAttachment{}, errors.Join(errors.New("no usable Tokio or Rustls probes"), attachErr)
 	}
 
-	var hyper *BpfRustHyperOffsetsT
-	if capabilities.TaskContext != 0 {
-		for feature := range features {
-			if strings.HasPrefix(feature, "hyper:") {
-				hyper = executable.hyper
-				break
-			}
-		}
-	}
-
 	return rustAttachment{
-		executable:        executable.identity,
-		hyper:             hyper,
 		links:             links,
 		capabilities:      capabilities,
 		tls:               tls,
@@ -383,7 +325,6 @@ func (c *rustController) block(pid app.PID, fi *exec.FileInfo) {
 }
 
 func (c *rustController) remove(pid app.PID) {
-	c.releaseHyperOffsets(c.targets[pid], c.tracer.bpfObjects.RustHyperOffsets)
 	if c.tracer.bpfObjects.RustlsConfigs != nil {
 		_ = c.tracer.bpfObjects.RustlsConfigs.Delete(uint32(pid))
 	}

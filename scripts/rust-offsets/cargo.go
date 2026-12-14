@@ -74,20 +74,14 @@ func targetForArch(arch string) string {
 }
 
 func fixtureManifest(template string, c fixtureCase) (string, error) {
-	if c.Library != "rustls" && c.Library != "hyper" && c.Library != "tokio" {
+	if c.Library != "rustls" {
 		return "", fmt.Errorf("unsupported offset library %q", c.Library)
 	}
-	pattern := regexp.MustCompile(`(` + c.Library + ` = \{ version = ")[^"]+`)
+	pattern := regexp.MustCompile(`(rustls = \{ version = ")[^"]+`)
 	if !pattern.MatchString(template) {
-		return "", fmt.Errorf("fixture manifest has no %s dependency", c.Library)
+		return "", errors.New("fixture manifest has no rustls dependency")
 	}
 	manifest := pattern.ReplaceAllString(template, "${1}="+c.Version)
-	if c.Library != "rustls" {
-		if c.Variant != "default" {
-			return "", fmt.Errorf("unknown %s variant %q", c.Library, c.Variant)
-		}
-		return manifest, nil
-	}
 	if !slices.Contains(rustabi.RustlsFeatureVariants(c.Version), c.Variant) {
 		return "", fmt.Errorf("unaudited Rustls feature variant %q for %s", c.Variant, c.Version)
 	}
@@ -115,12 +109,8 @@ type prepareOptions struct {
 
 func (b *cargoBuilder) prepare(ctx context.Context, c fixtureCase, compiler string, opts prepareOptions) (string, error) {
 	project := filepath.Join(b.work, compiler, c.Name)
-	fixture := fixturePath
-	if c.Library != "rustls" {
-		fixture = filepath.Join(offsetsDir, c.Library)
-	}
-	source := filepath.Join(b.root, fixture, "library.rs")
-	template, err := os.ReadFile(filepath.Join(b.root, fixture, "Cargo.toml"))
+	source := filepath.Join(b.root, fixturePath, "library.rs")
+	template, err := os.ReadFile(filepath.Join(b.root, fixturePath, "Cargo.toml"))
 	if err != nil {
 		return "", err
 	}
@@ -207,8 +197,8 @@ func (b *cargoBuilder) prepareLock(ctx context.Context, name, compiler, path, ma
 }
 
 type fixtureBuild struct {
-	compiler, manifest, library string
-	targets                     []string
+	compiler, manifest string
+	targets            []string
 }
 
 func (b *cargoBuilder) build(ctx context.Context, f fixtureBuild) (map[string]string, error) {
@@ -236,7 +226,7 @@ func (b *cargoBuilder) build(ctx context.Context, f fixtureBuild) (map[string]st
 	if b.cleanBuilds {
 		args := []string{
 			"+" + f.compiler, "clean", "--manifest-path", f.manifest,
-			"--target-dir", filepath.Join(b.work, "target"), "--package", f.library, "--package", f.library + "-offsets",
+			"--target-dir", filepath.Join(b.work, "target"), "--package", "rustls", "--package", "rustls-offsets",
 		}
 		args = append(args, targetArgs...)
 		if _, err := b.command(ctx, nil, "cargo", args...); err != nil {
@@ -252,7 +242,7 @@ func (b *cargoBuilder) build(ctx context.Context, f fixtureBuild) (map[string]st
 		args = append(args, "--offline")
 	}
 	output, buildErr := b.command(ctx, env, "cargo", args...)
-	binaries, parseErr := cargoBinaries(output, b.work, f.library+"-offsets", f.targets)
+	binaries, parseErr := cargoBinaries(output, b.work, "debug", f.targets)
 	if buildErr == nil && parseErr == nil {
 		for _, target := range f.targets {
 			if binaries[target] == "" {
@@ -265,7 +255,7 @@ func (b *cargoBuilder) build(ctx context.Context, f fixtureBuild) (map[string]st
 }
 
 // Only Cargo-reported artifacts are eligible: a failed target can leave an old executable behind.
-func cargoBinaries(output []byte, work, binary string, targets []string) (map[string]string, error) {
+func cargoBinaries(output []byte, work, profile string, targets []string) (map[string]string, error) {
 	binaries := map[string]string{}
 	for line := range bytes.SplitSeq(output, []byte{'\n'}) {
 		if len(line) == 0 || line[0] != '{' {
@@ -279,7 +269,7 @@ func cargoBinaries(output []byte, work, binary string, targets []string) (map[st
 			continue
 		}
 		for _, target := range targets {
-			expected := filepath.Join(work, "target", target, "debug", binary)
+			expected := filepath.Join(work, "target", target, profile, "rustls-offsets")
 			if filepath.Clean(message.Executable) == expected {
 				binaries[target] = expected
 			}

@@ -45,7 +45,7 @@ func resolveProcessPath(root, cwd, path string, withFileInfo bool) (string, fs.F
 	}
 
 	if procRootPath(root) {
-		if PathHasSymlink(root, containerPath) {
+		if pathHasSymlink(root, containerPath) {
 			return "", nil, false
 		}
 		info, err := os.Stat(hostPath)
@@ -79,8 +79,7 @@ func resolveProcessPath(root, cwd, path string, withFileInfo bool) (string, fs.F
 
 var procRootPath = IsProcRoot
 
-// PathHasSymlink reports whether any existing component of containerPath below root is a symlink.
-func PathHasSymlink(root, containerPath string) bool {
+func pathHasSymlink(root, containerPath string) bool {
 	parts := strings.Split(strings.TrimPrefix(containerPath, string(filepath.Separator)), string(filepath.Separator))
 	path := root
 	for _, part := range parts {

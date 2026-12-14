@@ -414,6 +414,8 @@ func TestDefault_HTTPServerMetrics(t *testing.T) {
 			attr.ErrorType,
 			attr.HTTPRequestMethod,
 			attr.HTTPResponseStatusCode,
+			attr.ServerAddr,
+			attr.ServerPort,
 			attr.HTTPURLScheme,
 		}
 		if def != HTTPServerDuration {
@@ -421,18 +423,6 @@ func TestDefault_HTTPServerMetrics(t *testing.T) {
 			slices.Sort(expected)
 		}
 		assert.Equal(t, expected, p.For(def), def.Section)
-	}
-}
-
-func TestFor_HTTPServerEndpointGlob(t *testing.T) {
-	p, err := NewAttrSelector(0, &SelectorConfig{
-		SelectionCfg: Selection{
-			"http.server.*": {Include: []string{"server.*"}, Exclude: []string{"server.port"}},
-		},
-	})
-	require.NoError(t, err)
-	for _, metric := range []Name{HTTPServerDuration, HTTPServerRequestSize, HTTPServerResponseSize} {
-		assert.Equal(t, []attr.Name{attr.ServerAddr}, p.For(metric), metric.Section)
 	}
 }
 
@@ -528,6 +518,8 @@ func TestExtraGroupAttributes(t *testing.T) {
 		"k8s.replicaset.name",
 		"k8s.statefulset.name",
 		"network.protocol.version",
+		"server.address",
+		"server.port",
 		"url.scheme",
 		"k8s.app.version",
 	}, p.For(HTTPServerRequestSize))

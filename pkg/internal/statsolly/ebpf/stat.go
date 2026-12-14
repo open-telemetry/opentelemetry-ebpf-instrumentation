@@ -202,9 +202,8 @@ type StatsTCPIo struct {
 	SockPtr   uint64
 	StartNs   uint64
 	Bytes     uint64
-	CgroupID  uint64
 	Conn
-	PID uint32
+	Pad1 [4]uint8
 }
 
 // TCPIoAccum mirrors tcp_io_accum_t, the value of the tcp_io_accum map.
@@ -213,9 +212,7 @@ type TCPIoAccum struct {
 	TransmitBytes uint64
 	ReceiveBytes  uint64
 	StartNs       uint64
-	CgroupID      uint64
 	Conn
-	PID  uint32
 	Role uint8
-	Pad  [7]uint8
+	Pad  [3]uint8
 }

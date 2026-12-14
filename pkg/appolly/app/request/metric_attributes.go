@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"go.opentelemetry.io/otel/attribute"
+	semconv "go.opentelemetry.io/otel/semconv/v1.41.0"
 
 	attr "go.opentelemetry.io/obi/pkg/export/attributes/names"
 )
@@ -229,7 +230,7 @@ func CloudRegion(val string) attribute.KeyValue {
 }
 
 func PeerService(val string) attribute.KeyValue {
-	return attr.ServicePeerName.OTEL().String(val)
+	return semconv.ServicePeerName(val)
 }
 
 func SpanHost(span *Span) string {

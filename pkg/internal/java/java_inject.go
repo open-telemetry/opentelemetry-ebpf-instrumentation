@@ -278,8 +278,9 @@ func (i *JavaInjector) NewExecutable(ctx context.Context, target InjectionTarget
 		}
 
 		if loaded {
-			checkPropagation := i.cfg.EBPF.ContextPropagation.HasHeaders() && supportsHeaderPropagation(i.log)
-			if err := i.verifyLoadedAgent(ctx, attacher, target.Process, target.Pid, checkPropagation, jdk8); err != nil {
+			// java.net.http.HttpClient was introduced after Java 8.
+			checkPropagation := !jdk8 && i.cfg.EBPF.ContextPropagation.HasHeaders() && supportsHeaderPropagation(i.log)
+			if err := i.verifyLoadedAgent(ctx, attacher, target.Process, target.Pid, checkPropagation); err != nil {
 				resultChan <- result{err: err}
 				return
 			}
@@ -467,12 +468,12 @@ func (i *JavaInjector) attachOpts(runtimeMetricsEnabled bool) string {
 	switch {
 	case !i.cfg.EBPF.ContextPropagation.HasHeaders():
 		i.log.Debug("Java HTTPS HTTP/1.1 header injection disabled by propagation configuration",
-			"api", "HttpClient.send/sendAsync, Apache HttpClient 4 doExecute", "configured_header_propagation", false, "effective", "disabled")
+			"api", "HttpClient.send/sendAsync", "configured_header_propagation", false, "effective", "disabled")
 	case supportsHeaderPropagation(i.log):
 		opts = append(opts, "httpHeaders=true")
 	default:
 		i.log.Warn("Java HTTPS HTTP/1.1 header injection unavailable: kernel write-user or atomic reservation support is unavailable",
-			"api", "HttpClient.send/sendAsync, Apache HttpClient 4 doExecute", "configured_header_propagation", true, "effective", "unavailable")
+			"api", "HttpClient.send/sendAsync", "configured_header_propagation", true, "effective", "unavailable")
 	}
 	if runtimeMetricsEnabled {
 		opts = append(opts, "runtimeMetrics=true")
@@ -636,14 +637,14 @@ func (i *JavaInjector) verifyLoadedAgent(
 	attacher jvmAttacher,
 	process *procs.ProcessHandle,
 	pid app.PID,
-	checkPropagation, jdk8 bool,
+	checkPropagation bool,
 ) error {
 	agentVersion := i.embeddedAgentVersion()
 	if agentVersion == "" && !checkPropagation {
 		return nil
 	}
 
-	version, capability, asyncCapability, apacheCapability, err := i.loadedAgentProperties(ctx, attacher, process, pid)
+	version, capability, asyncCapability, err := i.loadedAgentProperties(ctx, attacher, process, pid)
 	if agentVersion != "" {
 		if err != nil {
 			return err
@@ -652,29 +653,17 @@ func (i *JavaInjector) verifyLoadedAgent(
 			return err
 		}
 	}
-	if checkPropagation && !jdk8 && (err != nil || capability != "true") {
+	if checkPropagation && (err != nil || capability != "true") {
 		i.log.Warn("HTTPS HttpClient header propagation unavailable in the loaded Java agent; restart the JVM with a supported runtime and header propagation enabled to activate it",
 			"pid", pid, "error", err)
 	}
-	if checkPropagation && !jdk8 {
+	if checkPropagation {
 		if err != nil || asyncCapability != "true" {
 			i.log.Warn("HTTPS HttpClient.sendAsync header propagation unavailable in the loaded Java agent; restart the JVM with a supported runtime and header propagation enabled to activate it",
 				"pid", pid, "configured_header_propagation", true, "effective", "unavailable", "protocol", "HTTP/1.1", "error", err)
 		} else {
 			i.log.Debug("HTTPS HttpClient.sendAsync header injection path available; individual requests may still be excluded or skipped",
 				"pid", pid, "configured_header_propagation", true, "effective", "available", "protocol", "HTTP/1.1")
-		}
-	}
-	if checkPropagation {
-		switch apacheCapability {
-		case "available":
-			i.log.Debug("Apache HttpClient 4 HTTPS HTTP/1.1 header injection path available; individual requests may still be excluded or skipped",
-				"pid", pid, "configured_header_propagation", true, "effective", "available")
-		case "not-loaded":
-			i.log.Debug("Apache HttpClient 4 propagation hooks have not loaded; client presence and effective capability are unknown", "pid", pid, "effective", "unknown")
-		default:
-			i.log.Warn("Apache HttpClient 4 HTTPS HTTP/1.1 header propagation unavailable; check the agent capability property and restart the JVM if the agent is older or propagation was disabled at attachment",
-				"pid", pid, "configured_header_propagation", true, "effective", "unavailable", "reason", apacheCapability, "error", err)
 		}
 	}
 	return nil
@@ -704,7 +693,7 @@ func (i *JavaInjector) loadedAgentProperties(
 	attacher jvmAttacher,
 	process *procs.ProcessHandle,
 	pid app.PID,
-) (string, string, string, string, error) {
+) (string, string, string, error) {
 	attacher.Init()
 
 	defer func() {
@@ -716,32 +705,28 @@ func (i *JavaInjector) loadedAgentProperties(
 	out, err := attacher.Attach(ctx, process, []string{"jcmd", "VM.system_properties"}, true)
 	if err != nil {
 		i.log.Error("error executing command for the JVM", "pid", pid, "error", err)
-		return "", "", "", "", err
+		return "", "", "", err
 	}
 
 	if out == nil {
-		return "", "", "", "", nil
+		return "", "", "", nil
 	}
 	defer out.Close()
 
 	properties, err := io.ReadAll(out)
 	if err != nil {
-		return "", "", "", "", err
+		return "", "", "", err
 	}
 	version, err := javaProperty(bytes.NewReader(properties), agentVersionProperty)
 	if err != nil {
-		return "", "", "", "", err
+		return "", "", "", err
 	}
 	capability, err := javaProperty(bytes.NewReader(properties), httpClientPropagationProperty)
 	if err != nil {
-		return version, "", "", "", err
+		return version, "", "", err
 	}
 	asyncCapability, err := javaProperty(bytes.NewReader(properties), httpClientAsyncPropagationProperty)
-	if err != nil {
-		return version, capability, "", "", err
-	}
-	apacheCapability, err := javaProperty(bytes.NewReader(properties), apache4PropagationProperty)
-	return version, capability, asyncCapability, apacheCapability, err
+	return version, capability, asyncCapability, err
 }
 
 func (i *JavaInjector) verifyJVMVersion(

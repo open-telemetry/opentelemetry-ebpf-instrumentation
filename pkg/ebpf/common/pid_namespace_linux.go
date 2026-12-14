@@ -22,13 +22,6 @@ var procPIDNamespaceIno = sync.OnceValues(func() (uint64, error) {
 	return info.Sys().(*syscall.Stat_t).Ino, nil
 })
 
-// PIDNamespaceKnown is false when the pid namespace of /proc can't be read. The BPF programs
-// then record host pids, which /proc may number as other processes.
-func PIDNamespaceKnown() bool {
-	_, err := procPIDNamespaceIno()
-	return err == nil
-}
-
 func PIDFilterConstants() map[string]any {
 	log := slog.With("component", "ebpf.PIDFilter")
 

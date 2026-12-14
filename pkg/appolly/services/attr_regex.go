@@ -10,6 +10,7 @@ import (
 
 	"github.com/invopop/jsonschema"
 	orderedmap "github.com/wk8/go-ordered-map/v2"
+	"gopkg.in/yaml.v3"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app"
 	"go.opentelemetry.io/obi/pkg/export/otel/perapp"
@@ -163,18 +164,17 @@ func (p *RegexpAttr) IsSet() bool {
 	return p.re != nil
 }
 
-func (p *RegexpAttr) UnmarshalYAML(unmarshal func(any) error) error {
-	var expr string
-	if err := unmarshal(&expr); err != nil {
-		return fmt.Errorf("RegexpAttr: %w", err)
+func (p *RegexpAttr) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind != yaml.ScalarNode {
+		return fmt.Errorf("RegexpAttr: unexpected YAML node kind %d", value.Kind)
 	}
-	if len(expr) == 0 {
+	if len(value.Value) == 0 {
 		p.re = nil
 		return nil
 	}
-	re, err := regexp.Compile(expr)
+	re, err := regexp.Compile(value.Value)
 	if err != nil {
-		return fmt.Errorf("invalid regular expression %q: %w", expr, err)
+		return fmt.Errorf("invalid regular expression in node %s: %w", value.Tag, err)
 	}
 	p.re = re
 	return nil

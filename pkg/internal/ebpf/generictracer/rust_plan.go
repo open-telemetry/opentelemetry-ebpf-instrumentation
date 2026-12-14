@@ -9,8 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
-	"slices"
 	"strings"
 )
 
@@ -26,9 +24,9 @@ type rustProbeGroup struct {
 	alternatives []rustProbeAlternative
 }
 
-func planRustProbes(symbols rustProbeSymbols, tlsConfig BpfRustlsConfigT) []rustProbeGroup {
+func planRustProbes(symbols rustProbeSymbols, config BpfRustlsConfigT) []rustProbeGroup {
 	var groups []rustProbeGroup
-	add := func(name, feature string, addresses rustProbeSet, alternatives ...[]rustProbeKind) {
+	add := func(name, feature string, addresses map[rustProbeKind][]uint64, alternatives ...[]rustProbeKind) {
 		group := rustProbeGroup{name: name}
 
 		for _, kinds := range alternatives {
@@ -45,7 +43,7 @@ func planRustProbes(symbols rustProbeSymbols, tlsConfig BpfRustlsConfigT) []rust
 			if len(probes) > 0 {
 				alternativeFeature := feature
 				// Only the core hook receives a deframer that can establish a socket binding.
-				if tlsConfig.TlsExternalDeframer != 0 && (len(probes[rustlsClientProcess]) > 0 || len(probes[rustlsServerProcess]) > 0) {
+				if config.TlsExternalDeframer != 0 && (len(probes[rustlsClientProcess]) > 0 || len(probes[rustlsServerProcess]) > 0) {
 					alternativeFeature = "tls-bind"
 				}
 				group.alternatives = append(group.alternatives, rustProbeAlternative{feature: alternativeFeature, probes: probes})
@@ -57,7 +55,7 @@ func planRustProbes(symbols rustProbeSymbols, tlsConfig BpfRustlsConfigT) []rust
 		}
 	}
 
-	addresses := rustProbeSet{}
+	addresses := map[rustProbeKind][]uint64{}
 	for kind, offsets := range symbols.addresses {
 		addresses[rustProbeKind(kind)] = offsets
 	}
@@ -73,48 +71,25 @@ func planRustProbes(symbols rustProbeSymbols, tlsConfig BpfRustlsConfigT) []rust
 			scheduling = append(scheduling, kind)
 		}
 	}
-
 	if len(scheduling) > 0 {
 		add("Tokio spawn scheduling", "task-create", addresses,
 			append([]rustProbeKind{rustTaskSpawn}, scheduling...),
 			append([]rustProbeKind{rustTaskSpawnPublic}, scheduling...))
 	}
 
-	for _, envelope := range slices.Sorted(maps.Keys(symbols.hyperChannels)) {
-		// Pair the same request/response types. HTTP/2 UnboundedSender is excluded.
-		paths := [][]rustProbeKind{{rustHyperReceive}}
-		for _, receive := range []rustProbeKind{rustHyperUnboundedReceive, rustHyperChannelReceive, rustHyperListReceive} {
-			// Lower receivers also drain discarded messages. Only use them inside
-			// the HTTP/1 client's normal request-writing path.
-			paths = append(paths, []rustProbeKind{receive, rustHyperPollMessage}, []rustProbeKind{receive, rustHyperWrite})
-		}
-
-		var alternatives [][]rustProbeKind
-		for _, path := range paths {
-			for _, cleanup := range []rustProbeKind{rustHyperDrop, rustHyperChannelDrop} {
-				alternatives = append(alternatives, append([]rustProbeKind{rustHyperSend, cleanup}, path...))
-			}
-		}
-
-		add("Hyper HTTP/1 "+envelope, "hyper:"+envelope, symbols.hyperChannels[envelope], alternatives...)
-	}
-
-	if tlsConfig.Enabled != 0 {
+	if config.Enabled != 0 {
 		add("Rustls client processing", "tls-refresh", addresses, []rustProbeKind{rustlsClientProcess}, []rustProbeKind{rustlsClientLegacyProcess})
 		add("Rustls server processing", "tls-refresh", addresses, []rustProbeKind{rustlsServerProcess}, []rustProbeKind{rustlsServerLegacyProcess})
-
 		flush := [][]rustProbeKind{{rustlsFlushConnection}, {rustlsFlush}}
-		if tlsConfig.TlsSendable != 0 {
+		if config.TlsSendable != 0 {
 			flush = append(flush, []rustProbeKind{rustlsFlushBuffer})
 		}
-
 		add("Rustls encrypted I/O binding", "tls-bind", addresses, flush...)
 		add("Rustls peek/consume", "tls-read", addresses, []rustProbeKind{rustlsChunk, rustlsConsume}, []rustProbeKind{rustlsChunk, rustlsReaderConsume})
 		add("Rustls read", "tls-read", addresses, []rustProbeKind{rustlsRead}, []rustProbeKind{rustlsReaderRead})
 		add("Rustls scalar write", "tls-write", addresses, []rustProbeKind{rustlsWrite})
 		add("Rustls vectored write", "tls-write", addresses, []rustProbeKind{rustlsWriteVectored})
 	}
-
 	return groups
 }
 

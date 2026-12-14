@@ -295,7 +295,6 @@ func protocolSelected(list []instrumentations.Instrumentation, mapping protocolM
 
 func captureRuntimes(cfg *obi.Config) schema.CaptureRuntimes {
 	inferServiceNamespace := cfg.Discovery.InferGoServiceNamespace
-	inferJavaServiceNamespace := cfg.Discovery.InferJavaServiceNamespace
 	goChannelLinks := !cfg.EBPF.DisableGoChannelLinks
 
 	return schema.CaptureRuntimes{
@@ -313,8 +312,7 @@ func captureRuntimes(cfg *obi.Config) schema.CaptureRuntimes {
 				Enabled:                 cfg.Java.Debug,
 				BytecodeInstrumentation: cfg.Java.DebugInstrumentation,
 			},
-			AttachTimeout:         schema.Duration(cfg.Java.Timeout),
-			InferServiceNamespace: &inferJavaServiceNamespace,
+			AttachTimeout: schema.Duration(cfg.Java.Timeout),
 		},
 		Rust: schema.Runtime{
 			Enabled: cfg.Rust.Enabled,

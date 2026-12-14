@@ -38,10 +38,6 @@ type provenance struct {
 
 func (p provenance) local() bool { return p.Source == "" }
 
-type dependencyResolution struct {
-	Exclude bool `json:"exclude" yaml:"exclude"`
-}
-
 type resolvedAttribute struct {
 	Key              string          `json:"key"`
 	Type             json.RawMessage `json:"type"`
@@ -53,8 +49,7 @@ type resolvedAttribute struct {
 	} `json:"deprecated"`
 	Provenance  provenance `json:"provenance"`
 	Annotations struct {
-		DependencyResolution dependencyResolution `json:"dependency_resolution"`
-		OBI                  struct {
+		OBI struct {
 			UpstreamDeviation string `json:"upstream_deviation"`
 		} `json:"obi"`
 	} `json:"annotations"`
@@ -69,8 +64,7 @@ type resolvedSignal struct {
 	Provenance  provenance          `json:"provenance"`
 	Attributes  []resolvedAttribute `json:"attributes"`
 	Annotations struct {
-		DependencyResolution dependencyResolution `json:"dependency_resolution"`
-		OBI                  struct {
+		OBI struct {
 			Upstream        upstreamLink      `json:"upstream"`
 			UpstreamReason  string            `json:"upstream_reason"`
 			UpstreamOmits   map[string]string `json:"upstream_omits"`

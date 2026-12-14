@@ -27,11 +27,10 @@ type GoRuntime struct {
 
 // JavaRuntime describes Java runtime capture and debug settings.
 type JavaRuntime struct {
-	Enabled               bool             `yaml:"enabled"`
-	Filter                AttributeFilters `yaml:"filter,omitempty"`
-	Debug                 JavaDebug        `yaml:"debug"`
-	AttachTimeout         Duration         `yaml:"attach_timeout"`
-	InferServiceNamespace *bool            `yaml:"infer_service_namespace,omitempty"`
+	Enabled       bool             `yaml:"enabled"`
+	Filter        AttributeFilters `yaml:"filter,omitempty"`
+	Debug         JavaDebug        `yaml:"debug"`
+	AttachTimeout Duration         `yaml:"attach_timeout"`
 }
 
 // JavaDebug describes Java runtime debug instrumentation settings.

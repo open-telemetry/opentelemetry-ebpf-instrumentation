@@ -15,7 +15,7 @@ fixture:
 input:
 - path: /query
   retry:
-    timeout: 30s
+    timeout: 10s
     interval: 500ms
     continue_after_success: true
 interval: 500ms

@@ -7,19 +7,16 @@ import (
 	"archive/zip"
 	"bufio"
 	"bytes"
-	"cmp"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"unicode"
 
 	"go.yaml.in/yaml/v3"
 
-	"go.opentelemetry.io/obi/pkg/appolly/app"
 	"go.opentelemetry.io/obi/pkg/appolly/discover/exec"
 	ebpfcommon "go.opentelemetry.io/obi/pkg/ebpf/common"
 	attr "go.opentelemetry.io/obi/pkg/export/attributes/names"
@@ -30,22 +27,10 @@ const (
 	maxServiceArchiveBytes  int64 = 256 * 1024 * 1024
 	maxServiceResourceBytes int64 = 2 * 1024 * 1024
 
+	envSpringApplicationName = "SPRING_APPLICATION_NAME"
 	springApplicationName    = "spring.application.name"
-	springApplicationGroup   = "spring.application.group"
 	serviceVersion           = attr.Name("service.version")
 	maxPlaceholderExpansions = 32
-
-	bootClassesPrefix = "BOOT-INF/classes/"
-	manifestResource  = "META-INF/MANIFEST.MF"
-	buildInfoResource = "META-INF/build-info.properties"
-
-	manifestImplementationTitle   = "Implementation-Title"
-	manifestImplementationVersion = "Implementation-Version"
-	manifestMainClass             = "Main-Class"
-	manifestStartClass            = "Start-Class"
-
-	buildInfoVersion = "build.version"
-	buildInfoGroup   = "build.group"
 )
 
 var (
@@ -53,6 +38,12 @@ var (
 	cmdlineForPID = ebpfcommon.CMDLineForPID
 	cwdForPID     = ebpfcommon.CWDForPID
 )
+
+// ServiceMetadata contains service resource attributes derived from a Java launch.
+type ServiceMetadata struct {
+	Name    string
+	Version string
+}
 
 var springResourceNames = []string{
 	"application.properties",
@@ -63,29 +54,9 @@ var springResourceNames = []string{
 	"bootstrap.yaml",
 }
 
-// javaApplication holds the launch details of a Java process. The manifest and
-// build-info resources are read at most once, and only when a lookup needs them.
-type javaApplication struct {
-	args        []string
-	env         map[string]string
-	root        string
-	cwd         string
-	launch      JavaLaunch
-	roots       []ScanRoot
-	mainJarPath string
-
-	manifest  func() map[string]string
-	buildInfo func() []byte
-}
-
-// ResolveServiceMetadata derives missing Java service metadata following the
-// OpenTelemetry Java agent resource detectors:
-//   - name: Spring application name, then manifest title, then launch JAR name.
-//   - version: Spring Boot build-info version, then manifest version.
-//   - namespace, only when inferNamespace is set: Spring application group, then the
-//     organization of the Spring Boot build-info group, the Maven groupId, or the main
-//     class package.
-func ResolveServiceMetadata(fileInfo *exec.FileInfo, inferNamespace bool) error {
+// ResolveServiceMetadata derives missing Java service metadata from Spring configuration,
+// the application manifest, and the launch JAR name.
+func ResolveServiceMetadata(fileInfo *exec.FileInfo) error {
 	if fileInfo == nil {
 		return errors.New("java service metadata requires process file info")
 	}
@@ -93,158 +64,102 @@ func ResolveServiceMetadata(fileInfo *exec.FileInfo, inferNamespace bool) error 
 	service := fileInfo.ServiceAttrs()
 	resolveName := service.UID.Name == ""
 	resolveVersion := service.Metadata[serviceVersion] == ""
-	resolveNamespace := inferNamespace && service.UID.Namespace == ""
-	if !resolveName && !resolveVersion && !resolveNamespace {
+	if !resolveName && !resolveVersion {
 		return nil
 	}
 
-	application, err := inspectJavaApplication(fileInfo.Pid(), service.EnvVars)
-	if err != nil {
-		return err
+	pid := fileInfo.Pid()
+	env := service.EnvVars
+	root := rootDirForPID(pid)
+
+	_, args, cmdlineErr := cmdlineForPID(pid)
+	cwd, cwdErr := cwdForPID(pid)
+	resolutionErr := errors.Join(cmdlineErr, cwdErr)
+
+	if resolutionErr != nil {
+		return resolutionErr
 	}
 
-	if resolveName {
-		if name := application.serviceName(); name != "" {
-			fileInfo.SetAutoServiceName(name)
+	var name string
+	if resolveName && cmdlineErr == nil {
+		name = springNameFromProgramArgs(args, env)
+		if name == "" {
+			name = springNameFromSystemProperties(args, env)
+		}
+	}
+	if resolveName && name == "" {
+		name, _ = resolvePlaceholders(env[envSpringApplicationName], env)
+	}
+
+	launch := ParseJavaLaunch(args, env)
+	var roots []ScanRoot
+	var mainJarPath string
+	if cmdlineErr == nil && cwdErr == nil {
+		if resolveName && name == "" {
+			name = springNameFromCurrentDirectory(root, cwd, env)
+		}
+
+		roots = classpathRoots(root, cwd, launch)
+		if launch.Jar != "" && len(roots) != 0 {
+			mainJarPath = roots[0].Path
+		}
+		if resolveName && name == "" {
+			name = springNameFromClasspath(roots, env)
 		}
 	}
 
-	if resolveVersion {
-		if version := application.serviceVersion(); version != "" {
-			service.Metadata[serviceVersion] = version
-			fileInfo.SetMetadata(service.Metadata)
-		}
+	manifest := ServiceMetadata{}
+	if mainJarPath != "" && (resolveVersion || name == "") {
+		manifest = manifestServiceMetadata(mainJarPath)
+	}
+	if resolveName && name == "" {
+		name = manifest.Name
+	}
+	if resolveName && name == "" {
+		name = serviceNameFromJar(launch.Jar)
+	}
+	if !resolveVersion {
+		manifest.Version = ""
 	}
 
-	if resolveNamespace {
-		fileInfo.SetAutoServiceNamespace(application.serviceNamespace())
+	if resolveName && name != "" {
+		fileInfo.SetAutoServiceName(name)
+	}
+
+	if resolveVersion && manifest.Version != "" {
+		service.Metadata[serviceVersion] = manifest.Version
+		fileInfo.SetMetadata(service.Metadata)
 	}
 
 	return nil
 }
 
-func inspectJavaApplication(pid app.PID, env map[string]string) (*javaApplication, error) {
-	_, args, cmdlineErr := cmdlineForPID(pid)
-	cwd, cwdErr := cwdForPID(pid)
-	if err := errors.Join(cmdlineErr, cwdErr); err != nil {
-		return nil, err
-	}
-
-	root := rootDirForPID(pid)
-	launch := ParseJavaLaunch(args, env)
-	application := &javaApplication{
-		args:   args,
-		env:    env,
-		root:   root,
-		cwd:    cwd,
-		launch: launch,
-		roots:  classpathRoots(root, cwd, launch),
-	}
-	if launch.Jar != "" && len(application.roots) != 0 {
-		application.mainJarPath = application.roots[0].Path
-	}
-
-	application.manifest = sync.OnceValue(func() map[string]string {
-		return manifestAttributes(application.mainJarPath)
-	})
-	application.buildInfo = sync.OnceValue(func() []byte {
-		return readBuildInfo(application.roots)
-	})
-	return application, nil
-}
-
-func (a *javaApplication) serviceName() string {
-	if name := a.springProperty(springApplicationName); name != "" {
-		return name
-	}
-	if name := a.manifest()[manifestImplementationTitle]; name != "" {
-		return name
-	}
-	return serviceNameFromJar(a.launch.Jar)
-}
-
-func (a *javaApplication) serviceVersion() string {
-	if version := propertyValue(a.buildInfo(), buildInfoVersion); version != "" {
-		return version
-	}
-	return a.manifest()[manifestImplementationVersion]
-}
-
-func (a *javaApplication) serviceNamespace() string {
-	if group := a.springProperty(springApplicationGroup); group != "" {
-		return group
-	}
-	if namespace := reverseDomainOrganization(propertyValue(a.buildInfo(), buildInfoGroup)); namespace != "" {
-		return namespace
-	}
-	if namespace := reverseDomainOrganization(a.mavenGroupID()); namespace != "" {
-		return namespace
-	}
-	return mainClassNamespace(a.mainClass())
-}
-
-// springProperty follows the precedence of the OpenTelemetry Java agent
-// SpringBootServiceNameDetector: program arguments, system properties, the
-// environment, configuration files in the working directory, and then
-// configuration files on the classpath.
-func (a *javaApplication) springProperty(key string) string {
-	if value := springPropertyFromProgramArgs(a.args, key, a.env); value != "" {
-		return value
-	}
-	if value := springPropertyFromSystemProperties(a.args, key, a.env); value != "" {
-		return value
-	}
-	if value, _ := resolvePlaceholders(a.env[springEnvVarName(key)], a.env); value != "" {
-		return value
-	}
-	if value := springPropertyFromCurrentDirectory(a.root, a.cwd, key, a.env); value != "" {
-		return value
-	}
-	return springPropertyFromClasspath(a.roots, key, a.env)
-}
-
-func (a *javaApplication) mavenGroupID() string {
-	if a.mainJarPath == "" {
-		return ""
-	}
-	return mavenGroupID(a.mainJarPath)
-}
-
-func (a *javaApplication) mainClass() string {
-	if a.launch.Jar == "" {
-		return mainClassFromArgs(a.args)
-	}
-	manifest := a.manifest()
-	return cmp.Or(manifest[manifestStartClass], manifest[manifestMainClass])
-}
-
-func springPropertyFromProgramArgs(args []string, key string, env map[string]string) string {
-	prefix := "--" + key + "="
+func springNameFromProgramArgs(args []string, env map[string]string) string {
+	const prefix = "--" + springApplicationName + "="
 	for _, arg := range args {
-		value, ok := strings.CutPrefix(arg, prefix)
-		if !ok {
+		if !strings.HasPrefix(arg, prefix) {
 			continue
 		}
-		if resolved, ok := resolvePlaceholders(value, env); ok {
-			return resolved
+		if name, ok := resolvePlaceholders(strings.TrimPrefix(arg, prefix), env); ok {
+			return name
 		}
 	}
 	return ""
 }
 
-func springPropertyFromSystemProperties(args []string, key string, env map[string]string) string {
-	prefix := "-D" + key + "="
+func springNameFromSystemProperties(args []string, env map[string]string) string {
+	const prefix = "-D" + springApplicationName + "="
 	var value string
 	for _, arg := range args {
 		if after, ok := strings.CutPrefix(arg, prefix); ok {
 			value = after
 		}
 	}
-	resolved, _ := resolvePlaceholders(value, env)
-	return resolved
+	name, _ := resolvePlaceholders(value, env)
+	return name
 }
 
-func springPropertyFromCurrentDirectory(root, cwd, key string, env map[string]string) string {
+func springNameFromCurrentDirectory(root, cwd string, env map[string]string) string {
 	for _, name := range springResourceNames[:3] {
 		path, ok := langtools.ResolveProcessPath(root, cwd, name)
 		if !ok {
@@ -254,34 +169,34 @@ func springPropertyFromCurrentDirectory(root, cwd, key string, env map[string]st
 		if !ok {
 			continue
 		}
-		if value := springPropertyFromResource(name, data, key, env); value != "" {
-			return value
+		if serviceName := springNameFromResource(name, data, env); serviceName != "" {
+			return serviceName
 		}
 	}
 	return ""
 }
 
-func springPropertyFromClasspath(roots []ScanRoot, key string, env map[string]string) string {
+func springNameFromClasspath(roots []ScanRoot, env map[string]string) string {
 	for _, resourceName := range springResourceNames {
 		for _, root := range roots {
 			data, ok := readClasspathResource(root, resourceName)
 			if !ok {
 				continue
 			}
-			if value := springPropertyFromResource(resourceName, data, key, env); value != "" {
-				return value
+			if name := springNameFromResource(resourceName, data, env); name != "" {
+				return name
 			}
 		}
 	}
 	return ""
 }
 
-func springPropertyFromResource(name string, data []byte, key string, env map[string]string) string {
+func springNameFromResource(name string, data []byte, env map[string]string) string {
 	var value string
 	if strings.HasSuffix(name, ".properties") {
-		value = propertyValue(data, key)
+		value = propertyValue(data, springApplicationName)
 	} else {
-		value = yamlNestedValue(data, key)
+		value = yamlSpringApplicationName(data)
 	}
 	resolved, _ := resolvePlaceholders(value, env)
 	return resolved
@@ -289,18 +204,9 @@ func springPropertyFromResource(name string, data []byte, key string, env map[st
 
 func readClasspathResource(root ScanRoot, name string) ([]byte, bool) {
 	if root.Directory {
-		return readDirectoryResource(root.Path, name)
+		return readRegularFile(filepath.Join(root.Path, name))
 	}
 	return readArchiveResource(root.Path, name)
-}
-
-// readDirectoryResource rejects symlinks in every component of name, because a
-// symlinked parent such as META-INF could point outside the process root.
-func readDirectoryResource(dir, name string) ([]byte, bool) {
-	if langtools.PathHasSymlink(dir, filepath.FromSlash(name)) {
-		return nil, false
-	}
-	return readRegularFile(filepath.Join(dir, name))
 }
 
 func readRegularFile(path string) ([]byte, bool) {
@@ -332,13 +238,13 @@ func readArchiveResource(path, name string) ([]byte, bool) {
 	var bootEntry *zip.File
 	for _, file := range reader.File {
 		entryName := filepath.ToSlash(file.Name)
-		if strings.HasPrefix(entryName, bootClassesPrefix) {
+		if entryName == "BOOT-INF/classes/" || strings.HasPrefix(entryName, "BOOT-INF/classes/") {
 			bootLayout = true
 		}
 		switch entryName {
 		case name:
 			rootEntry = file
-		case bootClassesPrefix + name:
+		case "BOOT-INF/classes/" + name:
 			bootEntry = file
 		}
 	}
@@ -348,51 +254,24 @@ func readArchiveResource(path, name string) ([]byte, bool) {
 	return readZipEntry(rootEntry)
 }
 
-// readFirstArchiveEntry returns the first of the named entries present in the archive.
-func readFirstArchiveEntry(path string, names ...string) ([]byte, bool) {
+func manifestServiceMetadata(path string) ServiceMetadata {
 	reader, ok := openArchive(path)
 	if !ok {
-		return nil, false
+		return ServiceMetadata{}
 	}
 	defer reader.Close()
 
-	for _, name := range names {
-		for _, file := range reader.File {
-			if filepath.ToSlash(file.Name) == name {
-				return readZipEntry(file)
-			}
+	for _, file := range reader.File {
+		if filepath.ToSlash(file.Name) != "META-INF/MANIFEST.MF" {
+			continue
 		}
-	}
-	return nil, false
-}
-
-// readBuildInfo returns the first Spring Boot build-info.properties on the classpath.
-// Spring Boot can package it at the archive root or with the application classes.
-func readBuildInfo(roots []ScanRoot) []byte {
-	for _, root := range roots {
-		var data []byte
-		var ok bool
-		if root.Directory {
-			data, ok = readDirectoryResource(root.Path, buildInfoResource)
-		} else {
-			data, ok = readFirstArchiveEntry(root.Path, buildInfoResource, bootClassesPrefix+buildInfoResource)
+		data, ok := readZipEntry(file)
+		if !ok {
+			return ServiceMetadata{}
 		}
-		if ok {
-			return data
-		}
+		return parseManifest(data)
 	}
-	return nil
-}
-
-func manifestAttributes(path string) map[string]string {
-	if path == "" {
-		return map[string]string{}
-	}
-	data, ok := readFirstArchiveEntry(path, manifestResource)
-	if !ok {
-		return map[string]string{}
-	}
-	return parseManifest(data)
+	return ServiceMetadata{}
 }
 
 func openArchive(path string) (*zip.ReadCloser, bool) {
@@ -418,8 +297,7 @@ func readZipEntry(file *zip.File) ([]byte, bool) {
 	return data, err == nil && int64(len(data)) <= maxServiceResourceBytes
 }
 
-// parseManifest returns the main section attributes of a JAR manifest.
-func parseManifest(data []byte) map[string]string {
+func parseManifest(data []byte) ServiceMetadata {
 	values := map[string]string{}
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	scanner.Buffer(make([]byte, 1024), int(maxServiceResourceBytes))
@@ -441,7 +319,10 @@ func parseManifest(data []byte) map[string]string {
 		key = line[:separator]
 		values[key] = strings.TrimPrefix(line[separator+1:], " ")
 	}
-	return values
+	return ServiceMetadata{
+		Name:    values["Implementation-Title"],
+		Version: values["Implementation-Version"],
+	}
 }
 
 func propertyValue(data []byte, wanted string) string {
@@ -540,32 +421,29 @@ func unescapeProperty(value string) string {
 	return out.String()
 }
 
-// yamlNestedValue returns the first string found at the nested path of a dotted key,
-// for example spring: application: name: for "spring.application.name".
-func yamlNestedValue(data []byte, key string) string {
-	path := strings.Split(key, ".")
+func yamlSpringApplicationName(data []byte) string {
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	for {
 		var document map[string]any
-		if err := decoder.Decode(&document); err != nil {
+		err := decoder.Decode(&document)
+		if errors.Is(err, io.EOF) {
 			return ""
 		}
-		if value, ok := nestedValue(document, path).(string); ok {
-			return value
+		if err != nil {
+			return ""
 		}
-	}
-}
-
-func nestedValue(document map[string]any, path []string) any {
-	var value any = document
-	for _, field := range path {
-		node, ok := value.(map[string]any)
+		spring, ok := document["spring"].(map[string]any)
 		if !ok {
-			return nil
+			continue
 		}
-		value = node[field]
+		application, ok := spring["application"].(map[string]any)
+		if !ok {
+			continue
+		}
+		if name, ok := application["name"].(string); ok {
+			return name
+		}
 	}
-	return value
 }
 
 func resolvePlaceholders(value string, env map[string]string) (string, bool) {

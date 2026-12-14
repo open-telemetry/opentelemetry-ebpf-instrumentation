@@ -17,10 +17,8 @@ import (
 )
 
 const (
-	testSockPtr  = 0xffff888012345678
-	testStartNs  = 1000
-	testCgroupID = 7
-	testPID      = 100
+	testSockPtr = 0xffff888012345678
+	testStartNs = 1000
 )
 
 var (
@@ -63,8 +61,6 @@ func TestSweepExportsBothDirectionsWithTheirAttributes(t *testing.T) {
 	totals := NewTCPIoTotals()
 	entry := ioEntry(testStartNs, 300, 600)
 	entry.accum.Role = uint8(ebpf.CodeRoleClient)
-	entry.accum.CgroupID = testCgroupID
-	entry.accum.PID = testPID
 	entry.accum.Conn = ebpf.Conn{
 		S_addr: testIP("192.0.2.1"),
 		D_addr: testIP("198.51.100.2"),
@@ -78,12 +74,12 @@ func TestSweepExportsBothDirectionsWithTheirAttributes(t *testing.T) {
 	assert.Equal(t, &ebpf.Stat{
 		Type:        ebpf.StatTypeTCPIo,
 		TCPIo:       &ebpf.TCPIo{Direction: testTransmit, Role: uint8(ebpf.CodeRoleClient), Bytes: 300},
-		CommonAttrs: withProcess(commonAttrs(entry.accum.Conn)),
+		CommonAttrs: commonAttrs(entry.accum.Conn),
 	}, got[0])
 	assert.Equal(t, &ebpf.Stat{
 		Type:        ebpf.StatTypeTCPIo,
 		TCPIo:       &ebpf.TCPIo{Direction: testReceive, Role: uint8(ebpf.CodeRoleClient), Bytes: 600},
-		CommonAttrs: withProcess(commonAttrs(entry.accum.Conn)),
+		CommonAttrs: commonAttrs(entry.accum.Conn),
 	}, got[1])
 }
 
