@@ -61,7 +61,7 @@ func BuildTracesReceiver() receiver.CreateTracesFunc {
 
 		v2 := false
 		if receiverCfg, ok := baseCfg.(*receiverConfig); ok {
-			v2 = receiverCfg.v2
+			v2 = receiverCfg.resolvedV2 != nil
 		}
 		if v2 {
 			useServiceTelemetry(cfg, rs)
@@ -86,7 +86,7 @@ func BuildMetricsReceiver() receiver.CreateMetricsFunc {
 
 		v2 := false
 		if receiverCfg, ok := baseCfg.(*receiverConfig); ok {
-			v2 = receiverCfg.v2
+			v2 = receiverCfg.resolvedV2 != nil
 		}
 		if v2 {
 			useServiceTelemetry(cfg, rs)
@@ -111,7 +111,7 @@ func BuildLogsReceiver() receiver.CreateLogsFunc {
 
 		v2 := false
 		if receiverCfg, ok := baseCfg.(*receiverConfig); ok {
-			v2 = receiverCfg.v2
+			v2 = receiverCfg.resolvedV2 != nil
 		}
 		if v2 {
 			useServiceTelemetry(cfg, rs)

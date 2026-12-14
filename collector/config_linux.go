@@ -23,8 +23,8 @@ import (
 )
 
 type receiverConfig struct {
-	runtime *obi.Config
-	v2      bool
+	runtime    *obi.Config
+	resolvedV2 *schema.ReceiverConfig
 }
 
 func (c *receiverConfig) Unmarshal(component *confmap.Conf) error {
@@ -48,18 +48,59 @@ func (c *receiverConfig) Unmarshal(component *confmap.Conf) error {
 			return fmt.Errorf("parse legacy OBI receiver config: %w", err)
 		}
 		c.runtime = cfg
-		c.v2 = false
+		c.resolvedV2 = nil
 		return nil
 	}
 
-	cfg, err := convert.V2ToRuntime(extension)
+	cfg, resolved, err := convert.V2ToRuntimeWithResolvedConfig(extension)
 	if err != nil {
 		return fmt.Errorf("convert OBI receiver config v2: %w", err)
 	}
 	setReceiverConsumers(cfg)
 	c.runtime = cfg
-	c.v2 = true
+	c.resolvedV2 = &schema.ReceiverConfig{Version: resolved.Version, Capture: resolved.Capture}
 	return nil
+}
+
+// Marshal supplies the receiver settings for the Collector's effective config.
+func (c receiverConfig) Marshal(conf *confmap.Conf) error {
+	var config any = c.runtime
+	if c.resolvedV2 != nil {
+		config = c.resolvedV2
+	}
+	data, err := yaml.Marshal(config)
+	if err != nil {
+		return fmt.Errorf("marshal OBI receiver config: %w", err)
+	}
+
+	var settings map[string]any
+	if err := yaml.Unmarshal(data, &settings); err != nil {
+		return fmt.Errorf("decode OBI receiver config for Collector: %w", err)
+	}
+	if c.resolvedV2 == nil {
+		// Omit legacy OTLP endpoints so the Collector masks them in raw config reports too.
+		for _, exporter := range []string{"otel_metrics_export", "otel_traces_export"} {
+			if exporterSettings, ok := settings[exporter].(map[string]any); ok {
+				delete(exporterSettings, "endpoint")
+			}
+		}
+	} else {
+		// YAML emits nil slices as empty lists. Preserve null so features still
+		// inherit from the signal settings when the configuration is reapplied.
+		if c.resolvedV2.Metrics.Features == nil {
+			if metrics, ok := settings["metrics"].(map[string]any); ok {
+				metrics["features"] = nil
+			}
+		}
+		if c.resolvedV2.Network.Stats.Features == nil {
+			if network, ok := settings["network"].(map[string]any); ok {
+				if stats, ok := network["stats"].(map[string]any); ok {
+					stats["features"] = nil
+				}
+			}
+		}
+	}
+	return conf.Merge(confmap.NewFromStringMap(settings))
 }
 
 func (c *receiverConfig) Validate() error {
