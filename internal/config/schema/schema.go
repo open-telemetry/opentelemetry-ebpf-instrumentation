@@ -370,10 +370,9 @@ func (e *Extension) FlowLimitAliasPresence() (
 	return networkPackets, maxTrackedFlows, true
 }
 
-// receiverConfig mirrors the receiver-embedded layout, where capture sections
-// appear beside version at the top level instead of under an extension.capture
-// object.
-type receiverConfig struct {
+// ReceiverConfig is the Config v2 body for a Collector receiver, where capture
+// sections appear beside the version at the top level.
+type ReceiverConfig struct {
 	Version string `yaml:"version"`
 	Capture `yaml:",inline"`
 }
@@ -454,7 +453,7 @@ func ParseReceiverYAML(data []byte) (*Extension, error) {
 		if hasDisallowedSection {
 			return nil, &SectionNotAllowedError{Section: disallowedSection}
 		}
-		var receiver receiverConfig
+		var receiver ReceiverConfig
 		if err := decodeKnownFields(root, &receiver); err != nil {
 			return nil, err
 		}

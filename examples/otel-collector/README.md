@@ -49,6 +49,14 @@ For a downstream distribution using released modules, prepare the matching OBI
 sources and use a local module replacement as described in
 [Consuming OBI as a Go module](../../CONTRIBUTING.md#consuming-obi-as-a-go-module).
 
+## Effective configuration over OpAMP
+
+If your Collector has the [OpAMP extension](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/extension/opampextension)
+enabled with effective configuration reporting, OBI settings appear under
+`receivers.obi` in the Collector's `EffectiveConfig`. Reporting uses the
+Collector's OpAMP connection. Legacy OBI OTLP endpoints are omitted because
+they can contain credentials.
+
 ## Testing the Collector
 
 After building the collector, run the same end-to-end smoke test used by the

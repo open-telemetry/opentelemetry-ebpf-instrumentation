@@ -49,8 +49,15 @@ var defaultV2ServiceNameSourcesWithoutCloud = []transform.Source{
 // V2ToRuntime converts a config v2 extension shape into an OBI runtime
 // configuration.
 func V2ToRuntime(src *schema.Extension) (*obi.Config, error) {
+	cfg, _, err := V2ToRuntimeWithResolvedConfig(src)
+	return cfg, err
+}
+
+// V2ToRuntimeWithResolvedConfig also returns the normalized configuration used
+// for conversion, so callers can report it without reconstructing it from runtime state.
+func V2ToRuntimeWithResolvedConfig(src *schema.Extension) (*obi.Config, *schema.Extension, error) {
 	if err := schema.ValidateStandalone(src); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	_, defaults := RuntimeToV2(nil)
 	// Enable Route53 for new v2 configurations without changing v1 migration defaults.
@@ -63,50 +70,51 @@ func V2ToRuntime(src *schema.Extension) (*obi.Config, error) {
 	var err error
 	src, complete, err = src.WithDefaults(defaults)
 	if err != nil {
-		return nil, fmt.Errorf("applying config v2 defaults: %w", err)
+		return nil, nil, fmt.Errorf("applying config v2 defaults: %w", err)
 	}
 	if src.Capture.Telemetry.Metrics.ConnectionInfoTTL.TimeDuration() < 0 {
-		return nil, errors.New("capture.telemetry.metrics.connection_info_ttl must not be negative")
+		return nil, nil, errors.New("capture.telemetry.metrics.connection_info_ttl must not be negative")
 	}
 	if src.Capture.Limits.DstNamesPerSource < 0 {
-		return nil, errors.New("capture.limits.dst_names_per_source must be greater than or equal to zero")
+		return nil, nil, errors.New("capture.limits.dst_names_per_source must be greater than or equal to zero")
 	}
 	if err := validateV2Channels(src.Capture.Channels); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := validateV2Correlation(src.Correlation, complete); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	policy := effectiveV2CapturePolicy(src.Capture.Policy, src.Capture.Rules, complete)
 	if err := validateV2CaptureRules(policy, src.Capture.Rules); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := validateV2RulePatterns(src.Capture.Rules); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := validateV2SignalFilters(src); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := reconcileV2FlowLimitAliases(src); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := validateV2HTTPRoutes(src.Capture.Instrumentation.HTTP.Routes, src.Capture.Rules); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := validateV2HTTPPayloadExtraction(src.Capture.Instrumentation.HTTP.PayloadExtraction); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := validateUnsupportedV2Fields(src); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := validateUnsupportedV2Network(src); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := validateUnsupportedV2Enrichment(src); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	normalized := *src
+	normalized.Capture.Policy = policy
 	normalized.Capture.Instrumentation = instrumentationWithDefaults(src.Capture.Instrumentation)
 	src = &normalized
 
@@ -114,28 +122,28 @@ func V2ToRuntime(src *schema.Extension) (*obi.Config, error) {
 	if iso := src.Capture.Instrumentation.ISO8583; iso != nil && iso.TransmissionTimezone != "" && iso.TransmissionTimezone != "UTC" {
 		zone, err := time.LoadLocation(iso.TransmissionTimezone)
 		if err != nil {
-			return nil, fmt.Errorf("capture.instrumentation.iso8583.transmission_timezone: %w", err)
+			return nil, nil, fmt.Errorf("capture.instrumentation.iso8583.transmission_timezone: %w", err)
 		}
 		cfg.EBPF.ISO8583TransmissionLocation = zone
 	}
 	cfg.Attributes.UseV2Selection = true
 	applyV2Capture(&cfg, src, policy, complete)
 	if cfg.NetworkFlows.DeduperFollowNAT && cfg.NetworkFlows.Deduper != string(schema.DeduplicationStrategyFirstCome) {
-		return nil, errors.New("capture.network.capture.flow_lifecycle.deduplication.follow_nat requires the first_come strategy")
+		return nil, nil, errors.New("capture.network.capture.flow_lifecycle.deduplication.follow_nat requires the first_come strategy")
 	}
 	applyV2Standalone(&cfg, src, complete)
 	if err := applyV2PeerMetadata(&cfg, src.Enrich, complete); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := applyV2CaptureAttributes(&cfg, src); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := applyV2MetricsEnablement(&cfg, src, complete); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	cfg.Attributes.Select.Normalize()
 	if err := cfg.EBPF.LogEnricher.Validate(); err != nil {
-		return nil, fmt.Errorf("invalid log trace annotation: %w", err)
+		return nil, nil, fmt.Errorf("invalid log trace annotation: %w", err)
 	}
 	if !cfg.CloudMetadata.DetectionEnabled {
 		if serviceNameSourcesOmitted {
@@ -145,7 +153,7 @@ func V2ToRuntime(src *schema.Extension) (*obi.Config, error) {
 		for _, source := range cfg.NameResolver.Sources {
 			switch transform.Source(strings.ToLower(string(source))) {
 			case transform.SourceECS, transform.SourceRoute53, transform.SourceGCE, transform.SourceAzure:
-				return nil, fmt.Errorf(
+				return nil, nil, fmt.Errorf(
 					"enrich.service_name.sources: %q requires enrich.enrichers.cloud.detection.enabled to be true",
 					source,
 				)
@@ -159,7 +167,7 @@ func V2ToRuntime(src *schema.Extension) (*obi.Config, error) {
 		})
 	}
 
-	return &cfg, nil
+	return &cfg, src, nil
 }
 
 func validateV2Channels(channels schema.CaptureChannels) error {
