@@ -57,7 +57,7 @@ type ContextRecordParserFunc[T any] func(context.Context, *ringbuf.Record) (T, b
 // recordSequenceParser calls yield synchronously for each output item.
 // It must stop when yield returns false and retain neither the record nor yield;
 // the reader reuses record storage after parsing.
-type recordSequenceParser[T any] func(context.Context, *ringbuf.Record, func(T) bool) error
+type recordSequenceParser[T any] func(ctx context.Context, record *ringbuf.Record, yield func(T) bool) error
 
 // BatchFilterFunc is an optional filter applied to each parsed group before batching (nil = identity).
 type BatchFilterFunc[T any] func([]T) []T
