@@ -15,12 +15,11 @@ each create their own copy.
 
 ## The check
 
-`TestGeneratedObjectsHaveNoUnusedMaps`
-([`pkg/internal/ebpf/convenience/unused_maps_test.go`](../pkg/internal/ebpf/convenience/unused_maps_test.go))
-reads every generated `*_bpfel.o` under `pkg/`, for every architecture, and fails
-when a map is not referenced by any program of its object. It runs with the
-regular unit tests and needs the generated files (`make generate` or
-`make docker-generate`). It loads nothing into the kernel.
+`make lint-bpf-maps`, part of `make lint`, runs
+[`tools/lint-bpf-maps`](../tools/lint-bpf-maps/main.go) on the generated objects
+of the architectures in `BPF_TARGETS`. It fails when a map is not referenced by
+any program of its object. It needs the generated files (`make generate` or
+`make docker-generate`) and loads nothing into the kernel.
 
 What counts as a reference: any instruction of a program, including the
 functions the program calls and the callbacks it passes to helpers such as
@@ -40,9 +39,10 @@ What it does not check:
 
 ## When the check fails
 
-The message names the object, the map and the `unusedMapsAllowed` key. Usually
-a header defines the map next to a helper that only some tracers call. Move the map, together with the code
-that uses it, into a header that only those callers include. Then every other
+The message names the object, the map and the `unusedMapsAllowed` key in
+`tools/lint-bpf-maps/main.go`. Usually a header defines the map next to a helper
+that only some tracers call. Move the map, together with the code that uses it,
+into a header that only those callers include. Then every other
 object stops emitting it. Examples: `generictracer/msghdr_buf.h`,
 `generictracer/python_exception_capture.h`, `pid/valid_pid.h`.
 
@@ -58,4 +58,4 @@ until the entry is removed, so the list cannot hide a fix.
 The check reads the objects on disk, so stale ones give wrong results: a map you
 already moved, or an object that no longer exists in the source tree. Run
 `make clean-ebpf-generated-files`, then `make generate` (or
-`make docker-generate`) for every architecture.
+`make docker-generate`).
