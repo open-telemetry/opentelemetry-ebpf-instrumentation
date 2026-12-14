@@ -525,6 +525,8 @@ func (rbf *ringBufForwarder[T]) enqueue(ctx context.Context, parsed []T, out *ms
 
 	// Lock once to enqueue the whole batch.
 	rbf.access.Lock()
+	defer rbf.access.Unlock()
+
 	for _, item := range kept {
 		rbf.items[rbf.itemsLen] = item
 		rbf.itemsLen++
@@ -536,7 +538,6 @@ func (rbf *ringBufForwarder[T]) enqueue(ctx context.Context, parsed []T, out *ms
 			}
 		}
 	}
-	rbf.access.Unlock()
 }
 
 func (rbf *ringBufForwarder[T]) storeLastReadAt(t time.Time) {
