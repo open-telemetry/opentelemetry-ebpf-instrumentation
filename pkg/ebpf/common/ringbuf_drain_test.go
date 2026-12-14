@@ -5,6 +5,7 @@ package ebpfcommon
 
 import (
 	"context"
+	"errors"
 	"io"
 	"iter"
 	"log/slog"
@@ -158,6 +159,38 @@ func TestForwardRingbuf_DrainsPendingRecordsOnCancel(t *testing.T) {
 	}
 	assert.True(t, reader.isClosed.Load())
 	assert.True(t, closable.closed.Load())
+}
+
+func TestForwardRingbuf_SkipsIgnoredAndInvalidRecords(t *testing.T) {
+	replacePendingRingBuf(3)
+	out := msg.NewQueue[[]int](msg.ChannelBufferLen(1))
+	sub := out.Subscribe()
+	parsed := 0
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := runUntilDone(func() {
+		ForwardRingbufWithDrainContext(&config.EBPFTracer{BatchLength: 1}, testShutdownTimeout, nil,
+			func(context.Context, *ringbuf.Record) (int, bool, error) {
+				parsed++
+				switch parsed {
+				case 1:
+					return parsed, true, nil
+				case 2:
+					return parsed, false, errors.New("invalid record")
+				default:
+					return parsed, false, nil
+				}
+			}, nil,
+			slog.New(slog.NewTextHandler(io.Discard, nil)), nil,
+		)(ctx, out)
+	})
+	cancel()
+	assert.Equal(t, []int{3}, testutil.ReadChannel(t, sub, testTimeout))
+	select {
+	case <-done:
+	case <-time.After(drainDeadline):
+		t.Fatal("forwarder did not finish")
+	}
 }
 
 func TestForwardRingbufBatch_DrainsAndBatchesIndividualItems(t *testing.T) {
