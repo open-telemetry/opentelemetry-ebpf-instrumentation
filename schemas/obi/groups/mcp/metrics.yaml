@@ -1,6 +1,12 @@
 file_format: definition/2
 metrics:
   - name: mcp.client.operation.duration
+    annotations:
+      obi:
+        upstream_omits:
+          rpc.status_code: OBI v1 reports rpc.response.status_code
+        upstream_extras:
+          rpc.response.status_code: the status key used by existing OBI v1 consumers
     brief: OBI-emitted mcp.client.operation.duration
     instrument: histogram
     unit: "s"
@@ -32,6 +38,12 @@ metrics:
         requirement_level: recommended
 
   - name: mcp.server.operation.duration
+    annotations:
+      obi:
+        upstream_omits:
+          rpc.status_code: OBI v1 reports rpc.response.status_code
+        upstream_extras:
+          rpc.response.status_code: the status key used by existing OBI v1 consumers
     brief: OBI-emitted mcp.server.operation.duration
     instrument: histogram
     unit: "s"

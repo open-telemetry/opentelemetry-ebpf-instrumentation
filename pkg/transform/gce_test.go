@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	semconv "go.opentelemetry.io/otel/semconv/v1.41.0"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 
 	attr "go.opentelemetry.io/obi/pkg/export/attributes/names"
 	"go.opentelemetry.io/obi/pkg/metadata"
@@ -34,7 +34,7 @@ func TestGCEResolverConfiguration(t *testing.T) {
 				{Key: attr.Name(semconv.CloudAccountIDKey), Value: "project"},
 				{Key: attr.Name(semconv.CloudAvailabilityZoneKey), Value: "us-central1-a"},
 			}}
-			refresher, err := gceInventoryRefresher(t.Context(), &node, tc.cfg, CloudMetadataConfig{RefreshInterval: tc.interval})
+			refresher, err := gceInventoryRefresher(t.Context(), &node, tc.cfg, CloudMetadataConfig{RefreshInterval: tc.interval}, false)
 			require.ErrorContains(t, err, tc.wantError)
 			assert.Nil(t, refresher)
 		})
@@ -47,7 +47,7 @@ func TestGCEResolverSkipsOtherPlatforms(t *testing.T) {
 			node := metadata.NodeMeta{Metadata: []metadata.Entry{
 				{Key: attr.Name(semconv.CloudPlatformKey), Value: platform},
 			}}
-			refresher, err := gceInventoryRefresher(t.Context(), &node, GCENameResolverConfig{}, CloudMetadataConfig{})
+			refresher, err := gceInventoryRefresher(t.Context(), &node, GCENameResolverConfig{}, CloudMetadataConfig{}, false)
 			require.NoError(t, err)
 			assert.Nil(t, refresher)
 		})

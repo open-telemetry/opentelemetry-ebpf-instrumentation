@@ -85,6 +85,16 @@ sample_names = [
   "deployment.environment.name",
 ]
 
+# OBI v1 continues to emit these keys after their upstream deprecation.
+[[live-check.finding_filters]]
+exclude = ["deprecated"]
+sample_names = [
+  "rpc.response.status_code",
+  "messaging.kafka.offset",
+  "service.peer.name",
+  "service.peer.namespace",
+]
+
 # The legacy span metrics stay declared and marked deprecated in spanmetrics/metrics.yaml while
 # the deprecated `application_span` and `application_span_sizes` features still emit them.
 # Weaver reports any emitted deprecated metric as a violation; accept these four for the

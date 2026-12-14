@@ -13,6 +13,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app/request"
+	"go.opentelemetry.io/obi/pkg/export/attributes"
 	attr "go.opentelemetry.io/obi/pkg/export/attributes/names"
 	"go.opentelemetry.io/obi/pkg/export/otel/tracesgen"
 )
@@ -941,4 +942,18 @@ func TestUnclassifiedGenAIOperationIsStillEmitted(t *testing.T) {
 	getter, ok := request.SpanOTELGetters(request.UnresolvedNames{})(attr.GenAIOperationName)
 	require.True(t, ok)
 	assert.NotEmpty(t, getter(span).Value.AsString(), "the metric getter omitted gen_ai.operation.name or sent it empty")
+}
+
+func TestResolvedRegistryPreservesGPUStateAndV8HeapSpace(t *testing.T) {
+	required := map[string][]string{}
+	for _, metric := range resolveRegistry(t).Registry.Metrics {
+		name := metric.metricName(t)
+		for _, a := range metric.Attributes {
+			if requirementLevel(t, a.RequirementLevel) == levelRequired {
+				required[name] = append(required[name], a.Key)
+			}
+		}
+	}
+	assert.Contains(t, required[attributes.HWStatus.OTEL], string(attr.HWState))
+	assert.Contains(t, required[attributes.V8JSMemoryHeapLimit.OTEL], string(attr.V8JSHeapSpaceName))
 }

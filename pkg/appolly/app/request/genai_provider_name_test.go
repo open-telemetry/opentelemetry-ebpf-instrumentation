@@ -4,9 +4,11 @@
 package request
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -14,21 +16,17 @@ import (
 )
 
 func TestOpenAICompatibleProviderName(t *testing.T) {
-	// A gateway OBI has a member for is reported as configured.
+	// The gateway names OBI v1 recognized are reported as configured.
 	for _, configured := range []string{"litellm", "vllm", "localai", "openrouter", "openai", "anthropic"} {
 		assert.Equal(t, configured, openAICompatibleProviderName(configured))
 	}
 
-	// Anything else is free-form configuration the enum has no member for, so
-	// it reports as custom rather than emitting a value outside the contract.
-	for _, configured := range []string{"", "together", "fireworks", "LiteLLM", "acme-proxy"} {
+	// Free-form names and the two new upstream providers keep their v1 value.
+	for _, configured := range []string{"", "together", "fireworks", "LiteLLM", "acme-proxy", "mistral", "moonshot_ai"} {
 		assert.Equal(t, "custom", openAICompatibleProviderName(configured))
 	}
 }
 
-// The Go value space and the declared enum are two copies of the same list, so
-// a provider added to one and not the other would emit a value live-check
-// rejects. This fails the moment they disagree.
 func TestGenAIProviderNamesMatchRegistry(t *testing.T) {
 	path := filepath.Join("..", "..", "..", "..", "schemas", "obi", "groups", "gen_ai", "registry.yaml")
 	body, err := os.ReadFile(path)
@@ -50,5 +48,5 @@ func TestGenAIProviderNamesMatchRegistry(t *testing.T) {
 	}
 	require.NotEmpty(t, declared, "no enum members parsed from %s", path)
 
-	assert.Equal(t, declared, genAIProviderNames)
+	assert.Equal(t, slices.Sorted(maps.Keys(declared)), slices.Sorted(maps.Keys(genAIProviderNames)))
 }

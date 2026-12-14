@@ -1179,6 +1179,22 @@ func TestMigrateConfigRejectsConfigV2OnlyMetricFeature(t *testing.T) {
 	require.ErrorContains(t, err, "application_service_graph_connection_info")
 }
 
+func TestValidateV2RejectsUnsupportedResourceDetectors(t *testing.T) {
+	for _, tc := range []struct {
+		detector string
+		want     string
+	}{
+		{"unknown: {}", "resource.detection/development.detectors[0].unknown"},
+		{"aws.ec2: {timeout: 1s}", "resource.detection/development.detectors[0].aws.ec2.timeout"},
+		{"container: {}", "describes the OBI process or container"},
+	} {
+		t.Run(tc.detector, func(t *testing.T) {
+			data := validStandaloneV2 + "resource:\n  detection/development:\n    detectors:\n      - " + tc.detector
+			require.ErrorContains(t, validateConfig([]byte(data), validationModeStandalone), tc.want)
+		})
+	}
+}
+
 func TestValidateV2MetricFeatures(t *testing.T) {
 	for _, test := range []struct {
 		features string

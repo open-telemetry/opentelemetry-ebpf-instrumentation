@@ -5,7 +5,7 @@ COPY --from=go /usr/local/go /usr/local/go
 
 # Include the runtime dependencies needed by the IDE backends.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    bash ca-certificates curl docker-cli gcc git jq libc6-dev make procps sudo unzip \
+    bash ca-certificates clang-22 curl docker-cli gcc git jq libc6-dev llvm-22 make procps sudo unzip \
     libfreetype6 libstdc++6 libxext6 libxi6 libxrender1 libxtst6 \
     && rm -rf /var/lib/apt/lists/*
 
@@ -15,8 +15,9 @@ RUN groupadd --gid 1000 vscode \
     && chmod 0440 /etc/sudoers.d/vscode
 
 COPY --chmod=0755 setup-docker.sh /usr/local/bin/devcontainer-setup-docker
+COPY --chmod=0755 setup-git.sh /usr/local/bin/devcontainer-setup-git
 
-ENV PATH="/usr/local/go/bin:/home/vscode/go/bin:${PATH}" \
+ENV PATH="/usr/local/go/bin:/home/vscode/go/bin:/usr/lib/llvm-22/bin:${PATH}" \
     GOPATH=/home/vscode/go \
     GOMODCACHE=/home/vscode/go/pkg/mod \
     GOCACHE=/home/vscode/.cache/go-build \

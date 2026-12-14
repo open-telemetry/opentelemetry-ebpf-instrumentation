@@ -21,7 +21,7 @@ rustls-020 = { package = "rustls", version = "=0.20.9", optional = true }
 rustls-021 = { package = "rustls", version = "=0.21.12", optional = true }
 rustls-022 = { package = "rustls", version = "=0.22.4", optional = true }
 rustls-023 = { package = "rustls", version = "=0.23.48", optional = true }
-hyper = { version = "=1.12.0", features = ["client", "server", "http1", "http2"] }
+hyper = { version = "=1.13.1", features = ["client", "server", "http1", "http2"] }
 hyper-util = { version = "=0.1.21", features = ["tokio"] }
 http-body-util = "=0.1.5"
 bytes = "1"

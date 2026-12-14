@@ -13,7 +13,10 @@ spans:
     annotations:
       obi:
         upstream: mcp.client
+        upstream_omits:
+          rpc.status_code: OBI v1 reports rpc.response.status_code
         upstream_extras:
+          rpc.response.status_code: the status key used by existing OBI v1 consumers
           gen_ai.tool.type: MCP tool call spans are compatible with GenAI execute_tool spans (semconv MCP model)
     kind: client
     name:
@@ -87,10 +90,13 @@ spans:
     annotations:
       obi:
         upstream: mcp.server
+        upstream_omits:
+          rpc.status_code: OBI v1 reports rpc.response.status_code
         upstream_extras:
+          rpc.response.status_code: the status key used by existing OBI v1 consumers
+          http.response.body.content: opt-in HTTP response body capture on the underlying transport
+          http.request.body.content: opt-in HTTP request body capture on the underlying transport
           gen_ai.tool.type: MCP tool call spans are compatible with GenAI execute_tool spans (semconv MCP model)
-          gen_ai.tool.call.arguments: MCP tool call spans are compatible with GenAI execute_tool spans (semconv MCP model)
-          gen_ai.tool.call.result: MCP tool call spans are compatible with GenAI execute_tool spans (semconv MCP model)
     kind: server
     name:
       templates:

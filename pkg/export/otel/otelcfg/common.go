@@ -26,7 +26,7 @@ import (
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
-	semconv "go.opentelemetry.io/otel/semconv/v1.41.0"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app/svc"
 	"go.opentelemetry.io/obi/pkg/config"
@@ -178,6 +178,9 @@ func resourceAttrs(nodeMeta *metadata.NodeMeta, service *svc.Attrs) []attribute.
 	}
 
 	for _, entry := range nodeMeta.Metadata {
+		if _, decorated := service.Metadata[entry.Key]; entry.Key == attr.K8sClusterName && decorated {
+			continue
+		}
 		attrs = append(attrs, entry.Key.OTEL().String(entry.Value))
 	}
 	return attrs

@@ -27,6 +27,24 @@ import (
 	"go.opentelemetry.io/obi/pkg/transform"
 )
 
+func TestLoadV2RejectsUnsupportedResourceDetectors(t *testing.T) {
+	for _, tc := range []struct {
+		detector string
+		want     string
+	}{
+		{"unknown: {}", "resource.detection/development.detectors[0].unknown"},
+		{"aws.ec2: {timeout: 1s}", "resource.detection/development.detectors[0].aws.ec2.timeout"},
+		{"container: {}", "describes the OBI process or container"},
+	} {
+		t.Run(tc.detector, func(t *testing.T) {
+			data := "file_format: '1.0'\nextensions: {obi: {version: '2.0'}}\nresource:\n  detection/development:\n    detectors:\n      - " + tc.detector
+			cfg, err := configload.LoadV2([]byte(data))
+			require.ErrorContains(t, err, tc.want)
+			require.Nil(t, cfg)
+		})
+	}
+}
+
 func TestLoadConfigV2Standalone(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config-v2.yaml")
 	require.NoError(t, os.WriteFile(path, []byte(`
@@ -318,6 +336,7 @@ func TestLoadConfigFallsBackOnExplicitNotV2(t *testing.T) {
 	require.Equal(t, configVersionV1, version)
 	require.Equal(t, obi.DefaultConfig.ChannelBufferLen, cfg.ChannelBufferLen)
 	require.False(t, cfg.Discovery.InferGoServiceNamespace)
+	require.False(t, cfg.Discovery.InferJavaServiceNamespace)
 }
 
 func TestLoadConfigDoesNotFallbackForMalformedV2(t *testing.T) {

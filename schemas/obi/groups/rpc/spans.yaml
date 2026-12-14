@@ -9,8 +9,10 @@ spans:
     annotations:
       obi:
         upstream: [rpc.grpc.call.server, rpc.call.server]
-        upstream_relaxes:
-          rpc.response.status_code: missing when the peer reports a code outside the gRPC status codes
+        upstream_omits:
+          rpc.status_code: OBI v1 reports rpc.response.status_code
+        upstream_extras:
+          rpc.response.status_code: the status key used by existing OBI v1 consumers
     kind: server
     name:
       templates:
@@ -57,9 +59,12 @@ spans:
     annotations:
       obi:
         upstream: [rpc.grpc.call.client, rpc.call.client]
+        upstream_omits:
+          rpc.status_code: OBI v1 reports rpc.response.status_code
+        upstream_extras:
+          rpc.response.status_code: the status key used by existing OBI v1 consumers
         upstream_relaxes:
           server.address: missing when OBI cannot tell which connection the request used
-          rpc.response.status_code: missing when the peer reports a code outside the gRPC status codes
     kind: client
     name:
       templates:
@@ -107,8 +112,10 @@ spans:
       obi:
         upstream: rpc.call.server
         upstream_omits:
+          rpc.status_code: OBI v1 reports rpc.response.status_code
           rpc.method_original: rpc.method is the method as called, so there is no different original
         upstream_extras:
+          rpc.response.status_code: the status key used by existing OBI v1 consumers
           onc_rpc.program.name: upstream defines the ONC RPC attributes but no ONC RPC span
           onc_rpc.procedure.name: upstream defines the ONC RPC attributes but no ONC RPC span
           onc_rpc.procedure.number: upstream defines the ONC RPC attributes but no ONC RPC span
@@ -171,8 +178,10 @@ spans:
       obi:
         upstream: rpc.call.client
         upstream_omits:
+          rpc.status_code: OBI v1 reports rpc.response.status_code
           rpc.method_original: rpc.method is the method as called, so there is no different original
         upstream_extras:
+          rpc.response.status_code: the status key used by existing OBI v1 consumers
           onc_rpc.program.name: upstream defines the ONC RPC attributes but no ONC RPC span
           onc_rpc.procedure.name: upstream defines the ONC RPC attributes but no ONC RPC span
           onc_rpc.procedure.number: upstream defines the ONC RPC attributes but no ONC RPC span

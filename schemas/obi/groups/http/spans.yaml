@@ -185,6 +185,12 @@ spans:
     annotations:
       obi:
         upstream: [rpc.jsonrpc.call.client, rpc.call.client]
+        upstream_omits:
+          rpc.status_code: OBI v1 reports rpc.response.status_code
+        upstream_extras:
+          rpc.response.status_code: the status key used by existing OBI v1 consumers
+          http.response.body.content: opt-in HTTP response body capture on the underlying transport
+          http.request.body.content: opt-in HTTP request body capture on the underlying transport
     kind: client
     name:
       templates:
@@ -246,6 +252,8 @@ spans:
       obi:
         upstream: graphql.server
         upstream_extras:
+          http.response.body.content: opt-in HTTP response body capture on the underlying transport
+          http.request.body.content: opt-in HTTP request body capture on the underlying transport
           error.type: semconv's error-recording guidance sets error.type on any failed operation
     kind: server
     name:
@@ -270,8 +278,12 @@ spans:
     annotations:
       obi:
         upstream: [rpc.jsonrpc.call.server, rpc.call.server]
-        upstream_relaxes:
-          server.address: missing when OBI cannot tell which connection the request used
+        upstream_omits:
+          rpc.status_code: OBI v1 reports rpc.response.status_code
+        upstream_extras:
+          rpc.response.status_code: the status key used by existing OBI v1 consumers
+          http.response.body.content: opt-in HTTP response body capture on the underlying transport
+          http.request.body.content: opt-in HTTP request body capture on the underlying transport
     kind: server
     name:
       templates:

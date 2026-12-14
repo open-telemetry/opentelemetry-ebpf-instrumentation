@@ -84,6 +84,9 @@ func (d *Document) UnmarshalYAML(node *yaml.Node) error {
 	if err := decodeKnownFields(extensions, &d.Extensions); err != nil {
 		return err
 	}
+	if err := d.decodeResourceDetectorExtensions(node); err != nil {
+		return err
+	}
 	d.logLevelSet = logLevelSet
 	d.openTelemetryExtensionFields = extensionFields
 	return nil
@@ -128,6 +131,9 @@ func validateYAMLFields(node *yaml.Node, valueType reflect.Type, path string, ex
 			fieldPath := path + "." + field
 			fieldType, ok := yamlFieldType(valueType, field)
 			if !ok {
+				if valueType == reflect.TypeFor[otelconfx.ExperimentalResourceDetector]() {
+					continue
+				}
 				if allowsAdditionalYAMLFields(valueType) {
 					*extensionFields = append(*extensionFields, fieldPath)
 					continue
@@ -254,6 +260,9 @@ func (d Document) MarshalYAML() (any, error) {
 
 	var node yaml.Node
 	if err := node.Encode(value); err != nil {
+		return nil, err
+	}
+	if err := preserveResourceDetectors(&node, d.Resource); err != nil {
 		return nil, err
 	}
 	removeNullAdditionalProperties(&node)

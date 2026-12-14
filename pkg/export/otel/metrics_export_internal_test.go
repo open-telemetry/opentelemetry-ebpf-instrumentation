@@ -7,6 +7,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -18,6 +20,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"go.opentelemetry.io/obi/pkg/export/imetrics"
+	"go.opentelemetry.io/obi/pkg/export/otel/otelcfg"
 )
 
 type countingMetricsReporter struct {
@@ -87,4 +90,48 @@ func TestMetricsExportInternalMetrics(t *testing.T) {
 		assert.Positive(t, rep.exportErrs.Load(), "a failed export must increment obi.otel.metric.export.errors")
 		assert.Zero(t, rep.exports.Load(), "a failed export must not increment obi.otel.metric.exports")
 	})
+}
+
+func TestMetricsExportEndpointScheme(t *testing.T) {
+	for _, entry := range os.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		if strings.HasPrefix(key, "OTEL_EXPORTER_OTLP_") {
+			t.Setenv(key, "")
+		}
+	}
+	for _, tc := range []struct {
+		scheme      string
+		insecureEnv string
+	}{
+		{"http", "false"},
+		{"https", "true"},
+	} {
+		t.Run(tc.scheme, func(t *testing.T) {
+			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "/v1/metrics", r.URL.Path)
+				assert.Equal(t, tc.scheme == "https", r.TLS != nil)
+				w.WriteHeader(http.StatusOK)
+			}))
+			if tc.scheme == "https" {
+				srv.StartTLS()
+			} else {
+				srv.Start()
+			}
+			t.Cleanup(srv.Close)
+			t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", srv.URL)
+			t.Setenv("OTEL_EXPORTER_OTLP_INSECURE", tc.insecureEnv)
+
+			inst := otelcfg.MetricsExporterInstancer{Cfg: &otelcfg.MetricsConfig{
+				CommonEndpoint:     srv.URL,
+				Protocol:           otelcfg.ProtocolHTTPProtobuf,
+				InsecureSkipVerify: tc.scheme == "https",
+			}}
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			exporter, err := inst.Instantiate(ctx)
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, exporter.Shutdown(context.Background())) })
+			require.NoError(t, exporter.Export(ctx, oneResourceMetric()))
+		})
+	}
 }

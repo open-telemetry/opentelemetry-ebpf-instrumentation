@@ -152,7 +152,7 @@ OBI adopts the standard declarative fields incrementally. For the first stable v
 | Declarative section | Stable v2 behavior |
 | --- | --- |
 | `file_format` | Required and restricted to `"1.0"`. |
-| `resource` | Partial: string `host.name`, `host.id`, `service.name`, and `service.namespace` attributes are imported. Other attributes, detection configuration, and schema URLs are rejected by the target adapter in #2682. |
+| `resource` | Partial: string `host.name`, `host.id`, `service.name`, and `service.namespace` attributes are imported. Shared resource detectors can be selected through `detection/development` as described in [Resource detection](#resource-detection). Other attributes, unsupported detectors and options, and schema URLs are rejected. |
 | `tracer_provider.sampler` | Partial: `always_on`, `always_off`, `trace_id_ratio_based`, and simple `parent_based` roots that use those samplers. |
 | `tracer_provider.processors` | Partial: one batch processor with one OTLP exporter. Automatic migration emits gRPC; the gated standalone importer in [#2682](https://github.com/open-telemetry/opentelemetry-ebpf-instrumentation/pull/2682) also accepts HTTP/protobuf, HTTP/JSON, and declarative exporter headers. |
 | `meter_provider.readers` | Partial: at most one periodic OTLP reader and one Prometheus development pull reader. Automatic migration emits OTLP/gRPC; the gated standalone importer in [#2682](https://github.com/open-telemetry/opentelemetry-ebpf-instrumentation/pull/2682) also accepts OTLP/HTTP and declarative exporter headers. |
@@ -672,6 +672,18 @@ For GitHub, GitLab, Bitbucket, Codeberg, Gitea.com, and Gitee it uses the top-le
 For SourceHut, `git.sr.ht/~owner/repo` yields `owner`. For custom domains it uses the registrable domain's organization label
 (for example, `go.opentelemetry.io/obi` yields `opentelemetry`). Docker preserves this value. Explicit and Kubernetes namespaces take precedence.
 The Collector receiver exposes the same option under `runtimes.go`.
+
+`capture.runtimes.java.infer_service_namespace` defaults to `false` and works independently of Java agent injection.
+When enabled, OBI fills a missing `service.namespace` from the first of these sources that yields a value:
+
+1. `spring.application.group`, read from the same sources as `spring.application.name`: program arguments, system properties, the `SPRING_APPLICATION_GROUP` environment variable, and Spring configuration files.
+2. `build.group` in Spring Boot's `META-INF/build-info.properties`.
+3. The groupId in the launch JAR's `META-INF/maven/<groupId>/<artifactId>/pom.properties`, taken from the entry whose artifactId names the JAR file, so shaded dependencies are ignored.
+4. The package of the main class: the manifest `Start-Class` or `Main-Class`, or the class named on the command line. Launcher and application server packages are ignored.
+
+Sources 2 to 4 yield the organization of the reverse-domain name, for example `com.acme.orders` yields `acme` and `io.github.acme` yields `acme`.
+Explicit and Kubernetes namespaces take precedence.
+The Collector receiver exposes the same option under `runtimes.java`.
 
 `capture.runtimes.rust.enabled` controls experimental Tokio task tracking and Rustls plaintext capture.
 Tokio probes carry a request's trace context from task to task; Rustls probes expose HTTP/1 and HTTP/2 plaintext to the generic protocol decoders.
@@ -1261,6 +1273,71 @@ flows early; those collections share at most one extra read per
 `active_timeout` on average and otherwise reuse the previous read. Translation
 done in eBPF, such as Cilium's kube-proxy replacement, is not followed.
 
+## Resource detection
+
+Select detectors under `resource.detection/development.detectors`:
+
+```yaml
+file_format: "1.0"
+resource:
+  detection/development:
+    detectors:
+      - aws.ec2: {}
+      - aws.ecs: {}
+extensions:
+  obi:
+    version: "2.0"
+```
+
+| Configuration | Behavior |
+| --- | --- |
+| Omit `detection/development`, or set it to `null` | Use OBI's automatic cloud detection. |
+| Set `detection/development: {}`, or set its `detectors` to `[]` or `null` | Disable optional resource detection. |
+| Provide a nonempty `detectors` list | Run only the listed detectors. Later entries take precedence when attributes overlap. |
+
+The [OTel schema](https://github.com/open-telemetry/opentelemetry-configuration/blob/49c531f78f86b85e220ec23c5be1a925254f0f9d/schema/resource.yaml)
+requires a nonempty array when `detectors` is present. Use
+`detection/development: {}` when validating an empty selection against that schema.
+
+OBI supports these detector names with empty options: `aws.ec2`, `aws.ecs`,
+`aws.eks`, `aws.elasticbeanstalk`, `azure.vm`, `gcp`, `hetzner`, `ibmcloud.vpc`,
+`vultr`, `k8sapi`, `kubeadm`, `openshift`, `host`, `host.id`, `os.type`, and
+`os.description`. The built-in `host` detector includes OS detection.
+The `host` and `os.description` detectors report the shared kernel name and
+release. Distribution information from OBI's filesystem is omitted.
+
+The `container`, `process`, and `service` detectors are unsupported because
+they describe the OBI agent rather than the instrumented applications. OBI also
+rejects unknown names, nonempty detector options, and
+`detection/development.attributes` filtering.
+
+Except for `aws.ec2`, `aws.ecs`, `azure.vm`, and `gcp`, detectors contribute only
+`cloud.*`, `host.*`, `os.*`, and `k8s.cluster.*` attributes.
+
+This section is experimental and may change incompatibly in minor
+releases. See [VERSIONING.md](../../../VERSIONING.md).
+
+Cloud service-name resolution uses
+`extensions.obi.enrich.service_name.sources`. Resolvers need cloud API
+credentials and either detected metadata or a configured scope. For example,
+use Route53 without resource detection:
+
+```yaml
+file_format: "1.0"
+resource:
+  detection/development: {}
+extensions:
+  obi:
+    version: "2.0"
+    enrich:
+      enrichers:
+        cloud:
+          route53:
+            hosted_zone_ids: [Z123]
+      service_name:
+        sources: [route53]
+```
+
 ## GCE service name resolution
 
 Standalone Config v2 enables service name resolution from zonal Google Compute
@@ -1282,8 +1359,8 @@ extensions:
           zone: us-central1-a
 ```
 
-The resolver runs on GCE hosts and enumerates managed instance groups in the
-selected project and zone. Group names identify local VMs by instance ID and
+The resolver uses detected GCE metadata or an explicit project and zone to
+enumerate managed instance groups. Group names identify local VMs by instance ID and
 remote services by private IP address. Explicit application service names take
 precedence.
 
@@ -1330,9 +1407,10 @@ extensions:
 ```
 
 Both scope settings are optional when the Azure VM metadata service supplies
-the host's ARM resource ID. Each omitted setting uses the detected value. Discovery
-runs only on detected Azure VM hosts outside Kubernetes and covers one subscription
-and resource group. See the [standalone example](examples/azure-service-resolution.yaml).
+the host's ARM resource ID. Each omitted setting uses the detected value.
+An explicit subscription and resource group also allow remote discovery without
+detected Azure metadata. Discovery covers one subscription and resource group.
+See the [standalone example](examples/azure-service-resolution.yaml).
 
 OBI uses Azure `DefaultAzureCredential`. On Azure, assign a managed identity to
 the VM scale set and grant it Reader access to the selected resource group.

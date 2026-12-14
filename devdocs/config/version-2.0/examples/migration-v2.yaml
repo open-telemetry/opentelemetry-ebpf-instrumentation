@@ -338,6 +338,7 @@ extensions:
                         enabled: false
                         bytecode_instrumentation: false
                     attach_timeout: 10s
+                    infer_service_namespace: false
                 rust:
                     enabled: false
             network:
@@ -505,8 +506,6 @@ extensions:
                             key_file: ""
                             server_name: ""
                 cloud:
-                    detection:
-                        enabled: true
                     cluster_name: ""
                     region: ""
                     refresh_interval: 30s

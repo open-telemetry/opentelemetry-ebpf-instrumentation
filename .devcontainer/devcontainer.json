@@ -6,8 +6,16 @@
     },
     "workspaceMount": "source=${localWorkspaceFolder},target=${localWorkspaceFolder},type=bind",
     "workspaceFolder": "${localWorkspaceFolder}",
+    "initializeCommand": [
+        "sh",
+        "-c",
+        "cd \"$1\" || exit; common_dir=$(git rev-parse --path-format=absolute --git-common-dir) || common_dir=\"$1/.devcontainer\"; ln -sfn \"$common_dir\" .devcontainer/.git-common",
+        "sh",
+        "${localWorkspaceFolder}"
+    ],
     "mounts": [
-        "source=${localEnv:DOCKER_SOCKET_PATH:/var/run/docker.sock},target=/var/run/docker.sock,type=bind"
+        "source=${localEnv:DOCKER_SOCKET_PATH:/var/run/docker.sock},target=/var/run/docker.sock,type=bind",
+        "source=${localWorkspaceFolder}/.devcontainer/.git-common,target=/var/lib/devcontainer/git-common,type=bind"
     ],
     "remoteUser": "vscode",
     "remoteEnv": {
@@ -18,6 +26,12 @@
     "updateRemoteUserUID": true,
     "postStartCommand": ["sudo", "/usr/local/bin/devcontainer-setup-docker"],
     "waitFor": "postStartCommand",
+    "onCreateCommand": [
+        "sudo",
+        "/usr/local/bin/devcontainer-setup-git",
+        "${containerWorkspaceFolder}",
+        "/var/lib/devcontainer/git-common"
+    ],
     "postCreateCommand": [
         "git",
         "config",
