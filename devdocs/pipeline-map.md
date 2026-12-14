@@ -106,6 +106,7 @@ flowchart TD
 flowchart TD
     classDef optional stroke-dasharray: 3 3;
     RT(eBPF<br/>Ringbuf Tracer) --> K8S
+    SW(TCP IO<br/>Map Sweeper) --> K8S
     KIN(Kube informer):::optional --> KSTORE
     KSTORE(Kube Store):::optional --> K8S
     K8S(Kubernetes<br/>decorator):::optional --> RDNS
@@ -115,6 +116,8 @@ flowchart TD
     FLTR(Attributes<br/>filter):::optional --> OTEL(OpenTelemetry<br/>metrics<br/>export):::optional
     FLTR --> PROM(Prometheus<br/>metrics<br/>export):::optional
     FLTR --> StatPrinter(Stat Printer):::optional
+    FLTR --> LEGACY(Legacy record<br/>adapter):::optional
+    LEGACY --> CUSTOM(Custom export<br/>queue):::optional
 ```
 
 ## GPU device metrics pipeline

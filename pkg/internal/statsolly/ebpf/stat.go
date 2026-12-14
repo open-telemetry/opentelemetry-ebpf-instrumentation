@@ -99,18 +99,23 @@ const (
 	CodeResetCauseTimeout     = TCPResetCauseCode(StatsTcpResetCauseResetCauseTimeout)
 )
 
-// Stat contains accumulated metrics from a stat, with extra metadata
-// that is added from the user space
-// REMINDER: any attribute here must be also added to the functions StatGetters
-// in pkg/internal/statsolly/ebpf/stat_getters.go and getDefinitions in
-// pkg/export/attributes/attr_defs.go
-type Stat struct {
+// Stat preserves the record layout consumed through ContextInfo.OverrideStatsExportQueue,
+// including the released uint32 representation of TCP IO byte counts.
+type Stat statFields[TCPIo]
+
+// Record carries full-width TCP byte deltas through the stats pipeline. Stat
+// retains the released layout for consumers of the external export queue.
+type Record statFields[TCPIo64]
+
+// statFields keeps the two layouts identical except for their TCP IO payloads.
+// New fields also need attribute getters and legacy record conversions.
+type statFields[IO any] struct {
 	Type                    StatType                 `json:"type"`
 	TCPRtt                  *TCPRtt                  `json:"-"`
 	TCPFailedConnection     *TCPFailedConnection     `json:"-"`
 	TCPSuccessfulConnection *TCPSuccessfulConnection `json:"-"`
 	TCPRetransmit           bool                     `json:"-"`
-	TCPIo                   *TCPIo                   `json:"-"`
+	TCPIo                   *IO                      `json:"-"`
 	TCPReset                *TCPReset                `json:"-"`
 
 	// Attrs of the flow record: source/destination, OBI IP, etc...
@@ -137,6 +142,13 @@ type TCPIo struct {
 	Direction uint8  `json:"direction"`
 	Role      uint8  `json:"role"`
 	Bytes     uint32 `json:"bytes"`
+}
+
+// TCPIo64 holds one complete delta before conversion to an export format.
+type TCPIo64 struct {
+	Direction uint8  `json:"direction"`
+	Role      uint8  `json:"role"`
+	Bytes     uint64 `json:"bytes"`
 }
 
 type TCPReset struct {

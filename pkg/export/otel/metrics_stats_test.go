@@ -4,18 +4,22 @@
 package otel
 
 import (
+	"context"
+	"math"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/sdk/instrumentation"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 
 	"go.opentelemetry.io/obi/pkg/export"
 	"go.opentelemetry.io/obi/pkg/export/attributes"
 	otelmetric "go.opentelemetry.io/obi/pkg/export/otel/metric"
+	metricapi "go.opentelemetry.io/obi/pkg/export/otel/metric/api/metric"
 	"go.opentelemetry.io/obi/pkg/export/otel/otelcfg"
 	"go.opentelemetry.io/obi/pkg/export/otel/perapp"
 	"go.opentelemetry.io/obi/pkg/internal/pipe"
@@ -31,6 +35,30 @@ var defaultStatRttInstrument = otelmetric.Instrument{
 }
 
 var defaultExpCfg = otelcfg.ExponentialHistogramConfig{MaxSize: 64, MaxScale: 12}
+
+type tcpByteCounter struct {
+	testInt64Counter
+	increments []int64
+}
+
+func (c *tcpByteCounter) Add(_ context.Context, increment int64, _ ...metricapi.AddOption) {
+	c.increments = append(c.increments, increment)
+}
+
+func TestTCPByteIncrementsPreserveUnsignedDelta(t *testing.T) {
+	for _, bytes := range []uint64{0, math.MaxUint32 + 1, math.MaxInt64, math.MaxInt64 + 1, math.MaxUint64} {
+		counter := &tcpByteCounter{}
+		addTCPBytes(t.Context(), counter, bytes, attribute.NewSet())
+		var total uint64
+		for _, increment := range counter.increments {
+			require.GreaterOrEqual(t, increment, int64(0))
+			total += uint64(increment)
+		}
+		assert.Equal(t, bytes, total)
+		require.NotEmpty(t, counter.increments)
+		assert.LessOrEqual(t, len(counter.increments), 3)
+	}
+}
 
 func TestStatHistogramView_ExponentialUsesConfiguredMaxSizeAndScale(t *testing.T) {
 	buckets := []float64{0.001, 0.010, 0.100, 1.0}

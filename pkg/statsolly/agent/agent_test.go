@@ -43,14 +43,14 @@ func TestRunForwardsRecordsDrainedAfterTheSignal(t *testing.T) {
 
 	originalTracer := newRingBufTracer
 	t.Cleanup(func() { newRingBufTracer = originalTracer })
-	newRingBufTracer = func(_ *Stats, out *msg.Queue[[]*ebpf.Stat]) swarm.RunFunc {
+	newRingBufTracer = func(_ *Stats, out *msg.Queue[[]*ebpf.Record]) swarm.RunFunc {
 		return func(ctx context.Context) {
 			defer out.MarkCloseable()
 			<-ctx.Done()
 			time.Sleep(drainAfterSignal)
 			drainCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 			defer cancel()
-			out.SendCtx(drainCtx, []*ebpf.Stat{fakeRetransmitRecord(777, 888)})
+			out.SendCtx(drainCtx, []*ebpf.Record{fakeRetransmitRecord(777, 888)})
 		}
 	}
 

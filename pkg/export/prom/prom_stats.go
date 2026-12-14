@@ -6,6 +6,7 @@ package prom // import "go.opentelemetry.io/obi/pkg/export/prom"
 import (
 	"context"
 	"fmt"
+	"iter"
 	"log/slog"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -49,18 +50,20 @@ type statMetricsReporter struct {
 
 	promConnect *connector.PrometheusManager
 
-	tcpRttAttrs                   []attributes.Field[*ebpf.Stat, string]
-	tcpFailedConnectionsAttrs     []attributes.Field[*ebpf.Stat, string]
-	tcpRetransmitsAttrs           []attributes.Field[*ebpf.Stat, string]
-	tcpIoAttrs                    []attributes.Field[*ebpf.Stat, string]
-	tcpSuccessfulConnectionsAttrs []attributes.Field[*ebpf.Stat, string]
-	tcpResetsAttrs                []attributes.Field[*ebpf.Stat, string]
+	tcpRttAttrs                   []attributes.Field[*ebpf.Record, string]
+	tcpFailedConnectionsAttrs     []attributes.Field[*ebpf.Record, string]
+	tcpRetransmitsAttrs           []attributes.Field[*ebpf.Record, string]
+	tcpIoAttrs                    []attributes.Field[*ebpf.Record, string]
+	tcpSuccessfulConnectionsAttrs []attributes.Field[*ebpf.Record, string]
+	tcpResetsAttrs                []attributes.Field[*ebpf.Record, string]
 
-	dstNames *dstlimit.Limiter[ebpf.Stat]
+	dstNames *dstlimit.Limiter[ebpf.Record]
 
-	input <-chan []*ebpf.Stat
+	input iter.Seq[[]*ebpf.Record]
 }
 
+// StatsPrometheusEndpoint accepts the released stats record layout and widens
+// TCP IO counts for the shared exporter implementation.
 func StatsPrometheusEndpoint(
 	ctxInfo *global.ContextInfo,
 	cfg *StatsPrometheusConfig,
@@ -79,10 +82,34 @@ func StatsPrometheusEndpoint(
 	}
 }
 
-func newStatsReporter(
+// StatRecordsPrometheusEndpoint consumes full-width pipeline records.
+// StatsPrometheusEndpoint retains support for existing uint32 records.
+func StatRecordsPrometheusEndpoint(
 	ctxInfo *global.ContextInfo,
 	cfg *StatsPrometheusConfig,
-	input *msg.Queue[[]*ebpf.Stat],
+	input *msg.Queue[[]*ebpf.Record],
+) swarm.InstanceFunc {
+	return func(_ context.Context) (swarm.RunFunc, error) {
+		if !cfg.Enabled() {
+			// This node is not going to be instantiated. Let the swarm library just ignore it.
+			return swarm.EmptyRunFunc()
+		}
+		reporter, err := newRecordStatsReporter(ctxInfo, cfg, ebpf.RecordBatches(input.Subscribe(msg.SubscriberName("prom.StatsReporterInput"))))
+		if err != nil {
+			return nil, err
+		}
+		return reporter.reportMetrics, nil
+	}
+}
+
+func newStatsReporter(ctxInfo *global.ContextInfo, cfg *StatsPrometheusConfig, input *msg.Queue[[]*ebpf.Stat]) (*statMetricsReporter, error) {
+	return newRecordStatsReporter(ctxInfo, cfg, ebpf.LegacyRecordBatches(input.Subscribe(msg.SubscriberName("prom.StatsReporterInput"))))
+}
+
+func newRecordStatsReporter(
+	ctxInfo *global.ContextInfo,
+	cfg *StatsPrometheusConfig,
+	input iter.Seq[[]*ebpf.Record],
 ) (*statMetricsReporter, error) {
 	group := ctxInfo.MetricAttributeGroups
 	// this property can't be set inside the ConfiguredGroups function, otherwise the
@@ -100,7 +127,7 @@ func newStatsReporter(
 		cfg:         cfg.Config,
 		promConnect: ctxInfo.Prometheus,
 		dstNames: dstlimit.New(cfg.DstNamesPerSource, cfg.Config.TTL,
-			func(s *ebpf.Stat) *pipe.CommonAttrs { return &s.CommonAttrs }, timeNow),
+			func(s *ebpf.Record) *pipe.CommonAttrs { return &s.CommonAttrs }, timeNow),
 	}
 
 	var register []prometheus.Collector
@@ -109,7 +136,7 @@ func newStatsReporter(
 		log.Debug("registering stat tcp rtt metric")
 
 		mr.tcpRttAttrs = attributes.PrometheusGetters(
-			ebpf.StatStringGetters,
+			ebpf.RecordStringGetters,
 			provider.For(attributes.StatTCPRtt))
 
 		mr.tcpRtt = NewExpirer[prometheus.Histogram](prometheus.NewHistogramVec(prometheus.HistogramOpts{
@@ -127,7 +154,7 @@ func newStatsReporter(
 		log.Debug("registering stat tcp retransmits metric")
 
 		mr.tcpRetransmitsAttrs = attributes.PrometheusGetters(
-			ebpf.StatStringGetters,
+			ebpf.RecordStringGetters,
 			provider.For(attributes.StatTCPRetransmits))
 
 		mr.tcpRetransmits = NewExpirer[prometheus.Counter](prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -142,7 +169,7 @@ func newStatsReporter(
 		log.Debug("registering stat tcp io metric")
 
 		mr.tcpIoAttrs = attributes.PrometheusGetters(
-			ebpf.StatStringGetters,
+			ebpf.RecordStringGetters,
 			provider.For(attributes.StatTCPIo))
 
 		mr.tcpIo = NewExpirer[prometheus.Counter](prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -157,7 +184,7 @@ func newStatsReporter(
 		log.Debug("registering stat tcp failed connections metric")
 
 		mr.tcpFailedConnectionsAttrs = attributes.PrometheusGetters(
-			ebpf.StatStringGetters,
+			ebpf.RecordStringGetters,
 			provider.For(attributes.StatTCPFailedConnections))
 
 		mr.tcpFailedConnections = NewExpirer[prometheus.Counter](prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -172,7 +199,7 @@ func newStatsReporter(
 		log.Debug("registering stat tcp successful connections metric")
 
 		mr.tcpSuccessfulConnectionsAttrs = attributes.PrometheusGetters(
-			ebpf.StatStringGetters,
+			ebpf.RecordStringGetters,
 			provider.For(attributes.StatTCPSuccessfulConnections))
 
 		mr.tcpSuccessfulConnections = NewExpirer[prometheus.Counter](prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -187,7 +214,7 @@ func newStatsReporter(
 		log.Debug("registering stat tcp resets metric")
 
 		mr.tcpResetsAttrs = attributes.PrometheusGetters(
-			ebpf.StatStringGetters,
+			ebpf.RecordStringGetters,
 			provider.For(attributes.StatTCPResets))
 
 		mr.tcpResets = NewExpirer[prometheus.Counter](prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -200,7 +227,7 @@ func newStatsReporter(
 
 	mr.promConnect.Register(cfg.Config.Port, cfg.Config.Path, register...)
 
-	mr.input = input.Subscribe(msg.SubscriberName("prom.StatsReporterInput"))
+	mr.input = input
 	return mr, nil
 }
 
@@ -211,7 +238,7 @@ func (r *statMetricsReporter) reportMetrics(ctx context.Context) {
 
 func (r *statMetricsReporter) collectMetrics(_ context.Context) {
 	for stats := range r.input {
-		r.dstNames.Export(stats, func(stat *ebpf.Stat) bool {
+		r.dstNames.Export(stats, func(stat *ebpf.Record) bool {
 			reported := r.observeTCPRtt(stat)
 			reported = r.observeTCPFailedConnections(stat) || reported
 			reported = r.observeTCPSuccessfulConnections(stat) || reported
@@ -222,7 +249,7 @@ func (r *statMetricsReporter) collectMetrics(_ context.Context) {
 	}
 }
 
-func (r *statMetricsReporter) observeTCPRtt(stat *ebpf.Stat) bool {
+func (r *statMetricsReporter) observeTCPRtt(stat *ebpf.Record) bool {
 	if r.tcpRtt == nil || stat.TCPRtt == nil {
 		return false
 	}
@@ -231,7 +258,7 @@ func (r *statMetricsReporter) observeTCPRtt(stat *ebpf.Stat) bool {
 	return reportsDstName(r.tcpRttAttrs)
 }
 
-func (r *statMetricsReporter) observeTCPFailedConnections(stat *ebpf.Stat) bool {
+func (r *statMetricsReporter) observeTCPFailedConnections(stat *ebpf.Record) bool {
 	if r.tcpFailedConnections == nil || stat.TCPFailedConnection == nil {
 		return false
 	}
@@ -240,7 +267,7 @@ func (r *statMetricsReporter) observeTCPFailedConnections(stat *ebpf.Stat) bool 
 	return reportsDstName(r.tcpFailedConnectionsAttrs)
 }
 
-func (r *statMetricsReporter) observeTCPSuccessfulConnections(stat *ebpf.Stat) bool {
+func (r *statMetricsReporter) observeTCPSuccessfulConnections(stat *ebpf.Record) bool {
 	if r.tcpSuccessfulConnections == nil || stat.TCPSuccessfulConnection == nil {
 		return false
 	}
@@ -249,7 +276,7 @@ func (r *statMetricsReporter) observeTCPSuccessfulConnections(stat *ebpf.Stat) b
 	return reportsDstName(r.tcpSuccessfulConnectionsAttrs)
 }
 
-func (r *statMetricsReporter) observeTCPRetransmits(stat *ebpf.Stat) bool {
+func (r *statMetricsReporter) observeTCPRetransmits(stat *ebpf.Record) bool {
 	if r.tcpRetransmits == nil || !stat.TCPRetransmit {
 		return false
 	}
@@ -258,7 +285,7 @@ func (r *statMetricsReporter) observeTCPRetransmits(stat *ebpf.Stat) bool {
 	return reportsDstName(r.tcpRetransmitsAttrs)
 }
 
-func (r *statMetricsReporter) observeTCPIo(stat *ebpf.Stat) bool {
+func (r *statMetricsReporter) observeTCPIo(stat *ebpf.Record) bool {
 	if r.tcpIo == nil || stat.TCPIo == nil {
 		return false
 	}
@@ -267,7 +294,7 @@ func (r *statMetricsReporter) observeTCPIo(stat *ebpf.Stat) bool {
 	return reportsDstName(r.tcpIoAttrs)
 }
 
-func (r *statMetricsReporter) observeTCPResets(stat *ebpf.Stat) bool {
+func (r *statMetricsReporter) observeTCPResets(stat *ebpf.Record) bool {
 	if r.tcpResets == nil || stat.TCPReset == nil {
 		return false
 	}

@@ -25,10 +25,10 @@ import (
 	"go.opentelemetry.io/obi/pkg/selection"
 )
 
-func statAttrs(s *ebpf.Stat) *pipe.CommonAttrs { return &s.CommonAttrs }
+func statAttrs(s *ebpf.Record) *pipe.CommonAttrs { return &s.CommonAttrs }
 
 // mockable functions for testing
-var newRingBufTracer = func(s *Stats, out *msg.Queue[[]*ebpf.Stat]) swarm.RunFunc {
+var newRingBufTracer = func(s *Stats, out *msg.Queue[[]*ebpf.Record]) swarm.RunFunc {
 	return s.rbTracer.TraceLoop(out)
 }
 
@@ -49,7 +49,7 @@ func (s *Stats) buildPipeline(ctx, readerCtx context.Context) (*swarm.Runner, er
 	// Start nodes: those generating stats (reading them from eBPF)
 	// The ring buffer tracer and the tcp io sweeper both send to ebpfStats, which is closed after
 	// both of them have marked it closeable, hence ClosingAttempts(2).
-	ebpfStats := msgh.QueueFromConfig[[]*ebpf.Stat](s.cfg, s.ctxInfo.Metrics, "ebpfStats", msg.ClosingAttempts(2))
+	ebpfStats := msgh.QueueFromConfig[[]*ebpf.Record](s.cfg, s.ctxInfo.Metrics, "ebpfStats", msg.ClosingAttempts(2))
 	readRingBuf := newRingBufTracer(s, ebpfStats)
 	swi.Add(swarm.DirectInstance(func(_ context.Context) { readRingBuf(readerCtx) }), swarm.WithID("RingBufTracer"))
 	sweepTCPIo := s.ioSweeper.Loop(ebpfStats)
@@ -58,33 +58,33 @@ func (s *Stats) buildPipeline(ctx, readerCtx context.Context) (*swarm.Runner, er
 	// Middle nodes: transforming stats and passing them to the next stage in the pipeline.
 	// Many of the nodes here are not mandatory. It's decision of each InstanceFunc to decide
 	// whether the node needs to be instantiated or just bypass their input/output channels.
-	kubeDecoratedStats := msgh.QueueFromConfig[[]*ebpf.Stat](s.cfg, s.ctxInfo.Metrics, "kubeDecoratedStats")
+	kubeDecoratedStats := msgh.QueueFromConfig[[]*ebpf.Record](s.cfg, s.ctxInfo.Metrics, "kubeDecoratedStats")
 	swi.Add(k8s.MetadataDecoratorProvider(ctx, &s.cfg.Attributes.Kubernetes,
 		s.ctxInfo, s.cfg.ResourceDetectors,
 		statAttrs, ebpfStats, kubeDecoratedStats), swarm.WithID("K8sMetadataDecorator"))
 
-	dnsDecoratedStats := msgh.QueueFromConfig[[]*ebpf.Stat](s.cfg, s.ctxInfo.Metrics, "dnsDecoratedStats")
+	dnsDecoratedStats := msgh.QueueFromConfig[[]*ebpf.Record](s.cfg, s.ctxInfo.Metrics, "dnsDecoratedStats")
 	swi.Add(rdns.ReverseDNSProvider(&s.cfg.Stats.ReverseDNS, statAttrs, s.ctxInfo.EBPFReverseDNS, kubeDecoratedStats, dnsDecoratedStats),
 		swarm.WithID("ReverseDNS"))
 
-	geoIPDecoratedStats := msgh.QueueFromConfig[[]*ebpf.Stat](s.cfg, s.ctxInfo.Metrics, "geoIPDecoratedStats")
+	geoIPDecoratedStats := msgh.QueueFromConfig[[]*ebpf.Record](s.cfg, s.ctxInfo.Metrics, "geoIPDecoratedStats")
 	swi.Add(geoip.GeoIPProvider(&s.cfg.Stats.GeoIP, statAttrs,
 		dnsDecoratedStats, geoIPDecoratedStats), swarm.WithID("GeoIPDecorator"))
 
-	cidrDecoratedStats := msgh.QueueFromConfig[[]*ebpf.Stat](s.cfg, s.ctxInfo.Metrics, "cidrDecoratedStats")
+	cidrDecoratedStats := msgh.QueueFromConfig[[]*ebpf.Record](s.cfg, s.ctxInfo.Metrics, "cidrDecoratedStats")
 	swi.Add(cidr.DecoratorProvider(s.cfg.Stats.CIDRs, statAttrs, geoIPDecoratedStats, cidrDecoratedStats),
 		swarm.WithID("CIDRDecorator"))
 
-	decoratedStats := msgh.QueueFromConfig[[]*ebpf.Stat](s.cfg, s.ctxInfo.Metrics, "decoratedStats")
+	decoratedStats := msgh.QueueFromConfig[[]*ebpf.Record](s.cfg, s.ctxInfo.Metrics, "decoratedStats")
 	swi.Add(decorate.Decorate(s.agentIP, statAttrs, cidrDecoratedStats, decoratedStats),
 		swarm.WithID("StatsDecorator"))
 
-	dynamicFilteredStats := msgh.QueueFromConfig[[]*ebpf.Stat](s.cfg, s.ctxInfo.Metrics, "dynamicFilteredStats")
+	dynamicFilteredStats := msgh.QueueFromConfig[[]*ebpf.Record](s.cfg, s.ctxInfo.Metrics, "dynamicFilteredStats")
 	var dynamicSelector selection.PIDSelector
 	if s.ctxInfo.DynamicSelector != nil {
 		dynamicSelector = s.ctxInfo.DynamicSelector.StatsMetrics()
 	}
-	dynamicDecoratedStats := msgh.QueueFromConfig[[]*ebpf.Stat](s.cfg, s.ctxInfo.Metrics, "dynamicDecoratedStats")
+	dynamicDecoratedStats := msgh.QueueFromConfig[[]*ebpf.Record](s.cfg, s.ctxInfo.Metrics, "dynamicDecoratedStats")
 	swi.Add(dynamicpid.MetadataDecoratorProvider(s.ctxInfo.DynamicSelector, dynamicSelector,
 		s.ctxInfo.K8sInformer, statAttrs, decoratedStats, dynamicDecoratedStats),
 		swarm.WithID("DynamicPIDMetadataDecorator"))
@@ -92,24 +92,25 @@ func (s *Stats) buildPipeline(ctx, readerCtx context.Context) (*swarm.Runner, er
 		statAttrs, dynamicDecoratedStats, dynamicFilteredStats),
 		swarm.WithID("DynamicPIDFilter"))
 
-	filteredStats := s.ctxInfo.OverrideStatsExportQueue
-	if filteredStats == nil {
-		filteredStats = msgh.QueueFromConfig[[]*ebpf.Stat](s.cfg, s.ctxInfo.Metrics, "filteredStats")
-	}
-	swi.Add(filter.ByAttribute(s.cfg.Filters.Stats, nil, selectorCfg.ExtraGroupAttributesCfg, ebpf.StatStringGetters, dynamicFilteredStats, filteredStats),
+	filteredStats := msgh.QueueFromConfig[[]*ebpf.Record](s.cfg, s.ctxInfo.Metrics, "filteredStats")
+	swi.Add(filter.ByAttribute(s.cfg.Filters.Stats, nil, selectorCfg.ExtraGroupAttributesCfg, ebpf.RecordStringGetters, dynamicFilteredStats, filteredStats),
 		swarm.WithID("AttributeFilter"))
+	if legacy := s.ctxInfo.OverrideStatsExportQueue; legacy != nil {
+		swi.Add(swarm.DirectInstance(forwardLegacyStats(readerCtx, s.cfg.ShutdownTimeout,
+			s.cfg.EBPF.BatchLength, filteredStats, legacy)), swarm.WithID("LegacyStatsExport"))
+	}
 
 	// Terminal nodes export the stats record information out of the pipeline: OTEL, Prom and printer.
 	// Not all the nodes are mandatory here. Is the responsibility of each Provider function to decide
 	// whether each node is going to be instantiated or just ignored.
-	swi.Add(otel.StatMetricsExporterProvider(s.ctxInfo, &otel.StatMetricsConfig{
+	swi.Add(otel.StatRecordMetricsExporterProvider(s.ctxInfo, &otel.StatMetricsConfig{
 		Metrics:           &s.cfg.OTELMetrics,
 		SelectorCfg:       selectorCfg,
 		CommonCfg:         &s.cfg.Metrics,
 		DstNamesPerSource: s.cfg.Attributes.DstNamesPerSource,
 	}, filteredStats), swarm.WithID("OTelExporter"))
 
-	swi.Add(prom.StatsPrometheusEndpoint(s.ctxInfo, &prom.StatsPrometheusConfig{
+	swi.Add(prom.StatRecordsPrometheusEndpoint(s.ctxInfo, &prom.StatsPrometheusConfig{
 		Config:            &s.cfg.Prometheus,
 		SelectorCfg:       selectorCfg,
 		CommonCfg:         &s.cfg.Metrics,

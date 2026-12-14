@@ -8,7 +8,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"net"
-	"slices"
 	"testing"
 	"time"
 	"unsafe"
@@ -119,7 +118,7 @@ func TestParseStatDecodesEveryEventType(t *testing.T) {
 	tcpIoRaw[wireTCPIoRoleOffset] = uint8(ebpf.CodeRoleClient)
 	tcpIoRaw[3], tcpIoRaw[7] = 0xd1, 0xd2
 	binary.NativeEndian.PutUint64(tcpIoRaw[wireTCPIoStartNsOffset:], testStartNs)
-	binary.NativeEndian.PutUint64(tcpIoRaw[wireTCPIoBytesOffset:], 300)
+	binary.NativeEndian.PutUint64(tcpIoRaw[wireTCPIoBytesOffset:], 5<<30)
 	binary.NativeEndian.PutUint64(tcpIoRaw[wireTCPIoCgroupIDOffset:], testCgroupID)
 	binary.NativeEndian.PutUint32(tcpIoRaw[wireTCPIoPIDOffset:], testPID)
 	resetRaw := newWireStat(ebpf.StatTypeTCPReset, wireSizeTCPReset, wireResetConnOffset, ipv6Conn)
@@ -130,12 +129,12 @@ func TestParseStatDecodesEveryEventType(t *testing.T) {
 	tests := []struct {
 		name string
 		raw  []byte
-		want *ebpf.Stat
+		want *ebpf.Record
 	}{
 		{
 			name: "TCP RTT with IPv4 addresses",
 			raw:  rttRaw,
-			want: &ebpf.Stat{
+			want: &ebpf.Record{
 				Type: ebpf.StatTypeTCPRtt,
 				TCPRtt: &ebpf.TCPRtt{
 					SrttUs: 12500,
@@ -147,7 +146,7 @@ func TestParseStatDecodesEveryEventType(t *testing.T) {
 		{
 			name: "failed connection with IPv6 addresses",
 			raw:  failedRaw,
-			want: &ebpf.Stat{
+			want: &ebpf.Record{
 				Type: ebpf.StatTypeTCPFailedConnection,
 				TCPFailedConnection: &ebpf.TCPFailedConnection{
 					Reason: uint8(ebpf.CodeConnectionRefused),
@@ -159,7 +158,7 @@ func TestParseStatDecodesEveryEventType(t *testing.T) {
 		{
 			name: "successful connection with IPv4 addresses",
 			raw:  successfulRaw,
-			want: &ebpf.Stat{
+			want: &ebpf.Record{
 				Type: ebpf.StatTypeTCPSuccessfulConnection,
 				TCPSuccessfulConnection: &ebpf.TCPSuccessfulConnection{
 					Role: uint8(ebpf.CodeRoleServer),
@@ -170,7 +169,7 @@ func TestParseStatDecodesEveryEventType(t *testing.T) {
 		{
 			name: "TCP retransmit with one zero port",
 			raw:  retransmitRaw,
-			want: &ebpf.Stat{
+			want: &ebpf.Record{
 				Type:          ebpf.StatTypeTCPRetransmit,
 				TCPRetransmit: true,
 				CommonAttrs:   commonAttrs(oneZeroPortConn),
@@ -179,12 +178,12 @@ func TestParseStatDecodesEveryEventType(t *testing.T) {
 		{
 			name: "TCP I/O",
 			raw:  tcpIoRaw,
-			want: &ebpf.Stat{
+			want: &ebpf.Record{
 				Type: ebpf.StatTypeTCPIo,
-				TCPIo: &ebpf.TCPIo{
+				TCPIo: &ebpf.TCPIo64{
 					Direction: uint8(ebpf.CodeDirectionTransmit),
 					Role:      uint8(ebpf.CodeRoleClient),
-					Bytes:     300,
+					Bytes:     5 << 30,
 				},
 				CommonAttrs: withProcess(commonAttrs(ipv4Conn)),
 			},
@@ -192,7 +191,7 @@ func TestParseStatDecodesEveryEventType(t *testing.T) {
 		{
 			name: "TCP reset with IPv6 addresses",
 			raw:  resetRaw,
-			want: &ebpf.Stat{
+			want: &ebpf.Record{
 				Type: ebpf.StatTypeTCPReset,
 				TCPReset: &ebpf.TCPReset{
 					Direction: uint8(ebpf.CodeDirectionTransmit),
@@ -209,9 +208,7 @@ func TestParseStatDecodesEveryEventType(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.False(t, ignore)
-			stats := slices.Collect(got)
-			require.Len(t, stats, 1)
-			assert.Equal(t, tt.want, stats[0])
+			assert.Equal(t, tt.want, got)
 		})
 	}
 }
@@ -272,14 +269,14 @@ func TestTraceLoopForwardsOutputAndClosesOnCancellation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), traceLoopTestTimeout)
 	defer cancel()
 
-	want := []*ebpf.Stat{{Type: ebpf.StatTypeTCPRetransmit, TCPRetransmit: true}}
+	want := []*ebpf.Record{{Type: ebpf.StatTypeTCPRetransmit, TCPRetransmit: true}}
 	tracer := &RingBufTracer{
-		forward: func(ctx context.Context, out *msg.Queue[[]*ebpf.Stat]) {
+		forward: func(ctx context.Context, out *msg.Queue[[]*ebpf.Record]) {
 			out.SendCtx(ctx, want)
 			<-ctx.Done()
 		},
 	}
-	out := msg.NewQueue[[]*ebpf.Stat](msg.ChannelBufferLen(1))
+	out := msg.NewQueue[[]*ebpf.Record](msg.ChannelBufferLen(1))
 	output := out.Subscribe()
 	done := make(chan struct{})
 	go func() {
@@ -323,14 +320,9 @@ func FuzzParseStat(f *testing.F) {
 			}
 		}()
 
-		got, ignore, err := parseStat(NewTCPIoTotals(), &ringbuf.Record{RawSample: raw})
+		got, _, err := parseStat(NewTCPIoTotals(), &ringbuf.Record{RawSample: raw})
 		if err != nil {
 			assert.Nil(t, got)
-		} else if !ignore {
-			for stat := range got {
-				assert.NotNil(t, stat)
-				break
-			}
 		}
 	})
 }

@@ -6,7 +6,9 @@ package otel // import "go.opentelemetry.io/obi/pkg/export/otel"
 import (
 	"context"
 	"fmt"
+	"iter"
 	"log/slog"
+	"math"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -95,17 +97,19 @@ func statHistogramView(metricName string, buckets []float64, isExponential bool,
 
 type statMetricsExporter struct {
 	provider                 *metric.MeterProvider
-	tcpRtt                   *Expirer[*ebpf.Stat, metric2.Float64Histogram, float64]
-	tcpFailedConnections     *Expirer[*ebpf.Stat, metric2.Int64Counter, int64]
-	tcpRetransmits           *Expirer[*ebpf.Stat, metric2.Int64Counter, int64]
-	tcpIo                    *Expirer[*ebpf.Stat, metric2.Int64Counter, int64]
-	tcpSuccessfulConnections *Expirer[*ebpf.Stat, metric2.Int64Counter, int64]
-	tcpResets                *Expirer[*ebpf.Stat, metric2.Int64Counter, int64]
+	tcpRtt                   *Expirer[*ebpf.Record, metric2.Float64Histogram, float64]
+	tcpFailedConnections     *Expirer[*ebpf.Record, metric2.Int64Counter, int64]
+	tcpRetransmits           *Expirer[*ebpf.Record, metric2.Int64Counter, int64]
+	tcpIo                    *Expirer[*ebpf.Record, metric2.Int64Counter, int64]
+	tcpSuccessfulConnections *Expirer[*ebpf.Record, metric2.Int64Counter, int64]
+	tcpResets                *Expirer[*ebpf.Record, metric2.Int64Counter, int64]
 	expireTTL                time.Duration
-	dstNames                 *dstlimit.Limiter[ebpf.Stat]
-	in                       <-chan []*ebpf.Stat
+	dstNames                 *dstlimit.Limiter[ebpf.Record]
+	in                       iter.Seq[[]*ebpf.Record]
 }
 
+// StatMetricsExporterProvider accepts the released stats record layout and
+// widens TCP IO counts for the shared exporter implementation.
 func StatMetricsExporterProvider(
 	ctxInfo *global.ContextInfo,
 	cfg *StatMetricsConfig,
@@ -127,11 +131,38 @@ func StatMetricsExporterProvider(
 	}
 }
 
-func newStatMetricsExporter(
+// StatRecordMetricsExporterProvider consumes full-width pipeline records.
+// StatMetricsExporterProvider retains support for existing uint32 records.
+func StatRecordMetricsExporterProvider(
+	ctxInfo *global.ContextInfo,
+	cfg *StatMetricsConfig,
+	input *msg.Queue[[]*ebpf.Record],
+) swarm.InstanceFunc {
+	return func(ctx context.Context) (swarm.RunFunc, error) {
+		if !cfg.Enabled() {
+			// This node is not going to be instantiated. Let the swarm library just ignore it.
+			return swarm.EmptyRunFunc()
+		}
+		if cfg.SelectorCfg.SelectionCfg == nil {
+			cfg.SelectorCfg.SelectionCfg = make(attributes.Selection)
+		}
+		exporter, err := newRecordStatMetricsExporter(ctx, ctxInfo, cfg, ebpf.RecordBatches(input.Subscribe(msg.SubscriberName("otel.StatMetricsExporter"))))
+		if err != nil {
+			return nil, err
+		}
+		return exporter.Do, nil
+	}
+}
+
+func newStatMetricsExporter(ctx context.Context, ctxInfo *global.ContextInfo, cfg *StatMetricsConfig, input *msg.Queue[[]*ebpf.Stat]) (*statMetricsExporter, error) {
+	return newRecordStatMetricsExporter(ctx, ctxInfo, cfg, ebpf.LegacyRecordBatches(input.Subscribe(msg.SubscriberName("otel.StatMetricsExporter"))))
+}
+
+func newRecordStatMetricsExporter(
 	ctx context.Context,
 	ctxInfo *global.ContextInfo,
 	cfg *StatMetricsConfig,
-	input *msg.Queue[[]*ebpf.Stat],
+	input iter.Seq[[]*ebpf.Record],
 ) (_ *statMetricsExporter, retErr error) {
 	log := smlog()
 	log.Debug("instantiating stat metrics exporter provider")
@@ -157,7 +188,7 @@ func newStatMetricsExporter(
 		provider:  provider,
 		expireTTL: cfg.Metrics.TTL,
 		dstNames: dstlimit.New(cfg.DstNamesPerSource, cfg.Metrics.TTL,
-			func(s *ebpf.Stat) *pipe.CommonAttrs { return &s.CommonAttrs }, timeNow),
+			func(s *ebpf.Record) *pipe.CommonAttrs { return &s.CommonAttrs }, timeNow),
 	}
 
 	if cfg.CommonCfg.Features.StatsTCPRtt() {
@@ -174,10 +205,10 @@ func newStatMetricsExporter(
 
 		log.Debug("restricting attributes not in this list", "attributes", cfg.SelectorCfg.SelectionCfg)
 		attrs := attributes.OpenTelemetryGetters(
-			ebpf.StatGetters,
+			ebpf.RecordGetters,
 			attrProv.For(attributes.StatTCPRtt))
 
-		nme.tcpRtt = NewExpirer[*ebpf.Stat, metric2.Float64Histogram, float64](ctx, tcpRtt, attrs, timeNow, cfg.Metrics.TTL)
+		nme.tcpRtt = NewExpirer[*ebpf.Record, metric2.Float64Histogram, float64](ctx, tcpRtt, attrs, timeNow, cfg.Metrics.TTL)
 	}
 
 	if cfg.CommonCfg.Features.StatsTCPRetransmits() {
@@ -190,10 +221,10 @@ func newStatMetricsExporter(
 		}
 
 		attrs := attributes.OpenTelemetryGetters(
-			ebpf.StatGetters,
+			ebpf.RecordGetters,
 			attrProv.For(attributes.StatTCPRetransmits))
 
-		nme.tcpRetransmits = NewExpirer[*ebpf.Stat, metric2.Int64Counter, int64](ctx, tcpRetransmits, attrs, timeNow, cfg.Metrics.TTL)
+		nme.tcpRetransmits = NewExpirer[*ebpf.Record, metric2.Int64Counter, int64](ctx, tcpRetransmits, attrs, timeNow, cfg.Metrics.TTL)
 	}
 
 	if cfg.CommonCfg.Features.StatsTCPIo() {
@@ -206,10 +237,10 @@ func newStatMetricsExporter(
 		}
 
 		attrs := attributes.OpenTelemetryGetters(
-			ebpf.StatGetters,
+			ebpf.RecordGetters,
 			attrProv.For(attributes.StatTCPIo))
 
-		nme.tcpIo = NewExpirer[*ebpf.Stat, metric2.Int64Counter, int64](ctx, tcpIo, attrs, timeNow, cfg.Metrics.TTL)
+		nme.tcpIo = NewExpirer[*ebpf.Record, metric2.Int64Counter, int64](ctx, tcpIo, attrs, timeNow, cfg.Metrics.TTL)
 	}
 
 	if cfg.CommonCfg.Features.StatsTCPFailedConnections() {
@@ -222,10 +253,10 @@ func newStatMetricsExporter(
 		}
 
 		attrs := attributes.OpenTelemetryGetters(
-			ebpf.StatGetters,
+			ebpf.RecordGetters,
 			attrProv.For(attributes.StatTCPFailedConnections))
 
-		nme.tcpFailedConnections = NewExpirer[*ebpf.Stat, metric2.Int64Counter, int64](ctx, tcpFailedConnections, attrs, timeNow, cfg.Metrics.TTL)
+		nme.tcpFailedConnections = NewExpirer[*ebpf.Record, metric2.Int64Counter, int64](ctx, tcpFailedConnections, attrs, timeNow, cfg.Metrics.TTL)
 	}
 
 	if cfg.CommonCfg.Features.StatsTCPSuccessfulConnections() {
@@ -238,10 +269,10 @@ func newStatMetricsExporter(
 		}
 
 		attrs := attributes.OpenTelemetryGetters(
-			ebpf.StatGetters,
+			ebpf.RecordGetters,
 			attrProv.For(attributes.StatTCPSuccessfulConnections))
 
-		nme.tcpSuccessfulConnections = NewExpirer[*ebpf.Stat, metric2.Int64Counter, int64](ctx, tcpSuccessfulConnections, attrs, timeNow, cfg.Metrics.TTL)
+		nme.tcpSuccessfulConnections = NewExpirer[*ebpf.Record, metric2.Int64Counter, int64](ctx, tcpSuccessfulConnections, attrs, timeNow, cfg.Metrics.TTL)
 	}
 
 	if cfg.CommonCfg.Features.StatsTCPResets() {
@@ -254,20 +285,20 @@ func newStatMetricsExporter(
 		}
 
 		attrs := attributes.OpenTelemetryGetters(
-			ebpf.StatGetters,
+			ebpf.RecordGetters,
 			attrProv.For(attributes.StatTCPResets))
 
-		nme.tcpResets = NewExpirer[*ebpf.Stat, metric2.Int64Counter, int64](ctx, tcpResets, attrs, timeNow, cfg.Metrics.TTL)
+		nme.tcpResets = NewExpirer[*ebpf.Record, metric2.Int64Counter, int64](ctx, tcpResets, attrs, timeNow, cfg.Metrics.TTL)
 	}
 
-	nme.in = input.Subscribe(msg.SubscriberName("otel.StatMetricsExporter"))
+	nme.in = input
 	return nme, nil
 }
 
 func (me *statMetricsExporter) Do(ctx context.Context) {
 	defer me.shutdown(ctx)
 	for i := range me.in {
-		me.dstNames.Export(i, func(v *ebpf.Stat) bool {
+		me.dstNames.Export(i, func(v *ebpf.Record) bool {
 			reported := false
 			if me.tcpRtt != nil && v.TCPRtt != nil {
 				tcpRtt, attrs := me.tcpRtt.ForRecord(v)
@@ -291,7 +322,7 @@ func (me *statMetricsExporter) Do(ctx context.Context) {
 			}
 			if me.tcpIo != nil && v.TCPIo != nil {
 				tcpIo, attrs := me.tcpIo.ForRecord(v)
-				tcpIo.Add(ctx, int64(v.TCPIo.Bytes), metric2.WithAttributeSet(attrs))
+				addTCPBytes(ctx, tcpIo, v.TCPIo.Bytes, attrs)
 				reported = reported || reportsDstName(attrs)
 			}
 			if me.tcpResets != nil && v.TCPReset != nil {
@@ -301,6 +332,19 @@ func (me *statMetricsExporter) Do(ctx context.Context) {
 			}
 			return reported
 		})
+	}
+}
+
+// addTCPBytes keeps each increment within the counter API's signed range.
+func addTCPBytes(ctx context.Context, counter metric2.Int64Counter, bytes uint64, attrs attribute.Set) {
+	option := metric2.WithAttributeSet(attrs)
+	for {
+		increment := min(bytes, uint64(math.MaxInt64))
+		counter.Add(ctx, int64(increment), option)
+		bytes -= increment
+		if bytes == 0 {
+			return
+		}
 	}
 }
 

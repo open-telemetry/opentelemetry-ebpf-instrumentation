@@ -7,9 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"iter"
 	"log/slog"
-	"slices"
 	"time"
 
 	ciliumebpf "github.com/cilium/ebpf"
@@ -32,65 +30,63 @@ func rtlog() *slog.Logger {
 type RingBufTracer struct {
 	statsMap *ciliumebpf.Map
 	cfg      *config.EBPFTracer
-	forward  func(context.Context, *msg.Queue[[]*ebpf.Stat])
+	forward  func(context.Context, *msg.Queue[[]*ebpf.Record])
 }
 
 // NewRingBufTracer exports the tcp io close events through ioTotals, which the TCPIoSweeper
 // shares, so the bytes a sweep already exported are not exported again.
 func NewRingBufTracer(statsMap *ciliumebpf.Map, cfg *config.EBPFTracer, shutdownTimeout time.Duration, ioTotals *TCPIoTotals) *RingBufTracer {
-	// Close events can require several records with uint32 byte counts.
-	// The sequence keeps expansion lazy without changing the public queue type.
-	parse := func(_ context.Context, record *ringbuf.Record) (iter.Seq[*ebpf.Stat], bool, error) {
+	parse := func(_ context.Context, record *ringbuf.Record) (*ebpf.Record, bool, error) {
 		return parseStat(ioTotals, record)
 	}
 	return &RingBufTracer{
 		statsMap: statsMap,
 		cfg:      cfg,
-		forward:  ebpfcommon.ForwardRingbufBatchWithDrainContext(cfg, shutdownTimeout, statsMap, parse, nil, rtlog(), nil),
+		forward:  ebpfcommon.ForwardRingbufWithDrainContext(cfg, shutdownTimeout, statsMap, parse, nil, rtlog(), nil),
 	}
 }
 
-func (m *RingBufTracer) TraceLoop(out *msg.Queue[[]*ebpf.Stat]) swarm.RunFunc {
+func (m *RingBufTracer) TraceLoop(out *msg.Queue[[]*ebpf.Record]) swarm.RunFunc {
 	return func(ctx context.Context) {
 		defer out.MarkCloseable()
 		m.forward(ctx, out)
 	}
 }
 
-func parseStat(ioTotals *TCPIoTotals, record *ringbuf.Record) (iter.Seq[*ebpf.Stat], bool, error) {
-	stats, err := handleStatEvent(ioTotals, record)
+func parseStat(ioTotals *TCPIoTotals, record *ringbuf.Record) (*ebpf.Record, bool, error) {
+	stat, err := handleStatEvent(ioTotals, record)
 	if err != nil {
 		return nil, false, err
 	}
-	// A nil sequence means no bytes remain after accounting for earlier sweeps.
-	return stats, stats == nil, nil
+	// sweeps already exported every byte of this closed socket
+	if stat.TCPIo != nil && stat.TCPIo.Bytes == 0 {
+		return nil, true, nil
+	}
+	return &stat, false, nil
 }
 
-func handleStatEvent(ioTotals *TCPIoTotals, record *ringbuf.Record) (iter.Seq[*ebpf.Stat], error) {
+func handleStatEvent(ioTotals *TCPIoTotals, record *ringbuf.Record) (ebpf.Record, error) {
 	if record == nil || len(record.RawSample) == 0 {
-		return nil, errors.New("empty stats event")
+		return ebpf.Record{}, errors.New("empty stats event")
 	}
 
 	eventType := ebpf.StatType(record.RawSample[0])
-	var stat ebpf.Stat
-	var err error
 	switch eventType {
 	case ebpf.StatTypeTCPRtt:
-		stat, err = readTCPRttIntoStat(record)
+		return readTCPRttIntoStat(record)
 	case ebpf.StatTypeTCPFailedConnection:
-		stat, err = readTCPFailedConnectionsIntoStat(record)
+		return readTCPFailedConnectionsIntoStat(record)
 	case ebpf.StatTypeTCPSuccessfulConnection:
-		stat, err = readTCPSuccessfulConnectionsIntoStat(record)
+		return readTCPSuccessfulConnectionsIntoStat(record)
 	case ebpf.StatTypeTCPRetransmit:
-		stat, err = readTCPRetransmitIntoStat(record)
+		return readTCPRetransmitIntoStat(record)
 	case ebpf.StatTypeTCPIo:
 		return readTCPIoIntoStat(ioTotals, record)
 	case ebpf.StatTypeTCPReset:
-		stat, err = readTCPResetIntoStat(record)
+		return readTCPResetIntoStat(record)
 	default:
-		return nil, fmt.Errorf("unknown stats event [type %d]", uint8(eventType))
+		return ebpf.Record{}, fmt.Errorf("unknown stats event [type %d]", uint8(eventType))
 	}
-	return slices.Values([]*ebpf.Stat{&stat}), err
 }
 
 func connToCommonAttrs(conn ebpf.Conn) pipe.CommonAttrs {
@@ -105,12 +101,12 @@ func connToCommonAttrs(conn ebpf.Conn) pipe.CommonAttrs {
 	}
 }
 
-func readTCPRttIntoStat(record *ringbuf.Record) (ebpf.Stat, error) {
+func readTCPRttIntoStat(record *ringbuf.Record) (ebpf.Record, error) {
 	event, err := ebpfcommon.ReinterpretCast[ebpf.StatsTCPRtt](record.RawSample)
 	if err != nil {
-		return ebpf.Stat{}, err
+		return ebpf.Record{}, err
 	}
-	return ebpf.Stat{
+	return ebpf.Record{
 		Type: ebpf.StatTypeTCPRtt,
 		TCPRtt: &ebpf.TCPRtt{
 			SrttUs: event.SrttUs,
@@ -120,12 +116,12 @@ func readTCPRttIntoStat(record *ringbuf.Record) (ebpf.Stat, error) {
 	}, nil
 }
 
-func readTCPFailedConnectionsIntoStat(record *ringbuf.Record) (ebpf.Stat, error) {
+func readTCPFailedConnectionsIntoStat(record *ringbuf.Record) (ebpf.Record, error) {
 	event, err := ebpfcommon.ReinterpretCast[ebpf.StatsTCPFailedConnection](record.RawSample)
 	if err != nil {
-		return ebpf.Stat{}, err
+		return ebpf.Record{}, err
 	}
-	return ebpf.Stat{
+	return ebpf.Record{
 		Type: ebpf.StatTypeTCPFailedConnection,
 		TCPFailedConnection: &ebpf.TCPFailedConnection{
 			Reason: event.Reason,
@@ -135,12 +131,12 @@ func readTCPFailedConnectionsIntoStat(record *ringbuf.Record) (ebpf.Stat, error)
 	}, nil
 }
 
-func readTCPSuccessfulConnectionsIntoStat(record *ringbuf.Record) (ebpf.Stat, error) {
+func readTCPSuccessfulConnectionsIntoStat(record *ringbuf.Record) (ebpf.Record, error) {
 	event, err := ebpfcommon.ReinterpretCast[ebpf.StatsTCPSuccessfulConnection](record.RawSample)
 	if err != nil {
-		return ebpf.Stat{}, err
+		return ebpf.Record{}, err
 	}
-	return ebpf.Stat{
+	return ebpf.Record{
 		Type: ebpf.StatTypeTCPSuccessfulConnection,
 		TCPSuccessfulConnection: &ebpf.TCPSuccessfulConnection{
 			Role: event.Role,
@@ -149,32 +145,33 @@ func readTCPSuccessfulConnectionsIntoStat(record *ringbuf.Record) (ebpf.Stat, er
 	}, nil
 }
 
-func readTCPRetransmitIntoStat(record *ringbuf.Record) (ebpf.Stat, error) {
+func readTCPRetransmitIntoStat(record *ringbuf.Record) (ebpf.Record, error) {
 	event, err := ebpfcommon.ReinterpretCast[ebpf.StatsTCPRetransmit](record.RawSample)
 	if err != nil {
-		return ebpf.Stat{}, err
+		return ebpf.Record{}, err
 	}
-	return ebpf.Stat{
+	return ebpf.Record{
 		Type:          ebpf.StatTypeTCPRetransmit,
 		TCPRetransmit: true,
 		CommonAttrs:   connToCommonAttrs(event.Conn),
 	}, nil
 }
 
-func readTCPIoIntoStat(ioTotals *TCPIoTotals, record *ringbuf.Record) (iter.Seq[*ebpf.Stat], error) {
+func readTCPIoIntoStat(ioTotals *TCPIoTotals, record *ringbuf.Record) (ebpf.Record, error) {
 	event, err := ebpfcommon.ReinterpretCast[ebpf.StatsTCPIo](record.RawSample)
 	if err != nil {
-		return nil, err
+		return ebpf.Record{}, err
 	}
 	key := tcpIoKey{sockPtr: event.SockPtr, startNs: event.StartNs, direction: event.Direction}
-	return tcpIoStats(ebpf.Stat{
+	return ebpf.Record{
 		Type: ebpf.StatTypeTCPIo,
-		TCPIo: &ebpf.TCPIo{
+		TCPIo: &ebpf.TCPIo64{
 			Direction: event.Direction,
 			Role:      event.Role,
+			Bytes:     ioTotals.closeDelta(key, event.Bytes),
 		},
 		CommonAttrs: tcpIoCommonAttrs(event.Conn, event.CgroupID, event.PID, event.StartNs),
-	}, ioTotals.closeDelta(key, event.Bytes)), nil
+	}, nil
 }
 
 func tcpIoCommonAttrs(conn ebpf.Conn, cgroupID uint64, pid uint32, startNs uint64) pipe.CommonAttrs {
@@ -185,12 +182,12 @@ func tcpIoCommonAttrs(conn ebpf.Conn, cgroupID uint64, pid uint32, startNs uint6
 	return attrs
 }
 
-func readTCPResetIntoStat(record *ringbuf.Record) (ebpf.Stat, error) {
+func readTCPResetIntoStat(record *ringbuf.Record) (ebpf.Record, error) {
 	event, err := ebpfcommon.ReinterpretCast[ebpf.StatsTCPReset](record.RawSample)
 	if err != nil {
-		return ebpf.Stat{}, err
+		return ebpf.Record{}, err
 	}
-	return ebpf.Stat{
+	return ebpf.Record{
 		Type: ebpf.StatTypeTCPReset,
 		TCPReset: &ebpf.TCPReset{
 			Direction: event.Direction,

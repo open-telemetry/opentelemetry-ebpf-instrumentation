@@ -296,9 +296,9 @@ func TestRingbufLastReadAtRace(t *testing.T) {
 	rbf := &ringBufForwarder[HTTPRequestTrace]{
 		cfg:    &config.EBPFTracer{BatchLength: 1},
 		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		parse: singleItemParser(func(context.Context, *ringbuf.Record) (HTTPRequestTrace, bool, error) {
+		parse: func(context.Context, *ringbuf.Record) (HTTPRequestTrace, bool, error) {
 			return HTTPRequestTrace{}, true, nil
-		}),
+		},
 	}
 
 	eventsReader := newFlushTrackingReader()
@@ -340,9 +340,9 @@ func TestRingbufStalledReaderIsFlushedOnConsecutiveTicks(t *testing.T) {
 	rbf := &ringBufForwarder[HTTPRequestTrace]{
 		cfg:    &config.EBPFTracer{BatchLength: 1},
 		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		parse: singleItemParser(func(context.Context, *ringbuf.Record) (HTTPRequestTrace, bool, error) {
+		parse: func(context.Context, *ringbuf.Record) (HTTPRequestTrace, bool, error) {
 			return HTTPRequestTrace{}, true, nil
-		}),
+		},
 	}
 
 	eventsReader := newStalledReader()

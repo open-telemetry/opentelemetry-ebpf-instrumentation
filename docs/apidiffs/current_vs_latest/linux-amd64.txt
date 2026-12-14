@@ -463,6 +463,8 @@ Compatible changes:
   candidate: func ReportGPUMetrics(ctx context.Context, ctxInfo *go.opentelemetry.io/obi/pkg/pipe/global.ContextInfo, cfg *go.opentelemetry.io/obi/pkg/export/otel/otelcfg.MetricsConfig, selectorCfg *go.opentelemetry.io/obi/pkg/export/attributes.SelectorConfig, snapshot *go.opentelemetry.io/obi/pkg/internal/gpuolly.Snapshot) (retErr error)
 - go.opentelemetry.io/obi/pkg/export/otel: StatMetricsConfig.DstNamesPerSource: added
   candidate: field DstNamesPerSource int
+- go.opentelemetry.io/obi/pkg/export/otel: StatRecordMetricsExporterProvider: added
+  candidate: func StatRecordMetricsExporterProvider(ctxInfo *go.opentelemetry.io/obi/pkg/pipe/global.ContextInfo, cfg *StatMetricsConfig, input *go.opentelemetry.io/obi/pkg/pipe/msg.Queue[[]*go.opentelemetry.io/obi/pkg/internal/statsolly/ebpf.Record]) go.opentelemetry.io/obi/pkg/pipe/swarm.InstanceFunc
 - go.opentelemetry.io/obi/pkg/export/otel/metric: WithExemplarFilter: added
   candidate: func WithExemplarFilter(filter go.opentelemetry.io/obi/pkg/export/otel/metric/components/exemplar.Filter) Option
 - go.opentelemetry.io/obi/pkg/export/otel/metric/components/exemplar: AlwaysOffFilter: added
@@ -497,6 +499,8 @@ Compatible changes:
   candidate: func ReportGPUMetrics(ctx context.Context, ctxInfo *go.opentelemetry.io/obi/pkg/pipe/global.ContextInfo, cfg *PrometheusConfig, selectorCfg *go.opentelemetry.io/obi/pkg/export/attributes.SelectorConfig, snapshot *go.opentelemetry.io/obi/pkg/internal/gpuolly.Snapshot) error
 - go.opentelemetry.io/obi/pkg/export/prom: ServiceGraphConnectionInfo: added
   candidate: var ServiceGraphConnectionInfo string
+- go.opentelemetry.io/obi/pkg/export/prom: StatRecordsPrometheusEndpoint: added
+  candidate: func StatRecordsPrometheusEndpoint(ctxInfo *go.opentelemetry.io/obi/pkg/pipe/global.ContextInfo, cfg *StatsPrometheusConfig, input *go.opentelemetry.io/obi/pkg/pipe/msg.Queue[[]*go.opentelemetry.io/obi/pkg/internal/statsolly/ebpf.Record]) go.opentelemetry.io/obi/pkg/pipe/swarm.InstanceFunc
 - go.opentelemetry.io/obi/pkg/export/prom: StatsPrometheusConfig.DstNamesPerSource: added
   candidate: field DstNamesPerSource int
 - go.opentelemetry.io/obi/pkg/instrumenter: WithCriteriaUpdater: added

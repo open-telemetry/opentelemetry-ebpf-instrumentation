@@ -71,9 +71,9 @@ func TestFilter(t *testing.T) {
 		},
 	}
 
-	ringBuf := make(chan []*ebpf.Stat, 10)
+	ringBuf := make(chan []*ebpf.Record, 10)
 	// override eBPF stat fetchers
-	newRingBufTracer = func(_ *Stats, out *msg.Queue[[]*ebpf.Stat]) swarm.RunFunc {
+	newRingBufTracer = func(_ *Stats, out *msg.Queue[[]*ebpf.Record]) swarm.RunFunc {
 		return func(ctx context.Context) {
 			for i := range ringBuf {
 				out.SendCtx(ctx, i)
@@ -86,35 +86,35 @@ func TestFilter(t *testing.T) {
 
 	go runner.Start(ctx)
 
-	ringBuf <- []*ebpf.Stat{
+	ringBuf <- []*ebpf.Record{
 		fakeRecord(123, 456),
 		fakeRecord(789, 1011),
 		fakeRecord(333, 444),
 	}
-	ringBuf <- []*ebpf.Stat{
+	ringBuf <- []*ebpf.Record{
 		fakeRecord(1213, 1415),
 		fakeRecord(3333, 8080),
 	}
 
-	ringBuf <- []*ebpf.Stat{
+	ringBuf <- []*ebpf.Record{
 		fakeFailedConnRecord(555, 666, uint8(ebpf.CodeConnectionRefused)),
 		fakeFailedConnRecord(777, 888, uint8(ebpf.CodeTimedOut)),
 	}
 
-	ringBuf <- []*ebpf.Stat{
+	ringBuf <- []*ebpf.Record{
 		fakeSuccessfulConnRecord(444, 999, uint8(ebpf.CodeRoleClient)),
 	}
 
-	ringBuf <- []*ebpf.Stat{
+	ringBuf <- []*ebpf.Record{
 		fakeRetransmitRecord(777, 888),
 	}
 
-	ringBuf <- []*ebpf.Stat{
+	ringBuf <- []*ebpf.Record{
 		fakeIoRecord(100, 200, uint8(ebpf.CodeDirectionTransmit), 1500),
 		fakeIoRecord(100, 200, uint8(ebpf.CodeDirectionReceive), 2000),
 	}
 
-	ringBuf <- []*ebpf.Stat{
+	ringBuf <- []*ebpf.Record{
 		fakeResetRecord(8082, 40000, uint8(ebpf.CodeDirectionTransmit), uint8(ebpf.CodeResetCauseApplication)),
 		fakeResetRecord(40000, 8082, uint8(ebpf.CodeDirectionReceive), uint8(ebpf.CodeResetCauseUnknown)),
 	}
@@ -166,7 +166,7 @@ func TestCIDRAttributes(t *testing.T) {
 		{CIDR: "10.0.0.0/8", Name: "internal"},
 	}}})
 
-	ringBuf <- []*ebpf.Stat{
+	ringBuf <- []*ebpf.Record{
 		fakeIoRecordWithAddrs("10.0.0.5", "140.82.112.3", 1500),
 		fakeIoRecordWithAddrs("10.0.0.5", "10.0.0.9", 700),
 	}
@@ -195,13 +195,13 @@ func TestGeoIPAttributes(t *testing.T) {
 		CacheTTL: time.Hour,
 	}}})
 
-	ringBuf <- []*ebpf.Stat{
-		fakeIoRecordWithAddrs("10.0.0.5", "216.160.83.57", 1500),
+	ringBuf <- []*ebpf.Record{
+		fakeIoRecordWithAddrs("10.0.0.5", "216.160.83.57", 5<<30),
 	}
 
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
 		assert.ElementsMatch(ct, []promtest.ScrapedMetric{
-			{Name: "obi_stat_tcp_io_bytes_total", Value: 1500, Labels: map[string]string{
+			{Name: "obi_stat_tcp_io_bytes_total", Value: 5 << 30, Labels: map[string]string{
 				"src_address": "10.0.0.5", "dst_address": "216.160.83.57", "network_io_direction": "transmit",
 				"src_country": "", "dst_country": "US", "src_asn": "", "dst_asn": "AS209",
 			}},
@@ -217,7 +217,7 @@ func TestDstNamesLimit(t *testing.T) {
 		},
 	}})
 
-	ringBuf <- []*ebpf.Stat{
+	ringBuf <- []*ebpf.Record{
 		fakeIoRecordWithAddrs("10.0.0.5", "10.0.0.9", 700),
 		fakeIoRecordWithAddrs("10.0.0.5", "140.82.112.3", 1500),
 		fakeIoRecordWithAddrs("10.0.0.6", "140.82.112.3", 300),
@@ -232,7 +232,7 @@ func TestDstNamesLimit(t *testing.T) {
 	}, timeout, 100*time.Millisecond)
 }
 
-func startIoPipeline(t *testing.T, groups attributes.AttrGroups, cfg *obi.Config) (chan<- []*ebpf.Stat, string) {
+func startIoPipeline(t *testing.T, groups attributes.AttrGroups, cfg *obi.Config) (chan<- []*ebpf.Record, string) {
 	ctx := t.Context()
 	promServer := testutil.NewPrometheusServer(t)
 
@@ -251,10 +251,10 @@ func startIoPipeline(t *testing.T, groups attributes.AttrGroups, cfg *obi.Config
 		cfg: cfg,
 	}
 
-	ringBuf := make(chan []*ebpf.Stat, 10)
+	ringBuf := make(chan []*ebpf.Record, 10)
 	origRingBufTracer := newRingBufTracer
 	t.Cleanup(func() { newRingBufTracer = origRingBufTracer })
-	newRingBufTracer = func(_ *Stats, out *msg.Queue[[]*ebpf.Stat]) swarm.RunFunc {
+	newRingBufTracer = func(_ *Stats, out *msg.Queue[[]*ebpf.Record]) swarm.RunFunc {
 		return func(ctx context.Context) {
 			for i := range ringBuf {
 				out.SendCtx(ctx, i)
@@ -283,15 +283,15 @@ func scrapeIo(ct *assert.CollectT, url string) []promtest.ScrapedMetric {
 	return io
 }
 
-func fakeIoRecordWithAddrs(src, dst string, bytes uint32) *ebpf.Stat {
+func fakeIoRecordWithAddrs(src, dst string, bytes uint64) *ebpf.Record {
 	record := fakeIoRecord(40000, 443, uint8(ebpf.CodeDirectionTransmit), bytes)
 	copy(record.CommonAttrs.SrcAddr[:], net.ParseIP(src).To16())
 	copy(record.CommonAttrs.DstAddr[:], net.ParseIP(dst).To16())
 	return record
 }
 
-func fakeRecord(srcPort, dstPort uint16) *ebpf.Stat {
-	return &ebpf.Stat{
+func fakeRecord(srcPort, dstPort uint16) *ebpf.Record {
+	return &ebpf.Record{
 		TCPRtt: &ebpf.TCPRtt{
 			SrttUs: 100,
 		},
@@ -302,8 +302,8 @@ func fakeRecord(srcPort, dstPort uint16) *ebpf.Stat {
 	}
 }
 
-func fakeFailedConnRecord(srcPort, dstPort uint16, reason uint8) *ebpf.Stat {
-	return &ebpf.Stat{
+func fakeFailedConnRecord(srcPort, dstPort uint16, reason uint8) *ebpf.Record {
+	return &ebpf.Record{
 		TCPFailedConnection: &ebpf.TCPFailedConnection{
 			Reason: reason,
 		},
@@ -314,8 +314,8 @@ func fakeFailedConnRecord(srcPort, dstPort uint16, reason uint8) *ebpf.Stat {
 	}
 }
 
-func fakeSuccessfulConnRecord(srcPort, dstPort uint16, role uint8) *ebpf.Stat {
-	return &ebpf.Stat{
+func fakeSuccessfulConnRecord(srcPort, dstPort uint16, role uint8) *ebpf.Record {
+	return &ebpf.Record{
 		Type: ebpf.StatTypeTCPSuccessfulConnection,
 		TCPSuccessfulConnection: &ebpf.TCPSuccessfulConnection{
 			Role: role,
@@ -327,8 +327,8 @@ func fakeSuccessfulConnRecord(srcPort, dstPort uint16, role uint8) *ebpf.Stat {
 	}
 }
 
-func fakeRetransmitRecord(srcPort, dstPort uint16) *ebpf.Stat {
-	return &ebpf.Stat{
+func fakeRetransmitRecord(srcPort, dstPort uint16) *ebpf.Record {
+	return &ebpf.Record{
 		TCPRetransmit: true,
 		CommonAttrs: pipe.CommonAttrs{
 			SrcPort: srcPort,
@@ -337,9 +337,9 @@ func fakeRetransmitRecord(srcPort, dstPort uint16) *ebpf.Stat {
 	}
 }
 
-func fakeIoRecord(srcPort, dstPort uint16, direction uint8, bytes uint32) *ebpf.Stat {
-	return &ebpf.Stat{
-		TCPIo: &ebpf.TCPIo{
+func fakeIoRecord(srcPort, dstPort uint16, direction uint8, bytes uint64) *ebpf.Record {
+	return &ebpf.Record{
+		TCPIo: &ebpf.TCPIo64{
 			Direction: direction,
 			Bytes:     bytes,
 		},
@@ -350,8 +350,8 @@ func fakeIoRecord(srcPort, dstPort uint16, direction uint8, bytes uint32) *ebpf.
 	}
 }
 
-func fakeResetRecord(srcPort, dstPort uint16, direction, cause uint8) *ebpf.Stat {
-	return &ebpf.Stat{
+func fakeResetRecord(srcPort, dstPort uint16, direction, cause uint8) *ebpf.Record {
+	return &ebpf.Record{
 		Type: ebpf.StatTypeTCPReset,
 		TCPReset: &ebpf.TCPReset{
 			Direction: direction,

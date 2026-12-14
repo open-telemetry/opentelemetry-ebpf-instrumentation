@@ -81,10 +81,10 @@ func TestTCPIoMapReaderStopsWhenItsContextIsDone(t *testing.T) {
 func TestSweeperExportsTheLastSweepWhenShutdownStarts(t *testing.T) {
 	accum := newTCPIoAccumMap(t)
 	require.NoError(t, accum.Put(uint64(testSockPtr), ebpf.TCPIoAccum{TransmitBytes: 300, StartNs: testStartNs}))
-	out := msg.NewQueue[[]*ebpf.Stat](msg.ChannelBufferLen(1))
+	out := msg.NewQueue[[]*ebpf.Record](msg.ChannelBufferLen(1))
 	output := out.Subscribe()
 	// a full queue makes the last send wait: on the cancelled context it would be dropped
-	pending := []*ebpf.Stat{{Type: ebpf.StatTypeTCPRetransmit, TCPRetransmit: true}}
+	pending := []*ebpf.Record{{Type: ebpf.StatTypeTCPRetransmit, TCPRetransmit: true}}
 	out.SendCtx(t.Context(), pending)
 	ctx, signal := context.WithCancel(t.Context())
 	signal()
@@ -103,7 +103,7 @@ func TestSweeperExportsTheLastSweepWhenShutdownStarts(t *testing.T) {
 	assert.Equal(t, pending, <-output)
 	got := <-output
 	require.Len(t, got, 1)
-	assert.Equal(t, uint32(300), got[0].TCPIo.Bytes)
+	assert.Equal(t, uint64(300), got[0].TCPIo.Bytes)
 	<-done
 	_, ok := <-output
 	assert.False(t, ok)
@@ -112,7 +112,7 @@ func TestSweeperExportsTheLastSweepWhenShutdownStarts(t *testing.T) {
 func TestSweeperWaitsForTheProbesToDetachBeforeTheLastSweep(t *testing.T) {
 	accum := newTCPIoAccumMap(t)
 	require.NoError(t, accum.Put(uint64(testSockPtr), ebpf.TCPIoAccum{TransmitBytes: 300, StartNs: testStartNs}))
-	out := msg.NewQueue[[]*ebpf.Stat](msg.ChannelBufferLen(1))
+	out := msg.NewQueue[[]*ebpf.Record](msg.ChannelBufferLen(1))
 	output := out.Subscribe()
 	ctx, signal := context.WithCancel(t.Context())
 	signal()
@@ -130,14 +130,14 @@ func TestSweeperWaitsForTheProbesToDetachBeforeTheLastSweep(t *testing.T) {
 
 	got := <-output
 	require.Len(t, got, 1)
-	assert.Equal(t, uint32(450), got[0].TCPIo.Bytes)
+	assert.Equal(t, uint64(450), got[0].TCPIo.Bytes)
 	<-done
 }
 
 func TestSweeperWaitsForAProbeDetachLongerThanTheDrainBudget(t *testing.T) {
 	accum := newTCPIoAccumMap(t)
 	require.NoError(t, accum.Put(uint64(testSockPtr), ebpf.TCPIoAccum{TransmitBytes: 300, StartNs: testStartNs}))
-	out := msg.NewQueue[[]*ebpf.Stat](msg.ChannelBufferLen(1))
+	out := msg.NewQueue[[]*ebpf.Record](msg.ChannelBufferLen(1))
 	output := out.Subscribe()
 	ctx, signal := context.WithCancel(t.Context())
 	signal()
@@ -157,14 +157,14 @@ func TestSweeperWaitsForAProbeDetachLongerThanTheDrainBudget(t *testing.T) {
 
 	got := <-output
 	require.Len(t, got, 1)
-	assert.Equal(t, uint32(450), got[0].TCPIo.Bytes)
+	assert.Equal(t, uint64(450), got[0].TCPIo.Bytes)
 	<-done
 }
 
 func TestSweeperRunsTheLastSweepWhenTheProbesDoNotDetach(t *testing.T) {
 	accum := newTCPIoAccumMap(t)
 	require.NoError(t, accum.Put(uint64(testSockPtr), ebpf.TCPIoAccum{TransmitBytes: 300, StartNs: testStartNs}))
-	out := msg.NewQueue[[]*ebpf.Stat](msg.ChannelBufferLen(1))
+	out := msg.NewQueue[[]*ebpf.Record](msg.ChannelBufferLen(1))
 	output := out.Subscribe()
 	ctx, signal := context.WithCancel(t.Context())
 	signal()
@@ -174,13 +174,13 @@ func TestSweeperRunsTheLastSweepWhenTheProbesDoNotDetach(t *testing.T) {
 
 	got := <-output
 	require.Len(t, got, 1)
-	assert.Equal(t, uint32(300), got[0].TCPIo.Bytes)
+	assert.Equal(t, uint64(300), got[0].TCPIo.Bytes)
 }
 
 func TestSweeperSkipsTheLastSweepWithoutAShutdownTimeout(t *testing.T) {
 	accum := newTCPIoAccumMap(t)
 	require.NoError(t, accum.Put(uint64(testSockPtr), ebpf.TCPIoAccum{TransmitBytes: 300, StartNs: testStartNs}))
-	out := msg.NewQueue[[]*ebpf.Stat](msg.ChannelBufferLen(1))
+	out := msg.NewQueue[[]*ebpf.Record](msg.ChannelBufferLen(1))
 	output := out.Subscribe()
 	ctx, signal := context.WithCancel(t.Context())
 	signal()
@@ -194,10 +194,10 @@ func TestSweeperSkipsTheLastSweepWithoutAShutdownTimeout(t *testing.T) {
 func TestSweeperDeliversASweepBlockedWhenShutdownStarts(t *testing.T) {
 	accum := newTCPIoAccumMap(t)
 	require.NoError(t, accum.Put(uint64(testSockPtr), ebpf.TCPIoAccum{TransmitBytes: 300, StartNs: testStartNs}))
-	out := msg.NewQueue[[]*ebpf.Stat](msg.ChannelBufferLen(1))
+	out := msg.NewQueue[[]*ebpf.Record](msg.ChannelBufferLen(1))
 	output := out.Subscribe()
 	// a full queue blocks the send of the periodic sweep, after it recorded its totals
-	pending := []*ebpf.Stat{{Type: ebpf.StatTypeTCPRetransmit, TCPRetransmit: true}}
+	pending := []*ebpf.Record{{Type: ebpf.StatTypeTCPRetransmit, TCPRetransmit: true}}
 	out.SendCtx(t.Context(), pending)
 	ctx, signal := context.WithCancel(t.Context())
 
@@ -220,7 +220,7 @@ func TestSweeperDeliversASweepBlockedWhenShutdownStarts(t *testing.T) {
 	// the last sweep reads the same total, so only the blocked send can deliver these bytes
 	got := <-output
 	require.Len(t, got, 1)
-	assert.Equal(t, uint32(300), got[0].TCPIo.Bytes)
+	assert.Equal(t, uint64(300), got[0].TCPIo.Bytes)
 	<-done
 }
 
