@@ -54,6 +54,9 @@ type RecordParserFunc[T any] func(*ringbuf.Record) (T, bool, error)
 
 type ContextRecordParserFunc[T any] func(context.Context, *ringbuf.Record) (T, bool, error)
 
+// recordSequenceParser calls yield synchronously for each output item.
+// It must stop when yield returns false and retain neither the record nor yield;
+// the reader reuses record storage after parsing.
 type recordSequenceParser[T any] func(context.Context, *ringbuf.Record, func(T) bool) error
 
 // BatchFilterFunc is an optional filter applied to each parsed group before batching (nil = identity).
@@ -72,7 +75,6 @@ type ringBufForwarder[T any] struct {
 	readerLock sync.Mutex
 	ticker     *time.Ticker
 
-	// Items are yielded before their ring buffer record is reused.
 	parse recordSequenceParser[T]
 
 	// filter is optional and runs on each parsed group before it enters the batch
@@ -180,8 +182,10 @@ func ForwardRingbufWithDrainContext[T any](
 	return forwardRingbuf(cfg, shutdown.DrainTimeout(shutdownTimeout), ringbuffer, singleItemParser(parse), filter, logger, metrics, closers...)
 }
 
-// ForwardRingbufBatchWithDrainContext allows one record to produce multiple items.
-// Output batching and shutdown draining apply to the individual items.
+// ForwardRingbufBatchWithDrainContext forwards a lazy sequence of items per record.
+// Filtering and batching operate on items, so a sequence can span output batches.
+// Sequences must stop when yield returns false to keep shutdown draining bounded.
+// The parser receives a context that remains live during the shutdown drain period.
 func ForwardRingbufBatchWithDrainContext[T any](
 	cfg *config.EBPFTracer,
 	shutdownTimeout time.Duration,
@@ -220,6 +224,7 @@ func ignoreContext[T any](parse RecordParserFunc[T]) ContextRecordParserFunc[T] 
 	}
 }
 
+// Yield directly so single-item parsers do not allocate an iterator per record.
 func singleItemParser[T any](parse ContextRecordParserFunc[T]) recordSequenceParser[T] {
 	return func(ctx context.Context, record *ringbuf.Record, yield func(T) bool) error {
 		item, ignore, err := parse(ctx, record)
@@ -441,6 +446,7 @@ func (rbf *ringBufForwarder[T]) parserLoop(
 ) {
 	pending := make([]int, 0, cap(workIdx))
 	parsed := make([]T, 0, cap(workIdx))
+	// Flush while consuming a sequence so one record cannot grow parsed without bound.
 	yield := func(item T) bool {
 		if ctx.Err() != nil {
 			return false

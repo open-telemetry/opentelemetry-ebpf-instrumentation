@@ -187,7 +187,9 @@ func (t *TCPIoTotals) sweepDirection(
 	}, total-last.total))
 }
 
-// Keep the public byte count uint32 while accounting for the full 64-bit delta.
+// Deltas can exceed the uint32 byte count exposed by the public stats queue.
+// Split them lazily so close events do not allocate a slice for the full delta.
+// Exporters add the chunks, which retain the connection attributes, direction, and role.
 func tcpIoStats(stat ebpf.Stat, bytes uint64) iter.Seq[*ebpf.Stat] {
 	if bytes == 0 {
 		return nil
@@ -195,6 +197,7 @@ func tcpIoStats(stat ebpf.Stat, bytes uint64) iter.Seq[*ebpf.Stat] {
 	return func(yield func(*ebpf.Stat) bool) {
 		for remaining := bytes; remaining > 0; {
 			chunk := stat
+			// Each chunk needs its own payload; a shallow Stat copy shares TCPIo.
 			io := *stat.TCPIo
 			io.Bytes = uint32(min(remaining, uint64(math.MaxUint32)))
 			chunk.TCPIo = &io
