@@ -311,6 +311,13 @@ section empty once drained.
   unchanged, and the other stat metrics and network flows still report the node. See "Kubernetes
   source of hostNetwork pods" in [metrics.md](metrics.md). With an external `k8s-cache`, it
   needs a `k8s-cache` of the same release.
+- Cumulative OTLP metrics report per-series start timestamps instead of the instrument creation
+  timestamp for every data point. Synchronous cumulative instruments record the first observation
+  time for initial series (even without expiry) as well as series recreated after removal;
+  asynchronous cumulative instruments (`ObservableCounter`, `ObservableUpDownCounter`,
+  `ObservableGauge`) use instrument creation for the first collection interval, prune omitted
+  or removed series, and use the prior collection timestamp when new or previously omitted
+  attribute sets appear later. Metric names, attributes, and delta temporality are unchanged.
 
 ## Hosting notes
 
