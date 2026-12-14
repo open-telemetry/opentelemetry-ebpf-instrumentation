@@ -31,8 +31,8 @@ spec:
 
   containers:
     - name: httppinger
-      image: ghcr.io/open-telemetry/obi-testimg:httppinger-net
-      imagePullPolicy: IfNotPresent       
+      image: httppinger:dev
+      imagePullPolicy: Never # loaded into Kind from localhost
       env:
         - name: TARGET_URL
           value: "http://otherinstance:8080"
@@ -89,8 +89,8 @@ spec:
             claimName: testoutput
       containers:
         - name: otherinstance
-          image: ghcr.io/open-telemetry/obi-testimg:gotestserver-net
-          imagePullPolicy: IfNotPresent 
+          image: testserver:dev
+          imagePullPolicy: Never # loaded into Kind from localhost
           ports:
             # exposing hostports to enable operation from tests
             - containerPort: 8080
