@@ -21,6 +21,7 @@ on:
       - "cmd/**"
       - "configs/**"
       - "internal/config/**"
+      - "internal/third_party/legacyglob/**"
       - "internal/test/integration/**"
       - "internal/test/tools/**"
       - "internal/test/vm/**"
@@ -300,7 +301,7 @@ jobs:
         with:
           path: compiled-tests/docker-images.tar
           # Every path the fixture Dockerfiles copy; the OBI image comes from build-obi-image.
-          key: vm-fixture-images-${{ hashFiles('internal/test/**', 'pkg/internal/java/embedded/obi-java-agent.jar', '.dockerignore', 'scripts/discover-integration-images.sh', 'go.mod', 'go.sum') }}
+          key: vm-fixture-images-${{ hashFiles('internal/test/**', 'internal/third_party/legacyglob/**', 'pkg/internal/java/embedded/obi-java-agent.jar', '.dockerignore', 'scripts/discover-integration-images.sh', 'go.mod', 'go.sum') }}
 
       - name: Compute base-image cache key
         id: cache-key
