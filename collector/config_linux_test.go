@@ -18,6 +18,7 @@ import (
 	"go.opentelemetry.io/collector/receiver/receivertest"
 
 	"go.opentelemetry.io/obi/internal/config/schema"
+	"go.opentelemetry.io/obi/pkg/config"
 	"go.opentelemetry.io/obi/pkg/obi"
 )
 
@@ -327,6 +328,38 @@ func TestReceiverEffectiveConfigLegacySequences(t *testing.T) {
 	require.True(t, exports.CanExportTraces())
 	require.True(t, exports.CanExportMetrics())
 	require.False(t, exports.CanExportLogs())
+}
+
+func TestReceiverEffectiveConfigLegacyContextPropagation(t *testing.T) {
+	tests := []struct {
+		name string
+		mode config.ContextPropagationMode
+		want any
+	}{
+		{name: "known", mode: config.ContextPropagationHeaders, want: "headers"},
+		{name: "unknown", mode: 4, want: 4},
+		{name: "mixed", mode: 4 | config.ContextPropagationHeaders, want: 5},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := newTestReceiverConfig(t)
+			input := confmap.NewFromStringMap(map[string]any{
+				"open_port": "8080",
+				"ebpf":      map[string]any{"context_propagation": int(tt.mode)},
+			})
+			require.NoError(t, input.Unmarshal(cfg))
+			require.NoError(t, cfg.Validate())
+
+			effective := marshalReceiverEffectiveConfig(t, cfg)
+			require.Equal(t, tt.want, effective.Get("ebpf::context_propagation"))
+			require.Equal(t, tt.mode, cfg.runtime.EBPF.ContextPropagation)
+
+			reapplied := newTestReceiverConfig(t)
+			require.NoError(t, effective.Unmarshal(reapplied))
+			require.NoError(t, reapplied.Validate())
+			require.Equal(t, tt.mode, reapplied.runtime.EBPF.ContextPropagation)
+		})
+	}
 }
 
 func marshalReceiverEffectiveConfig(t *testing.T, cfg component.Config) *confmap.Conf {

@@ -266,6 +266,10 @@ jobs:
         working-directory: examples/otel-collector
         run: "$(go env GOPATH)/bin/builder --config ./builder-config.yaml"
 
+      - name: Test Collector startup with legacy OBI configuration
+        working-directory: examples/otel-collector
+        run: ./startup-test.sh
+
       - name: Validate Config v2 collector configuration
         working-directory: examples/otel-collector
         run: ./otelcol-dev/otelcol-dev validate --config ./config.yaml

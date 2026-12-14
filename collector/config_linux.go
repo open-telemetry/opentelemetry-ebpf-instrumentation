@@ -20,6 +20,7 @@ import (
 
 	"go.opentelemetry.io/obi/internal/config/convert"
 	"go.opentelemetry.io/obi/internal/config/schema"
+	"go.opentelemetry.io/obi/pkg/config"
 	"go.opentelemetry.io/obi/pkg/obi"
 )
 
@@ -66,12 +67,22 @@ func (c *receiverConfig) Unmarshal(component *confmap.Conf) error {
 // Marshal supplies the receiver settings for the Collector's effective config.
 func (c receiverConfig) Marshal(conf *confmap.Conf) error {
 	var (
-		data []byte
-		err  error
+		data                   []byte
+		err                    error
+		numericPropagationMode int
 	)
 	if c.resolvedV2 == nil {
+		runtime := c.runtime
+		if runtime != nil && runtime.EBPF.ContextPropagation&^config.ContextPropagationAll != 0 {
+			// Legacy decoding accepts numeric modes whose unknown bits cannot
+			// be represented as text. Restore the number after YAML encoding.
+			numericPropagationMode = int(runtime.EBPF.ContextPropagation)
+			snapshot := *runtime
+			snapshot.EBPF.ContextPropagation = config.ContextPropagationDisabled
+			runtime = &snapshot
+		}
 		// Legacy types return gopkg.in/yaml.v3 nodes from MarshalYAML.
-		data, err = legacyyaml.Marshal(c.runtime)
+		data, err = legacyyaml.Marshal(runtime)
 	} else {
 		data, err = yaml.Marshal(c.resolvedV2)
 	}
@@ -84,6 +95,9 @@ func (c receiverConfig) Marshal(conf *confmap.Conf) error {
 		return fmt.Errorf("decode OBI receiver config for Collector: %w", err)
 	}
 	if c.resolvedV2 == nil {
+		if numericPropagationMode != 0 {
+			settings["ebpf"].(map[string]any)["context_propagation"] = numericPropagationMode
+		}
 		// Omit legacy OTLP endpoints so the Collector masks them in raw config reports too.
 		for _, exporter := range []string{"otel_metrics_export", "otel_traces_export"} {
 			if exporterSettings, ok := settings[exporter].(map[string]any); ok {
