@@ -183,9 +183,9 @@ func (fi *FileInfo) ServiceAttrs() svc.Attrs {
 
 	out := fi.service
 	out.Metadata = maps.Clone(fi.service.Metadata)
-	out.EnvVars = maps.Clone(fi.service.EnvVars)
 
-	// no need to clone the other fields as they are immutable
+	// no need to clone the other fields as they are immutable: EnvVars is only
+	// replaced, never modified
 	return out
 }
 

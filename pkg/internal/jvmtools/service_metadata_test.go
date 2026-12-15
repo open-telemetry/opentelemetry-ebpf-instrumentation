@@ -550,8 +550,8 @@ func TestSpringNamePrecedence(t *testing.T) {
 		"--spring.application.name=program",
 	}
 
-	assert.Equal(t, "program", springPropertyFromProgramArgs(args, springApplicationName, env))
-	assert.Equal(t, "system", springPropertyFromSystemProperties(args, springApplicationName, env))
+	assert.Equal(t, "program", springPropertyFromProgramArgs(args, springApplicationName, staticEnvironment(env)))
+	assert.Equal(t, "system", springPropertyFromSystemProperties(args, springApplicationName, staticEnvironment(env)))
 }
 
 func TestSpringResourceParsing(t *testing.T) {
@@ -602,12 +602,64 @@ func TestResolvePlaceholders(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			actual, ok := resolvePlaceholders(tt.value, env)
+			actual, ok := resolvePlaceholders(tt.value, staticEnvironment(env))
 
 			assert.Equal(t, tt.ok, ok)
 			assert.Equal(t, tt.expected, actual)
 		})
 	}
+}
+
+func TestSpringPlaceholdersReadProcessEnvironment(t *testing.T) {
+	root := t.TempDir()
+	writeArchive(t, filepath.Join(root, "app", "orders.jar"), map[string]string{
+		"BOOT-INF/classes/application.properties": "spring.application.name=${app.name}-${REGION}\n",
+	})
+	fileInfo := mockJavaProcess(t, root, []string{"-jar", "/app/orders.jar"}, map[string]string{
+		"OTEL_SERVICE_NAMESPACE": "kept",
+	})
+	reads := 0
+	envVarsForPID = func(pid app.PID) (map[string]string, error) {
+		reads++
+		assert.Equal(t, app.PID(1234), pid)
+		return map[string]string{"APP_NAME": "orders", "REGION": "eu"}, nil
+	}
+
+	require.NoError(t, ResolveServiceMetadata(fileInfo, false))
+
+	assert.Equal(t, "orders-eu", fileInfo.ServiceAttrs().UID.Name)
+	assert.Equal(t, 1, reads)
+}
+
+func TestSpringEnvironmentNamesAreNotReadAgain(t *testing.T) {
+	root := t.TempDir()
+	writeArchive(t, filepath.Join(root, "app", "orders.jar"), nil)
+	fileInfo := mockJavaProcess(t, root, []string{"-jar", "/app/orders.jar"}, map[string]string{
+		"SPRING_APPLICATION_NAME": "orders",
+	})
+	envVarsForPID = func(app.PID) (map[string]string, error) {
+		t.Fatal("the process environment must not be read for a kept variable")
+		return nil, nil
+	}
+
+	require.NoError(t, ResolveServiceMetadata(fileInfo, false))
+
+	assert.Equal(t, "orders", fileInfo.ServiceAttrs().UID.Name)
+}
+
+func TestSpringPlaceholdersWhenProcessIsGone(t *testing.T) {
+	root := t.TempDir()
+	writeArchive(t, filepath.Join(root, "app", "orders.jar"), map[string]string{
+		"BOOT-INF/classes/application.properties": "spring.application.name=${APP_NAME:fallback}\n",
+	})
+	fileInfo := mockJavaProcess(t, root, []string{"-jar", "/app/orders.jar"}, nil)
+	envVarsForPID = func(app.PID) (map[string]string, error) {
+		return nil, errors.New("process exited")
+	}
+
+	require.NoError(t, ResolveServiceMetadata(fileInfo, false))
+
+	assert.Equal(t, "fallback", fileInfo.ServiceAttrs().UID.Name)
 }
 
 func TestServiceResourceLimits(t *testing.T) {
@@ -647,15 +699,18 @@ func mockJavaProcessWithErrors(
 	oldRootDirForPID := rootDirForPID
 	oldCmdlineForPID := cmdlineForPID
 	oldCwdForPID := cwdForPID
+	oldEnvVarsForPID := envVarsForPID
 	rootDirForPID = func(app.PID) string { return root }
 	cmdlineForPID = func(app.PID) (string, []string, error) {
 		return "java", args, cmdlineErr
 	}
 	cwdForPID = func(app.PID) (string, error) { return "/app", cwdErr }
+	envVarsForPID = func(app.PID) (map[string]string, error) { return env, nil }
 	t.Cleanup(func() {
 		rootDirForPID = oldRootDirForPID
 		cmdlineForPID = oldCmdlineForPID
 		cwdForPID = oldCwdForPID
+		envVarsForPID = oldEnvVarsForPID
 	})
 
 	return exec.New(exec.Init{
@@ -665,6 +720,10 @@ func mockJavaProcessWithErrors(
 			Metadata: map[attr.Name]string{},
 		},
 	})
+}
+
+func staticEnvironment(env map[string]string) environment {
+	return environment{kept: env, full: func() map[string]string { return env }}
 }
 
 func writeArchive(t *testing.T, path string, files map[string]string) {

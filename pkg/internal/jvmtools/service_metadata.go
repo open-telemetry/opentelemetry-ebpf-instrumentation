@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,6 +25,7 @@ import (
 	ebpfcommon "go.opentelemetry.io/obi/pkg/ebpf/common"
 	attr "go.opentelemetry.io/obi/pkg/export/attributes/names"
 	"go.opentelemetry.io/obi/pkg/internal/langtools"
+	"go.opentelemetry.io/obi/pkg/internal/procs"
 )
 
 const (
@@ -52,7 +54,16 @@ var (
 	rootDirForPID = ebpfcommon.RootDirectoryForPID
 	cmdlineForPID = ebpfcommon.CMDLineForPID
 	cwdForPID     = ebpfcommon.CWDForPID
+	envVarsForPID = procs.EnvVars
 )
+
+// EnvVarNames are the process environment variables this package reads, besides
+// Spring placeholders, which may name any variable.
+var EnvVarNames = []string{
+	envClasspath,
+	springEnvVarName(springApplicationName),
+	springEnvVarName(springApplicationGroup),
+}
 
 var springResourceNames = []string{
 	"application.properties",
@@ -67,7 +78,7 @@ var springResourceNames = []string{
 // build-info resources are read at most once, and only when a lookup needs them.
 type javaApplication struct {
 	args        []string
-	env         map[string]string
+	env         environment
 	root        string
 	cwd         string
 	launch      JavaLaunch
@@ -123,7 +134,7 @@ func ResolveServiceMetadata(fileInfo *exec.FileInfo, inferNamespace bool) error 
 	return nil
 }
 
-func inspectJavaApplication(pid app.PID, env map[string]string) (*javaApplication, error) {
+func inspectJavaApplication(pid app.PID, kept map[string]string) (*javaApplication, error) {
 	_, args, cmdlineErr := cmdlineForPID(pid)
 	cwd, cwdErr := cwdForPID(pid)
 	if err := errors.Join(cmdlineErr, cwdErr); err != nil {
@@ -131,10 +142,10 @@ func inspectJavaApplication(pid app.PID, env map[string]string) (*javaApplicatio
 	}
 
 	root := rootDirForPID(pid)
-	launch := ParseJavaLaunch(args, env)
+	launch := ParseJavaLaunch(args, kept)
 	application := &javaApplication{
 		args:   args,
-		env:    env,
+		env:    processEnvironment(pid, kept),
 		root:   root,
 		cwd:    cwd,
 		launch: launch,
@@ -194,7 +205,8 @@ func (a *javaApplication) springProperty(key string) string {
 	if value := springPropertyFromSystemProperties(a.args, key, a.env); value != "" {
 		return value
 	}
-	if value, _ := resolvePlaceholders(a.env[springEnvVarName(key)], a.env); value != "" {
+	envValue, _ := a.env.lookup(springEnvVarName(key))
+	if value, _ := resolvePlaceholders(envValue, a.env); value != "" {
 		return value
 	}
 	if value := springPropertyFromCurrentDirectory(a.root, a.cwd, key, a.env); value != "" {
@@ -218,7 +230,7 @@ func (a *javaApplication) mainClass() string {
 	return cmp.Or(manifest[manifestStartClass], manifest[manifestMainClass])
 }
 
-func springPropertyFromProgramArgs(args []string, key string, env map[string]string) string {
+func springPropertyFromProgramArgs(args []string, key string, env environment) string {
 	prefix := "--" + key + "="
 	for _, arg := range args {
 		value, ok := strings.CutPrefix(arg, prefix)
@@ -232,7 +244,7 @@ func springPropertyFromProgramArgs(args []string, key string, env map[string]str
 	return ""
 }
 
-func springPropertyFromSystemProperties(args []string, key string, env map[string]string) string {
+func springPropertyFromSystemProperties(args []string, key string, env environment) string {
 	prefix := "-D" + key + "="
 	var value string
 	for _, arg := range args {
@@ -244,7 +256,7 @@ func springPropertyFromSystemProperties(args []string, key string, env map[strin
 	return resolved
 }
 
-func springPropertyFromCurrentDirectory(root, cwd, key string, env map[string]string) string {
+func springPropertyFromCurrentDirectory(root, cwd, key string, env environment) string {
 	for _, name := range springResourceNames[:3] {
 		path, ok := langtools.ResolveProcessPath(root, cwd, name)
 		if !ok {
@@ -261,7 +273,7 @@ func springPropertyFromCurrentDirectory(root, cwd, key string, env map[string]st
 	return ""
 }
 
-func springPropertyFromClasspath(roots []ScanRoot, key string, env map[string]string) string {
+func springPropertyFromClasspath(roots []ScanRoot, key string, env environment) string {
 	for _, resourceName := range springResourceNames {
 		for _, root := range roots {
 			data, ok := readClasspathResource(root, resourceName)
@@ -276,7 +288,7 @@ func springPropertyFromClasspath(roots []ScanRoot, key string, env map[string]st
 	return ""
 }
 
-func springPropertyFromResource(name string, data []byte, key string, env map[string]string) string {
+func springPropertyFromResource(name string, data []byte, key string, env environment) string {
 	var value string
 	if strings.HasSuffix(name, ".properties") {
 		value = propertyValue(data, key)
@@ -568,7 +580,7 @@ func nestedValue(document map[string]any, path []string) any {
 	return value
 }
 
-func resolvePlaceholders(value string, env map[string]string) (string, bool) {
+func resolvePlaceholders(value string, env environment) (string, bool) {
 	if value == "" {
 		return "", false
 	}
@@ -618,14 +630,46 @@ func springEnvVarName(key string) string {
 	return sb.String()
 }
 
-func lookupSpringEnvironment(env map[string]string, key string) (string, bool) {
-	if value, ok := env[key]; ok {
+func lookupSpringEnvironment(env environment, key string) (string, bool) {
+	if value, ok := env.lookup(key); ok {
 		return value, true
 	}
 
 	envName := springEnvVarName(key)
 
-	value, ok := env[envName]
+	return env.lookup(envName)
+}
+
+// environment resolves a variable from the variables discovery keeps for the
+// process and, for any other name, from the full process environment, which is
+// read at most once.
+type environment struct {
+	kept map[string]string
+	full func() map[string]string
+}
+
+func processEnvironment(pid app.PID, kept map[string]string) environment {
+	return environment{
+		kept: kept,
+		full: sync.OnceValue(func() map[string]string {
+			full, err := envVarsForPID(pid)
+			if err != nil {
+				return kept
+			}
+			return full
+		}),
+	}
+}
+
+func (e environment) lookup(name string) (string, bool) {
+	if value, ok := e.kept[name]; ok {
+		return value, true
+	}
+	if slices.Contains(EnvVarNames, name) {
+		return "", false
+	}
+
+	value, ok := e.full()[name]
 	return value, ok
 }
 

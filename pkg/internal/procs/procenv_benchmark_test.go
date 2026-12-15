@@ -29,7 +29,7 @@ func BenchmarkEnvStrsToMap(b *testing.B) {
 		b.Run(tc.name, func(b *testing.B) {
 			b.ReportAllocs()
 			for range b.N {
-				benchmarkEnvMap = envStrsToMap(tc.vars)
+				benchmarkEnvMap = envStrsToMap(tc.vars, keepAll)
 			}
 		})
 	}

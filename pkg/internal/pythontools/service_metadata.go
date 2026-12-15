@@ -24,6 +24,18 @@ const (
 	serviceVersion            = attr.Name("service.version")
 )
 
+// EnvVarNames are the process environment variables this package reads.
+var EnvVarNames = []string{
+	"CELERY_APP",
+	"DJANGO_SETTINGS_MODULE",
+	"FLASK_APP",
+	"GUNICORN_CMD_ARGS",
+	"PYTHONPATH",
+	"PYTHONSAFEPATH",
+	"UVICORN_APP",
+	"UVICORN_APP_DIR",
+}
+
 var (
 	rootDirForPID = ebpfcommon.RootDirectoryForPID
 	cmdlineForPID = ebpfcommon.CMDLineForPID
