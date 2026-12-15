@@ -685,6 +685,18 @@ Sources 2 to 4 yield the organization of the reverse-domain name, for example `c
 Explicit and Kubernetes namespaces take precedence.
 The Collector receiver exposes the same option under `runtimes.java`.
 
+`capture.runtimes.dotnet.infer_service_namespace` defaults to `false`. `capture.runtimes.dotnet` only holds this setting, as OBI has no .NET-specific injection to enable.
+When enabled, OBI fills a missing `service.namespace` from the first of these sources that yields a value:
+
+1. `service.namespace` in the `OTEL_RESOURCE_ATTRIBUTES` key of `appsettings.json` or `appsettings.<environment>.json` in the working directory, the default .NET content root.
+   This is the value that the OpenTelemetry .NET SDK reads through the application configuration.
+   The environment comes from `ASPNETCORE_ENVIRONMENT` or `DOTNET_ENVIRONMENT` and defaults to `Production`. As in .NET configuration, the environment file overrides the base file.
+2. The entry assembly `AssemblyProduct` attribute, set by the MSBuild `Product` property, as written. The .NET SDK defaults it to the assembly name, which is ignored.
+
+Without these sources the namespace stays unset, as with the OpenTelemetry .NET SDK.
+The `OTEL_RESOURCE_ATTRIBUTES` environment variable of the process is an explicit namespace and, like Kubernetes namespaces, takes precedence.
+The Collector receiver exposes the same option under `runtimes.dotnet`.
+
 `capture.runtimes.rust.enabled` controls experimental Tokio task tracking and Rustls plaintext capture.
 Tokio probes carry a request's trace context from task to task; Rustls probes expose HTTP/1 and HTTP/2 plaintext to the generic protocol decoders.
 Both features require retained probe symbols on Linux amd64 or arm64. Rustls capture also requires an identifiable library version and matching recorded layouts; it does not insert HTTPS headers.
