@@ -81,6 +81,10 @@ FOUND_FAILURE=0
 
 for ((index = 1; index < ${#RUN_DETAILS[@]}; index++)); do
   IFS=$'\t' read -r job_name conclusion job_id <<<"${RUN_DETAILS[$index]}"
+  # The aggregate also fails on intentional cancellations.
+  if [ "$WORKFLOW_NAME" = "PR CI" ] && [ "$job_name" = "Required checks" ]; then
+    continue
+  fi
   if [ "$conclusion" = "cancelled" ] && ! job_timed_out "$job_id"; then
     continue
   fi

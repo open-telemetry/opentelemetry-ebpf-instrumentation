@@ -224,6 +224,18 @@ run_case "PR ordinary failure" "PR checks" \
 run_case "unified integration failure" "PR CI" \
   '{"attempt":1,"name":"PR CI","jobs":[{"name":"Integration tests / test","conclusion":"failure"},{"name":"Required checks","conclusion":"failure"}]}' \
   0 "$rerun_call" "Re-running failed jobs"
+run_case "unified cancellation does not retry the failed aggregate" "PR CI" \
+  '{"attempt":1,"name":"PR CI","jobs":[{"name":"Integration tests / test","conclusion":"cancelled","databaseId":777},{"name":"Required checks","conclusion":"failure"}]}' \
+  0 "$annotations_call" "No failed or timed-out jobs found" 0 0 "Canceling since a higher priority waiting request exists"
+run_case "unified timeout still retries" "PR CI" \
+  '{"attempt":1,"name":"PR CI","jobs":[{"name":"Integration tests / test","conclusion":"cancelled","databaseId":777},{"name":"Required checks","conclusion":"failure"}]}' \
+  0 "$annotations_call"$'\n'"${head_calls}"$'\n'"${rerun_command}" "Re-running failed jobs" 0 0 "$timeout_annotation"
+run_case "unified aggregate failure alone does not retry" "PR CI" \
+  '{"attempt":1,"name":"PR CI","jobs":[{"name":"Required checks","conclusion":"failure"}]}' \
+  0 "$view_call" "No failed or timed-out jobs found"
+run_case "standalone job named Required checks still retries" "Unit tests" \
+  '{"attempt":1,"name":"Unit tests","jobs":[{"name":"Required checks","conclusion":"failure"}]}' \
+  0 "$rerun_call" "Re-running failed jobs"
 run_case "unified lint failure" "PR CI" \
   '{"attempt":1,"name":"PR CI","jobs":[{"name":"Lint / licenses","conclusion":"failure"},{"name":"Required checks","conclusion":"failure"}]}' \
   0 "$view_call" "Skipping re-run"
