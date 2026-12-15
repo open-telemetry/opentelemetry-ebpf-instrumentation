@@ -615,6 +615,42 @@ func TestBlockPIDExcludedFromCurrentPIDs(t *testing.T) {
 	assert.False(t, ok, "pids marked as removed must not appear in the live view")
 }
 
+func TestServiceForPID(t *testing.T) {
+	readNamespacePIDs = func(pid app.PID) ([]app.PID, error) {
+		return []app.PID{pid, pid + 1000}, nil
+	}
+	pf := NewPIDsFilter(&services.DiscoveryConfig{}, slog.With("env", "testing"), &imetrics.NoopReporter{})
+	pf.AllowPID(123, 33, serviceNamed("kprobes-svc"), PIDTypeKProbes)
+	pf.AllowPID(456, 33, serviceNamed("go-svc"), PIDTypeGo)
+
+	service, ok := pf.ServiceForPID(123, 33, PIDTypeKProbes)
+	require.True(t, ok)
+	assert.Equal(t, "kprobes-svc", service.UID.Name)
+
+	service, ok = pf.ServiceForPID(1123, 33, PIDTypeKProbes)
+	require.True(t, ok, "every namespaced pid of the process resolves")
+	assert.Equal(t, "kprobes-svc", service.UID.Name)
+
+	_, ok = pf.ServiceForPID(123, 33, PIDTypeGo)
+	assert.False(t, ok, "the pid type must match")
+	_, ok = pf.ServiceForPID(123, 44, PIDTypeKProbes)
+	assert.False(t, ok, "the namespace must match")
+	_, ok = pf.ServiceForPID(789, 33, PIDTypeKProbes)
+	assert.False(t, ok)
+
+	pf.BlockPID(123, 33)
+	_, ok = pf.ServiceForPID(123, 33, PIDTypeKProbes)
+	assert.False(t, ok, "removed pids must not resolve")
+
+	for ns, pids := range pf.CurrentPIDs(PIDTypeGo) {
+		for pid, want := range pids {
+			got, ok := pf.ServiceForPID(pid, ns, PIDTypeGo)
+			require.True(t, ok)
+			assert.Equal(t, want, got, "must agree with CurrentPIDs")
+		}
+	}
+}
+
 func TestBlockPIDPrunesExpiredEntries(t *testing.T) {
 	readNamespacePIDs = func(pid app.PID) ([]app.PID, error) {
 		return []app.PID{pid}, nil

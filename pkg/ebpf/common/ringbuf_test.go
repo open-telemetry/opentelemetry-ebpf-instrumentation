@@ -574,6 +574,10 @@ func (pf *TestPidsFilter) CurrentPIDs(_ PIDType) map[uint32]map[app.PID]svc.Attr
 	return nil
 }
 
+func (pf *TestPidsFilter) ServiceForPID(_ app.PID, _ uint32, _ PIDType) (svc.Attrs, bool) {
+	return svc.Attrs{}, false
+}
+
 func (pf *TestPidsFilter) ProcPIDs(_ PIDType) []app.PID {
 	return nil
 }

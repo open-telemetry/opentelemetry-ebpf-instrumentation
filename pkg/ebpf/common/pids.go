@@ -76,6 +76,7 @@ type ServiceFilter interface {
 	ValidPID(app.PID, uint32, PIDType) bool
 	Filter(inputSpans []request.Span) []request.Span
 	CurrentPIDs(PIDType) map[uint32]map[app.PID]svc.Attrs
+	ServiceForPID(app.PID, uint32, PIDType) (svc.Attrs, bool)
 	ProcPIDs(PIDType) []app.PID
 }
 
@@ -270,6 +271,19 @@ func (pf *PIDsFilter) CurrentPIDs(t PIDType) map[uint32]map[app.PID]svc.Attrs {
 	}
 
 	return cp
+}
+
+// ServiceForPID looks up a single live process as CurrentPIDs would list it,
+// without copying the whole table.
+func (pf *PIDsFilter) ServiceForPID(pid app.PID, ns uint32, t PIDType) (svc.Attrs, bool) {
+	pf.mux.RLock()
+	defer pf.mux.RUnlock()
+
+	info, ok := pf.current[ns][pid]
+	if !ok || info.pidTypes&t == 0 || info.removedAt != 0 {
+		return svc.Attrs{}, false
+	}
+	return info.fileInfo.UnsafeServiceAttrs(), true
 }
 
 // ProcPIDs returns one pid per live process of type t: the pid OBI's /proc
@@ -524,6 +538,10 @@ func (pf *IdentityPidsFilter) ValidPID(_ app.PID, _ uint32, _ PIDType) bool {
 
 func (pf *IdentityPidsFilter) CurrentPIDs(_ PIDType) map[uint32]map[app.PID]svc.Attrs {
 	return nil
+}
+
+func (pf *IdentityPidsFilter) ServiceForPID(_ app.PID, _ uint32, _ PIDType) (svc.Attrs, bool) {
+	return svc.Attrs{}, false
 }
 
 func (pf *IdentityPidsFilter) ProcPIDs(_ PIDType) []app.PID {

@@ -71,14 +71,14 @@ func TestLegacyProgramsAvoidBPFLoop(t *testing.T) {
 
 func TestParseJVMMemoryPoolRecordDecoratesServiceByPIDNamespace(t *testing.T) {
 	service := svc.Attrs{UID: svc.UID{Name: "orders", Namespace: "prod"}}
-	currentPIDsCalls := 0
+	lookups := 0
 	tracer := &Tracer{
 		pidsFilter: fakeServiceFilter{
 			current: map[uint32]map[app.PID]svc.Attrs{
 				7:  {1234: {UID: svc.UID{Name: "wrong"}}},
 				42: {1234: service},
 			},
-			currentPIDsCalls: &currentPIDsCalls,
+			lookups: &lookups,
 		},
 	}
 
@@ -101,7 +101,7 @@ func TestParseJVMMemoryPoolRecordDecoratesServiceByPIDNamespace(t *testing.T) {
 	for _, event := range events {
 		assert.Equal(t, service, event.Service)
 	}
-	assert.Equal(t, 1, currentPIDsCalls)
+	assert.Equal(t, 1, lookups)
 	assert.Equal(t, jvmruntime.JVMMetricMemoryUsed, events[0].Kind)
 	assert.Equal(t, jvmruntime.JVMMetricMemoryCommitted, events[1].Kind)
 	assert.Equal(t, jvmruntime.JVMMetricMemoryLimit, events[2].Kind)
@@ -579,9 +579,9 @@ func (f *forkTrackingFilter) AllowForkedChild(request.PidInfo, request.PidInfo, 
 func (f *forkTrackingFilter) EndForkedChild(request.PidInfo, time.Duration) { f.execs++ }
 
 type fakeServiceFilter struct {
-	current          map[uint32]map[app.PID]svc.Attrs
-	currentPIDsCalls *int
-	procPIDs         []app.PID
+	current  map[uint32]map[app.PID]svc.Attrs
+	lookups  *int
+	procPIDs []app.PID
 }
 
 func (f fakeServiceFilter) AllowPID(app.PID, uint32, *exec.FileInfo, ebpfcommon.PIDType) {}
@@ -591,10 +591,15 @@ func (f fakeServiceFilter) ValidPID(app.PID, uint32, ebpfcommon.PIDType) bool   
 func (f fakeServiceFilter) Filter(inputSpans []request.Span) []request.Span { return inputSpans }
 
 func (f fakeServiceFilter) CurrentPIDs(ebpfcommon.PIDType) map[uint32]map[app.PID]svc.Attrs {
-	if f.currentPIDsCalls != nil {
-		(*f.currentPIDsCalls)++
-	}
 	return f.current
+}
+
+func (f fakeServiceFilter) ServiceForPID(pid app.PID, ns uint32, _ ebpfcommon.PIDType) (svc.Attrs, bool) {
+	if f.lookups != nil {
+		(*f.lookups)++
+	}
+	service, ok := f.current[ns][pid]
+	return service, ok
 }
 
 func (f fakeServiceFilter) ProcPIDs(ebpfcommon.PIDType) []app.PID { return f.procPIDs }
