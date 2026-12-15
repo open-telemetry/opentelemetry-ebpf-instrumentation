@@ -101,6 +101,7 @@ func RestrictNode(nodeName string) InformerOption {
 }
 
 // WithPodMetaFilter sets a function that can trim the metadata of each Pod before the informer stores it.
+// It runs in the informer's transform, and must not keep references to the metadata it receives.
 func WithPodMetaFilter(filter func(*informer.ObjectMeta)) InformerOption {
 	return func(c *informersConfig) {
 		c.podMetaFilter = filter

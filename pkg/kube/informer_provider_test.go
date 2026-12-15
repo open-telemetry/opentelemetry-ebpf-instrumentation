@@ -4,6 +4,7 @@
 package kube
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"text/template"
@@ -11,6 +12,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	v1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/fake"
 
 	"go.opentelemetry.io/obi/pkg/export/imetrics"
 	"go.opentelemetry.io/obi/pkg/internal/testutil"
@@ -98,19 +102,37 @@ func TestStripRemotePodAnnotations(t *testing.T) {
 }
 
 func TestRemotePodAnnotationsFilter(t *testing.T) {
-	t.Run("service name template keeps every annotation", func(t *testing.T) {
-		mp := &MetadataProvider{
-			cfg:           &MetadataConfig{ServiceNameTemplate: template.Must(template.New("").Parse("{{.Meta.Name}}"))},
-			localNodeName: localNode,
+	trimming := func() *MetadataProvider {
+		return &MetadataProvider{
+			cfg:                &MetadataConfig{TrimRemotePodAnnotations: true},
+			localNodeName:      localNode,
+			localNodeNameExact: true,
 		}
+	}
+
+	t.Run("not enabled keeps every annotation", func(t *testing.T) {
+		mp := trimming()
+		mp.cfg.TrimRemotePodAnnotations = false
 
 		assert.Nil(t, mp.remotePodAnnotationsFilter(t.Context()))
 	})
 
-	t.Run("without a template, remote Pods are stripped", func(t *testing.T) {
-		mp := &MetadataProvider{cfg: &MetadataConfig{}, localNodeName: localNode}
+	t.Run("service name template keeps every annotation", func(t *testing.T) {
+		mp := trimming()
+		mp.cfg.ServiceNameTemplate = template.Must(template.New("").Parse("{{.Meta.Name}}"))
 
-		filter := mp.remotePodAnnotationsFilter(t.Context())
+		assert.Nil(t, mp.remotePodAnnotationsFilter(t.Context()))
+	})
+
+	t.Run("guessed local node name keeps every annotation", func(t *testing.T) {
+		mp := trimming()
+		mp.localNodeNameExact = false
+
+		assert.Nil(t, mp.remotePodAnnotationsFilter(t.Context()))
+	})
+
+	t.Run("confirmed local node name strips remote Pods", func(t *testing.T) {
+		filter := trimming().remotePodAnnotationsFilter(t.Context())
 		require.NotNil(t, filter)
 
 		remote := annotatedPod("remote", "node-other", "10.0.0.1")
@@ -121,6 +143,43 @@ func TestRemotePodAnnotationsFilter(t *testing.T) {
 		assert.NotContains(t, remote.Annotations, "team")
 		assert.Contains(t, local.Annotations, "team")
 	})
+}
+
+func TestCheckLocalHostNameWithNodeNameExactness(t *testing.T) {
+	client := fake.NewClientset(
+		&v1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker-a"}},
+		&v1.Node{ObjectMeta: metav1.ObjectMeta{Name: "ip-10-0-0-1.ec2.internal"}},
+	)
+	for hostName, expected := range map[string]struct {
+		name  string
+		exact bool
+	}{
+		"worker-a":  {name: "worker-a", exact: true},
+		"ip-10-0-0": {name: "ip-10-0-0-1.ec2.internal", exact: false},
+		"unknown":   {name: "unknown", exact: false},
+	} {
+		name, exact, err := checkLocalHostNameWithNodeName(t.Context(), klog(), client, hostName)
+		require.NoError(t, err)
+		assert.Equal(t, expected.name, name, hostName)
+		assert.Equal(t, expected.exact, exact, hostName)
+	}
+}
+
+func TestRemoteCacheClientGetsPodMetaFilter(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	mp := &MetadataProvider{
+		cfg:                &MetadataConfig{TrimRemotePodAnnotations: true, MetaCacheAddr: "127.0.0.1:1"},
+		localNodeName:      localNode,
+		localNodeNameExact: true,
+	}
+
+	client := mp.initRemoteInformerCacheClient(ctx)
+	require.NotNil(t, client.podMetaFilter)
+
+	pod := annotatedPod("remote", "node-other", "10.0.0.1")
+	client.podMetaFilter(pod)
+	assert.NotContains(t, pod.Annotations, "team")
 }
 
 func TestStrippedRemotePodsResolveTheSameMetadata(t *testing.T) {
