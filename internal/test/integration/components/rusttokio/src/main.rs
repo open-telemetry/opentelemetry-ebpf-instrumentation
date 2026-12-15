@@ -27,6 +27,12 @@ fn report() {
     let _ = std::io::Read::read_exact(&mut std::io::stdin(), &mut ack);
 }
 
+// A named function, so the test finds the functions Tokio emits for this future.
+async fn child_task() {
+    tokio::task::yield_now().await;
+    report();
+}
+
 async fn handle(stream: TcpStream, child: Child) {
     let mut stream = BufReader::new(stream);
     let mut line = String::new();
@@ -39,13 +45,9 @@ async fn handle(stream: TcpStream, child: Child) {
             break;
         }
     }
-    let reported = async {
-        tokio::task::yield_now().await;
-        report();
-    };
     match child {
-        Child::Spawn => tokio::spawn(reported).await,
-        Child::SpawnLocal => tokio::task::spawn_local(reported).await,
+        Child::Spawn => tokio::spawn(child_task()).await,
+        Child::SpawnLocal => tokio::task::spawn_local(child_task()).await,
         Child::SpawnBlocking => tokio::task::spawn_blocking(report).await,
     }
     .unwrap();

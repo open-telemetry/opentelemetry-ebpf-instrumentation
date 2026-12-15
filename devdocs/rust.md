@@ -283,8 +283,10 @@ arguments from fixed registers, so `TestRustTokioTaskInheritance` in
 CI job, including the latest stable (command in that job). It makes one child
 task per run, with `tokio::spawn`, `spawn_local` or `spawn_blocking`, and checks
 that the poll probe finds the child under the address its creation probes
-stored. It does not check concurrent load or how a new compiler inlines the
-servers' code.
+stored. For the last two it first looks for the function their creation hook
+attaches to for the child: a compiler that inlines it fails the test, which
+could otherwise pass on the allocation probe alone. It does not check
+concurrent load or how a new compiler inlines the servers' code.
 
 Run the suites with:
 
