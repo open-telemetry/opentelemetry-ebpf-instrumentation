@@ -270,6 +270,7 @@ func (r *RuntimeMetricsReporter) newMetricsInstance(service *svc.Attrs) RuntimeM
 		metric.WithReader(metric.NewPeriodicReader(sharedExporter{r.exporter},
 			metric.WithInterval(r.cfg.Interval),
 			metric.WithProducer(goHistogramProducer))),
+		metric.WithoutSpanContext(),
 	)
 
 	return RuntimeMetrics{
