@@ -135,15 +135,17 @@ static __always_inline void rust_new_task(u64 id, u64 address) {
 }
 
 // Snapshot the spawning task's parent when Cell::new or RawTask::new returns its
-// allocation, before Tokio can publish the new task to another worker.
+// allocation, before Tokio can publish the new task to another worker. A LocalSet's
+// bind returns the same pointer, and its task only runs on the spawning thread.
 SEC("uretprobe/rust:tokio_new")
 int GUARDED_PROG(obi_rust_task_new, struct pt_regs *, ctx) {
     rust_new_task(bpf_get_current_pid_tgid(), PT_REGS_RC(ctx));
     return 0;
 }
 
-// Copy the parent at owned-task binding or scheduler publication. These boundaries
-// cover builds that inline task allocation, before the task can run elsewhere.
+// Copy the parent at owned-task binding, scheduler publication or blocking-pool
+// submission. These boundaries cover builds that inline task allocation, before the
+// task can run elsewhere.
 SEC("uprobe/rust:tokio_bind")
 int GUARDED_PROG(obi_rust_task_bind, struct pt_regs *, ctx) {
     rust_new_task(bpf_get_current_pid_tgid(), PT_REGS_PARM2(ctx));

@@ -64,6 +64,41 @@ func TestRustSymbolSelection(t *testing.T) {
 	}
 }
 
+func TestRustSpawnHookSymbols(t *testing.T) {
+	for name, kind := range map[string]rustProbeKind{
+		"<tokio::runtime::task::list::LocalOwnedTasks<S>>::bind::<T>":                                                                    rustTaskBindLocal,
+		"<tokio::runtime::task::list::LocalOwnedTasks<alloc::sync::Arc<tokio::task::local::Shared>>>::bind::<app::handler::{closure#0}>": rustTaskBindLocal,
+		"<tokio::runtime::blocking::pool::Spawner>::spawn_task":                                                                          rustTaskSpawnBlocking,
+		"<hyper::client::dispatch::Sender<http::request::Request<B>, R>>::send":                                                          rustHyperSend,
+		"<rustls::conn::CommonState>::write_tls":                                                                                         rustlsFlush,
+	} {
+		actual, ok := rustSymbolKind(name)
+		assert.True(t, ok, name)
+		assert.Equal(t, kind, actual, name)
+	}
+	for _, name := range []string{
+		"<tokio::runtime::task::list::LocalOwnedTasks<S>>::bind::<T>::{closure#0}",
+		"<tokio::runtime::task::list::LocalOwnedTasks<S>>::with_inner::<<tokio::runtime::task::list::LocalOwnedTasks<S>>::bind<T>::{closure#0}, ()>",
+		"<tokio::runtime::task::list::LocalOwnedTasks<S>>::close_and_shutdown_all",
+		"<tokio::runtime::task::list::OwnedTasks<S>>::bind::<T>",
+		"tokio::task::local::spawn_local::<F>",
+		"tokio::task::local::spawn_local_inner::<F>",
+		"<tokio::task::local::LocalSet>::spawn_local::<F>",
+		"<tokio::task::local::Context>::spawn::<F>",
+		"<tokio::task::local::Shared>::schedule",
+		"<alloc::sync::Arc<tokio::task::local::Shared> as tokio::runtime::task::Schedule>::schedule",
+		"<tokio::runtime::blocking::pool::Spawner>::spawn_task::{closure#0}",
+		"<tokio::runtime::blocking::pool::Spawner>::spawn_thread",
+		"<tokio::runtime::blocking::sharded::ShardedImpl>::spawn_task::<F>",
+		"tokio::runtime::blocking::pool::spawn_blocking::<F, R>",
+		"<hyper::proto::h2::client::ClientTask<B, E, T>>::poll_pipe::{closure#0}",
+		"<rustls::conn::ConnectionCommon<T>>::complete_io::<S>",
+	} {
+		_, ok := rustSymbolKind(name)
+		assert.False(t, ok, name)
+	}
+}
+
 func TestRustHyperQueueSymbols(t *testing.T) {
 	const channel = "http::request::Request<http_body_util::combinators::BoxBody<bytes::bytes::Bytes, hyper::error::Error>>, http::response::Response<hyper::body::incoming::Incoming>"
 	for name, want := range map[string]rustProbeKind{

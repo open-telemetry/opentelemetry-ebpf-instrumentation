@@ -32,6 +32,8 @@ const (
 	rustTaskPublish
 	rustTaskHarnessPoll
 	rustTaskHarnessDealloc
+	rustTaskBindLocal
+	rustTaskSpawnBlocking
 	rustlsClientProcess
 	rustlsServerProcess
 	rustlsClientLegacyProcess
@@ -320,6 +322,16 @@ func rustSymbolKind(name string) (rustProbeKind, bool) {
 
 	if strings.HasPrefix(name, "<tokio::runtime::task::list::OwnedTasks<") && strings.HasSuffix(name, ">::bind_inner") {
 		return rustTaskBind, true
+	}
+
+	// LocalSet spawns skip bind_inner. The JoinHandle their bind returns is the new task.
+	if strings.HasPrefix(name, "<tokio::runtime::task::list::LocalOwnedTasks<") &&
+		strings.Contains(name, ">>::bind::<") && strings.HasSuffix(name, ">") {
+		return rustTaskBindLocal, true
+	}
+
+	if name == "<tokio::runtime::blocking::pool::Spawner>::spawn_task" {
+		return rustTaskSpawnBlocking, true
 	}
 
 	if strings.HasPrefix(name, "tokio::runtime::task::raw::poll::<") || name == "tokio::runtime::task::raw::poll" {

@@ -67,6 +67,8 @@ func planRustProbes(symbols rustProbeSymbols, tlsConfig BpfRustlsConfigT) []rust
 	add("Tokio task binding", "task-create", addresses, []rustProbeKind{rustTaskBind})
 	add("Tokio allocation", "task-create", addresses, []rustProbeKind{rustTaskNew}, []rustProbeKind{rustTaskRawNew})
 	add("Tokio initial task publication", "task-create", addresses, []rustProbeKind{rustTaskPublish})
+	add("Tokio local bind", "task-create", addresses, []rustProbeKind{rustTaskBindLocal})
+	add("Tokio blocking spawn", "task-create", addresses, []rustProbeKind{rustTaskSpawnBlocking})
 	var scheduling []rustProbeKind
 	for _, kind := range []rustProbeKind{rustTaskSchedule, rustTaskScheduleLocal} {
 		if len(addresses[kind]) > 0 {

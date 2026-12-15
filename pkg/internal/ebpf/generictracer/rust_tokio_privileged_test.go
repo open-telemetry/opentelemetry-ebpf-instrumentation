@@ -8,6 +8,7 @@ package generictracer // import "go.opentelemetry.io/obi/pkg/internal/ebpf/gener
 import (
 	"bufio"
 	"context"
+	"debug/elf"
 	"fmt"
 	"io"
 	"log/slog"
@@ -37,14 +38,32 @@ func TestRustTokioTaskInheritance(t *testing.T) {
 		t.Skip("requires the rusttokio fixture")
 	}
 	require.NoError(t, rlimit.RemoveMemlock())
-	for _, runtime := range []string{"current_thread", "multi_thread"} {
-		t.Run(runtime, func(t *testing.T) {
+	for _, shape := range []struct {
+		name string
+		env  []string
+		// the creation hook the child is there for, and the functions it attaches to in the fixture
+		hook      rustProbeKind
+		functions int
+	}{
+		{name: "current_thread", env: []string{"OBI_RUST_CURRENT_THREAD=1"}},
+		{name: "multi_thread"},
+		{
+			name: "spawn_local",
+			env:  []string{"OBI_RUST_CURRENT_THREAD=1", "OBI_RUST_CHILD=spawn_local"},
+			// one bind per future type: the request task and its child
+			hook: rustTaskBindLocal, functions: 2,
+		},
+		{
+			name: "spawn_blocking",
+			env:  []string{"OBI_RUST_CHILD=spawn_blocking"},
+			hook: rustTaskSpawnBlocking, functions: 1,
+		},
+	} {
+		t.Run(shape.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, binary)
-			if runtime == "current_thread" {
-				cmd.Env = append(os.Environ(), "OBI_RUST_CURRENT_THREAD=1")
-			}
+			cmd.Env = append(os.Environ(), shape.env...)
 			stdout, err := cmd.StdoutPipe()
 			require.NoError(t, err)
 			// The child blocks on stdin inside its poll until it is killed.
@@ -75,6 +94,14 @@ func TestRustTokioTaskInheritance(t *testing.T) {
 			executable, err := fi.OpenExecutable()
 			require.NoError(t, err)
 			defer executable.Close()
+			// Where the allocation probe also sees the child, it could pass the checks below alone.
+			f, err := elf.NewFile(executable)
+			require.NoError(t, err)
+			symbols, err := resolveRustProbes(f)
+			require.NoError(t, err)
+			if shape.functions > 0 {
+				require.Len(t, symbols.addresses[shape.hook], shape.functions, "the fixture build inlined a hooked function")
+			}
 			require.NoError(t, process.NewExecutableFile(executable, &ebpftracer.Instrumentable{Type: svc.InstrumentableRust, FileInfo: fi}))
 			var capabilities BpfRustCapabilitiesT
 			require.NoError(t, tracer.bpfObjects.RustCapabilities.Lookup(uint32(pid), &capabilities))

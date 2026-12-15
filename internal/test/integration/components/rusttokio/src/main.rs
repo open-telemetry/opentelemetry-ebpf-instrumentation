@@ -2,42 +2,61 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 
-async fn serve() {
+#[derive(Clone, Copy)]
+enum Child {
+    Spawn,
+    SpawnLocal,
+    SpawnBlocking,
+}
+
+async fn accept() -> TcpStream {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     println!("READY {}", listener.local_addr().unwrap());
-    let (stream, _) = listener.accept().await.unwrap();
-    tokio::spawn(async move {
-        let mut stream = BufReader::new(stream);
-        let mut line = String::new();
-        loop {
-            line.clear();
-            if stream.read_line(&mut line).await.unwrap() == 0 {
-                return;
-            }
-            if line == "\r\n" {
-                break;
-            }
+    listener.accept().await.unwrap().0
+}
+
+fn report() {
+    // /proc/thread-self links to <pid>/task/<tid>
+    let thread = std::fs::read_link("/proc/thread-self").unwrap();
+    println!("CHILD {}", thread.file_name().unwrap().to_string_lossy());
+    // Block inside this poll, so the worker keeps the context OBI published for
+    // this task while the test reads it.
+    let mut ack = [0; 1];
+    let _ = std::io::Read::read_exact(&mut std::io::stdin(), &mut ack);
+}
+
+async fn handle(stream: TcpStream, child: Child) {
+    let mut stream = BufReader::new(stream);
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if stream.read_line(&mut line).await.unwrap() == 0 {
+            return;
         }
-        tokio::spawn(async move {
-            tokio::task::yield_now().await;
-            // /proc/thread-self links to <pid>/task/<tid>
-            let thread = std::fs::read_link("/proc/thread-self").unwrap();
-            println!("CHILD {}", thread.file_name().unwrap().to_string_lossy());
-            // Block inside this poll, so the worker keeps the context OBI published for
-            // this task while the test reads it.
-            let mut ack = [0; 1];
-            let _ = std::io::Read::read_exact(&mut std::io::stdin(), &mut ack);
-        })
-        .await
-        .unwrap();
-    })
-    .await
+        if line == "\r\n" {
+            break;
+        }
+    }
+    let reported = async {
+        tokio::task::yield_now().await;
+        report();
+    };
+    match child {
+        Child::Spawn => tokio::spawn(reported).await,
+        Child::SpawnLocal => tokio::task::spawn_local(reported).await,
+        Child::SpawnBlocking => tokio::task::spawn_blocking(report).await,
+    }
     .unwrap();
 }
 
 fn main() {
+    let child = match std::env::var("OBI_RUST_CHILD").as_deref() {
+        Ok("spawn_local") => Child::SpawnLocal,
+        Ok("spawn_blocking") => Child::SpawnBlocking,
+        _ => Child::Spawn,
+    };
     let mut runtime = if std::env::var_os("OBI_RUST_CURRENT_THREAD").is_some() {
         tokio::runtime::Builder::new_current_thread()
     } else {
@@ -45,5 +64,17 @@ fn main() {
         runtime.worker_threads(2);
         runtime
     };
-    runtime.enable_all().build().unwrap().block_on(serve());
+    let runtime = runtime.enable_all().build().unwrap();
+    if let Child::SpawnLocal = child {
+        // spawn_local needs a caller that runs on the LocalSet.
+        tokio::task::LocalSet::new().block_on(&runtime, async {
+            tokio::task::spawn_local(handle(accept().await, child))
+                .await
+                .unwrap();
+        });
+        return;
+    }
+    runtime.block_on(async {
+        tokio::spawn(handle(accept().await, child)).await.unwrap();
+    });
 }
