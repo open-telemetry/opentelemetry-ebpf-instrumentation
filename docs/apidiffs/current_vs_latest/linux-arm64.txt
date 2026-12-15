@@ -61,6 +61,8 @@ Compatible changes:
   candidate: field RequestAuthority string
 - go.opentelemetry.io/obi/pkg/appolly/app/request: VendorOpenAI.Dimensions: added
   candidate: field Dimensions int
+- go.opentelemetry.io/obi/pkg/appolly/app/svc: (*go.opentelemetry.io/obi/pkg/appolly/app/svc.Attrs).GetPodUID: added
+  candidate: func (*Attrs).GetPodUID() string
 - go.opentelemetry.io/obi/pkg/appolly/app/svc: (*go.opentelemetry.io/obi/pkg/appolly/app/svc.Attrs).SetExplicitNamespace: added
   candidate: func (*Attrs).SetExplicitNamespace(namespace string)
 - go.opentelemetry.io/obi/pkg/appolly/app/svc: Attrs.Exceptions: added
