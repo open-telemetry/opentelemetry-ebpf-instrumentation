@@ -31,7 +31,6 @@ import (
 	"go.opentelemetry.io/obi/pkg/obi"
 	"go.opentelemetry.io/obi/pkg/pipe/msg"
 	"go.opentelemetry.io/obi/pkg/pipe/swarm"
-	"go.opentelemetry.io/obi/pkg/pipe/swarm/swarms"
 	"go.opentelemetry.io/obi/pkg/runtimemetrics"
 )
 
@@ -98,6 +97,9 @@ type traceAttacher struct {
 type executableTracer struct {
 	tracer     *ebpf.ProcessTracer
 	generation uint64
+	// instType is the Instrumentable type last registered for this key. It lets a key whose
+	// last instance vanished without a termination event still emit EventDeleted.
+	instType svc.InstrumentableType
 }
 
 func executableKey(fileInfo *exec.FileInfo) ebpf.ExecutableKey {
@@ -161,7 +163,7 @@ func (ta *traceAttacher) attacherLoop(_ context.Context) (swarm.RunFunc, error) 
 			defer nodeInjections.wait()
 		}
 
-		swarms.ForEachInput(ctx, in, ta.log.Debug, func(instrumentables []Event[ebpf.Instrumentable]) {
+		handleInstrumentables := func(instrumentables []Event[ebpf.Instrumentable]) {
 			// Sampler updates wait for the rest of their batch, so a worker whose master
 			// leaves in the same refresh no longer defers to that master's update.
 			var updates []*ebpf.Instrumentable
@@ -238,7 +240,30 @@ func (ta *traceAttacher) attacherLoop(_ context.Context) (swarm.RunFunc, error) 
 			for _, update := range updates {
 				ta.updateSampler(update)
 			}
-		})
+		}
+
+		// A process can leave processInstances without a termination event reaching the attacher:
+		// it can exit and stay unreaped in state Z (a zombie has no readable /proc/<pid>/exe, and
+		// no process ended event is emitted), or exit between two /proc polls. Without this sweep
+		// the map never empties for that key, no EventDeleted is sent, and the tracer keeps its
+		// uprobes attached - which pins the inode of an executable that has since been unlinked.
+		reconcile := time.NewTicker(pidReconcileInterval)
+		defer reconcile.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				ta.log.Debug("context done, stopping node")
+				return
+			case <-reconcile.C:
+				ta.reconcileStaleInstances(ctx)
+			case instrumentables, ok := <-in:
+				if !ok {
+					ta.log.Debug("input channel closed, stopping node")
+					return
+				}
+				handleInstrumentables(instrumentables)
+			}
+		}
 	}, nil
 }
 
@@ -419,6 +444,7 @@ func (ta *traceAttacher) getTracer(ctx context.Context, ie *ebpf.Instrumentable)
 	ta.existingTracers[key] = executableTracer{
 		tracer:     tracer,
 		generation: ie.ExecutableGeneration,
+		instType:   ie.Type,
 	}
 	if tracer.Type == ebpf.Generic {
 		if ta.reusableTracer != nil {
@@ -525,6 +551,7 @@ func (ta *traceAttacher) reuseTracer(ctx context.Context, tracer *ebpf.ProcessTr
 	ta.existingTracers[executableKey(ie.FileInfo)] = executableTracer{
 		tracer:     tracer,
 		generation: ie.ExecutableGeneration,
+		instType:   ie.Type,
 	}
 	ta.Metrics.InstrumentProcess(ie.FileInfo.ExecutableName())
 
@@ -728,6 +755,59 @@ func (ta *traceAttacher) notifyProcessDeletion(ctx context.Context, ie *ebpf.Ins
 			ta.OutputTracerEvents.SendCtx(ctx, Event[*ebpf.Instrumentable]{Type: EventDeleted, Obj: ie})
 		} else {
 			ta.OutputTracerEvents.SendCtx(ctx, Event[*ebpf.Instrumentable]{Type: EventInstanceDeleted, Obj: ie})
+		}
+	}
+}
+
+// pidReconcileInterval is how often the attacher checks that the tracked PIDs still run their
+// executable.
+const pidReconcileInterval = 30 * time.Second
+
+// pidRuns reports whether pid is alive and still executes the file named by key. A zombie has
+// no readable /proc/<pid>/exe, and a reused PID points at another executable: both mean the
+// instance is gone.
+func pidRuns(pid app.PID, key ebpf.ExecutableKey) bool {
+	dev, ino, err := FindINodeForPID(pid)
+	return err == nil && dev == key.Dev && ino == key.Ino
+}
+
+// reconcileStaleInstances drops the PIDs whose process no longer runs the tracked executable,
+// and releases the tracer when that leaves no instance of the executable behind.
+func (ta *traceAttacher) reconcileStaleInstances(ctx context.Context) {
+	for key, instances := range ta.processInstances {
+		for pid, stale := range instances {
+			if pidRuns(pid, key) {
+				continue
+			}
+			ta.processInstances.Delete(key, pid)
+			remaining := len(ta.processInstances[key])
+			ta.log.Debug("dropping instance whose process is gone",
+				"pid", pid, "ino", key.Ino, "remaining", remaining)
+
+			existing, hasTracer := ta.existingTracers[key]
+			if hasTracer && stale != nil {
+				existing.tracer.BlockPIDLifecycle(pid, stale.Ns(), stale)
+				for _, ct := range ta.commonTracers {
+					blockPIDLifecycle(ct, pid, stale.Ns(), stale)
+				}
+				if pid == stale.Pid() {
+					ta.Metrics.UninstrumentProcess(stale.ExecutableName())
+				}
+			}
+			if remaining > 0 || !hasTracer {
+				continue
+			}
+			delete(ta.existingTracers, key)
+			if stale == nil {
+				continue
+			}
+			ie := &ebpf.Instrumentable{
+				Type:                 existing.instType,
+				FileInfo:             stale,
+				Tracer:               existing.tracer,
+				ExecutableGeneration: existing.generation,
+			}
+			ta.OutputTracerEvents.SendCtx(ctx, Event[*ebpf.Instrumentable]{Type: EventDeleted, Obj: ie})
 		}
 	}
 }
