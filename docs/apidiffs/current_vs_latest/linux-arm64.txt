@@ -465,6 +465,8 @@ Compatible changes:
   candidate: field DstNamesPerSource int
 - go.opentelemetry.io/obi/pkg/export/otel/metric: WithExemplarFilter: added
   candidate: func WithExemplarFilter(filter go.opentelemetry.io/obi/pkg/export/otel/metric/components/exemplar.Filter) Option
+- go.opentelemetry.io/obi/pkg/export/otel/metric: WithoutSpanContext: added
+  candidate: func WithoutSpanContext() Option
 - go.opentelemetry.io/obi/pkg/export/otel/metric/components/exemplar: AlwaysOffFilter: added
   candidate: func AlwaysOffFilter(_ context.Context) bool
 - go.opentelemetry.io/obi/pkg/export/otel/otelcfg: (*go.opentelemetry.io/obi/pkg/export/otel/otelcfg.MetricsConfig).GetExemplarFilter: added
