@@ -58,6 +58,8 @@ type informersConfig struct {
 	kubeClient kubernetes.Interface
 
 	localInstance bool
+
+	podMetaFilter func(*informer.ObjectMeta)
 }
 
 type InformerOption func(*informersConfig)
@@ -95,6 +97,13 @@ func LocalInstance() InformerOption {
 func RestrictNode(nodeName string) InformerOption {
 	return func(c *informersConfig) {
 		c.restrictNode = nodeName
+	}
+}
+
+// WithPodMetaFilter sets a function that can trim the metadata of each Pod before the informer stores it.
+func WithPodMetaFilter(filter func(*informer.ObjectMeta)) InformerOption {
+	return func(c *informersConfig) {
+		c.podMetaFilter = filter
 	}
 }
 
@@ -369,7 +378,7 @@ func (inf *Informers) podToIndexableEntity(pod *v1.Pod) (any, error) {
 	}
 
 	startTime := pod.GetCreationTimestamp().String()
-	return &indexableEntity{
+	entity := &indexableEntity{
 		ObjectMeta: minimalIndex(&pod.ObjectMeta),
 		EncodedMeta: &informer.ObjectMeta{
 			Name:        pod.Name,
@@ -390,7 +399,11 @@ func (inf *Informers) podToIndexableEntity(pod *v1.Pod) (any, error) {
 			},
 			StatusTimeEpoch: objLastUpdateTime(&pod.ObjectMeta, pod.Status.Conditions, nil),
 		},
-	}, nil
+	}
+	if inf.config.podMetaFilter != nil {
+		inf.config.podMetaFilter(entity.EncodedMeta)
+	}
+	return entity, nil
 }
 
 func nodeToIndexableEntity(node *v1.Node) (any, error) {

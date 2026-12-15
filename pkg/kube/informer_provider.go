@@ -22,6 +22,7 @@ import (
 
 	"go.opentelemetry.io/obi/pkg/export/imetrics"
 	"go.opentelemetry.io/obi/pkg/kube/kubecache"
+	"go.opentelemetry.io/obi/pkg/kube/kubecache/informer"
 	"go.opentelemetry.io/obi/pkg/kube/kubecache/meta"
 	"go.opentelemetry.io/obi/pkg/kube/kubeflags"
 )
@@ -294,6 +295,7 @@ func (mp *MetadataProvider) initLocalInformers(ctx context.Context) (*meta.Infor
 		meta.WaitForCacheSync(),
 		meta.LocalInstance(),
 		meta.WithCacheSyncTimeout(mp.cfg.SyncTimeout),
+		meta.WithPodMetaFilter(mp.remotePodAnnotationsFilter(ctx)),
 	)
 	if mp.cfg.RestrictLocalNode {
 		localNode, err := mp.CurrentNodeName(ctx)
@@ -314,9 +316,48 @@ func (mp *MetadataProvider) initRemoteInformerCacheClient(ctx context.Context) *
 		BaseNotifier:             meta.NewBaseNotifier(klog()),
 		syncTimeout:              mp.cfg.SyncTimeout,
 		reconnectInitialInterval: mp.cfg.ReconnectInitialInterval,
+		podMetaFilter:            mp.remotePodAnnotationsFilter(ctx),
 	}
 	client.Start(ctx)
 	return client
+}
+
+// remotePodAnnotationsFilter returns a function that drops, from Pods on other nodes, the annotations
+// that OBI never reads, or nil when every annotation must be kept.
+// Pods on the local node keep all their annotations: discovery selectors only match local processes,
+// and they can be refreshed at runtime with any annotation name. A service name template can read any
+// annotation of any Pod.
+func (mp *MetadataProvider) remotePodAnnotationsFilter(ctx context.Context) func(*informer.ObjectMeta) {
+	if mp.cfg.ServiceNameTemplate != nil {
+		return nil
+	}
+	localNode, err := mp.CurrentNodeName(ctx)
+	if err != nil || localNode == "" {
+		klog().Debug("can't get the local node name. Keeping the annotations of all Pods", "error", err)
+		return nil
+	}
+	return func(om *informer.ObjectMeta) {
+		stripRemotePodAnnotations(om, localNode)
+	}
+}
+
+// stripRemotePodAnnotations replaces the annotations map instead of deleting from it,
+// because a Go map never releases the memory of its deleted entries.
+func stripRemotePodAnnotations(om *informer.ObjectMeta, localNode string) {
+	if om.Pod == nil || om.Pod.NodeName == localNode {
+		return
+	}
+	var kept map[string]string
+	for name, value := range om.Annotations {
+		if !strings.HasPrefix(name, ResourceAttributesPrefix) {
+			continue
+		}
+		if kept == nil {
+			kept = map[string]string{}
+		}
+		kept[name] = value
+	}
+	om.Annotations = kept
 }
 
 func loadKubeConfig(kubeConfigPath string) (*rest.Config, error) {
