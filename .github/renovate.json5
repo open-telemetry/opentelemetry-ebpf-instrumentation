@@ -80,16 +80,12 @@
       "versioningTemplate": "regex:^(?:(?<compatibility>.+?)-)?v?(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
     },
     {
-      // internal/test/integration/components/weaver/service.yml is a Compose
-      // service fragment, but its filename doesn't match the docker-compose
-      // manager's compose*.yml pattern, and the kind weaver manifests
-      // (k8s/manifests/08-weaver*.yml) match no manager at all, so their
-      // digest-pinned images would otherwise never be updated (both silently
-      // lagged behind the other weaver pins). Track them with the same generic
-      // image-ref shape used for the Go files above.
+      // The Compose fragment and Kind manifests below aren't discovered by
+      // the built-in managers. Track their digest pins like those in Go files.
       "customType": "regex",
       "managerFilePatterns": [
         "/^internal\\/test\\/integration\\/components\\/weaver\\/service\\.yml$/",
+        "/^internal\\/test\\/integration\\/k8s\\/manifests\\/05-uninstrumented-few-services\\.yml$/",
         "/^internal\\/test\\/integration\\/k8s\\/manifests\\/08-weaver[^/]*\\.yml$/"
       ],
       "matchStrings": [

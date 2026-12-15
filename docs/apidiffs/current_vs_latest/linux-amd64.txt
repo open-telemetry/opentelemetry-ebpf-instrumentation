@@ -109,8 +109,6 @@ Compatible changes:
   candidate: func (*RegexSelector).GetJobTracesConfig() *JobTracesConfig
 - go.opentelemetry.io/obi/pkg/appolly/services: (*go.opentelemetry.io/obi/pkg/appolly/services.SamplerConfig).TraceIDRatio: added
   candidate: func (*SamplerConfig).TraceIDRatio() (ratio float64, parentBased bool)
-- go.opentelemetry.io/obi/pkg/appolly/services: CompileGlob: added
-  candidate: func CompileGlob(pattern string) (GlobAttr, error)
 - go.opentelemetry.io/obi/pkg/appolly/services: CriteriaUpdate: added
   candidate: type CriteriaUpdate struct{Context context.Context; Include []Selector; Exclude []Selector; SamplerConfig *SamplerConfig; result chan error}
 - go.opentelemetry.io/obi/pkg/appolly/services: CriteriaUpdates: added
@@ -540,11 +538,9 @@ Compatible changes:
 - go.opentelemetry.io/obi/pkg/kube/kubecache/informer: PodInfo.HostNetwork: added
   candidate: field HostNetwork bool
 - go.opentelemetry.io/obi/pkg/metadata: CloudMetadataConfig: added
-  candidate: type CloudMetadataConfig struct{DetectionEnabled bool "yaml:\"-\" env:\"-\""; ClusterName string "yaml:\"cluster_name\" env:\"OTEL_EBPF_CLUSTER_NAME\""; Region string "yaml:\"region\" env:\"OTEL_EBPF_CLOUD_REGION\""; RefreshInterval time.Duration "yaml:\"refresh_interval\" env:\"OTEL_EBPF_CLOUD_META_REFRESH_INTERVAL\" validate:\"gt=0\""; Route53 Route53MetadataConfig "yaml:\"route53\""}
-- go.opentelemetry.io/obi/pkg/metadata: MetadataProvider: added
-  candidate: type MetadataProvider struct{K8sInformer *go.opentelemetry.io/obi/pkg/kube.MetadataProvider; CloudMetadata CloudMetadataConfig}
-- go.opentelemetry.io/obi/pkg/metadata: NewNodeMetaWithMetadataProvider: added
-  candidate: func NewNodeMetaWithMetadataProvider(ctx context.Context, overrideHost string, provider *MetadataProvider, retryCfg RetryConfig) NodeMeta
+  candidate: type CloudMetadataConfig struct{ClusterName string "yaml:\"cluster_name\" env:\"OTEL_EBPF_CLUSTER_NAME\""; Region string "yaml:\"region\" env:\"OTEL_EBPF_CLOUD_REGION\""; RefreshInterval time.Duration "yaml:\"refresh_interval\" env:\"OTEL_EBPF_CLOUD_META_REFRESH_INTERVAL\" validate:\"gt=0\""; Route53 Route53MetadataConfig "yaml:\"route53\""}
+- go.opentelemetry.io/obi/pkg/metadata: NewNodeMetaWithDetectors: added
+  candidate: func NewNodeMetaWithDetectors(ctx context.Context, overrideHost string, kubeInformer *go.opentelemetry.io/obi/pkg/kube.MetadataProvider, detectors ResourceDetectors, retryCfg RetryConfig) NodeMeta
 - go.opentelemetry.io/obi/pkg/metadata: NewProcessResourceDetectorWithConfig: added
   candidate: func NewProcessResourceDetectorWithConfig(cfg *go.opentelemetry.io/obi/pkg/appolly/services.DiscoveryConfig) *ProcessResourceDetector
 - go.opentelemetry.io/obi/pkg/metadata: NodeMeta.AzureInstanceID: added
@@ -553,8 +549,24 @@ Compatible changes:
   candidate: field EC2VPCID string
 - go.opentelemetry.io/obi/pkg/metadata: NodeMeta.GCEInstanceID: added
   candidate: field GCEInstanceID string
+- go.opentelemetry.io/obi/pkg/metadata: NodeMeta.KubernetesClusterName: added
+  candidate: field KubernetesClusterName string
+- go.opentelemetry.io/obi/pkg/metadata: ResourceDetector: added
+  candidate: type ResourceDetector string
+- go.opentelemetry.io/obi/pkg/metadata: ResourceDetectorAzureVM: added
+  candidate: const ResourceDetectorAzureVM ResourceDetector = "azure.vm"
+- go.opentelemetry.io/obi/pkg/metadata: ResourceDetectorEC2: added
+  candidate: const ResourceDetectorEC2 ResourceDetector = "aws.ec2"
+- go.opentelemetry.io/obi/pkg/metadata: ResourceDetectorECS: added
+  candidate: const ResourceDetectorECS ResourceDetector = "aws.ecs"
+- go.opentelemetry.io/obi/pkg/metadata: ResourceDetectorGCP: added
+  candidate: const ResourceDetectorGCP ResourceDetector = "gcp"
+- go.opentelemetry.io/obi/pkg/metadata: ResourceDetectors: added
+  candidate: type ResourceDetectors []ResourceDetector
 - go.opentelemetry.io/obi/pkg/metadata: Route53MetadataConfig: added
   candidate: type Route53MetadataConfig struct{RefreshInterval time.Duration "yaml:\"refresh_interval\" env:\"OTEL_EBPF_NAME_RESOLVER_ROUTE53_REFRESH_INTERVAL\" validate:\"gt=0\""; HostedZoneIDs []string "yaml:\"hosted_zone_ids\" env:\"OTEL_EBPF_NAME_RESOLVER_ROUTE53_HOSTED_ZONE_IDS\" envSeparator:\",\""; DiscoverHostedZones bool "yaml:\"-\" env:\"-\" json:\"-\""}
+- go.opentelemetry.io/obi/pkg/metadata: ValidateResourceDetector: added
+  candidate: func ValidateResourceDetector(name string) error
 - go.opentelemetry.io/obi/pkg/metadata/peer: package added
   candidate: package go.opentelemetry.io/obi/pkg/metadata/peer
 - go.opentelemetry.io/obi/pkg/metadata/peer/metadatapb: package added
@@ -581,6 +593,8 @@ Compatible changes:
   candidate: field Logs go.opentelemetry.io/obi/pkg/export/otel/otelcfg.LogsConfig
 - go.opentelemetry.io/obi/pkg/obi: Config.PeerMetadata: added
   candidate: field PeerMetadata go.opentelemetry.io/obi/pkg/metadata/peer.MetadataConfig
+- go.opentelemetry.io/obi/pkg/obi: Config.ResourceDetectors: added
+  candidate: field ResourceDetectors go.opentelemetry.io/obi/pkg/metadata.ResourceDetectors
 - go.opentelemetry.io/obi/pkg/obi: Config.Rust: added
   candidate: field Rust RustConfig
 - go.opentelemetry.io/obi/pkg/obi: NetworkConfig.DeduperFollowNAT: added
@@ -607,26 +621,26 @@ Compatible changes:
   candidate: func DoHTTPGetWithClient(t github.com/stretchr/testify/require.TestingT, httpClient *net/http.Client, path string, status int)
 - go.opentelemetry.io/obi/pkg/transform: AzureNameResolverConfig: added
   candidate: type AzureNameResolverConfig struct{SubscriptionID string; ResourceGroup string}
-- go.opentelemetry.io/obi/pkg/transform: CloudMetadataConfig.DetectionEnabled: added
-  candidate: field DetectionEnabled bool
 - go.opentelemetry.io/obi/pkg/transform: CloudMetadataRefreshersWithConfig: added
   candidate: func CloudMetadataRefreshersWithConfig(ctx context.Context, nodeMeta *go.opentelemetry.io/obi/pkg/metadata.NodeMeta, cfg *NameResolverConfig, cloudCfg CloudMetadataConfig) []go.opentelemetry.io/obi/pkg/cloud.MetadataRefresher
 - go.opentelemetry.io/obi/pkg/transform: CloudProcessEventDecoratorProviderWithConfig: added
   candidate: func CloudProcessEventDecoratorProviderWithConfig(ctxInfo *go.opentelemetry.io/obi/pkg/pipe/global.ContextInfo, cfg *NameResolverConfig, input *go.opentelemetry.io/obi/pkg/pipe/msg.Queue[go.opentelemetry.io/obi/pkg/appolly/discover/exec.ProcessEvent], output *go.opentelemetry.io/obi/pkg/pipe/msg.Queue[go.opentelemetry.io/obi/pkg/appolly/discover/exec.ProcessEvent]) go.opentelemetry.io/obi/pkg/pipe/swarm.InstanceFunc
 - go.opentelemetry.io/obi/pkg/transform: GCENameResolverConfig: added
   candidate: type GCENameResolverConfig struct{ProjectID string "yaml:\"project_id\""; Zone string "yaml:\"zone\""; Endpoint string "yaml:\"endpoint\""}
-- go.opentelemetry.io/obi/pkg/transform: KubeClusterNameWithMetadataProvider: added
-  candidate: func KubeClusterNameWithMetadataProvider(ctx context.Context, cfg *KubernetesDecorator, provider *go.opentelemetry.io/obi/pkg/metadata.MetadataProvider) string
-- go.opentelemetry.io/obi/pkg/transform: KubeDecoratorProviderWithMetadataProvider: added
-  candidate: func KubeDecoratorProviderWithMetadataProvider(provider *go.opentelemetry.io/obi/pkg/metadata.MetadataProvider, cfg *KubernetesDecorator, input *go.opentelemetry.io/obi/pkg/pipe/msg.Queue[[]go.opentelemetry.io/obi/pkg/appolly/app/request.Span], output *go.opentelemetry.io/obi/pkg/pipe/msg.Queue[[]go.opentelemetry.io/obi/pkg/appolly/app/request.Span]) go.opentelemetry.io/obi/pkg/pipe/swarm.InstanceFunc
-- go.opentelemetry.io/obi/pkg/transform: KubeProcessEventDecoratorProviderWithMetadataProvider: added
-  candidate: func KubeProcessEventDecoratorProviderWithMetadataProvider(provider *go.opentelemetry.io/obi/pkg/metadata.MetadataProvider, cfg *KubernetesDecorator, input *go.opentelemetry.io/obi/pkg/pipe/msg.Queue[go.opentelemetry.io/obi/pkg/appolly/discover/exec.ProcessEvent], output *go.opentelemetry.io/obi/pkg/pipe/msg.Queue[go.opentelemetry.io/obi/pkg/appolly/discover/exec.ProcessEvent]) go.opentelemetry.io/obi/pkg/pipe/swarm.InstanceFunc
+- go.opentelemetry.io/obi/pkg/transform: KubeClusterNameWithDetectors: added
+  candidate: func KubeClusterNameWithDetectors(ctx context.Context, cfg *KubernetesDecorator, ctxInfo *go.opentelemetry.io/obi/pkg/pipe/global.ContextInfo, detectors go.opentelemetry.io/obi/pkg/metadata.ResourceDetectors) string
+- go.opentelemetry.io/obi/pkg/transform: KubeDecoratorProviderWithDetectors: added
+  candidate: func KubeDecoratorProviderWithDetectors(ctxInfo *go.opentelemetry.io/obi/pkg/pipe/global.ContextInfo, cfg *KubernetesDecorator, detectors go.opentelemetry.io/obi/pkg/metadata.ResourceDetectors, input *go.opentelemetry.io/obi/pkg/pipe/msg.Queue[[]go.opentelemetry.io/obi/pkg/appolly/app/request.Span], output *go.opentelemetry.io/obi/pkg/pipe/msg.Queue[[]go.opentelemetry.io/obi/pkg/appolly/app/request.Span]) go.opentelemetry.io/obi/pkg/pipe/swarm.InstanceFunc
+- go.opentelemetry.io/obi/pkg/transform: KubeProcessEventDecoratorProviderWithDetectors: added
+  candidate: func KubeProcessEventDecoratorProviderWithDetectors(ctxInfo *go.opentelemetry.io/obi/pkg/pipe/global.ContextInfo, cfg *KubernetesDecorator, detectors go.opentelemetry.io/obi/pkg/metadata.ResourceDetectors, input *go.opentelemetry.io/obi/pkg/pipe/msg.Queue[go.opentelemetry.io/obi/pkg/appolly/discover/exec.ProcessEvent], output *go.opentelemetry.io/obi/pkg/pipe/msg.Queue[go.opentelemetry.io/obi/pkg/appolly/discover/exec.ProcessEvent]) go.opentelemetry.io/obi/pkg/pipe/swarm.InstanceFunc
 - go.opentelemetry.io/obi/pkg/transform: KubernetesDecorator.MetaCacheTLS: added
   candidate: field MetaCacheTLS go.opentelemetry.io/obi/pkg/kube/kubecache.ClientTLSConfig
 - go.opentelemetry.io/obi/pkg/transform: NameResolverConfig.Azure: added
   candidate: field Azure AzureNameResolverConfig
 - go.opentelemetry.io/obi/pkg/transform: NameResolverConfig.GCE: added
   candidate: field GCE GCENameResolverConfig
+- go.opentelemetry.io/obi/pkg/transform: NameResolverConfig.UseV2CloudSources: added
+  candidate: field UseV2CloudSources bool
 - go.opentelemetry.io/obi/pkg/transform: PeerMetadataProvider: added
   candidate: func PeerMetadataProvider(ctxInfo *go.opentelemetry.io/obi/pkg/pipe/global.ContextInfo, cfg go.opentelemetry.io/obi/pkg/metadata/peer.MetadataConfig, instance go.opentelemetry.io/obi/pkg/config.InstanceIDConfig, serviceGraphEnabled bool, metricProtocols *go.opentelemetry.io/obi/pkg/export/instrumentations.InstrumentationSelection, processEvents *go.opentelemetry.io/obi/pkg/pipe/msg.Queue[go.opentelemetry.io/obi/pkg/appolly/discover/exec.ProcessEvent], input *go.opentelemetry.io/obi/pkg/pipe/msg.Queue[[]go.opentelemetry.io/obi/pkg/appolly/app/request.Span], output *go.opentelemetry.io/obi/pkg/pipe/msg.Queue[[]go.opentelemetry.io/obi/pkg/appolly/app/request.Span]) go.opentelemetry.io/obi/pkg/pipe/swarm.InstanceFunc
 - go.opentelemetry.io/obi/pkg/transform: ResolverAzure: added
@@ -641,27 +655,6 @@ Compatible changes:
   candidate: const SourceGCE Source = "gce"
 
 Incompatible changes:
-- go.opentelemetry.io/obi/pkg/appolly/services: (*go.opentelemetry.io/obi/pkg/appolly/services.ExportModes).UnmarshalYAML: changed from func(*gopkg.in/yaml.v3.Node) error to func(func(interface{}) error) error
-  released: func (*ExportModes).UnmarshalYAML(value *gopkg.in/yaml.v3.Node) error
-  candidate: func (*ExportModes).UnmarshalYAML(unmarshal func(any) error) error
-- go.opentelemetry.io/obi/pkg/appolly/services: (*go.opentelemetry.io/obi/pkg/appolly/services.GlobAttr).UnmarshalYAML: changed from func(*gopkg.in/yaml.v3.Node) error to func(func(interface{}) error) error
-  released: func (*GlobAttr).UnmarshalYAML(value *gopkg.in/yaml.v3.Node) error
-  candidate: func (*GlobAttr).UnmarshalYAML(unmarshal func(any) error) error
-- go.opentelemetry.io/obi/pkg/appolly/services: (*go.opentelemetry.io/obi/pkg/appolly/services.IntEnum).UnmarshalYAML: changed from func(*gopkg.in/yaml.v3.Node) error to func(func(interface{}) error) error
-  released: func (*IntEnum).UnmarshalYAML(value *gopkg.in/yaml.v3.Node) error
-  candidate: func (*IntEnum).UnmarshalYAML(unmarshal func(any) error) error
-- go.opentelemetry.io/obi/pkg/appolly/services: (*go.opentelemetry.io/obi/pkg/appolly/services.RegexpAttr).UnmarshalYAML: changed from func(*gopkg.in/yaml.v3.Node) error to func(func(interface{}) error) error
-  released: func (*RegexpAttr).UnmarshalYAML(value *gopkg.in/yaml.v3.Node) error
-  candidate: func (*RegexpAttr).UnmarshalYAML(unmarshal func(any) error) error
-- go.opentelemetry.io/obi/pkg/config: (*go.opentelemetry.io/obi/pkg/config.HTTPParsingMatch).UnmarshalYAML: changed from func(*gopkg.in/yaml.v3.Node) error to func(func(interface{}) error) error
-  released: func (*HTTPParsingMatch).UnmarshalYAML(value *gopkg.in/yaml.v3.Node) error
-  candidate: func (*HTTPParsingMatch).UnmarshalYAML(unmarshal func(any) error) error
-- go.opentelemetry.io/obi/pkg/export: (*go.opentelemetry.io/obi/pkg/export.Features).UnmarshalYAML: changed from func(*gopkg.in/yaml.v3.Node) error to func(func(interface{}) error) error
-  released: func (*Features).UnmarshalYAML(value *gopkg.in/yaml.v3.Node) error
-  candidate: func (*Features).UnmarshalYAML(unmarshal func(any) error) error
-- go.opentelemetry.io/obi/pkg/internal/pipe/cidr: (*go.opentelemetry.io/obi/pkg/internal/pipe/cidr.Definitions).UnmarshalYAML: changed from func(*gopkg.in/yaml.v3.Node) error to func(func(interface{}) error) error
-  released: func (*Definitions).UnmarshalYAML(value *gopkg.in/yaml.v3.Node) error
-  candidate: func (*Definitions).UnmarshalYAML(unmarshal func(any) error) error
 - go.opentelemetry.io/obi/pkg/internal/statsolly/ebpf: TCPIo.Bytes: changed from uint32 to uint64
   released: field Bytes uint32
   candidate: field Bytes uint64

@@ -98,9 +98,9 @@ func TestECSNodeFetcherCancellation(t *testing.T) {
 }
 
 func TestNodeMetaCloudDefaults(t *testing.T) {
-	first := otelNodeFetcher(ClusterEC2, resource.StringDetector(semconv.SchemaURL, semconv.CloudRegionKey, func() (string, error) { return "ec2-region", nil }))
-	second := otelNodeFetcher(ClusterECS, resource.StringDetector(semconv.SchemaURL, semconv.AWSECSClusterARNKey, func() (string, error) { return "ecs-cluster", nil }))
-	third := otelNodeFetcher(ClusterECS, resource.StringDetector(semconv.SchemaURL, semconv.CloudRegionKey, func() (string, error) { return "ecs-region", nil }))
+	first := otelNodeFetcher(ClusterEC2, resource.StringDetector(semconv.SchemaURL, semconv.CloudRegionKey, func() (string, error) { return "ec2-region", nil }), false)
+	second := otelNodeFetcher(ClusterECS, resource.StringDetector(semconv.SchemaURL, semconv.AWSECSClusterARNKey, func() (string, error) { return "ecs-cluster", nil }), false)
+	third := otelNodeFetcher(ClusterECS, resource.StringDetector(semconv.SchemaURL, semconv.CloudRegionKey, func() (string, error) { return "ecs-region", nil }), false)
 	got := fetchEntries(t.Context(), DefaultRetryConfig, first, second, third, func(context.Context) (NodeMeta, error) { return NodeMeta{HostID: "override"}, nil })
 	assert.Equal(t, "ecs-cluster", got.Cluster)
 	assert.Equal(t, "ecs-region", got.Region)
@@ -130,11 +130,9 @@ func TestNewNodeMetaECS(t *testing.T) {
 			},
 		},
 		{
-			name: "metadata provider",
+			name: "automatic detectors",
 			get: func(ctx context.Context) NodeMeta {
-				return NewNodeMetaWithMetadataProvider(ctx, "host-override", &MetadataProvider{
-					CloudMetadata: CloudMetadataConfig{DetectionEnabled: true},
-				}, DefaultRetryConfig)
+				return NewNodeMetaWithDetectors(ctx, "host-override", nil, nil, DefaultRetryConfig)
 			},
 		},
 	} {
@@ -162,9 +160,7 @@ func TestNewNodeMetaECSDetectionDisabled(t *testing.T) {
 	t.Setenv("ECS_CONTAINER_METADATA_URI_V4", server.URL)
 	t.Setenv("ECS_CONTAINER_METADATA_URI", "")
 
-	got := NewNodeMetaWithMetadataProvider(t.Context(), "host-override", &MetadataProvider{
-		CloudMetadata: CloudMetadataConfig{DetectionEnabled: false},
-	}, DefaultRetryConfig)
+	got := NewNodeMetaWithDetectors(t.Context(), "host-override", nil, ResourceDetectors{}, DefaultRetryConfig)
 
 	assert.Zero(t, requests.Load())
 	assert.Equal(t, "host-override", got.HostID)

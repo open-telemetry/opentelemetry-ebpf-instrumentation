@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gobwas/glob"
 	"go.yaml.in/yaml/v3"
 
+	glob "go.opentelemetry.io/obi/internal/third_party/legacyglob"
 	"go.opentelemetry.io/obi/pkg/obi"
 )
 
@@ -186,7 +186,7 @@ func mustKeepLanguageDetectionSkipsOutOfCaptureRules(cur map[string]any, ex map[
 			continue
 		}
 		globs := toStringSlice(process["exe_path_glob"])
-		compiledGlobs := make([]*glob.Pattern, 0, len(globs))
+		compiledGlobs := make([]glob.Glob, 0, len(globs))
 		for _, pattern := range globs {
 			compiled, err := glob.Compile(pattern)
 			if err != nil {

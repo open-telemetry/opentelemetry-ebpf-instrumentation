@@ -8,11 +8,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
-
-	"github.com/gobwas/glob/syntax"
 
 	"go.opentelemetry.io/obi/internal/config/schema"
+	"go.opentelemetry.io/obi/internal/third_party/legacyglob/syntax"
+	"go.opentelemetry.io/obi/internal/third_party/legacyglob/syntax/ast"
 	"go.opentelemetry.io/obi/pkg/appolly/discover"
 	"go.opentelemetry.io/obi/pkg/appolly/services"
 	"go.opentelemetry.io/obi/pkg/export/instrumentations"
@@ -630,37 +629,25 @@ func globList(value services.GlobAttr) []string {
 	if raw == "" {
 		return nil
 	}
-	// Only a pattern made of a single `{a,b,...}` group of plain literals is
-	// split into its alternatives; anything else is kept as a single glob.
-	tree := syntax.NewLexer(raw)
-	if tree.Next().Type != syntax.TermsOpen {
+	tree, err := syntax.Parse(raw)
+	if err != nil || len(tree.Children) != 1 || tree.Children[0].Kind != ast.KindAnyOf {
 		return []string{raw}
 	}
 
-	var alternatives []string
-	for {
-		token := tree.Next()
-		if token.Type != syntax.Text || strings.IndexFunc(token.Data, isGlobSpecial) != -1 {
+	alternatives := make([]string, 0, len(tree.Children[0].Children))
+	for _, alternative := range tree.Children[0].Children {
+		if alternative.Kind != ast.KindPattern || len(alternative.Children) != 1 || alternative.Children[0].Kind != ast.KindText {
 			return []string{raw}
 		}
-		alternatives = append(alternatives, token.Data)
-
-		switch tree.Next().Type {
-		case syntax.TermSeparator:
-			continue
-		case syntax.TermsClose:
-			if tree.Next().Type != syntax.EOF {
+		text := alternative.Children[0].Value.(ast.Text).Text
+		for i := 0; i < len(text); i++ {
+			if syntax.Special(text[i]) {
 				return []string{raw}
 			}
-			return alternatives
-		default:
-			return []string{raw}
 		}
+		alternatives = append(alternatives, text)
 	}
-}
-
-func isGlobSpecial(r rune) bool {
-	return r < utf8.RuneSelf && syntax.IsSpecial(byte(r))
+	return alternatives
 }
 
 func globRuleMatchAsRegex(match schema.RuleMatch) schema.RuleMatch {
@@ -702,53 +689,59 @@ func globPatternsRegex(patterns []string) string {
 
 	converted := make([]string, 0, len(patterns))
 	for _, pattern := range patterns {
+		tree, err := syntax.Parse(pattern)
+		if err != nil {
+			panic("validated glob could not be parsed: " + err.Error())
+		}
 		var expression strings.Builder
-		writeGlobNodeRegex(&expression, syntax.NewLexer(pattern))
+		writeGlobNodeRegex(&expression, tree)
 		converted = append(converted, expression.String())
 	}
 	return `(?s)^(?:` + strings.Join(converted, "|") + `)$`
 }
 
-func writeGlobNodeRegex(expression *strings.Builder, tree *syntax.Lexer) {
-	inRange := false
-	for {
-		token := tree.Next()
-		switch token.Type {
-		case syntax.EOF:
-			return
-		case syntax.Error:
-			panic("validated glob could not be parsed: " + token.Data)
-		case syntax.Text:
-			if inRange {
-				writeRegexClass(expression, []rune(token.Data))
-			} else {
-				expression.WriteString(regexp.QuoteMeta(token.Data))
-			}
-		case syntax.Any, syntax.Super:
-			expression.WriteString(".*")
-		case syntax.Single:
-			expression.WriteByte('.')
-		case syntax.RangeOpen:
-			inRange = true
-			expression.WriteByte('[')
-		case syntax.Not:
-			expression.WriteByte('^')
-		case syntax.RangeLo, syntax.RangeHi:
-			writeRegexClass(expression, []rune(token.Data))
-		case syntax.RangeBetween:
-			expression.WriteByte('-')
-		case syntax.RangeClose:
-			inRange = false
-			expression.WriteByte(']')
-		case syntax.TermsOpen:
-			expression.WriteString("(?:")
-		case syntax.TermSeparator:
-			expression.WriteByte('|')
-		case syntax.TermsClose:
-			expression.WriteByte(')')
-		default:
-			panic("unsupported glob syntax token: " + token.Type.String())
+func writeGlobNodeRegex(expression *strings.Builder, node *ast.Node) {
+	switch node.Kind {
+	case ast.KindNothing:
+	case ast.KindPattern:
+		for _, child := range node.Children {
+			writeGlobNodeRegex(expression, child)
 		}
+	case ast.KindList:
+		list := node.Value.(ast.List)
+		expression.WriteByte('[')
+		if list.Not {
+			expression.WriteByte('^')
+		}
+		writeRegexClass(expression, []rune(list.Chars))
+		expression.WriteByte(']')
+	case ast.KindRange:
+		rangeValue := node.Value.(ast.Range)
+		expression.WriteByte('[')
+		if rangeValue.Not {
+			expression.WriteByte('^')
+		}
+		writeRegexClass(expression, []rune{rangeValue.Lo})
+		expression.WriteByte('-')
+		writeRegexClass(expression, []rune{rangeValue.Hi})
+		expression.WriteByte(']')
+	case ast.KindText:
+		expression.WriteString(regexp.QuoteMeta(node.Value.(ast.Text).Text))
+	case ast.KindAny, ast.KindSuper:
+		expression.WriteString(".*")
+	case ast.KindSingle:
+		expression.WriteByte('.')
+	case ast.KindAnyOf:
+		expression.WriteString("(?:")
+		for i, child := range node.Children {
+			if i > 0 {
+				expression.WriteByte('|')
+			}
+			writeGlobNodeRegex(expression, child)
+		}
+		expression.WriteByte(')')
+	default:
+		panic("unsupported glob syntax node")
 	}
 }
 

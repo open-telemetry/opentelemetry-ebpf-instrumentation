@@ -6,6 +6,9 @@ issues:
   max-same-issues: 0
 
 formatters:
+  exclusions:
+    paths:
+      - ^internal/third_party/legacyglob/
   enable:
     - gci
     - gofumpt
@@ -28,6 +31,8 @@ linters:
   exclusions:
     paths:
       - ^configs
+      # Preserve imported glob v0.2.3 code and tests; see its README.
+      - ^internal/third_party/legacyglob/
       # this is temporarily imported code that does not rely on us
       - ^pkg/export/otel/metric
     presets:

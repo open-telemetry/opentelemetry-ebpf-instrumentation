@@ -48,9 +48,9 @@ func TestKubeDecoratorProviderCompatibility(t *testing.T) {
 			},
 		},
 		{
-			name: "metadata provider",
+			name: "explicit detectors",
 			provider: func(informer *kube.MetadataProvider, input, output *msg.Queue[[]request.Span]) swarm.InstanceFunc {
-				return KubeDecoratorProviderWithMetadataProvider(&metadata.MetadataProvider{K8sInformer: informer}, &KubernetesDecorator{}, input, output)
+				return KubeDecoratorProviderWithDetectors(&global.ContextInfo{K8sInformer: informer}, &KubernetesDecorator{}, metadata.ResourceDetectors{}, input, output)
 			},
 		},
 	}
@@ -102,9 +102,9 @@ func TestKubeProcessEventDecoratorProviderCompatibility(t *testing.T) {
 			},
 		},
 		{
-			name: "metadata provider",
+			name: "explicit detectors",
 			provider: func(informer *kube.MetadataProvider, input, output *msg.Queue[exec.ProcessEvent]) swarm.InstanceFunc {
-				return KubeProcessEventDecoratorProviderWithMetadataProvider(&metadata.MetadataProvider{K8sInformer: informer}, &KubernetesDecorator{}, input, output)
+				return KubeProcessEventDecoratorProviderWithDetectors(&global.ContextInfo{K8sInformer: informer}, &KubernetesDecorator{}, metadata.ResourceDetectors{}, input, output)
 			},
 		},
 	}

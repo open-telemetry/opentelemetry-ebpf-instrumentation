@@ -154,6 +154,7 @@ vm:
   - "cmd/**"
   - "configs/**"
   - "internal/config/**"
+  - "internal/third_party/legacyglob/**"
   - "internal/test/integration/**"
   - "internal/test/tools/**"
   - "internal/test/vm/**"

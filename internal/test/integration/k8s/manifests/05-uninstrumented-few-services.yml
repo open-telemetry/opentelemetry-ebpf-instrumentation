@@ -150,7 +150,7 @@ spec:
                   - other-progs
       containers:
         - name: utestserver
-          image: 'ghcr.io/open-telemetry/obi-testimg:rails-0.1.0'
+          image: ghcr.io/open-telemetry/obi-testimg:rails-0.1.3@sha256:a2a1f3dc2f8588d0f8cb1859a8b88f308f97b8491d581daa5ce833df96c79103
           imagePullPolicy: IfNotPresent
           ports:          
           - containerPort: 3040
