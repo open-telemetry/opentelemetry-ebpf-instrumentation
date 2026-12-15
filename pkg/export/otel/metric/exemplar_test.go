@@ -97,7 +97,7 @@ func TestExemplarFilterDropsReservoirsThatCannotSample(t *testing.T) {
 	}
 }
 
-func TestWithoutSpanContextKeepsAlwaysOnExemplars(t *testing.T) {
+func TestWithoutSpanContextKeepsOnlyAlwaysOnExemplars(t *testing.T) {
 	tests := []struct {
 		name          string
 		filter        exemplar.Filter
@@ -119,7 +119,7 @@ func TestWithoutSpanContextKeepsAlwaysOnExemplars(t *testing.T) {
 			histogram, err := meter.Float64Histogram("duration")
 			require.NoError(t, err)
 
-			histogram.Record(context.Background(), 1)
+			histogram.Record(spanContext(true), 1)
 
 			var data metricdata.ResourceMetrics
 			require.NoError(t, reader.Collect(t.Context(), &data))

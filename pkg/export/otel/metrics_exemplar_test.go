@@ -5,12 +5,16 @@ package otel
 
 import (
 	"context"
+	"log/slog"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"go.opentelemetry.io/collector/pdata/pmetric"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	"go.opentelemetry.io/otel/sdk/resource"
 	"go.opentelemetry.io/otel/trace"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app/request"
@@ -19,6 +23,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/export"
 	"go.opentelemetry.io/obi/pkg/export/attributes"
 	"go.opentelemetry.io/obi/pkg/export/instrumentations"
+	"go.opentelemetry.io/obi/pkg/export/otel/metric"
 	"go.opentelemetry.io/obi/pkg/export/otel/otelcfg"
 	"go.opentelemetry.io/obi/pkg/export/otel/perapp"
 	"go.opentelemetry.io/obi/pkg/pipe/global"
@@ -142,6 +147,95 @@ func TestSpanContextHistograms_KeepTraceBasedExemplars(t *testing.T) {
 		})
 	}
 }
+
+func TestProvidersWithoutSpanContext_DropTraceBasedExemplars(t *testing.T) {
+	t.Setenv("OTEL_METRICS_EXEMPLAR_FILTER", "trace_based")
+	cfg := &otelcfg.MetricsConfig{Interval: time.Hour}
+
+	tests := []struct {
+		name          string
+		provider      func(sdkmetric.Exporter) *metric.MeterProvider
+		wantExemplars bool
+	}{
+		{
+			name: "span-aware provider",
+			provider: func(exporter sdkmetric.Exporter) *metric.MeterProvider {
+				return metric.NewMeterProvider(metric.WithReader(metric.NewPeriodicReader(exporter)))
+			},
+			wantExemplars: true,
+		},
+		{
+			name: "network",
+			provider: func(exporter sdkmetric.Exporter) *metric.MeterProvider {
+				return newMeterProvider(resource.Empty(), &exporter, cfg)
+			},
+		},
+		{
+			name: "stats",
+			provider: func(exporter sdkmetric.Exporter) *metric.MeterProvider {
+				return newStatMeterProvider(resource.Empty(), &exporter, cfg.Interval, cfg)
+			},
+		},
+		{
+			name: "runtime",
+			provider: func(exporter sdkmetric.Exporter) *metric.MeterProvider {
+				reporter := &RuntimeMetricsReporter{exporter: exporter, cfg: cfg, log: slog.Default()}
+				return reporter.newMetricsInstance(nil).provider
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			exporter := &exemplarCountingExporter{}
+			provider := test.provider(exporter)
+			histogram, err := provider.Meter("exemplars").Float64Histogram("duration")
+			require.NoError(t, err)
+
+			histogram.Record(sampledSpanContext(t.Context()), 1)
+
+			require.NoError(t, provider.ForceFlush(t.Context()))
+			require.Equal(t, test.wantExemplars, exporter.exemplars > 0)
+		})
+	}
+}
+
+func sampledSpanContext(ctx context.Context) context.Context {
+	return trace.ContextWithSpanContext(ctx, trace.NewSpanContext(trace.SpanContextConfig{
+		TraceID:    trace.TraceID{1},
+		SpanID:     trace.SpanID{1},
+		TraceFlags: trace.FlagsSampled,
+	}))
+}
+
+type exemplarCountingExporter struct {
+	exemplars int
+}
+
+func (e *exemplarCountingExporter) Temporality(sdkmetric.InstrumentKind) metricdata.Temporality {
+	return metricdata.CumulativeTemporality
+}
+
+func (e *exemplarCountingExporter) Aggregation(kind sdkmetric.InstrumentKind) sdkmetric.Aggregation {
+	return sdkmetric.DefaultAggregationSelector(kind)
+}
+
+func (e *exemplarCountingExporter) Export(_ context.Context, rm *metricdata.ResourceMetrics) error {
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if hist, ok := m.Data.(metricdata.Histogram[float64]); ok {
+				for _, point := range hist.DataPoints {
+					e.exemplars += len(point.Exemplars)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (e *exemplarCountingExporter) ForceFlush(context.Context) error { return nil }
+
+func (e *exemplarCountingExporter) Shutdown(context.Context) error { return nil }
 
 func runAppMetricsReporter(
 	ctx context.Context, mcfg *otelcfg.MetricsConfig, jointCfg *perapp.GlobalMetricsConfig, metrics *msg.Queue[[]request.Span],
