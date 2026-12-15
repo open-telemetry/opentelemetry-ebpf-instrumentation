@@ -76,7 +76,6 @@ type ServiceFilter interface {
 	ValidPID(app.PID, uint32, PIDType) bool
 	Filter(inputSpans []request.Span) []request.Span
 	CurrentPIDs(PIDType) map[uint32]map[app.PID]svc.Attrs
-	ServiceForPID(app.PID, uint32, PIDType) (svc.Attrs, bool)
 	ProcPIDs(PIDType) []app.PID
 }
 
@@ -273,8 +272,19 @@ func (pf *PIDsFilter) CurrentPIDs(t PIDType) map[uint32]map[app.PID]svc.Attrs {
 	return cp
 }
 
-// ServiceForPID looks up a single live process as CurrentPIDs would list it,
-// without copying the whole table.
+// ServiceForPID returns the service CurrentPIDs would list for the pid. Filters
+// that can look up one pid directly skip copying the whole table.
+func ServiceForPID(filter ServiceFilter, pid app.PID, ns uint32, t PIDType) (svc.Attrs, bool) {
+	if lookup, ok := filter.(interface {
+		ServiceForPID(app.PID, uint32, PIDType) (svc.Attrs, bool)
+	}); ok {
+		return lookup.ServiceForPID(pid, ns, t)
+	}
+
+	service, ok := filter.CurrentPIDs(t)[ns][pid]
+	return service, ok
+}
+
 func (pf *PIDsFilter) ServiceForPID(pid app.PID, ns uint32, t PIDType) (svc.Attrs, bool) {
 	pf.mux.RLock()
 	defer pf.mux.RUnlock()
@@ -538,10 +548,6 @@ func (pf *IdentityPidsFilter) ValidPID(_ app.PID, _ uint32, _ PIDType) bool {
 
 func (pf *IdentityPidsFilter) CurrentPIDs(_ PIDType) map[uint32]map[app.PID]svc.Attrs {
 	return nil
-}
-
-func (pf *IdentityPidsFilter) ServiceForPID(_ app.PID, _ uint32, _ PIDType) (svc.Attrs, bool) {
-	return svc.Attrs{}, false
 }
 
 func (pf *IdentityPidsFilter) ProcPIDs(_ PIDType) []app.PID {

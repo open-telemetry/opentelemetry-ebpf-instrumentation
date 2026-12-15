@@ -583,7 +583,7 @@ func runtimeMetricService(
 	pidType ebpfcommon.PIDType,
 	key goRuntimeMetricRawKey,
 ) (svc.Attrs, bool) {
-	service, ok := filter.ServiceForPID(app.PID(key.UserPID), key.Ns, pidType)
+	service, ok := ebpfcommon.ServiceForPID(filter, app.PID(key.UserPID), key.Ns, pidType)
 	if !ok || !service.Features.AppRuntime() {
 		return svc.Attrs{}, false
 	}

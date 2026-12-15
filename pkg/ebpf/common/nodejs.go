@@ -145,7 +145,7 @@ func nodejsServiceFor(filter ServiceFilter, pidNsID uint32, pid app.PID) (svc.At
 	if filter == nil {
 		return svc.Attrs{}, false
 	}
-	return filter.ServiceForPID(pid, pidNsID, PIDTypeKProbes)
+	return ServiceForPID(filter, pid, pidNsID, PIDTypeKProbes)
 }
 
 func DecorateNodejsRuntimeEvent(filter ServiceFilter, event *nodejsruntime.NodejsRuntimeEvent) bool {

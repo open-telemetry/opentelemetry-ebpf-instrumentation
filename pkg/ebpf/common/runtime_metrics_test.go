@@ -149,11 +149,6 @@ func (f fakeRuntimeServiceFilter) CurrentPIDs(PIDType) map[uint32]map[app.PID]sv
 	return f.current
 }
 
-func (f fakeRuntimeServiceFilter) ServiceForPID(pid app.PID, ns uint32, _ PIDType) (svc.Attrs, bool) {
-	service, ok := f.current[ns][pid]
-	return service, ok
-}
-
 func (f fakeRuntimeServiceFilter) ProcPIDs(PIDType) []app.PID { return nil }
 
 type fakeRuntimeMetricsSender struct {

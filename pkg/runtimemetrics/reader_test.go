@@ -712,9 +712,4 @@ func (f runtimeMetricFilter) CurrentPIDs(ebpfcommon.PIDType) map[uint32]map[app.
 	return f.current
 }
 
-func (f runtimeMetricFilter) ServiceForPID(pid app.PID, ns uint32, _ ebpfcommon.PIDType) (svc.Attrs, bool) {
-	service, ok := f.current[ns][pid]
-	return service, ok
-}
-
 func (f runtimeMetricFilter) ProcPIDs(ebpfcommon.PIDType) []app.PID { return nil }

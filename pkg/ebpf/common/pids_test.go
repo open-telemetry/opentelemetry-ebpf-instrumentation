@@ -623,32 +623,44 @@ func TestServiceForPID(t *testing.T) {
 	pf.AllowPID(123, 33, serviceNamed("kprobes-svc"), PIDTypeKProbes)
 	pf.AllowPID(456, 33, serviceNamed("go-svc"), PIDTypeGo)
 
-	service, ok := pf.ServiceForPID(123, 33, PIDTypeKProbes)
-	require.True(t, ok)
-	assert.Equal(t, "kprobes-svc", service.UID.Name)
+	for _, pidType := range []PIDType{PIDTypeKProbes, PIDTypeGo} {
+		for ns, pids := range pf.CurrentPIDs(pidType) {
+			for pid, want := range pids {
+				got, ok := ServiceForPID(pf, pid, ns, pidType)
+				require.True(t, ok)
+				assert.Equal(t, want, got, "must agree with CurrentPIDs")
+			}
+		}
+	}
 
-	service, ok = pf.ServiceForPID(1123, 33, PIDTypeKProbes)
+	service, ok := ServiceForPID(pf, 1123, 33, PIDTypeKProbes)
 	require.True(t, ok, "every namespaced pid of the process resolves")
 	assert.Equal(t, "kprobes-svc", service.UID.Name)
 
-	_, ok = pf.ServiceForPID(123, 33, PIDTypeGo)
+	_, ok = ServiceForPID(pf, 123, 33, PIDTypeGo)
 	assert.False(t, ok, "the pid type must match")
-	_, ok = pf.ServiceForPID(123, 44, PIDTypeKProbes)
+	_, ok = ServiceForPID(pf, 123, 44, PIDTypeKProbes)
 	assert.False(t, ok, "the namespace must match")
-	_, ok = pf.ServiceForPID(789, 33, PIDTypeKProbes)
+	_, ok = ServiceForPID(pf, 789, 33, PIDTypeKProbes)
 	assert.False(t, ok)
 
 	pf.BlockPID(123, 33)
-	_, ok = pf.ServiceForPID(123, 33, PIDTypeKProbes)
+	_, ok = ServiceForPID(pf, 123, 33, PIDTypeKProbes)
 	assert.False(t, ok, "removed pids must not resolve")
+}
 
-	for ns, pids := range pf.CurrentPIDs(PIDTypeGo) {
-		for pid, want := range pids {
-			got, ok := pf.ServiceForPID(pid, ns, PIDTypeGo)
-			require.True(t, ok)
-			assert.Equal(t, want, got, "must agree with CurrentPIDs")
-		}
-	}
+func TestServiceForPIDFallsBackToCurrentPIDs(t *testing.T) {
+	service := svc.Attrs{UID: svc.UID{Name: "orders"}}
+	filter := fakeRuntimeServiceFilter{current: map[uint32]map[app.PID]svc.Attrs{33: {123: service}}}
+
+	got, ok := ServiceForPID(filter, 123, 33, PIDTypeKProbes)
+	require.True(t, ok)
+	assert.Equal(t, service, got)
+
+	_, ok = ServiceForPID(filter, 123, 44, PIDTypeKProbes)
+	assert.False(t, ok)
+	_, ok = ServiceForPID(&IdentityPidsFilter{}, 123, 33, PIDTypeKProbes)
+	assert.False(t, ok)
 }
 
 func TestBlockPIDPrunesExpiredEntries(t *testing.T) {

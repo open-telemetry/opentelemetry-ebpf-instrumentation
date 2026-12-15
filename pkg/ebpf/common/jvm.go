@@ -12,7 +12,7 @@ func DecorateJVMGCEvent(filter ServiceFilter, event *jvmruntime.JVMGCEvent) bool
 	if filter == nil {
 		return false
 	}
-	service, ok := filter.ServiceForPID(event.PID, event.PIDNamespaceID, PIDTypeKProbes)
+	service, ok := ServiceForPID(filter, event.PID, event.PIDNamespaceID, PIDTypeKProbes)
 	if ok {
 		event.Service = service
 	}
@@ -23,7 +23,7 @@ func DecorateJVMRuntimeEvent(filter ServiceFilter, event *jvmruntime.JVMRuntimeE
 	if filter == nil {
 		return false
 	}
-	service, ok := filter.ServiceForPID(event.PID, event.PIDNamespaceID, PIDTypeKProbes)
+	service, ok := ServiceForPID(filter, event.PID, event.PIDNamespaceID, PIDTypeKProbes)
 	if !ok || service.SDKLanguage != svc.InstrumentableJava {
 		return false
 	}
