@@ -172,6 +172,17 @@ vm:
   - "Makefile"
   - "!**/*.md"
 
+rust-offset-canary:
+  - ".github/workflows/rust-offset-canary.yml"
+  - "go.mod"
+  - "go.sum"
+  - "configs/offsets/rust/**"
+  - "configs/offsets/rust_*.json"
+  - "internal/dwarfutil/**"
+  - "internal/rustabi/**"
+  - "pkg/internal/ebpf/generictracer/rust_offsets.json"
+  - "scripts/rust-offsets/**"
+
 java:
   - "pkg/internal/java/**"
   - "dependencies.Dockerfile"

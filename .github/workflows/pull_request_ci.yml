@@ -134,6 +134,12 @@ jobs:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
       DOCKER_TOKEN_EBPF_INSTRUMENTATION: ${{ secrets.DOCKER_TOKEN_EBPF_INSTRUMENTATION }}
 
+  rust-offset-canary:
+    name: Rustls offset canary
+    needs: select
+    if: contains(fromJSON(needs.select.outputs.workflows), 'all') || contains(fromJSON(needs.select.outputs.workflows), 'rust-offset-canary')
+    uses: $/.github/workflows/rust-offset-canary.yml
+
   java:
     name: Java Agent CI
     needs: select
@@ -201,6 +207,7 @@ jobs:
       - k8s
       - oats
       - vm
+      - rust-offset-canary
       - java
       - node
       - security
