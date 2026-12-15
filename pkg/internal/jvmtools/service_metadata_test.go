@@ -647,6 +647,20 @@ func TestSpringEnvironmentNamesAreNotReadAgain(t *testing.T) {
 	assert.Equal(t, "orders", fileInfo.ServiceAttrs().UID.Name)
 }
 
+func TestUnsetKeptNamesAreNotReadAgain(t *testing.T) {
+	root := t.TempDir()
+	writeArchive(t, filepath.Join(root, "app", "orders.jar"), nil)
+	fileInfo := mockJavaProcess(t, root, []string{"-jar", "/app/orders.jar"}, nil)
+	envVarsForPID = func(app.PID) (map[string]string, error) {
+		t.Fatal("the process environment must not be read for an unset kept variable")
+		return nil, nil
+	}
+
+	require.NoError(t, ResolveServiceMetadata(fileInfo, true))
+
+	assert.Equal(t, "orders", fileInfo.ServiceAttrs().UID.Name)
+}
+
 func TestSpringPlaceholdersWhenProcessIsGone(t *testing.T) {
 	root := t.TempDir()
 	writeArchive(t, filepath.Join(root, "app", "orders.jar"), map[string]string{

@@ -4,9 +4,17 @@
 package discover
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"go.opentelemetry.io/otel/attribute"
 
@@ -79,4 +87,80 @@ func keptEnv(environ map[string]string) map[string]string {
 		}
 	}
 	return kept
+}
+
+// TestEnvVarReadsAreKept fails when code reads a process environment variable,
+// by a literal or constant name, that discovery does not keep.
+func TestEnvVarReadsAreKept(t *testing.T) {
+	reads := 0
+	err := filepath.WalkDir(filepath.Join("..", ".."), func(dir string, entry fs.DirEntry, err error) error {
+		if err != nil || !entry.IsDir() {
+			return err
+		}
+		pkgs, err := parser.ParseDir(token.NewFileSet(), dir, func(info fs.FileInfo) bool {
+			return !strings.HasSuffix(info.Name(), "_test.go")
+		}, 0)
+		if err != nil {
+			return err
+		}
+		for _, pkg := range pkgs {
+			consts := stringConstants(pkg)
+			ast.Inspect(pkg, func(node ast.Node) bool {
+				index, ok := node.(*ast.IndexExpr)
+				if !ok || !isEnvVarsMap(index.X) {
+					return true
+				}
+				if name, ok := envVarName(index.Index, consts); ok {
+					reads++
+					assert.True(t, keepEnvVar(name), "%s reads %s, which discovery drops", dir, name)
+				}
+				return true
+			})
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	assert.NotZero(t, reads)
+}
+
+func isEnvVarsMap(expr ast.Expr) bool {
+	switch x := expr.(type) {
+	case *ast.Ident:
+		return x.Name == "env"
+	case *ast.SelectorExpr:
+		return x.Sel.Name == "EnvVars"
+	}
+	return false
+}
+
+func envVarName(expr ast.Expr, consts map[string]string) (string, bool) {
+	switch x := expr.(type) {
+	case *ast.BasicLit:
+		name, err := strconv.Unquote(x.Value)
+		return name, err == nil
+	case *ast.Ident:
+		name, ok := consts[x.Name]
+		return name, ok
+	}
+	return "", false
+}
+
+func stringConstants(pkg *ast.Package) map[string]string {
+	consts := map[string]string{}
+	ast.Inspect(pkg, func(node ast.Node) bool {
+		decl, ok := node.(*ast.GenDecl)
+		if !ok || decl.Tok != token.CONST {
+			return true
+		}
+		for _, spec := range decl.Specs {
+			valueSpec := spec.(*ast.ValueSpec)
+			for i, value := range valueSpec.Values {
+				if name, ok := envVarName(value, nil); ok {
+					consts[valueSpec.Names[i].Name] = name
+				}
+			}
+		}
+		return false
+	})
+	return consts
 }

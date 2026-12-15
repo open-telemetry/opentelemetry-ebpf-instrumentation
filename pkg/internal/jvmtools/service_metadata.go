@@ -58,7 +58,8 @@ var (
 )
 
 // EnvVarNames are the process environment variables this package reads, besides
-// Spring placeholders, which may name any variable.
+// Spring placeholders, which may name any variable. Discovery keeps all of them,
+// so environment.lookup treats one missing from the kept variables as unset.
 var EnvVarNames = []string{
 	envClasspath,
 	springEnvVarName(springApplicationName),
