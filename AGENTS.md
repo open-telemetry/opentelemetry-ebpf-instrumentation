@@ -99,6 +99,18 @@ point, use short paragraphs or lists when helpful, and include only the context
 needed to understand or act on the message. Do not post generated wall-of-text
 reports, exhaustive restatements of the code, or a play-by-play of the work.
 
+Keep bug reports and implementation discussions separate:
+
+- Bug reports focus on the problem, observed and expected behavior, a minimal
+  reproducer, and the root cause if known.
+- Do not include detailed implementation proposals, patch walkthroughs, or
+  speculative fixes in bug reports.
+- Do not frame an issue in a way that presupposes a particular solution or
+  biases contributors towards a specific implementation.
+- Discuss implementation details in PRs, in the context of actual code.
+- High-level design discussions for nontrivial or architectural changes remain
+  appropriate, as described in [CONTRIBUTING.md](CONTRIBUTING.md#issues).
+
 ## Validation
 
 Before proposing changes, ensure the repository generates required artifacts, passes validation, and compiles successfully.
