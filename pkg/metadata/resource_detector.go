@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/shirou/gopsutil/v4/host"
+	"golang.org/x/sys/unix"
 
 	"go.opentelemetry.io/contrib/detectors/autodetect"
 	"go.opentelemetry.io/otel/attribute"
@@ -93,10 +93,11 @@ func (hostResourceDetector) Detect(ctx context.Context) (*resource.Resource, err
 
 type kernelResourceDetector struct{}
 
-func (kernelResourceDetector) Detect(ctx context.Context) (*resource.Resource, error) {
-	release, err := host.KernelVersionWithContext(ctx)
-	if err != nil {
+func (kernelResourceDetector) Detect(context.Context) (*resource.Resource, error) {
+	var uname unix.Utsname
+	if err := unix.Uname(&uname); err != nil {
 		return nil, err
 	}
+	release := unix.ByteSliceToString(uname.Release[:])
 	return resource.NewWithAttributes(semconv.SchemaURL, semconv.OSDescription(runtime.GOOS+" "+release)), nil
 }

@@ -10,6 +10,8 @@ import (
 
 	"github.com/cilium/ebpf"
 	"github.com/stretchr/testify/require"
+
+	"go.opentelemetry.io/obi/pkg/internal/helpers/container"
 )
 
 func TestResolveCgroupV2RejectsNonCgroup2Path(t *testing.T) {
@@ -20,8 +22,8 @@ func TestResolveCgroupV2RejectsNonCgroup2Path(t *testing.T) {
 }
 
 func TestResolveCgroupV2UsesConfiguredMount(t *testing.T) {
-	const hostRoot = "/sys/fs/cgroup"
-	if !isCgroup2Mount(hostRoot) {
+	const hostRoot = container.CgroupRoot
+	if !container.IsCgroup2Mount(hostRoot) {
 		t.Skipf("%s is not a cgroupv2 mount", hostRoot)
 	}
 
