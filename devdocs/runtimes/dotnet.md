@@ -31,7 +31,7 @@ gen1 remain unchanged.
 
 Heap size reports bytes after the latest collection, including fragmentation,
 with `dotnet.gc.heap.generation` values `gen0`, `gen1`, `gen2`, `loh`, and `poh`.
-The five generation-size EventCounters supply these values on .NET 8, 9, and 10.
+The five generation-size EventCounters supply these values on .NET 8 through 11.
 Each value can increase or decrease and remains unchanged until another GC.
 The runtime polls each generation separately; a GC during polling can span two
 collection states. Missing values are omitted from that sampling round.
@@ -149,8 +149,8 @@ the stream.
 
 ## Requirements and limitations
 
-This collector accepts .NET 8+. Integration coverage targets .NET 8, 9,
-and 10. Later versions can attempt collection, but compatibility is not guaranteed.
+This collector accepts .NET 8+. Integration coverage targets .NET 8 through 11.
+Later versions can attempt collection, but compatibility is not guaranteed.
 CLR versions below 8 are skipped.
 
 OBI must be able to access the target process through `/proc`, including its
