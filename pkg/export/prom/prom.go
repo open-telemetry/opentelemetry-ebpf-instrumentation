@@ -2009,15 +2009,13 @@ func (r *metricsReporter) handleProcessEvent(pe exec.ProcessEvent, log *slog.Log
 
 	if pe.Type == exec.ProcessEventCreated {
 		currentAttrs, hasCurrent := r.serviceMap[uid]
-		// A generic process takes the language its service instance already reports, so
-		// discovery order does not decide it.
-		inheritsLanguage := hasCurrent && currentAttrs.ExportModes.CanExportMetrics() &&
+		// A generic process, such as a shell entrypoint, that joins a service instance with a
+		// detected runtime leaves the instance's attributes as they are. Discovery order then
+		// does not decide the language, and cleanup still finds the runtime's series.
+		joinsRuntime := hasCurrent && currentAttrs.ExportModes.CanExportMetrics() &&
 			snap.SDKLanguage == svc.InstrumentableGeneric &&
 			currentAttrs.SDKLanguage != svc.InstrumentableGeneric &&
 			currentAttrs.SDKLanguage != svc.InstrumentableUnknown
-		if inheritsLanguage {
-			snap.SDKLanguage = currentAttrs.SDKLanguage
-		}
 
 		trackedUID, pidTracked := r.pidsTracker.TracksPID(pid)
 		// Handle the case when the PID changed its feathers, e.g. got new metadata impacting the service name.
@@ -2028,16 +2026,24 @@ func (r *metricsReporter) handleProcessEvent(pe exec.ProcessEvent, log *slog.Log
 			if origAttrs, ok := r.serviceMap[trackedUID]; ok {
 				log.Debug("updating service attributes for", "service", uid)
 				r.deleteMetricsForAttributeUpdate(&origAttrs, &snap)
+				delete(r.serviceMap, trackedUID)
+				if joinsRuntime {
+					return
+				}
 				// Another PID may already report the new UID. That PID still reports its own
 				// runtime series, so only its target info is replaced.
-				if hasCurrent && snap.ExportModes.CanExportMetrics() {
+				if hasCurrent {
 					r.deleteTargetInfoMetrics(&currentAttrs)
 				}
-				delete(r.serviceMap, trackedUID)
 				r.serviceMap[uid] = snap
 				r.createEventMetrics(&snap)
 				// we don't setup the pid again, we just replaced the metrics it's associated with
 			}
+			return
+		}
+
+		if joinsRuntime {
+			r.pidsTracker.AddPIDWithGeneration(pid, uid, pe.File.RuntimeMetricGeneration(pid))
 			return
 		}
 
@@ -2046,12 +2052,7 @@ func (r *metricsReporter) handleProcessEvent(pe exec.ProcessEvent, log *slog.Log
 		// the old target info
 		if hasCurrent {
 			log.Debug("updating stale attributes for", "service", uid)
-			if inheritsLanguage {
-				// The runtime process still reports its own runtime series.
-				r.deleteTargetInfoMetrics(&currentAttrs)
-			} else {
-				r.deleteMetricsForAttributeUpdate(&currentAttrs, &snap)
-			}
+			r.deleteMetricsForAttributeUpdate(&currentAttrs, &snap)
 		}
 
 		r.createEventMetrics(&snap)

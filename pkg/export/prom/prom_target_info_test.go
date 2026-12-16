@@ -206,18 +206,20 @@ func TestTargetInfoLanguageKeepsRuntimeMetrics(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			reporter, registry := newTargetInfoTestReporter(t, true)
 			runtime := targetInfoTestService()
+			runtime.HostName = "orders-1"
 			shell := runtime
 			shell.ProcPID = 1
 			shell.SDKLanguage = svc.InstrumentableGeneric
 			if tt.shellHostName != "" {
 				shell.HostName = tt.shellHostName
 			}
-			created := func(service svc.Attrs) {
+			event := func(eventType exec.ProcessEventType, service svc.Attrs) {
 				reporter.handleProcessEvent(exec.ProcessEvent{
-					Type: exec.ProcessEventCreated,
+					Type: eventType,
 					File: exec.New(exec.Init{Pid: service.ProcPID, Service: service}),
 				}, slog.Default())
 			}
+			created := func(service svc.Attrs) { event(exec.ProcessEventCreated, service) }
 
 			if tt.moves {
 				provisional := shell
@@ -231,16 +233,29 @@ func TestTargetInfoLanguageKeepsRuntimeMetrics(t *testing.T) {
 				Go:      &runtimemetrics.GoRuntimeMetricSnapshot{GoroutineCount: &goroutines},
 			}})
 			created(shell)
+			script := shell
+			script.ProcPID = 10
 			if !tt.moves {
 				// Each later process, such as a probe or a helper script, joins the same way.
-				script := shell
-				script.ProcPID = 10
 				created(script)
 			}
 
 			families := gatheredFamilies(t, registry)
 			assert.Len(t, families["go_goroutine_count"], 1)
 			assertTargetInfoLanguages(t, registry, "go")
+			assert.Equal(t, runtime.HostName, families[TargetInfo][0]["host_name"])
+
+			event(exec.ProcessEventTerminated, runtime)
+			// The shell still runs, so the instance keeps its target info.
+			assertTargetInfoLanguages(t, registry, "go")
+			event(exec.ProcessEventTerminated, shell)
+			if !tt.moves {
+				event(exec.ProcessEventTerminated, script)
+			}
+			families = gatheredFamilies(t, registry)
+			for _, name := range []string{"go_goroutine_count", TargetInfo, TracesTargetInfo} {
+				assert.Empty(t, families[name], name)
+			}
 		})
 	}
 }
@@ -267,11 +282,18 @@ func TestTargetInfoLanguageIgnoresTracesOnlyProcesses(t *testing.T) {
 		created(reporter, 1, svc.InstrumentableGeneric, "orders-1", services.ExportModeUnset)
 		assertTargetInfoLanguages(t, registry, "generic")
 	})
+	t.Run("traces-only shell joins", func(t *testing.T) {
+		reporter, registry := newTargetInfoTestReporter(t, true)
+		created(reporter, 372, svc.InstrumentableGolang, "orders-1", services.ExportModeUnset)
+		created(reporter, 1, svc.InstrumentableGeneric, "orders-1", tracesOnly)
+		assertTargetInfoLanguages(t, registry, "go")
+	})
 	t.Run("traces-only shell moves in", func(t *testing.T) {
 		reporter, registry := newTargetInfoTestReporter(t, true)
 		created(reporter, 1, svc.InstrumentableGeneric, "provisional", tracesOnly)
 		created(reporter, 372, svc.InstrumentableGolang, "orders-1", services.ExportModeUnset)
 		created(reporter, 1, svc.InstrumentableGeneric, "orders-1", tracesOnly)
+		created(reporter, 10, svc.InstrumentableGeneric, "orders-1", services.ExportModeUnset)
 		assertTargetInfoLanguages(t, registry, "go")
 	})
 }

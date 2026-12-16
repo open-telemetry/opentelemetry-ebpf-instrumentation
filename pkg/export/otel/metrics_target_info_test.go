@@ -20,6 +20,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/appolly/app/request"
 	"go.opentelemetry.io/obi/pkg/appolly/app/svc"
 	"go.opentelemetry.io/obi/pkg/appolly/discover/exec"
+	"go.opentelemetry.io/obi/pkg/appolly/services"
 	"go.opentelemetry.io/obi/pkg/export"
 	"go.opentelemetry.io/obi/pkg/export/attributes"
 	"go.opentelemetry.io/obi/pkg/export/otel/otelcfg"
@@ -171,6 +172,60 @@ func TestTargetInfoLanguageFollowsExec(t *testing.T) {
 	reporter.onProcessEvent(&exec.ProcessEvent{Type: exec.ProcessEventTerminated, File: shell})
 	reporter.onProcessEvent(&exec.ProcessEvent{Type: exec.ProcessEventCreated, File: process(svc.InstrumentableJava)})
 	assertTargetInfoLanguage(t, reporter, events, uid, "java")
+}
+
+func TestTargetInfoKeepsRuntimeAttributes(t *testing.T) {
+	uid := svc.UID{Name: "orders", Namespace: "prod", Instance: "prod.orders-1.app"}
+	provisionalUID := svc.UID{Name: "orders", Namespace: "prod", Instance: "orders-1"}
+	tracesOnly := services.NewExportModes()
+	tracesOnly.AllowTraces()
+	process := func(pid app.PID, language svc.InstrumentableType, instance svc.UID, hostName string, modes services.ExportModes) *exec.FileInfo {
+		return exec.New(exec.Init{Pid: pid, Service: svc.Attrs{
+			UID:         instance,
+			ProcPID:     pid,
+			SDKLanguage: language,
+			HostName:    hostName,
+			Features:    export.FeatureApplicationRED | export.FeatureSpanOTel,
+			ExportModes: modes,
+		}})
+	}
+
+	tests := []struct {
+		name     string
+		hostName string
+		modes    services.ExportModes
+		moves    bool
+	}{
+		{name: "shell with other labels joins", hostName: "other-host", modes: services.ExportModeUnset},
+		{name: "shell with other labels moves in", hostName: "other-host", modes: services.ExportModeUnset, moves: true},
+		{name: "traces-only shell joins", hostName: "orders-1", modes: tracesOnly},
+		{name: "traces-only shell moves in", hostName: "orders-1", modes: tracesOnly, moves: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reporter, events := newTargetInfoLanguageTestReporter()
+			java := process(372, svc.InstrumentableJava, uid, "orders-1", services.ExportModeUnset)
+			shell := process(1, svc.InstrumentableGeneric, uid, tt.hostName, tt.modes)
+			if tt.moves {
+				provisional := process(1, svc.InstrumentableGeneric, provisionalUID, tt.hostName, tt.modes)
+				reporter.onProcessEvent(&exec.ProcessEvent{Type: exec.ProcessEventCreated, File: provisional})
+			}
+			reporter.onProcessEvent(&exec.ProcessEvent{Type: exec.ProcessEventCreated, File: java})
+			reporter.onProcessEvent(&exec.ProcessEvent{Type: exec.ProcessEventCreated, File: shell})
+
+			assertTargetInfoLanguage(t, reporter, events, uid, "java")
+			hostName, ok := reporter.targetMetrics[uid].resourceAttributes.Value(semconv.HostNameKey)
+			require.True(t, ok)
+			assert.Equal(t, "orders-1", hostName.AsString())
+
+			reporter.onProcessEvent(&exec.ProcessEvent{Type: exec.ProcessEventTerminated, File: java})
+			// The shell still runs, so the instance keeps its target info.
+			assertTargetInfoLanguage(t, reporter, events, uid, "java")
+			reporter.onProcessEvent(&exec.ProcessEvent{Type: exec.ProcessEventTerminated, File: shell})
+			assert.Empty(t, reporter.targetMetrics)
+			assert.Len(t, events.deleteCalls, len(events.createCalls))
+		})
+	}
 }
 
 func newTargetInfoLanguageTestReporter() (*MetricsReporter, *mockEventMetrics) {

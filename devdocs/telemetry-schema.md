@@ -264,9 +264,10 @@ section empty once drained.
   entrypoint launches Java, `telemetry.sdk.language` (`telemetry_sdk_language` in
   Prometheus) on `target.info` and `traces.target.info` reports the detected runtime
   instead of `generic`, whatever order the processes are discovered in. This holds when
-  the instance runs one detected runtime and that runtime exports metrics. Prometheus
-  also drops the previous `target_info` and `traces_target_info` series when a process
-  that exports metrics moves into an already reported service instance.
+  the instance runs one detected runtime and that runtime exports metrics. A generic
+  process that joins an instance with a detected runtime does not change the instance's
+  attributes. Prometheus drops the previous `target_info` and `traces_target_info`
+  series when any other process moves into an already reported service instance.
 
 ## Hosting notes
 

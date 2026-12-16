@@ -1684,13 +1684,13 @@ func (mr *MetricsReporter) onProcessEvent(pe *exec.ProcessEvent) {
 
 	if pe.Type == exec.ProcessEventCreated {
 		uid := snap.UID
-		// A generic process takes the language its service instance already reports, so
-		// discovery order does not decide it.
-		if current, ok := mr.targetMetrics[uid]; ok && snap.SDKLanguage == svc.InstrumentableGeneric &&
+		// A generic process, such as a shell entrypoint, that joins a service instance with a
+		// detected runtime leaves the instance's attributes as they are, so discovery order
+		// does not decide the language.
+		current, hasCurrent := mr.targetMetrics[uid]
+		joinsRuntime := hasCurrent && snap.SDKLanguage == svc.InstrumentableGeneric &&
 			current.sdkLanguage != svc.InstrumentableGeneric &&
-			current.sdkLanguage != svc.InstrumentableUnknown {
-			snap.SDKLanguage = current.sdkLanguage
-		}
+			current.sdkLanguage != svc.InstrumentableUnknown
 
 		// Handle the case when the PID changed its feathers, e.g. got new metadata impacting the service name.
 		// There's no new PID, just an update to the metadata.
@@ -1698,11 +1698,19 @@ func (mr *MetricsReporter) onProcessEvent(pe *exec.ProcessEvent) {
 			mr.log.Debug("updating older service definition", "from", staleUID, "new", uid)
 			mr.pidTracker.ReplaceUID(staleUID, uid)
 			mr.deleteTargetMetrics(&staleUID)
+			if joinsRuntime {
+				return
+			}
 			// Other PIDs may already report the new UID. Recreating its target metrics
 			// without deleting them first would add 1 again to the target.info counter.
 			mr.deleteTargetMetrics(&uid)
 			mr.createTargetMetrics(&snap)
 			// we don't setup the pid again, we just replaced the metrics it's associated with
+			return
+		}
+
+		if joinsRuntime {
+			mr.setupPIDToServiceRelationship(pid, uid)
 			return
 		}
 
