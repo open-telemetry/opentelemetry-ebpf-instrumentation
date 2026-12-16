@@ -300,6 +300,19 @@ func TestOverrideProblems(t *testing.T) {
 	}
 }
 
+func TestLegacyTopKOverride(t *testing.T) {
+	upstream := resolvedAttribute{Key: "gen_ai.request.top_k", Type: json.RawMessage(`"int"`), Stability: "development"}
+	obi := upstream
+	obi.Type = json.RawMessage(`"double"`)
+	assert.NotEmpty(t, overrideProblems(t, obi, upstream))
+
+	obi.Annotations.OBI.UpstreamDeviation = "preserve the v1 wire type"
+	assert.Empty(t, overrideProblems(t, obi, upstream))
+
+	obi.Key, upstream.Key = "gen_ai.request.seed", "gen_ai.request.seed"
+	assert.NotEmpty(t, overrideProblems(t, obi, upstream))
+}
+
 func TestApplyUpstreamGroup(t *testing.T) {
 	groups := map[string]upstreamGroup{
 		"base":  {levels: map[string]string{"a": levelRequired, "b": levelRequired, "c": levelConditionallyRequired}},

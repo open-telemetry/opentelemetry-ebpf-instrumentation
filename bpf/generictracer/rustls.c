@@ -14,6 +14,8 @@
 #include <generictracer/msghdr_buf.h>
 #include <generictracer/ssl_defs.h>
 
+#include <pid/valid_pid.h>
+
 enum { k_rustls_max_buffer_len = 1 << 20 };
 
 typedef struct rustls_process_args {

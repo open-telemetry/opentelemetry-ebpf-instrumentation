@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gobwas/glob"
 	"go.yaml.in/yaml/v3"
 
+	glob "go.opentelemetry.io/obi/internal/third_party/legacyglob"
 	"go.opentelemetry.io/obi/pkg/obi"
 )
 

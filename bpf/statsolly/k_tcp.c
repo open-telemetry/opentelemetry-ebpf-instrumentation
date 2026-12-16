@@ -13,6 +13,8 @@
 
 #include <logger/bpf_dbg.h>
 
+#include <pid/pid_ns.h>
+
 #include <statsolly/abort_on_data.h>
 #include <statsolly/types.h>
 #include <statsolly/maps/closing_seg_rst.h>
@@ -42,8 +44,9 @@ typedef struct tcp_io {
     u64 sock_ptr;
     u64 start_ns;
     u64 bytes; // running total of the direction when the entry is flushed
+    u64 cgroup_id;
     connection_info_t conn;
-    u8 _pad1[4];
+    u32 pid;
 } tcp_io_t;
 
 // Force structs into the ELF for automatic creation of Golang struct
@@ -68,12 +71,19 @@ static __always_inline void submit_tcp_io(u64 sock_ptr,
     se->sock_ptr = sock_ptr;
     se->start_ns = accum->start_ns;
     se->bytes = bytes;
+    se->cgroup_id = accum->cgroup_id;
     se->conn = accum->conn;
+    se->pid = accum->pid;
     bpf_ringbuf_submit(se, stats_events_flags());
 }
 
 static __always_inline tcp_io_accum_t *create_tcp_io_accum(struct sock *sk) {
-    tcp_io_accum_t new_accum = {.start_ns = bpf_ktime_get_ns()};
+    tcp_io_accum_t new_accum = {
+        .start_ns = bpf_ktime_get_ns(),
+        // mostly the owner's syscall; softirq, kworkers and sockmap redirects record another task
+        .cgroup_id = bpf_get_current_cgroup_id(),
+        .pid = obi_pid(bpf_get_current_pid_tgid()),
+    };
     if (!parse_full_sock_info(sk, &new_accum.conn)) {
         return NULL;
     }

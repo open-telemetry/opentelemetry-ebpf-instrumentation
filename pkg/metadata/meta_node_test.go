@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.opentelemetry.io/otel/attribute"
-	semconv "go.opentelemetry.io/otel/semconv/v1.41.0"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 
 	attr "go.opentelemetry.io/obi/pkg/export/attributes/names"
 )
@@ -136,6 +136,8 @@ func TestFetchEntries_DeduplicateByPriority(t *testing.T) {
 }
 
 func TestHostIDOverride(t *testing.T) {
+	originalTimeout := connectionTimeout
+	t.Cleanup(func() { connectionTimeout = originalTimeout })
 	connectionTimeout = 50 * time.Millisecond
 	nm := NewNodeMeta(t.Context(), "host_override", nil, DefaultRetryConfig)
 	assert.Equal(t, "host_override", nm.HostID)

@@ -22,7 +22,6 @@ import (
 	"go.opentelemetry.io/obi/pkg/internal/gpuolly"
 	msg2 "go.opentelemetry.io/obi/pkg/internal/helpers/msg"
 	"go.opentelemetry.io/obi/pkg/internal/traces"
-	"go.opentelemetry.io/obi/pkg/metadata"
 	"go.opentelemetry.io/obi/pkg/obi"
 	"go.opentelemetry.io/obi/pkg/pipe/global"
 	"go.opentelemetry.io/obi/pkg/pipe/msg"
@@ -127,12 +126,10 @@ func newGraphBuilderWithProtocolMetricSelection(
 	// We connect the Kube and Docker metadata decorators in series, but only
 	// one of them will be active at the same time and bypass the other's queues
 	kubeToContainerDecorator := msg2.QueueFromConfig[[]request.Span](config, ctxInfo.Metrics, "kubeToContainerDecorator")
-	swi.Add(transform.KubeDecoratorProviderWithMetadataProvider(
-		&metadata.MetadataProvider{
-			K8sInformer:   ctxInfo.K8sInformer,
-			CloudMetadata: config.CloudMetadata,
-		},
+	swi.Add(transform.KubeDecoratorProviderWithDetectors(
+		ctxInfo,
 		&config.Attributes.Kubernetes,
+		config.ResourceDetectors,
 		routerToKubeDecorator, kubeToContainerDecorator,
 	), swarm.WithID("KubeDecorator"))
 
@@ -322,9 +319,6 @@ func setupMetricsSubPipeline(
 }
 
 func (gb *graphFunctions) buildGraph(ctx context.Context) (*Instrumenter, error) {
-	// setting explicitly some configuration properties that are needed by their
-	// respective node providers
-
 	grp, err := gb.builder.Instance(ctx)
 	if err != nil {
 		return nil, err

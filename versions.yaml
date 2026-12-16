@@ -3,11 +3,11 @@
 
 module-sets:
   obi:
-    version: v1.0.0
+    version: v1.0.1
     modules:
       - go.opentelemetry.io/obi
   collector:
-    version: v0.15.2
+    version: v0.15.3
     modules:
       - go.opentelemetry.io/obi/collector
 excluded-modules:

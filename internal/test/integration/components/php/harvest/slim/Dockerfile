@@ -4,7 +4,7 @@ WORKDIR /app
 COPY internal/test/integration/components/php/harvest/slim/composer.json internal/test/integration/components/php/harvest/slim/composer.lock ./
 RUN composer install --no-dev --no-interaction --no-scripts --prefer-dist
 
-FROM php:8.5.8-fpm@sha256:0dc450d0a0e81ba501973b8e303f5d45af2ed989e08730f597d8fc07fb289efd
+FROM php:8.5.13-fpm@sha256:d553ecd923f2c205b416b0823015d9dc1553ac6f45cc9eda534eccb5fa7fd1d9
 
 WORKDIR /var/www/slim
 COPY --from=dependencies /app/vendor ./vendor

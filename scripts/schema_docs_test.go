@@ -109,6 +109,7 @@ const resolvedRegistry = `{
         "provenance": {"path": "/obi-registry/groups/example/spans.yaml"},
         "attributes": [
           {"key": "obi.scalar.examples", "type": "string", "stability": "development", "brief": "Declares examples as a bare scalar.", "examples": "gpt-4"},
+          {"key": "obi.old.attribute", "type": "string", "stability": "development", "brief": "Previous identifier.", "deprecated": {"reason": "uncategorized", "note": "Use the client or server identifier."}},
           {"key": "error.type", "type": "string", "stability": "stable", "brief": "Error class.", "requirement_level": {"conditionally_required": "if the operation failed"}}
         ]
       },
@@ -226,6 +227,13 @@ func TestSchemaDocsMarksDeprecatedMetrics(t *testing.T) {
 	// A metric with no deprecation gets no callout.
 	if strings.Contains(page, "## `traces.span.metrics.calls`\n\n> **") {
 		t.Errorf("a non-deprecated metric got a deprecation callout\n%s", page)
+	}
+}
+
+func TestSchemaDocsMarksDeprecatedSpanAttributes(t *testing.T) {
+	page := renderSchemaDocs(t, "spans")
+	if !strings.Contains(page, "**deprecated** — Use the client or server identifier. Previous identifier.") {
+		t.Errorf("span attribute lost its deprecation status or migration note\n%s", page)
 	}
 }
 

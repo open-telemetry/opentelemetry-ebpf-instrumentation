@@ -1,7 +1,7 @@
 # Build JNI native library using Go image (has gcc, no apt install needed)
-FROM golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS jni-builder
+FROM golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4 AS jni-builder
 ARG BUILDARCH=amd64
-COPY --from=gradle:9.9.3-jdk21-noble@sha256:be954da5046fedf58bc6f46cea659fded9e5ce7c66af2ce7a249ec2906ce8b03 /opt/java/openjdk/include /opt/java/include
+COPY --from=gradle:9.9.3-jdk21-noble@sha256:8d5c983ac1aaaec78139dfc35232e6c99764c3c50e1fb6324f8c71c6ee61e68c /opt/java/openjdk/include /opt/java/include
 WORKDIR /build
 COPY pkg/internal/java/agent/src/main/c/ src/main/c/
 COPY pkg/internal/java/agent/Makefile.jni Makefile.jni
@@ -33,7 +33,7 @@ RUN case "$BUILDARCH" in \
     esac && \
     make -f Makefile.jni CC=$CC JAVA_HOME=/opt/java JNI_HEADERS_DIR=src/main/c BUILD_DIR=build/jni/$SLUG TARGET_DIR=target/classes/native/$SLUG
 
-FROM gradle:9.9.3-jdk21-noble@sha256:be954da5046fedf58bc6f46cea659fded9e5ce7c66af2ce7a249ec2906ce8b03 AS builder
+FROM gradle:9.9.3-jdk21-noble@sha256:8d5c983ac1aaaec78139dfc35232e6c99764c3c50e1fb6324f8c71c6ee61e68c AS builder
 
 WORKDIR /build
 

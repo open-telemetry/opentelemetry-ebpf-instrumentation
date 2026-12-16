@@ -69,13 +69,13 @@ jobs:
 
       - name: Set up JDK for running Gradle
         id: gradle-jdk
-        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version-file: pkg/internal/java/.java-version
 
       - name: Set up JDK ${{ matrix.test-java }} for testing
-        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: ${{ matrix.test-java }}
@@ -131,6 +131,7 @@ jobs:
           EOF
 
           gradle test -I /tmp/obi-test-jvm.init.gradle --no-daemon --stacktrace
+          gradle :agent:test -PapacheHttpClientVersion=4.3 -I /tmp/obi-test-jvm.init.gradle --no-daemon --stacktrace
 
       - name: Upload build artifacts
         if: matrix.test-java == 21

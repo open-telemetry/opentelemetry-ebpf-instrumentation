@@ -8,6 +8,8 @@ headers = $(shell find .. -name '*.h')
 
 all: $(targets)
 
+bpf_rust_hyper_scope: ../generictracer/rust.c
+
 %: %.c $(headers)
 	$(CC) $(CFLAGS) -o $@ $< $(LFLAGS)
 

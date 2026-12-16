@@ -1,0 +1,15 @@
+Baseline: v1.0.0
+Candidate: v1.0.1
+Platform: linux/amd64
+
+Compatible changes:
+- go.opentelemetry.io/obi/pkg/filter: Glob: added
+  candidate: type Glob interface{Match(string) bool}
+
+Incompatible changes:
+- go.opentelemetry.io/obi/pkg/filter: Matcher.Glob: changed from github.com/gobwas/glob.Glob to go.opentelemetry.io/obi/pkg/filter.Glob
+  released: field Glob github.com/gobwas/glob.Glob
+  candidate: field Glob Glob
+
+Unresolved changes:
+  none

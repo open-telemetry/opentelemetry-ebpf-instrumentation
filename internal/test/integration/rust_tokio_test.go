@@ -53,7 +53,6 @@ const (
 	// what the shapes with wrong parents wait for
 	tokioThreadBirth = "a thread inherits the request of the task that starts it"
 	tokioLocalSpawn  = "release builds get a probe on spawn_local"
-	tokioHandOff     = "the caller's request reaches a pooled connection task"
 
 	// what the backend answers, followed by the traceparent it received
 	tokioEchoMarker = "pong traceparent="
@@ -106,8 +105,8 @@ var tokioMultiThreadCases = []tokioABCase{
 	{name: "direct_egress", serverA: "/ws-direct-a", serverB: "/ws-direct-b", correlated: true},
 	{name: "async_spawn", serverA: "/ws-spawn-a", serverB: "/ws-spawn-b", correlated: true},
 	{name: "channel_handoff", serverA: "/ws-chan-a", serverB: "/ws-chan-b"},
-	{name: "pooled_reuse", serverA: "/ws-pool-a", serverB: "/ws-pool-b", sequential: true},
-	{name: "pooled_reuse_overlap", serverA: "/ws-pool-a", serverB: "/ws-pool-b", knownWrongParents: tokioHandOff},
+	{name: "pooled_reuse", serverA: "/ws-pool-a", serverB: "/ws-pool-b", sequential: true, correlated: true},
+	{name: "pooled_reuse_overlap", serverA: "/ws-pool-a", serverB: "/ws-pool-b", correlated: true},
 	{
 		name:      "sync_threads",
 		serverURL: tokioSyncServerURL,
@@ -131,8 +130,8 @@ var tokioCurrentThreadCases = []tokioABCase{
 		correlated:        true,
 		knownWrongParents: tokioLocalSpawn, releaseOnly: true,
 	},
-	{name: "pooled_reuse", serverA: "/pool-a", serverB: "/pool-b", sequential: true},
-	{name: "pooled_reuse_overlap", serverA: "/pool-a", serverB: "/pool-b", knownWrongParents: tokioHandOff},
+	{name: "pooled_reuse", serverA: "/pool-a", serverB: "/pool-b", sequential: true, correlated: true},
+	{name: "pooled_reuse_overlap", serverA: "/pool-a", serverB: "/pool-b", correlated: true},
 }
 
 // TestRustTokioMultiThread counts wrong parents on axum's multi-thread, work-stealing

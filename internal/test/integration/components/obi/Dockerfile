@@ -1,3 +1,4 @@
+# Generate the embedded agent first with make java-docker-build.
 # Development version of the beyla Dockerfile that compiles for coverage
 # and allows retrieving coverage files.
 # The production-ready minimal image is in the project root's dockerfile.
@@ -23,10 +24,13 @@ COPY internal/goversion/ internal/goversion/
 COPY internal/config/ internal/config/
 COPY internal/dwarfutil/ internal/dwarfutil/
 COPY internal/rustabi/ internal/rustabi/
+COPY internal/third_party/legacyglob/ internal/third_party/legacyglob/
 COPY pkg/ pkg/
 COPY Makefile Makefile
 
 # Build
+RUN test "$(head -c 2 pkg/internal/java/embedded/obi-java-agent.jar)" = PK || \
+    { echo "Run make java-docker-build before building the OBI test image" >&2; exit 1; }
 RUN make compile-for-coverage
 
 # inspects OBI's BPF maps and restricts its syscalls in the integration tests

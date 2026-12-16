@@ -1,7 +1,7 @@
 file_format: definition/2
 attributes:
   - key: messaging.system
-    brief: The messaging system as identified by the client instrumentation.
+    brief: 'Deprecated, use `messaging.system.name` instead.'
     note: >
       The actual messaging system may differ from the one known by the client.
       For example, when using Kafka client libraries to communicate with Azure Event Hubs, the `messaging.system`

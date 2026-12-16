@@ -262,7 +262,7 @@ func TestInspectRustlsFeatureVariants(t *testing.T) {
 		})
 	}
 	build := Build{Arch: "amd64", Rustc: "1.100.0", Crates: CrateVersions{"rustls": {"0.20.0"}}}
-	config, err := SelectLayouts(build, database)
+	config, err := SelectRustlsLayouts(build, database)
 	require.ErrorIs(t, err, ErrAmbiguousRustlsFeatures)
 	require.Zero(t, config.RustlsEnabled)
 	require.NoError(t, database.CheckCompiler(build))

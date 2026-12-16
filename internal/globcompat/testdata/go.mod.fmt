@@ -1,0 +1,10 @@
+module example.com/glob-consumer
+
+go 1.26.0
+
+require (
+	go.opentelemetry.io/collector/confmap %s
+	go.opentelemetry.io/obi v1.0.0
+)
+
+replace go.opentelemetry.io/obi => %q

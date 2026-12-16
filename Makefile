@@ -107,6 +107,45 @@ ENVTEST_K8S_VERSION ?= 1.30.0
 
 ### Development Tools (end) #################################################
 
+COMPAT_CHECKER := $(CURDIR)/.tools/compatcheck
+COMPAT_TARGET ?= HEAD
+COMPAT_TARGET_BPF ?=
+COMPAT_ARCH ?= amd64,arm64
+COMPAT_REPORT ?= testoutput/compatibility.json
+COMPAT_API_REPORT_DIR ?=
+COMPAT_CACHE_DIR ?= testoutput/compatibility-cache
+COMPAT_RELEASE_VERSION ?=
+COMPAT_RELEASE_METADATA ?=
+
+# Keep command-line refs literal instead of evaluating them as Make expressions.
+override export COMPAT_TARGET := $(value COMPAT_TARGET)
+override export COMPAT_TARGET_BPF := $(value COMPAT_TARGET_BPF)
+override export COMPAT_ARCH := $(value COMPAT_ARCH)
+override export COMPAT_REPORT := $(value COMPAT_REPORT)
+override export COMPAT_API_REPORT_DIR := $(value COMPAT_API_REPORT_DIR)
+override export COMPAT_CACHE_DIR := $(value COMPAT_CACHE_DIR)
+override export COMPAT_RELEASE_VERSION := $(value COMPAT_RELEASE_VERSION)
+override export COMPAT_RELEASE_METADATA := $(value COMPAT_RELEASE_METADATA)
+
+$(COMPAT_CHECKER): $(wildcard internal/tools/compatcheck/*.go) internal/tools/go.mod internal/tools/go.sum
+	@mkdir -p $(dir $@)
+	cd internal/tools && go build -o "$@" ./compatcheck
+
+# Compare the working tree, including local edits, with the target revision:
+#   make check-compat COMPAT_TARGET=upstream/main
+# Set COMPAT_RELEASE_VERSION=vX.Y.Z to assess a proposed release.
+.PHONY: check-compat
+check-compat: $(COMPAT_CHECKER)
+	"$(COMPAT_CHECKER)" --repo "$(CURDIR)" --target "$${COMPAT_TARGET}" \
+		--target-bpf "$${COMPAT_TARGET_BPF}" --arch "$${COMPAT_ARCH}" \
+		--report "$${COMPAT_REPORT}" --cache-dir "$${COMPAT_CACHE_DIR}" \
+		--release-version "$${COMPAT_RELEASE_VERSION}" --release-metadata "$${COMPAT_RELEASE_METADATA}" \
+		--api-report-dir "$${COMPAT_API_REPORT_DIR}"
+
+.PHONY: generate-api-report
+generate-api-report:
+	$(MAKE) check-compat COMPAT_API_REPORT_DIR="$(CURDIR)/docs/apidiffs"
+
 # Setting SHELL to bash allows bash commands to be executed by recipes.
 # This is a requirement for 'setup-envtest.sh' in the test target.
 # Options are set to exit when a recipe line exits non-zero or a piped command fails.
@@ -439,7 +478,7 @@ docker-generate:
 		make generate
 
 .PHONY: verify
-verify: prereqs go-mod-tidy lint test license-header-check
+verify: check-java-agent-placeholder prereqs go-mod-tidy lint test license-header-check
 
 .PHONY: build
 build: docker-generate verify compile
@@ -448,7 +487,7 @@ build: docker-generate verify compile
 all: docker-generate notices-update build
 
 .PHONY: compile compile-cache
-compile: nvml-helper-build
+compile: java-ensure-built nvml-helper-build
 	@echo "### Compiling OpenTelemetry eBPF Instrumentation"
 	CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) go build -ldflags="-X '$(BUILDINFO_PKG).Version=$(RELEASE_VERSION)' -X '$(BUILDINFO_PKG).Revision=$(RELEASE_REVISION)'" -o bin/$(CMD) $(MAIN_GO_FILE)
 compile-cache:
@@ -456,11 +495,12 @@ compile-cache:
 	CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) go build -ldflags="-X '$(BUILDINFO_PKG).Version=$(RELEASE_VERSION)' -X '$(BUILDINFO_PKG).Revision=$(RELEASE_REVISION)'" -o bin/$(CACHE_CMD) $(CACHE_MAIN_GO_FILE)
 
 .PHONY: debug
-debug:
+debug: java-ensure-built
 	CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) go build -gcflags "-N -l" -ldflags="-X '$(BUILDINFO_PKG).Version=$(RELEASE_VERSION)' -X '$(BUILDINFO_PKG).Revision=$(RELEASE_REVISION)'" -o bin/$(CMD) $(MAIN_GO_FILE)
 
 .PHONY: dev
-dev: prereqs generate compile-for-coverage
+dev: prereqs generate java-ensure-built
+	$(MAKE) compile-for-coverage
 
 # Generated binary can provide coverage stats according to https://go.dev/blog/integration-test-coverage
 .PHONY: compile-for-coverage compile-cache-for-coverage
@@ -520,6 +560,19 @@ JAVA_AGENT_JAVA_HOME_CANDIDATES := /usr/lib/jvm/java-$(JAVA_AGENT_JAVA_VERSION)-
 JAVA_AGENT_JAVA_HOME_FALLBACK := $(shell ls -d /usr/lib/jvm/java-*-openjdk* 2>/dev/null | sort -V | tail -n 1)
 JAVA_AGENT_JAVA_HOME ?= $(or $(shell for d in $(JAVA_AGENT_JAVA_HOME_CANDIDATES); do [ -d "$$d" ] && { echo "$$d"; break; }; done),$(JAVA_AGENT_JAVA_HOME_FALLBACK))
 JAVA_AGENT_GRADLE_ENV := $(if $(JAVA_AGENT_JAVA_HOME),JAVA_HOME=$(JAVA_AGENT_JAVA_HOME) PATH=$(JAVA_AGENT_JAVA_HOME)/bin:$$PATH,)
+
+.PHONY: check-java-agent-placeholder
+check-java-agent-placeholder:
+	@if ! git show ':pkg/internal/java/embedded/obi-java-agent.jar' | cmp -s - <(printf '%s' 'OBI_JAVA_AGENT_PLACEHOLDER'); then \
+		echo 'Commit only the text placeholder for pkg/internal/java/embedded/obi-java-agent.jar; keep generated JARs unstaged.' >&2; \
+		exit 1; \
+	fi
+
+.PHONY: java-ensure-built
+java-ensure-built:
+	@if [ ! -s "$(JAVA_AGENT_EMBED_PATH)" ] || grep -qFx 'OBI_JAVA_AGENT_PLACEHOLDER' "$(JAVA_AGENT_EMBED_PATH)"; then \
+		$(MAKE) java-docker-build; \
+	fi
 
 # NVML helper targets
 NVML_HELPER := obi-nvml-helper
@@ -606,7 +659,7 @@ generator-image-build:
 
 
 .PHONY: prepare-integration-test
-prepare-integration-test:
+prepare-integration-test: java-ensure-built
 	@echo "### Removing resources from previous integration tests, if any"
 	rm -rf $(TEST_OUTPUT)/* || true
 	$(MAKE) cleanup-integration-test
@@ -760,7 +813,7 @@ oats-prepare-obi:
 		$(OCI_BIN) image inspect hatest-obi >/dev/null 2>&1 || { echo 'PREBUILT_IMAGES includes hatest-obi, but that image is not loaded' >&2; exit 1; }; \
 		echo 'Using prebuilt hatest-obi image'; \
 	else \
-		$(MAKE) docker-generate && \
+		$(MAKE) docker-generate java-ensure-built && \
 		$(OCI_BIN) build -t hatest-obi -f internal/test/integration/components/obi/Dockerfile .; \
 	fi
 
@@ -795,7 +848,8 @@ license-header-check:
 	           ! -path './.git/*' \
 	           ! -path './.tmp/*' \
 	           ! -path './NOTICES/*' \
-	           ! -path './examples/store-demo/app/*' ) ; do \
+	           ! -path './examples/store-demo/app/*' \
+	           ! -path './internal/third_party/legacyglob/*' ) ; do \
 	           awk '/Copyright The OpenTelemetry Authors|generated|GENERATED/ && NR<=4 { found=1; next } END { if (!found) print FILENAME }' $$f; \
 	   done); \
 	   if [ -n "$${licRes}" ]; then \
@@ -804,7 +858,8 @@ license-header-check:
 	   fi
 
 .PHONY: artifact
-artifact: docker-generate java-docker-build compile
+artifact: docker-generate java-docker-build
+	$(MAKE) compile
 	@echo "### Packing generated artifact for $(GOOS)/$(GOARCH)"
 	@STAGING_DIR=$$(mktemp -d 2>/dev/null || mktemp -d -t obi.XXXXXX); \
 	trap "rm -rf $$STAGING_DIR" EXIT; \
@@ -1088,11 +1143,11 @@ check-ebpf-ver-synced:
 .PHONY: vanity-import-check vanity-import-fix-check
 vanity-import-fix-check: vanity-import-fix
 vanity-import-check vanity-import-fix-check:
-	go tool $(TOOLS_MODFILE) porto --include-internal --skip-dirs "^NOTICES$$" -l . || ( echo "(run: make vanity-import-fix)"; exit 1 )
+	go tool $(TOOLS_MODFILE) porto --include-internal --skip-dirs "^(NOTICES|internal/third_party/legacyglob)$$" -l . || ( echo "(run: make vanity-import-fix)"; exit 1 )
 
 .PHONY: vanity-import-fix
 vanity-import-fix: $(PORTO)
-	go tool $(TOOLS_MODFILE) porto --include-internal --skip-dirs "^NOTICES$$" -w .
+	go tool $(TOOLS_MODFILE) porto --include-internal --skip-dirs "^(NOTICES|internal/third_party/legacyglob)$$" -w .
 
 .PHONY: regenerate-port-lookup
 regenerate-port-lookup:

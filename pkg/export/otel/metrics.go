@@ -14,7 +14,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/instrumentation"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
-	semconv "go.opentelemetry.io/otel/semconv/v1.41.0"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 	"go.opentelemetry.io/otel/trace"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app"
@@ -1143,6 +1143,9 @@ func (mr *MetricsReporter) tracesResourceAttributes(service *svc.Attrs) attribut
 	}
 
 	for _, entry := range mr.nodeMeta.Metadata {
+		if _, decorated := service.Metadata[entry.Key]; entry.Key == attr.K8sClusterName && decorated {
+			continue
+		}
 		extraAttrs = append(extraAttrs, entry.Key.OTEL().String(entry.Value))
 	}
 

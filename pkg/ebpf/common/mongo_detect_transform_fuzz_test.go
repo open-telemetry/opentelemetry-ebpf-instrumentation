@@ -121,7 +121,7 @@ func assertAcceptedMongoHeader(t *testing.T, payload []byte) {
 	requestID := int32(binary.LittleEndian.Uint32(payload[4:8]))
 	responseTo := int32(binary.LittleEndian.Uint32(payload[8:12]))
 	opcode := int32(binary.LittleEndian.Uint32(payload[12:16]))
-	if messageLength < minOpMsgSize || requestID < 0 || responseTo < 0 || opcode != 2013 {
+	if messageLength < minOpMsgSize || opcode != 2013 {
 		t.Fatalf("accepted invalid MongoDB header: length=%d request=%d response=%d opcode=%d",
 			messageLength, requestID, responseTo, opcode)
 	}

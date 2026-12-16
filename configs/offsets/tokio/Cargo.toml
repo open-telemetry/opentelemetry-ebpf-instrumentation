@@ -1,0 +1,12 @@
+[package]
+name = "tokio-offsets"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+tokio = { version = "1", features = ["sync"] }
+
+[profile.dev]
+strip = false
+debug = 2

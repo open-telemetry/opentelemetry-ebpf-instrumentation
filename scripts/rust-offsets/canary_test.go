@@ -33,7 +33,7 @@ func TestRustlsOffsetCanary(t *testing.T) {
 			manifest, err := builder.prepare(t.Context(), c, "stable", prepareOptions{})
 			require.NoError(t, err)
 			binaries, err := builder.build(t.Context(), fixtureBuild{
-				compiler: "stable", manifest: manifest, targets: []string{target},
+				compiler: "stable", manifest: manifest, library: c.Library, targets: []string{target},
 			})
 			require.NoError(t, err)
 			measured, err := rustabi.Inspect(binaries[target])
