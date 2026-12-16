@@ -9,10 +9,14 @@
 
 #include <common/preempt_guard.h>
 #include <common/ringbuf.h>
-#include <generictracer/maps/python_runtime_metrics.h>
+
 #include <logger/bpf_dbg.h>
 
 #include <pid/pid.h>
+
+#include <pythontracer/maps/python_runtime_metrics.h>
+
+char __license[] SEC("license") = "Dual MIT/GPL";
 
 enum {
     k_python_gc_generations = 3,

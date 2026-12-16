@@ -24,14 +24,20 @@ metrics:
 
 ## Architecture
 
-The generic tracer owns Python metric collection. A PID-scoped probe runs when
-CPython completes a GC collection. The eBPF program then reads all nine
-cumulative counters.
+The Python tracer owns Python metric collection. It runs alongside the generic
+tracer with its own BPF collection, probe links, and process lifecycle. A
+PID-scoped probe runs when CPython completes a GC collection. The eBPF program
+then reads all nine cumulative counters.
+
+The Python tracer reads no ring buffer of its own. It writes snapshots to the
+shared `events` ring buffer, and the tracer that reads that buffer forwards them
+to the runtime metrics queue. That tracer resolves each snapshot's service from
+the shared PID filter, which the generic tracer populates.
 
 ```mermaid
 flowchart LR
-    Events[Python process events] --> Controller[Generic tracer controller]
-    Controller --> Resolver[Runtime resolver]
+    Events[Python process events] --> Tracer[Python tracer]
+    Tracer --> Resolver[Runtime resolver]
     Resolver --> ELF[Executable or libpython ELF]
     Resolver --> Layout[ABI layout]
     Resolver --> Probe[GC completion probe]
@@ -39,8 +45,8 @@ flowchart LR
     BPF --> Ring[Shared ring buffer]
     BPF --> Final[Latest snapshot map]
     Ring --> Queue[Runtime metrics queue]
-    Final -->|Read on process exit| Controller
-    Controller -->|Final snapshot| Queue
+    Final -->|Read on process exit| Tracer
+    Tracer -->|Final snapshot| Queue
     Queue --> Gate[Dynamic PID gate]
     Gate --> OTel[OTel exporter]
     Gate --> Prometheus[Prometheus endpoint]
@@ -60,7 +66,7 @@ ELF format, CPython version, runtime layout, and probe metadata.
 The resolver selects a valid `python:gc__done` USDT probe as the primary probe.
 On Linux `amd64`, it can also resolve a supported private collector return probe.
 If USDT is unavailable, the private probe becomes the primary probe. If USDT
-attachment fails, the controller tries the private probe as a fallback.
+attachment fails, the tracer tries the private probe as a fallback.
 
 OBI attaches each probe to one PID:
 
@@ -78,7 +84,7 @@ When `python:gc__done` is unavailable, Linux `amd64` resolves CPython's internal
 `collect` or `gc_collect_main` function. The resolver uses a recognized symbol
 when the ELF provides one. For stripped builds, it starts at the exported
 `PyGC_Collect` symbol and derives the internal function from validated machine
-code. The controller attaches a PID-scoped uretprobe at the resolved file offset.
+code. The tracer attaches a PID-scoped uretprobe at the resolved file offset.
 
 Some full Docker Official Images omit SystemTap notes but retain private
 collector symbols with link-time optimization (LTO) suffixes. The resolver
@@ -99,7 +105,7 @@ interpreter and all nine counters with `bpf_probe_read_user`. The program emits
 a snapshot after the runtime addresses, memory reads, and counters pass validation.
 
 The program sends each snapshot through the shared ring buffer. It also stores
-the latest snapshot in a process map. The controller reads this map at process
+the latest snapshot in a process map. The tracer reads this map at process
 exit and forwards the latest successfully read snapshot before removal.
 
 Each completed GC collection performs the counter reads, snapshot-map update,
@@ -150,8 +156,8 @@ tests before accepting the update.
 
 OBI attaches one PID-scoped uprobe or uretprobe to each supported Python
 process. The eBPF program reads user memory only when CPython completes a GC
-collection. The Go controller consumes ring buffer events and reads the latest
-snapshot once when the process exits.
+collection. The shared ring buffer reader forwards each snapshot, and the
+Python tracer reads the latest snapshot once when the process exits.
 
 Attachment requires the same BPF and process access as other OBI user probes.
 Linux policy, namespaces, capabilities, and procfs visibility can deny access.
