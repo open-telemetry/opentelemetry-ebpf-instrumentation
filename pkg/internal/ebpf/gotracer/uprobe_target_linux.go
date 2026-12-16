@@ -22,11 +22,23 @@ func (p *Tracer) ResolveUprobeTarget(
 		return 0, 0, errors.New("go executable identity resolver is unavailable")
 	}
 
-	return uprobe.ResolveTargetIdentity(
+	var identity BpfExecutableKeyT
+	if err := uprobe.ResolveTargetIdentity(
 		p.bpfObjects.GoExecutableIdentityRequests,
 		p.bpfObjects.ObiCaptureGoExecutableIdentity,
 		executable,
 		executablePath,
 		offset,
-	)
+		func(pidNsInum, tid uint32) BpfUprobeIdentityKeyT {
+			return BpfUprobeIdentityKeyT{PidNsInum: pidNsInum, Tid: tid}
+		},
+		&identity,
+	); err != nil {
+		return 0, 0, err
+	}
+	if identity.Ino == 0 {
+		return 0, 0, errors.New("the kernel did not report the executable identity")
+	}
+
+	return identity.Dev, identity.Ino, nil
 }

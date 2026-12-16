@@ -18,49 +18,40 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// IdentityKey mirrors struct uprobe_identity_key in bpf/common/uprobe_identity.h.
-type IdentityKey struct {
-	PidNsInum uint32
-	Tid       uint32
-}
-
-// ExecutableIdentity mirrors struct executable_key in bpf/common/executable.h.
-type ExecutableIdentity struct {
-	Dev uint64
-	Ino uint64
-}
-
 // ResolveTargetIdentity attaches a short-lived legacy uprobe at offset so the
-// kernel's uprobe_register kprobe captures the real target inode (dev, ino)
-// for the current thread in its own PID namespace.
+// kernel's uprobe_register kprobe captures the real target inode identity for
+// the current thread in its own PID namespace into valueOut.
 //
-// Callers must pass a valid, non-semaphore instruction offset in executable.
-func ResolveTargetIdentity(
+// Callers supply their bpf2go-generated map key and value types so Go map
+// accesses stay aligned with the eBPF C ABI, and must pass a valid,
+// non-semaphore instruction offset in executable.
+func ResolveTargetIdentity[K, V any](
 	requests *ebpf.Map,
 	program *ebpf.Program,
 	executable *link.Executable,
 	executablePath string,
 	offset uint64,
-) (uint64, uint64, error) {
-	if requests == nil || program == nil || executable == nil {
-		return 0, 0, errors.New("executable identity resolver is unavailable")
+	makeKey func(pidNsInum, tid uint32) K,
+	valueOut *V,
+) error {
+	if requests == nil || program == nil || executable == nil || makeKey == nil || valueOut == nil {
+		return errors.New("executable identity resolver is unavailable")
 	}
 
 	pidNsInum, err := currentPIDNamespaceInum()
 	if err != nil {
-		return 0, 0, fmt.Errorf("reading current PID namespace: %w", err)
+		return fmt.Errorf("reading current PID namespace: %w", err)
 	}
 
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
-	key := IdentityKey{
-		PidNsInum: pidNsInum,
-		Tid:       uint32(unix.Gettid()),
-	}
-	identity := ExecutableIdentity{}
-	if err := requests.Put(&key, &identity); err != nil {
-		return 0, 0, fmt.Errorf("requesting executable identity: %w", err)
+	tid := uint32(unix.Gettid())
+	key := makeKey(pidNsInum, tid)
+	var value V
+	*valueOut = value
+	if err := requests.Put(&key, &value); err != nil {
+		return fmt.Errorf("requesting executable identity: %w", err)
 	}
 	defer func() {
 		_ = requests.Delete(&key)
@@ -73,29 +64,27 @@ func ResolveTargetIdentity(
 		executable,
 		executablePath,
 		program,
-		Options{Addresses: []uint64{offset}, PID: key.Tid},
+		Options{Addresses: []uint64{offset}, PID: tid},
 	)
 	if err != nil {
-		return 0, 0, fmt.Errorf("registering temporary uprobe: %w", err)
+		return fmt.Errorf("registering temporary uprobe: %w", err)
 	}
 
-	lookupErr := requests.Lookup(&key, &identity)
+	lookupErr := requests.Lookup(&key, &value)
 	closeErr := temporaryProbe.Close()
 	if closeErr != nil {
 		slog.Warn("failed to close temporary uprobe used for identity resolution",
 			"path", executablePath, "offset", fmt.Sprintf("%#x", offset), "error", closeErr)
 	}
 	if lookupErr != nil {
-		return 0, 0, errors.Join(fmt.Errorf("reading executable identity: %w", lookupErr), closeErr)
+		return errors.Join(fmt.Errorf("reading executable identity: %w", lookupErr), closeErr)
 	}
 	if closeErr != nil {
-		return 0, 0, fmt.Errorf("closing temporary uprobe: %w", closeErr)
-	}
-	if identity.Ino == 0 {
-		return 0, 0, errors.New("the kernel did not report the executable identity")
+		return fmt.Errorf("closing temporary uprobe: %w", closeErr)
 	}
 
-	return identity.Dev, identity.Ino, nil
+	*valueOut = value
+	return nil
 }
 
 func currentPIDNamespaceInum() (uint32, error) {

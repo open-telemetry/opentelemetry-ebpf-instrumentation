@@ -265,7 +265,7 @@ func TestGoSymbolRegistryOverlayDoesNotPinMount(t *testing.T) {
 	require.NoError(t, err)
 	origExe, origPath, err := uprobe.OpenExecutableFile(exeA)
 	require.NoError(t, err)
-	dev, ino, err := uprobe.ResolveTargetIdentity(reqMap, capProg, origExe, origPath, altOffset)
+	dev, ino, err := resolveGoTargetIdentity(reqMap, capProg, origExe, origPath, altOffset)
 	require.NoError(t, err)
 	require.NoError(t, exeA.Close())
 
@@ -681,11 +681,11 @@ func TestProcessTracerOverlaySharedUprobesAndFallback(t *testing.T) {
 		defer semaLink.Close()
 
 		// Probing the same semaphore-bearing offset with RefCtrOffset=0 must fail cleanly.
-		_, _, err = uprobe.ResolveTargetIdentity(reqMap, capProg, exe, exePath, probeOffset)
+		_, _, err = resolveGenericTargetIdentity(reqMap, capProg, exe, exePath, probeOffset)
 		require.Error(t, err)
 
 		// Probing a distinct non-semaphore instruction offset succeeds and returns the backing inode.
-		dev, ino, err := uprobe.ResolveTargetIdentity(reqMap, capProg, exe, exePath, altOffset)
+		dev, ino, err := resolveGenericTargetIdentity(reqMap, capProg, exe, exePath, altOffset)
 		require.NoError(t, err)
 
 		var st unix.Stat_t
@@ -1037,7 +1037,7 @@ func (t *overlayGoTracer) ResolveUprobeTarget(exe *link.Executable, exePath stri
 	if t.failOffset != 0 && offset == t.failOffset {
 		return 0, 0, fmt.Errorf("injected resolver error for offset %#x", offset)
 	}
-	dev, ino, err := uprobe.ResolveTargetIdentity(t.requests, t.capProg, exe, exePath, offset)
+	dev, ino, err := resolveGoTargetIdentity(t.requests, t.capProg, exe, exePath, offset)
 	if err == nil {
 		t.resolvedCount++
 	}
@@ -1117,7 +1117,7 @@ func (t *overlayGenericTracer) ResolveUprobeTarget(exe *link.Executable, exePath
 	if t.failResolve {
 		return 0, 0, errors.New("forced identity resolver failure")
 	}
-	dev, ino, err := uprobe.ResolveTargetIdentity(t.requests, t.capProg, exe, exePath, offset)
+	dev, ino, err := resolveGenericTargetIdentity(t.requests, t.capProg, exe, exePath, offset)
 	if err == nil {
 		t.resolvedCount++
 		t.lastResolved = procs.FileIdentityFromKernel(dev, ino)
@@ -1184,6 +1184,60 @@ func loadIdentityKprobe(
 	require.NoError(t, err)
 
 	return coll.Maps[mapName], coll.Programs[progName], kp
+}
+
+func resolveGoTargetIdentity(
+	requests *cebpf.Map,
+	program *cebpf.Program,
+	executable *link.Executable,
+	executablePath string,
+	offset uint64,
+) (uint64, uint64, error) {
+	var identity gotracer.BpfExecutableKeyT
+	if err := uprobe.ResolveTargetIdentity(
+		requests,
+		program,
+		executable,
+		executablePath,
+		offset,
+		func(pidNsInum, tid uint32) gotracer.BpfUprobeIdentityKeyT {
+			return gotracer.BpfUprobeIdentityKeyT{PidNsInum: pidNsInum, Tid: tid}
+		},
+		&identity,
+	); err != nil {
+		return 0, 0, err
+	}
+	if identity.Ino == 0 {
+		return 0, 0, errors.New("the kernel did not report the executable identity")
+	}
+	return identity.Dev, identity.Ino, nil
+}
+
+func resolveGenericTargetIdentity(
+	requests *cebpf.Map,
+	program *cebpf.Program,
+	executable *link.Executable,
+	executablePath string,
+	offset uint64,
+) (uint64, uint64, error) {
+	var identity generictracer.BpfExecutableKeyT
+	if err := uprobe.ResolveTargetIdentity(
+		requests,
+		program,
+		executable,
+		executablePath,
+		offset,
+		func(pidNsInum, tid uint32) generictracer.BpfUprobeIdentityKeyT {
+			return generictracer.BpfUprobeIdentityKeyT{PidNsInum: pidNsInum, Tid: tid}
+		},
+		&identity,
+	); err != nil {
+		return 0, 0, err
+	}
+	if identity.Ino == 0 {
+		return 0, 0, errors.New("the kernel did not report the executable identity")
+	}
+	return identity.Dev, identity.Ino, nil
 }
 
 func loadLifecycleCountingUprobe(t *testing.T, prepareMulti bool) (*cebpf.Program, *cebpf.Map) {

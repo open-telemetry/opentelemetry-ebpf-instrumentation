@@ -281,16 +281,17 @@ func parseOverlaySuperOptions(rawSuperOpts string) overlayLayers {
 
 		// Decode mountinfo seq_escape octal escapes once before parsing
 		// overlay-level backslash escapes so backslashes are never double-decoded.
-		decoded := unescapeMountInfoOctal(rawVal)
-
 		switch key {
 		case "upperdir":
-			layers.upperDir = unescapeOverlayPath(decoded)
+			layers.upperDir = unescapeOverlayPath(unescapeMountInfoOctal(rawVal))
 		case "workdir":
-			layers.workDir = unescapeOverlayPath(decoded)
+			layers.workDir = unescapeOverlayPath(unescapeMountInfoOctal(rawVal))
 		case "lowerdir":
-			for _, seg := range splitUnescaped(decoded, ':') {
-				if seg == "" {
+			// Split on unescaped literal ':' before decoding mountinfo octal
+			// escapes so octal-escaped colons (\072) stay inside their segment
+			// while seq_escape backslashes (\134:) still escape the delimiter.
+			for _, rawSeg := range splitMountInfoLowerDirs(rawVal) {
+				if rawSeg == "" {
 					// Legacy data-only separator (lowerdir=a:b::c) produces an
 					// empty segment; data layers after "::" are still valid candidates.
 					continue
@@ -298,15 +299,15 @@ func parseOverlaySuperOptions(rawSuperOpts string) overlayLayers {
 				if len(layers.lowerDirs) >= maxOverlayLayers {
 					break
 				}
-				layers.lowerDirs = append(layers.lowerDirs, unescapeOverlayPath(seg))
+				layers.lowerDirs = append(layers.lowerDirs, unescapeOverlayPath(unescapeMountInfoOctal(rawSeg)))
 			}
 		case "lowerdir+":
 			if len(layers.lowerPlus) < maxOverlayLayers {
-				layers.lowerPlus = append(layers.lowerPlus, decoded)
+				layers.lowerPlus = append(layers.lowerPlus, unescapeMountInfoOctal(rawVal))
 			}
 		case "datadir+":
 			if len(layers.dataPlus) < maxOverlayLayers {
-				layers.dataPlus = append(layers.dataPlus, decoded)
+				layers.dataPlus = append(layers.dataPlus, unescapeMountInfoOctal(rawVal))
 			}
 		}
 	}
@@ -515,6 +516,45 @@ func splitUnescaped(s string, sep byte) []string {
 	}
 
 	return append(parts, s[start:])
+}
+
+// splitMountInfoLowerDirs splits a raw mountinfo lowerdir= value on unescaped
+// literal ':' delimiters before octal decoding. Any three-digit octal escape
+// other than \134 (such as \072) is kept intact within its segment, while
+// runs of \134 or literal '\' still determine whether a following ':' is escaped.
+func splitMountInfoLowerDirs(rawVal string) []string {
+	var parts []string
+	start := 0
+	trailingBackslashes := 0
+
+	for i := 0; i < len(rawVal); {
+		if rawVal[i] == '\\' {
+			if i+3 < len(rawVal) &&
+				isOctalDigit(rawVal[i+1]) &&
+				isOctalDigit(rawVal[i+2]) &&
+				isOctalDigit(rawVal[i+3]) {
+				if rawVal[i+1] == '1' && rawVal[i+2] == '3' && rawVal[i+3] == '4' {
+					trailingBackslashes++
+				} else {
+					trailingBackslashes = 0
+				}
+				i += 4
+				continue
+			}
+			trailingBackslashes++
+			i++
+			continue
+		}
+
+		if rawVal[i] == ':' && trailingBackslashes%2 == 0 {
+			parts = append(parts, rawVal[start:i])
+			start = i + 1
+		}
+		trailingBackslashes = 0
+		i++
+	}
+
+	return append(parts, rawVal[start:])
 }
 
 // unescapeMountInfoOctal decodes Linux seq_escape / mangle_path three-digit

@@ -91,6 +91,28 @@ func TestParseOverlaySuperOptions(t *testing.T) {
 		}, parsed.candidateLayers())
 	})
 
+	t.Run("octal-escaped colon in lowerdir does not split layer path", func(t *testing.T) {
+		raw := `rw,lowerdir=/layers/a\072tag:/layers/b::/layers/data\0721:/layers/data2`
+		parsed := parseOverlaySuperOptions(raw)
+		require.Equal(t, []string{
+			"/layers/a:tag",
+			"/layers/b",
+			"/layers/data:1",
+			"/layers/data2",
+		}, parsed.lowerDirs)
+	})
+
+	t.Run("escaped backslashes in lowerdir preserve delimiters and literal octal text", func(t *testing.T) {
+		raw := `rw,lowerdir=/layers/a\134\134:/layers/b\134\134072c:/layers/d\134\134\134:e:/layers/f`
+		parsed := parseOverlaySuperOptions(raw)
+		require.Equal(t, []string{
+			`/layers/a\`,
+			`/layers/b\072c`,
+			`/layers/d\:e`,
+			`/layers/f`,
+		}, parsed.lowerDirs)
+	})
+
 	t.Run("does not double-unescape literal backslash before octal digits", func(t *testing.T) {
 		raw := `rw,lowerdir+=/layers/a\134040b`
 		parsed := parseOverlaySuperOptions(raw)
