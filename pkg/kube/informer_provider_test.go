@@ -7,6 +7,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 	"text/template"
 	"time"
@@ -105,9 +109,9 @@ func TestStripRemotePodAnnotations(t *testing.T) {
 func TestRemotePodAnnotationsFilter(t *testing.T) {
 	trimming := func() *MetadataProvider {
 		return &MetadataProvider{
-			cfg:                &MetadataConfig{TrimRemotePodAnnotations: true},
-			localNodeName:      localNode,
-			localNodeNameExact: true,
+			cfg:               &MetadataConfig{TrimRemotePodAnnotations: true},
+			localNodeName:     localNode,
+			confirmedNodeName: localNode,
 		}
 	}
 
@@ -127,9 +131,45 @@ func TestRemotePodAnnotationsFilter(t *testing.T) {
 
 	t.Run("guessed local node name keeps every annotation", func(t *testing.T) {
 		mp := trimming()
-		mp.localNodeNameExact = false
+		mp.confirmedNodeName = ""
 
 		assert.Nil(t, mp.remotePodAnnotationsFilter(t.Context()))
+	})
+
+	t.Run("guess stored by a concurrent lookup keeps every annotation", func(t *testing.T) {
+		mp := trimming()
+		mp.localNodeName = "node-guessed"
+
+		assert.Nil(t, mp.remotePodAnnotationsFilter(t.Context()))
+	})
+
+	t.Run("stalled Kube API keeps every annotation", func(t *testing.T) {
+		stalled := make(chan struct{})
+		server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-stalled }))
+		t.Cleanup(server.Close)
+		t.Cleanup(func() { close(stalled) })
+		kubeConfig := filepath.Join(t.TempDir(), "kubeconfig")
+		require.NoError(t, os.WriteFile(kubeConfig, []byte(fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters: [{name: c, cluster: {server: %q}}]
+contexts: [{name: c, context: {cluster: c}}]
+current-context: c
+`, server.URL)), 0o600))
+
+		defaultTimeout := nodeNameLookupTimeout
+		nodeNameLookupTimeout = 100 * time.Millisecond
+		t.Cleanup(func() { nodeNameLookupTimeout = defaultTimeout })
+
+		mp := &MetadataProvider{cfg: &MetadataConfig{TrimRemotePodAnnotations: true, KubeConfigPath: kubeConfig}}
+		filters := make(chan func(*informer.ObjectMeta), 1)
+		go func() { filters <- mp.remotePodAnnotationsFilter(t.Context()) }()
+
+		select {
+		case filter := <-filters:
+			assert.Nil(t, filter)
+		case <-time.After(5 * time.Second):
+			t.Fatal("the node name lookup was not bounded")
+		}
 	})
 
 	t.Run("confirmed local node name strips remote Pods", func(t *testing.T) {
@@ -166,13 +206,37 @@ func TestCheckLocalHostNameWithNodeNameExactness(t *testing.T) {
 	}
 }
 
+func TestNodeNameFromPodConfirmsOnlyASingleMatch(t *testing.T) {
+	pod := func(namespace, nodeName string) *v1.Pod {
+		return &v1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: "obi-abcde", Namespace: namespace},
+			Spec:       v1.PodSpec{NodeName: nodeName},
+		}
+	}
+
+	t.Run("single Pod", func(t *testing.T) {
+		client := fake.NewClientset(pod("obi", "worker-a"))
+		name, confirmed, err := nodeNameFromPod(t.Context(), klog(), client, "obi", "obi-abcde")
+		require.NoError(t, err)
+		assert.Equal(t, "worker-a", name)
+		assert.True(t, confirmed)
+	})
+
+	t.Run("same Pod name in several namespaces", func(t *testing.T) {
+		client := fake.NewClientset(pod("obi", "worker-a"), pod("other", "worker-b"))
+		_, confirmed, err := nodeNameFromPod(t.Context(), klog(), client, "", "obi-abcde")
+		require.NoError(t, err)
+		assert.False(t, confirmed)
+	})
+}
+
 func TestRemoteCacheClientGetsPodMetaFilter(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	mp := &MetadataProvider{
-		cfg:                &MetadataConfig{TrimRemotePodAnnotations: true, MetaCacheAddr: "127.0.0.1:1"},
-		localNodeName:      localNode,
-		localNodeNameExact: true,
+		cfg:               &MetadataConfig{TrimRemotePodAnnotations: true, MetaCacheAddr: "127.0.0.1:1"},
+		localNodeName:     localNode,
+		confirmedNodeName: localNode,
 	}
 
 	client := mp.initRemoteInformerCacheClient(ctx)

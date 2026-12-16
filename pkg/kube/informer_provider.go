@@ -31,6 +31,9 @@ const (
 	kubeConfigEnvVariable = "KUBECONFIG"
 )
 
+// a var so tests can shorten it
+var nodeNameLookupTimeout = 10 * time.Second
+
 // Some cloud providers store the cluster name as a Node label.
 // This greatly facilitates the retrieval of the cluster name, as we
 // don't need to rely on provider-specific APIs.
@@ -68,11 +71,12 @@ type MetadataProvider struct {
 	informer meta.Notifier
 
 	// Separate from mt because Get holds mt while it looks up the node name.
-	namesMu sync.Mutex
-	// localNodeName is a guess when no Pod has OBI's hostname and no Node has it as its exact name
-	localNodeName      string
-	localNodeNameExact bool
-	clusterName        string
+	namesMu       sync.Mutex
+	localNodeName string
+	// confirmedNodeName is set only when OBI's node was found without guessing. It is kept apart
+	// from localNodeName because concurrent lookups can store a guessed localNodeName.
+	confirmedNodeName string
+	clusterName       string
 
 	cfg *MetadataConfig
 
@@ -168,10 +172,10 @@ func (mp *MetadataProvider) getInformer(ctx context.Context) (meta.Notifier, err
 
 func (mp *MetadataProvider) CurrentNodeName(ctx context.Context) (string, error) {
 	return mp.cachedName(&mp.localNodeName, func() (string, error) {
-		name, exact, err := mp.fetchNodeName(ctx)
-		if err == nil {
+		name, confirmed, err := mp.fetchNodeName(ctx)
+		if err == nil && confirmed {
 			mp.namesMu.Lock()
-			mp.localNodeNameExact = exact
+			mp.confirmedNodeName = name
 			mp.namesMu.Unlock()
 		}
 		return name, err
@@ -221,8 +225,14 @@ func (mp *MetadataProvider) fetchNodeName(ctx context.Context) (string, bool, er
 	if err != nil {
 		return "", false, fmt.Errorf("can't get hostname of current pod: %w", err)
 	}
-	namespace := currentNamespace(log)
-	// second: get the node for the current Pod
+	return nodeNameFromPod(ctx, log, kubeClient, currentNamespace(log), podHostName)
+}
+
+// The returned bool tells whether the node is confirmed: without a namespace, Pods with OBI's
+// hostname in other namespaces can match too, and then the first match is only a guess.
+func nodeNameFromPod(
+	ctx context.Context, log *slog.Logger, kubeClient kubernetes.Interface, namespace, podHostName string,
+) (string, bool, error) {
 	// using List instead of Get because to not require extra serviceaccount permissions
 	pods, err := kubeClient.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{
 		FieldSelector: "metadata.name=" + podHostName,
@@ -232,7 +242,7 @@ func (mp *MetadataProvider) fetchNodeName(ctx context.Context) (string, bool, er
 			"podHostName", podHostName, "namespace", namespace, "error", err)
 		return checkLocalHostNameWithNodeName(ctx, log, kubeClient, podHostName)
 	}
-	return pods.Items[0].Spec.NodeName, true, nil
+	return pods.Items[0].Spec.NodeName, len(pods.Items) == 1, nil
 }
 
 func (mp *MetadataProvider) fetchClusterNameFromNodeLabels(ctx context.Context, nodeName string) (string, error) {
@@ -351,11 +361,14 @@ func (mp *MetadataProvider) remotePodAnnotationsFilter(ctx context.Context) func
 	if !mp.cfg.TrimRemotePodAnnotations || mp.cfg.ServiceNameTemplate != nil {
 		return nil
 	}
-	localNode, err := mp.CurrentNodeName(ctx)
+	// the informers wait for this lookup, so a stalled Kube API must not block them for long
+	lookupCtx, cancel := context.WithTimeout(ctx, nodeNameLookupTimeout)
+	defer cancel()
+	localNode, err := mp.CurrentNodeName(lookupCtx)
 	mp.namesMu.Lock()
-	exact := mp.localNodeNameExact
+	confirmed := localNode != "" && localNode == mp.confirmedNodeName
 	mp.namesMu.Unlock()
-	if err != nil || localNode == "" || !exact {
+	if err != nil || !confirmed {
 		klog().Debug("can't confirm the local node name. Keeping the annotations of all Pods",
 			"nodeName", localNode, "error", err)
 		return nil
