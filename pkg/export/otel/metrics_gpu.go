@@ -48,6 +48,7 @@ func ReportGPUMetrics(
 	provider := metric.NewMeterProvider(
 		metric.WithResource(createGPUResource(ctxInfo.NodeMeta.HostID, nodeAttrs, selectorCfg.SelectionCfg)),
 		metric.WithReader(metric.NewPeriodicReader(instrumentMetricsExporter(ctxInfo.Metrics, exporter), metric.WithInterval(cfg.Interval))),
+		metric.WithoutSpanContext(),
 	)
 
 	attrProv, err := attributes.NewAttrSelector(ctxInfo.MetricAttributeGroups, selectorCfg)
