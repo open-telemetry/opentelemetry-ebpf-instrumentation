@@ -213,6 +213,14 @@ on [Slack](https://cloud-native.slack.com/archives/C08P9L4FPKJ) before
 implementing it. This is a recommendation, not an approval process. Trivial
 fixes do not need an issue.
 
+Bug reports should focus on the problem: the observed and expected behavior, a
+minimal reproducer, and the root cause if known. Do not include detailed
+implementation proposals, patch walkthroughs, or speculative fixes, and avoid
+framing the issue in a way that presupposes a particular solution. Discuss
+implementation details in a PR, in the context of actual code. High-level design
+discussions for nontrivial or architectural changes remain appropriate, as
+described above.
+
 ## Finding Your First Contribution
 
 For people that are trying to find a good first issue to work on, here is a good starting point:
