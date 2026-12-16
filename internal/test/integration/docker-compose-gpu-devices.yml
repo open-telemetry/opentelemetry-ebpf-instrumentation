@@ -1,0 +1,79 @@
+services:
+  # CUDA target whose image also holds the fixture libnvidia-ml.so.1 under
+  # /nvml-fixture. No GPU or NVIDIA driver is required.
+  testserver:
+    build:
+      context: ../../..
+      dockerfile: ./internal/test/integration/components/gpu-cuda-tester/Dockerfile
+    image: hatest-testserver-gpu-cuda-tester
+    depends_on:
+      otelcol:
+        condition: service_started
+
+  obi:
+    build:
+      context: ../../..
+      dockerfile: ./internal/test/integration/components/obi/Dockerfile
+    volumes:
+      - ./configs/:/configs
+      - ./system/sys/kernel/security:/sys/kernel/security
+      # A fake amdgpu card, the only source of hw.fan.speed in revolutions per minute.
+      - ./system/sys/class/drm:/sys/class/drm:ro
+      - ../../../testoutput:/coverage
+      - ../../../testoutput/run-gpu-devices:/var/run/obi
+      - /sys/kernel/tracing:/sys/kernel/tracing:rw
+    image: hatest-obi
+    privileged: true
+    # The NVML helper runs against the filesystem of PID 1, which is the target
+    # in its PID namespace, so it finds the fixture library there.
+    pid: "service:testserver"
+    environment:
+      OTEL_EBPF_CONFIG_PATH: /configs/obi-config-gpu-devices.yml
+      GOCOVERDIR: "/coverage"
+      OTEL_EBPF_BPF_WAKEUP_LEN: "1"
+    depends_on:
+      testserver:
+        condition: service_started
+
+  prometheus:
+    image: quay.io/prometheus/prometheus:v3.17.0@sha256:6f3b8b7ead4fb2d146b89503b5d244ee51dfa58316badee0fabbbca78c141438
+    container_name: prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus-config-gpu.yml
+      - --web.enable-lifecycle
+      - --web.route-prefix=/
+    volumes:
+      - ./configs/:/etc/prometheus
+    ports:
+      - "9090:9090"
+
+  # OpenTelemetry Collector: single OTLP receiver fans out to the Prometheus
+  # exporter (scraped by the test) and to weaver (semconv live-check).
+  otelcol:
+    image: otel/opentelemetry-collector-contrib:0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0
+    container_name: otel-col
+    deploy:
+      resources:
+        limits:
+          memory: 125M
+    restart: unless-stopped
+    command: ["--config=/etc/otelcol-config/otelcol-config-weaver-no-jaeger.yml"]
+    volumes:
+      - ./configs/:/etc/otelcol-config
+    ports:
+      - "4317" # OTLP over gRPC receiver
+      - "4318:4318" # OTLP over HTTP receiver
+      - "9464" # Prometheus exporter
+      - "8888" # metrics endpoint
+    depends_on:
+      prometheus:
+        condition: service_started
+      weaver:
+        condition: service_healthy
+
+  weaver:
+    extends:
+      file: components/weaver/service.yml
+      service: weaver
+    volumes:
+      - ../../../schemas/obi:/obi-registry:ro

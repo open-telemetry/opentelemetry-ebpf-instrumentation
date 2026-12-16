@@ -3,8 +3,10 @@
 
 // A stand-in for libnvidia-ml.so.1 with one GPU, for the tests that load the
 // library the way the helper does on a host. It implements the functions that
-// the helper requires and a few of the optional ones.
+// the helper requires and enough of the optional ones that the helper reports
+// every GPU device and process metric.
 
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,7 +14,55 @@
 enum {
   k_success = 0,
   k_not_supported = 3,
+  k_insufficient_size = 7,
+  k_timeout = 10,
   k_init_failure = 999,
+};
+
+enum {
+  k_temperature_threshold_shutdown = 0,
+  k_memory_error_corrected = 0,
+  k_clocks_event_sw_power_cap = 0x4,
+  k_event_type_xid_critical_error = 0x8,
+  k_xid_mmu_fault = 31,
+};
+
+// The process that the fixture reports as running on the GPU. The integration
+// test shares the PID namespace of the target, where the target is PID 1.
+static const unsigned k_gpu_process_pid = 1;
+
+// The layouts of nvmlMemory_v2_t, nvmlProcessInfo_t,
+// nvmlProcessUtilizationSample_t and nvmlEventData_t.
+struct memory_v2 {
+  unsigned version;
+  unsigned long long total;
+  unsigned long long reserved;
+  unsigned long long free;
+  unsigned long long used;
+};
+
+struct process_info {
+  unsigned pid;
+  unsigned long long used_gpu_memory;
+  unsigned gpu_instance_id;
+  unsigned compute_instance_id;
+};
+
+struct process_utilization {
+  unsigned pid;
+  unsigned long long timestamp;
+  unsigned sm_util;
+  unsigned mem_util;
+  unsigned enc_util;
+  unsigned dec_util;
+};
+
+struct event_data {
+  void *device;
+  unsigned long long event_type;
+  unsigned long long event_data;
+  unsigned gpu_instance_id;
+  unsigned compute_instance_id;
 };
 
 int nvmlInit_v2(void) {
@@ -56,12 +106,22 @@ int nvmlDeviceGetUtilizationRates(void *handle, unsigned *rates) {
   return k_success;
 }
 
-// The layout of nvmlMemory_t: total, free and used bytes.
-int nvmlDeviceGetMemoryInfo(void *handle, uint64_t *memory) {
+// A function that the library has can still report that the GPU lacks the
+// value.
+int nvmlDeviceGetDecoderUtilization(void *handle, unsigned *utilization,
+                                    unsigned *sampling_period) {
   (void)handle;
-  memory[0] = 4096;
-  memory[1] = 3072;
-  memory[2] = 1024;
+  (void)utilization;
+  (void)sampling_period;
+  return k_not_supported;
+}
+
+int nvmlDeviceGetMemoryInfo_v2(void *handle, struct memory_v2 *memory) {
+  (void)handle;
+  memory->total = 4096;
+  memory->reserved = 512;
+  memory->free = 2560;
+  memory->used = 1024;
   return k_success;
 }
 
@@ -77,16 +137,129 @@ int nvmlDeviceGetEnforcedPowerLimit(void *handle, unsigned *milliwatts) {
   return k_success;
 }
 
+int nvmlDeviceGetTotalEnergyConsumption(void *handle,
+                                        unsigned long long *millijoules) {
+  (void)handle;
+  *millijoules = 5000000;
+  return k_success;
+}
+
+int nvmlDeviceGetFanSpeed(void *handle, unsigned *percent) {
+  (void)handle;
+  *percent = 30;
+  return k_success;
+}
+
+int nvmlDeviceGetTemperature(void *handle, int sensor, unsigned *celsius) {
+  (void)handle;
+  (void)sensor;
+  *celsius = 55;
+  return k_success;
+}
+
+int nvmlDeviceGetTemperatureThreshold(void *handle, int threshold,
+                                      unsigned *celsius) {
+  (void)handle;
+  *celsius = threshold == k_temperature_threshold_shutdown ? 95 : 90;
+  return k_success;
+}
+
 int nvmlDeviceGetClockInfo(void *handle, int clock, unsigned *megahertz) {
   (void)handle;
   *megahertz = 1000 + (unsigned)clock;
   return k_success;
 }
 
-// A function that the library has can still report that the GPU lacks the
-// value.
-int nvmlDeviceGetFanSpeed(void *handle, unsigned *percent) {
+int nvmlDeviceGetCurrentClocksEventReasons(void *handle,
+                                           unsigned long long *reasons) {
   (void)handle;
-  (void)percent;
-  return k_not_supported;
+  *reasons = k_clocks_event_sw_power_cap;
+  return k_success;
+}
+
+int nvmlDeviceGetTotalEccErrors(void *handle, int error_type, int counter_type,
+                                unsigned long long *count) {
+  (void)handle;
+  (void)counter_type;
+  *count = error_type == k_memory_error_corrected ? 3 : 0;
+  return k_success;
+}
+
+int nvmlDeviceGetRemappedRows(void *handle, unsigned *corrected,
+                              unsigned *uncorrected, unsigned *pending,
+                              unsigned *failed) {
+  (void)handle;
+  *corrected = 1;
+  *uncorrected = 0;
+  *pending = 0;
+  *failed = 0;
+  return k_success;
+}
+
+// Reports the size that is missing when infos is too small, as NVML does.
+int nvmlDeviceGetComputeRunningProcesses_v3(void *handle, unsigned *count,
+                                            struct process_info *infos) {
+  (void)handle;
+  if (infos == NULL || *count < 1) {
+    *count = 1;
+    return k_insufficient_size;
+  }
+
+  infos[0] = (struct process_info){
+      .pid = k_gpu_process_pid,
+      .used_gpu_memory = 256,
+  };
+  *count = 1;
+  return k_success;
+}
+
+int nvmlDeviceGetProcessUtilization(void *handle,
+                                    struct process_utilization *samples,
+                                    unsigned *count, unsigned long long since) {
+  (void)handle;
+  if (samples == NULL || *count < 1) {
+    *count = 1;
+    return k_insufficient_size;
+  }
+
+  samples[0] = (struct process_utilization){
+      .pid = k_gpu_process_pid,
+      .timestamp = since + 1,
+      .sm_util = 60,
+  };
+  *count = 1;
+  return k_success;
+}
+
+int nvmlEventSetCreate(uintptr_t *set) {
+  *set = 1;
+  return k_success;
+}
+
+int nvmlDeviceRegisterEvents(void *handle, unsigned long long event_types,
+                             uintptr_t set) {
+  (void)handle;
+  (void)event_types;
+  (void)set;
+  return k_success;
+}
+
+// Reports one Xid error on the GPU, and then that no event came.
+int nvmlEventSetWait_v2(uintptr_t set, struct event_data *data,
+                        unsigned timeout_millis) {
+  static bool reported_xid = false;
+
+  (void)set;
+  (void)timeout_millis;
+  if (reported_xid) {
+    return k_timeout;
+  }
+
+  reported_xid = true;
+  *data = (struct event_data){
+      .device = (void *)(uintptr_t)1,
+      .event_type = k_event_type_xid_critical_error,
+      .event_data = k_xid_mmu_fault,
+  };
+  return k_success;
 }

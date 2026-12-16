@@ -25,17 +25,18 @@ fails to load, the rest of the instrumentation still works.
 
 ## Where the code lives
 
-| Piece                         | Location                                        |
-|:------------------------------|:------------------------------------------------|
-| eBPF programs and maps        | `bpf/gpuevent/cuda.c`                           |
-| Event structs shared with Go  | `bpf/gpuevent/cuda.h`                           |
-| Ring buffer definition        | `bpf/gpuevent/gpu_ringbuf.h`                    |
-| Go tracer (probes, decoding)  | `pkg/internal/ebpf/gpuevent/gpuevent.go`        |
-| Span types and fields         | `pkg/appolly/app/request/span.go`               |
-| OTLP metric emitters          | `pkg/export/otel/metrics.go`                    |
-| Prometheus metric emitters    | `pkg/export/prom/prom.go`                       |
-| Schema registry               | `schemas/obi/groups/gpu/`                       |
-| Integration test              | `internal/test/integration/gpu_metrics_test.go` |
+| Piece                           | Location                                               |
+|:--------------------------------|:-------------------------------------------------------|
+| eBPF programs and maps          | `bpf/gpuevent/cuda.c`                                  |
+| Event structs shared with Go    | `bpf/gpuevent/cuda.h`                                  |
+| Ring buffer definition          | `bpf/gpuevent/gpu_ringbuf.h`                           |
+| Go tracer (probes, decoding)    | `pkg/internal/ebpf/gpuevent/gpuevent.go`               |
+| Span types and fields           | `pkg/appolly/app/request/span.go`                      |
+| OTLP metric emitters            | `pkg/export/otel/metrics.go`                           |
+| Prometheus metric emitters      | `pkg/export/prom/prom.go`                              |
+| Schema registry                 | `schemas/obi/groups/gpu/`                              |
+| Integration test                | `internal/test/integration/gpu_metrics_test.go`        |
+| Device metrics integration test | `internal/test/integration/gpu_device_metrics_test.go` |
 
 The eBPF program is derived from the `gpuevent_snoop` program in
 [strobelight](https://github.com/facebookincubator/strobelight); the header of
@@ -525,3 +526,14 @@ a temporary directory. The tests in `pkg/internal/nvml/helper` run the helper
 code against an NVML library whose functions are Go functions, and
 `fixture_linux_test.go` loads a real shared library, built from
 `testdata/nvml.c`, the way the helper does on a host.
+
+`TestGPUDeviceMetrics` in `internal/test/integration/gpu_device_metrics_test.go`
+runs the device metrics through the whole pipeline and weaver.
+`docker-compose-gpu-devices.yml` runs OBI in the PID namespace of the CUDA
+target, whose image holds the same `testdata/nvml.c` library under
+`/nvml-fixture`. The NVML helper runs against the filesystem of PID 1, so it
+loads that library, which reports the target as the process using the GPU.
+`hw.fan.speed`, which only the AMD and Intel drivers report, comes from a fake
+`amdgpu` card that compose mounts at `/sys/class/drm`. A function that the
+helper starts calling must be added to the fixture library, or the weaver
+coverage check reports its metric as never observed.

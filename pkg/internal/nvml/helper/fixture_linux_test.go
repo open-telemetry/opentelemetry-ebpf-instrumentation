@@ -52,20 +52,47 @@ func TestSampleFromFixtureLibrary(t *testing.T) {
 	// The values of the functions that the library lacks, and of the one that
 	// reports that the GPU does not support it, are omitted.
 	assert.InDeltaMapValues(t, map[string]float64{
-		"hw.gpu.utilization/general":            0.42,
-		"hw.gpu.memory.controller.utilization/": 0.17,
-		"hw.gpu.memory.limit/":                  4096,
-		"hw.gpu.memory.usage/":                  1024,
-		"hw.gpu.memory.utilization/":            0.25,
-		"hw.power/":                             125,
-		"hw.power.limit/max":                    250,
-		"hw.gpu.speed/graphics":                 1000e6,
-		"hw.gpu.speed/sm":                       1001e6,
-		"hw.gpu.speed/memory":                   1002e6,
-		"hw.status/ok":                          1,
-		"hw.status/predicted_failure":           0,
-		"hw.status/failed":                      0,
+		"hw.gpu.utilization/general":                     0.42,
+		"hw.gpu.memory.controller.utilization/":          0.17,
+		"hw.gpu.memory.limit/":                           4096,
+		"hw.gpu.memory.usage/":                           1024,
+		"hw.gpu.memory.reserved/":                        512,
+		"hw.gpu.memory.utilization/":                     0.25,
+		"hw.power/":                                      125,
+		"hw.power.limit/max":                             250,
+		"hw.energy/":                                     5000,
+		"hw.fan.speed_ratio/":                            0.3,
+		"hw.temperature/die":                             55,
+		"hw.temperature.limit/high.degraded":             90,
+		"hw.temperature.limit/high.critical":             95,
+		"hw.gpu.speed/graphics":                          1000e6,
+		"hw.gpu.speed/sm":                                1001e6,
+		"hw.gpu.speed/memory":                            1002e6,
+		"hw.gpu.clock.throttled/sw_power_cap":            1,
+		"hw.gpu.clock.throttled/hw_slowdown":             0,
+		"hw.gpu.clock.throttled/sync_boost":              0,
+		"hw.gpu.clock.throttled/sw_thermal_slowdown":     0,
+		"hw.gpu.clock.throttled/hw_thermal_slowdown":     0,
+		"hw.gpu.clock.throttled/hw_power_brake_slowdown": 0,
+		"hw.errors/corrected":                            3,
+		"hw.errors/uncorrected":                          0,
+		"hw.gpu.memory.remapped_rows/corrected":          1,
+		"hw.gpu.memory.remapped_rows/uncorrected":        0,
+		"hw.status/ok":                                   1,
+		"hw.status/predicted_failure":                    0,
+		"hw.status/failed":                               0,
+		"hw.gpu.xid.errors/31":                           1,
 	}, valuesOf(s.Devices[0].Values), 1e-9)
+
+	require.Len(t, s.Devices[0].Processes, 1)
+	process := s.Devices[0].Processes[0]
+	assert.Equal(t, uint32(1), process.PID)
+	assert.InDeltaMapValues(t, map[string]float64{
+		"process.gpu.memory.usage/":       256,
+		"process.gpu.utilization/general": 0.6,
+		"process.gpu.utilization/encoder": 0,
+		"process.gpu.utilization/decoder": 0,
+	}, valuesOf(process.Values), 1e-9)
 }
 
 func TestFixtureLibraryInitFailure(t *testing.T) {

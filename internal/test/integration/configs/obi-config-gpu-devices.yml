@@ -1,0 +1,43 @@
+# OBI configuration for the GPU device metrics weaver suite. The NVML helper
+# loads the fixture libnvidia-ml.so.1 from the driver root of the target image,
+# and the AMD readings come from the sysfs tree that compose mounts. CUDA
+# instrumentation is forced on so OBI tracks the target, which the fixture
+# reports as the process running on the GPU.
+file_format: "1.0"
+log_level: debug
+meter_provider:
+  readers:
+    - periodic:
+        interval: 1000
+        exporter:
+          otlp_http:
+            endpoint: http://otelcol:4318
+extensions:
+  obi:
+    version: "2.0"
+    capture:
+      policy:
+        default_action: exclude
+        poll_interval: 500ms
+      rules:
+        - action: include
+          match:
+            process:
+              exe_path_glob: ["*gpu-cuda-tester"]
+      metrics:
+        features: [application]
+      instrumentation:
+        gpu:
+          enabled_mode: "on"
+          device_metrics:
+            enabled: true
+            interval: 1s
+            driver_root: /nvml-fixture
+    enrich:
+      enrichers:
+        kubernetes:
+          mode: disabled
+      attributes:
+        select:
+          "*":
+            include: ["*"]
