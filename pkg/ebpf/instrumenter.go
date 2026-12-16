@@ -773,12 +773,12 @@ func (i *instrumenter) uprobes(pid app.PID, p Tracer, maps []*procfs.ProcMap) er
 		}
 
 		// the kernel puts uprobes in every process that maps the file, also ones started later
-		verifies, err := verifiesOwnCode(m.instrPath)
+		skip, err := shouldSkipUprobes(m.instrPath)
 		if err != nil {
 			log.Debug("can't inspect uprobe target", "error", err)
 			continue
 		}
-		if verifies {
+		if skip {
 			log.Info("not attaching uprobes to an executable that verifies its own code at startup", "pid", pid)
 			continue
 		}
@@ -804,14 +804,14 @@ func (i *instrumenter) uprobes(pid app.PID, p Tracer, maps []*procfs.ProcMap) er
 	return nil
 }
 
-func verifiesOwnCode(path string) (bool, error) {
+func shouldSkipUprobes(path string) (bool, error) {
 	f, err := elf.Open(path)
 	if err != nil {
 		return false, err
 	}
 	defer f.Close()
 
-	return procs.VerifiesOwnCode(f), nil
+	return procs.ShouldSkipUprobes(f), nil
 }
 
 func (i *instrumenter) instrumentUprobeModule(

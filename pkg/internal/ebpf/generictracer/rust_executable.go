@@ -22,7 +22,7 @@ import (
 // of one binary share a single entry.
 const rustExecutableCacheSize = 64
 
-var errVerifiesOwnCode = errors.New("the executable verifies its own code at startup")
+var errSkipUprobes = errors.New("the executable verifies its own code at startup")
 
 // rustExecutableKey identifies one version of an executable file. A replaced binary
 // gets a new size or change time even if its inode number is reused, so it is never
@@ -89,8 +89,8 @@ func (e *rustExecutable) analyze(target *os.File) {
 		return
 	}
 
-	if procs.VerifiesOwnCode(f) {
-		e.err = errVerifiesOwnCode
+	if procs.ShouldSkipUprobes(f) {
+		e.err = errSkipUprobes
 		return
 	}
 

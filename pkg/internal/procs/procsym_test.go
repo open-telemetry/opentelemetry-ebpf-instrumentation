@@ -42,8 +42,8 @@ func elfWithSection(t *testing.T, name string) *elf.File {
 	return f
 }
 
-func TestVerifiesOwnCode(t *testing.T) {
-	assert.True(t, VerifiesOwnCode(elfWithSection(t, ".clickhouse.hash")))
-	assert.True(t, VerifiesOwnCode(elfWithSection(t, ".note.ClickHouse.hash")))
-	assert.False(t, VerifiesOwnCode(elfWithSection(t, ".rodata")))
+func TestShouldSkipUprobes(t *testing.T) {
+	assert.True(t, ShouldSkipUprobes(elfWithSection(t, ".clickhouse.hash")))
+	assert.True(t, ShouldSkipUprobes(elfWithSection(t, ".note.ClickHouse.hash")))
+	assert.False(t, ShouldSkipUprobes(elfWithSection(t, ".rodata")))
 }
