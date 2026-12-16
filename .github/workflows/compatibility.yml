@@ -23,6 +23,10 @@ concurrency:
   group: compatibility-${{ github.head_ref || inputs.ref || github.ref }}
   cancel-in-progress: true
 
+env:
+  # On any proxy error, not only 404/410, fetch the module from its origin; go.sum still verifies it.
+  GOPROXY: https://proxy.golang.org|direct
+
 jobs:
   release-metadata:
     name: Fetch release metadata
