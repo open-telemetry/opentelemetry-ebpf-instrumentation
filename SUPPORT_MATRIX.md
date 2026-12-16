@@ -122,7 +122,7 @@ The following runtime and server baselines are currently documented or enforced 
 |:------------------|:---------|
 | Go applications | Go `1.17+` for library-level instrumentation |
 | Java applications | JDK `8+`; a JVM started with `-Xrs` or `-XX:+DisableAttachMechanism` is not instrumented by the injected agent unless it also sets `-XX:+StartAttachListener` (see [devdocs/runtimes/jvm.md](devdocs/runtimes/jvm.md)) |
-| .NET applications | ASP.NET Core and HttpClient on Linux `amd64`, .NET `7.0` through `10.0` for HTTP/1.1 tracing and HTTP/1.1 RED metrics over HTTP and HTTPS; runtime metrics require .NET `8+`. See [.NET instrumentation](#net-instrumentation) for scope and validation coverage. |
+| .NET applications | ASP.NET Core and HttpClient on Linux `amd64`, .NET `7.0` through `11.0` for HTTP/1.1 tracing and HTTP/1.1 RED metrics over HTTP and HTTPS; runtime metrics require .NET `8+`. See [.NET instrumentation](#net-instrumentation) for scope and validation coverage. |
 | Node.js async-hooks context propagation | Node.js `12.17+`, excluding `13.0`–`13.9` |
 | Node.js manual span capture | Opt-in; Node.js `14.0+` because the span bridge uses nullish coalescing; Node.js inspector must be reachable; the application must not register an OpenTelemetry SDK. See [devdocs/nodejs-manual-spans.md](devdocs/nodejs-manual-spans.md) |
 | Python asyncio context propagation | GIL-enabled, 64-bit CPython `3.9` through `3.14`, using the default asyncio loop or `uvloop`; free-threaded builds are unsupported |
@@ -140,13 +140,13 @@ repository documents a concrete runtime or library compatibility baseline.
 ### .NET Instrumentation
 
 OBI supports ASP.NET Core (Kestrel) and HttpClient applications on Linux `amd64`
-with .NET `7.0`, `8.0`, `9.0`, and `10.0` for the features below.
+with .NET `7.0` through `11.0` for the features below.
 
 | Feature | .NET versions | Validated scope |
 |:--------|:--------------|:--------------------|
-| HTTP/1.1 RED metrics over HTTP and HTTPS | `7.0`, `8.0`, `9.0`, `10.0` | Successful requests and HTTP 500 counts and duration; HTTP route templates for plaintext requests |
-| HTTP/1.1 request tracing and context propagation | `7.0`, `8.0`, `9.0`, `10.0` | Server/client parentage across asynchronous calls, concurrent requests, and retries, with header injection enabled and disabled |
-| Runtime metrics (experimental) | `8.0`, `9.0`, `10.0` | Prometheus and OTLP output compared with managed reference values |
+| HTTP/1.1 RED metrics over HTTP and HTTPS | `7.0`, `8.0`, `9.0`, `10.0`, `11.0` | Successful requests and HTTP 500 counts and duration; HTTP route templates for plaintext requests |
+| HTTP/1.1 request tracing and context propagation | `7.0`, `8.0`, `9.0`, `10.0`, `11.0` | Server/client parentage across asynchronous calls, concurrent requests, and retries, with header injection enabled and disabled |
+| Runtime metrics (experimental) | `8.0`, `9.0`, `10.0`, `11.0` | Prometheus and OTLP output compared with managed reference values |
 
 Request tracing and RED metrics use the generic tracer. The
 [runtime requirements](#runtime-requirements) and
@@ -159,14 +159,14 @@ This does not establish asynchronous correlation without an incoming
 context, HTTPS header injection, or HTTP/2 propagation support for .NET.
 
 Application validation used ASP.NET runtime versions `7.0.20`, `8.0.27`,
-`9.0.23`, and `10.0.16` on Linux `amd64`. It does not
-establish a .NET-specific version guarantee for other runtime versions,
+`9.0.23`, `10.0.16`, and `11.0.1` on Linux `amd64`. It does not establish a
+.NET-specific version guarantee for other runtime versions,
 architectures, networking libraries, or Mono. .NET Framework applications
 running on Windows are outside OBI's Linux-only platform support.
 
 Runtime metrics have separate requirements: the collector accepts .NET `8+`
 on Linux with diagnostic IPC enabled and accessible to OBI. Versions below 8
-are skipped, and compatibility with versions after 10 is not guaranteed.
+are skipped, and compatibility with versions after 11 is not guaranteed.
 See the [.NET runtime metrics reference](devdocs/runtimes/dotnet.md#requirements-and-limitations).
 
 ### Go Library Instrumentation
@@ -273,7 +273,7 @@ language-runtime metrics for the following environments:
 
 | Runtime | Metrics | Mechanism | Requirements | Limitations | Status |
 |:--------|:--------|:----------|:-------------|:------------|:-------|
-| .NET | `dotnet.process.cpu.count`, `dotnet.process.cpu.time`, `dotnet.gc.collections`, `dotnet.process.memory.working_set`, `dotnet.gc.last_collection.memory.committed_size`, `dotnet.gc.last_collection.heap.size`, `dotnet.thread_pool.thread.count`, `dotnet.thread_pool.queue.length`, `dotnet.timer.count`, `dotnet.assembly.count`, `dotnet.exceptions` | CLR exception events, `System.Diagnostics.Metrics` Meter events, and `System.Runtime` events and EventCounters through diagnostic IPC and EventPipe; CPU time through the stable process stat handle | .NET `8+` on Linux; diagnostic IPC enabled and accessible to OBI; integration coverage validates .NET 8, 9, and 10 | Exclusive gen0, gen1, and gen2 counts since attachment; collections during reconnect gaps are unavailable; exception counts require .NET 8+ and use bounded `error.type` labels; current values refresh each sampling interval; details in [devdocs/runtimes/dotnet.md](devdocs/runtimes/dotnet.md) | Experimental |
+| .NET | `dotnet.process.cpu.count`, `dotnet.process.cpu.time`, `dotnet.gc.collections`, `dotnet.process.memory.working_set`, `dotnet.gc.last_collection.memory.committed_size`, `dotnet.gc.last_collection.heap.size`, `dotnet.thread_pool.thread.count`, `dotnet.thread_pool.queue.length`, `dotnet.timer.count`, `dotnet.assembly.count`, `dotnet.exceptions` | CLR exception events, `System.Diagnostics.Metrics` Meter events, and `System.Runtime` events and EventCounters through diagnostic IPC and EventPipe; CPU time through the stable process stat handle | .NET `8+` on Linux; diagnostic IPC enabled and accessible to OBI; integration coverage validates .NET 8 through 11 | Exclusive gen0, gen1, and gen2 counts since attachment; collections during reconnect gaps are unavailable; exception counts require .NET 8+ and use bounded `error.type` labels; current values refresh each sampling interval; details in [devdocs/runtimes/dotnet.md](devdocs/runtimes/dotnet.md) | Experimental |
 | Go | `go.memory.*`, `go.cpu.time`, `go.goroutine.count`, `go.processor.limit`, `go.config.gogc`, `go.schedule.duration` | GC-cadence entry or return probes reading runtime structures; Linux `amd64` can recover required globals from stripped binaries | Go `1.17+`; ELF symbols on `amd64` or `arm64`, or a supported stripped Linux `amd64` binary; individual metrics have higher version floors | Values refresh once per GC cycle; metric availability depends on the Go version and resolved runtime fields; `go.goroutine.count` currently requires Go `1.25+`; details in [devdocs/runtimes/go.md](devdocs/runtimes/go.md) | Experimental |
 | Java (HotSpot) | `jvm.memory.used`, `jvm.memory.committed`, `jvm.memory.limit`, `jvm.memory.used_after_last_gc` | USDT probes on the HotSpot DTrace probes in `libjvm.so` | HotSpot-based JVM with compiled-in DTrace probes | Values refresh on GC events, throttled by `jvm_runtime_metrics.sampling_interval` | Experimental |
 | Java (agent-backed) | `jvm.gc.duration`, `jvm.class.loaded`, `jvm.class.unloaded`, `jvm.class.count`, `jvm.thread.count`, `jvm.cpu.time`, `jvm.cpu.count`, `jvm.cpu.recent_utilization` | Java management beans and GC notifications read by the injected OBI agent | JDK `8+`; `javaagent.enabled` must be `true` | Class, thread, and CPU values refresh according to `jvm_runtime_metrics.sampling_interval`; GC duration emits one observation per collection; CPU metrics are omitted when the JVM does not expose them; a JVM started with `-Xrs` is not instrumented, because the attach handshake's `SIGQUIT` would terminate it, and one with `-XX:+DisableAttachMechanism` is not instrumented because it never answers the handshake; either becomes instrumentable again with `-XX:+StartAttachListener`, which needs no signal | Experimental |
