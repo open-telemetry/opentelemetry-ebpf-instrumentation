@@ -119,13 +119,24 @@ request of another task:
 - A `std::thread` that a handler starts, or a thread pool started inside a
   request. The thread never polls a task, so its calls take the request that
   the thread that created it is serving at that moment.
-- A task made with `tokio::task::spawn_local`, which `actix_web::rt::spawn`
-  also calls, in an optimized build. OBI sees such a task only where it is
-  allocated, and the compiler can inline that function: the release build of
-  the test server inlines it for every task on a `LocalSet`. A debug build is
-  covered.
-- A `spawn_blocking` closure whose task allocation the compiler inlines, for
-  the same reason. Whether it does depends on the closure.
+- A `LocalSet` task, when an optimized build inlines both functions OBI could
+  see it at: the task allocation, and the function that adds the task to its
+  `LocalSet`, whose return value is the task. Every spawn on a `LocalSet`
+  passes through both (`tokio::task::spawn_local`, which `actix_web::rt::spawn`
+  also calls, and the `LocalSet::spawn_local` method), and the compiler emits
+  them once per future type. A debug build is covered.
+- A `spawn_blocking` closure, when an optimized build inlines both its task
+  allocation and the function that submits the task to the blocking pool. That
+  function is not generic: a call from another crate can inline it only with
+  link-time optimization, a call from Tokio itself (a file operation, a DNS
+  lookup, the start of a worker thread) in any optimized build.
+- A runtime worker thread started while a request is served: the one
+  `tokio::task::block_in_place` starts, or the workers of a runtime built in a
+  handler. Tokio runs a worker as a blocking task, created on the calling
+  thread like a `spawn_blocking` closure, so that task takes the caller's
+  request. What the worker does between two task polls (a log line, a park
+  callback, a future dropped at shutdown) points to that request until its
+  response starts.
 
 ## Log enrichment
 
@@ -252,10 +263,10 @@ that run only logs its counts.
 runtime per worker. Their `Debug` variants run the same shapes against a debug
 build, where none of the Tokio functions OBI attaches to is inlined. A shape
 that fails only because of inlining is skipped in the release suite and gated
-in the debug one. `spawn_blocking` is gated in both: the release build of the
-test server keeps the task allocation of its closure out of line. If a
-compiler or dependency update inlines it, the release case fails and needs the
-same skip.
+in the debug one. No shape needs that today. `spawn_local` is gated in both:
+for its futures, the release build of the test server keeps the function that
+adds a task to its `LocalSet` out of line. If a compiler or dependency update
+inlines it, the release case fails and needs that skip.
 
 The axum suites are skipped on a kernel without `bpf_loop` (before 5.17).
 `axum::serve` first detects the HTTP version of a connection: hyper-util's
@@ -269,10 +280,13 @@ context comes only in the `traceparent` header.
 The suites build their servers with one pinned rustc. The probes read Tokio's
 arguments from fixed registers, so `TestRustTokioTaskInheritance` in
 `pkg/internal/ebpf/generictracer` runs on every compiler of the `rust-context`
-CI job, including the latest stable (command in that job). With one request, it
-checks that the poll probe finds the spawned task under the address its creation
-probes stored. It does not check concurrent load or how a new compiler inlines
-the servers' code.
+CI job, including the latest stable (command in that job). It makes one child
+task per run, with `tokio::spawn`, `spawn_local` or `spawn_blocking`, and checks
+that the poll probe finds the child under the address its creation probes
+stored. For the last two it first looks for the function their creation hook
+attaches to for the child: a compiler that inlines it fails the test, which
+could otherwise pass on the allocation probe alone. It does not check
+concurrent load or how a new compiler inlines the servers' code.
 
 Run the suites with:
 
