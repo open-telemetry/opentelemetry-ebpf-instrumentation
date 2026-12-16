@@ -2020,12 +2020,14 @@ func (r *metricsReporter) handleProcessEvent(pe exec.ProcessEvent, log *slog.Log
 	if pe.Type == exec.ProcessEventCreated {
 		currentAttrs, hasCurrent := r.serviceMap[uid]
 		// A generic process, such as a shell entrypoint, that joins a service instance with a
-		// detected runtime leaves the instance's attributes as they are. Discovery order then
-		// does not decide the language, and cleanup still finds the runtime's series.
-		joinsRuntime := hasCurrent && currentAttrs.ExportModes.CanExportMetrics() &&
-			snap.SDKLanguage == svc.InstrumentableGeneric &&
+		// detected runtime, or a process that exports no metrics, leaves the instance's
+		// attributes as they are. Discovery order then does not decide the language, the
+		// instance keeps its target info, and cleanup still finds the instance's series.
+		genericJoinsRuntime := snap.SDKLanguage == svc.InstrumentableGeneric &&
 			currentAttrs.SDKLanguage != svc.InstrumentableGeneric &&
 			currentAttrs.SDKLanguage != svc.InstrumentableUnknown
+		keepCurrent := hasCurrent && currentAttrs.ExportModes.CanExportMetrics() &&
+			(genericJoinsRuntime || !snap.ExportModes.CanExportMetrics())
 
 		trackedUID, pidTracked := r.pidsTracker.TracksPID(pid)
 		// Handle the case when the PID changed its feathers, e.g. got new metadata impacting the service name.
@@ -2037,7 +2039,7 @@ func (r *metricsReporter) handleProcessEvent(pe exec.ProcessEvent, log *slog.Log
 				log.Debug("updating service attributes for", "service", uid)
 				r.deleteMetricsForAttributeUpdate(&origAttrs, &snap)
 				delete(r.serviceMap, trackedUID)
-				if joinsRuntime {
+				if keepCurrent {
 					return
 				}
 				// Another PID may already report the new UID. That PID still reports its own
@@ -2052,7 +2054,7 @@ func (r *metricsReporter) handleProcessEvent(pe exec.ProcessEvent, log *slog.Log
 			return
 		}
 
-		if joinsRuntime {
+		if keepCurrent {
 			r.pidsTracker.AddPIDWithGeneration(pid, uid, pe.File.RuntimeMetricGeneration(pid))
 			return
 		}

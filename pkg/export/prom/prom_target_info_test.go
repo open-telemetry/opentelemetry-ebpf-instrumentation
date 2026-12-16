@@ -302,8 +302,8 @@ func TestTargetInfoLanguageKeepsRuntimeMetrics(t *testing.T) {
 func TestTargetInfoLanguageIgnoresTracesOnlyProcesses(t *testing.T) {
 	tracesOnly := services.NewExportModes()
 	tracesOnly.AllowTraces()
-	created := func(reporter *metricsReporter, pid app.PID, language svc.InstrumentableType, instance string, modes services.ExportModes) {
-		reporter.handleProcessEvent(exec.ProcessEvent{Type: exec.ProcessEventCreated, File: exec.New(exec.Init{
+	event := func(reporter *metricsReporter, eventType exec.ProcessEventType, pid app.PID, language svc.InstrumentableType, instance string, modes services.ExportModes) {
+		reporter.handleProcessEvent(exec.ProcessEvent{Type: eventType, File: exec.New(exec.Init{
 			Pid: pid,
 			Service: svc.Attrs{
 				UID:         svc.UID{Name: "orders", Namespace: "prod", Instance: instance},
@@ -313,6 +313,12 @@ func TestTargetInfoLanguageIgnoresTracesOnlyProcesses(t *testing.T) {
 				ExportModes: modes,
 			},
 		})}, slog.Default())
+	}
+	created := func(reporter *metricsReporter, pid app.PID, language svc.InstrumentableType, instance string, modes services.ExportModes) {
+		event(reporter, exec.ProcessEventCreated, pid, language, instance, modes)
+	}
+	terminated := func(reporter *metricsReporter, pid app.PID, language svc.InstrumentableType, instance string, modes services.ExportModes) {
+		event(reporter, exec.ProcessEventTerminated, pid, language, instance, modes)
 	}
 
 	t.Run("traces-only runtime", func(t *testing.T) {
@@ -335,6 +341,27 @@ func TestTargetInfoLanguageIgnoresTracesOnlyProcesses(t *testing.T) {
 		created(reporter, 10, svc.InstrumentableGeneric, "orders-1", services.ExportModeUnset)
 		assertTargetInfoLanguages(t, registry, "go")
 	})
+	t.Run("traces-only runtime joins", func(t *testing.T) {
+		reporter, registry := newTargetInfoTestReporter(t, true)
+		created(reporter, 1, svc.InstrumentableGeneric, "orders-1", services.ExportModeUnset)
+		created(reporter, 372, svc.InstrumentableGolang, "orders-1", tracesOnly)
+		assertTargetInfoLanguages(t, registry, "generic")
+	})
+	for _, language := range []svc.InstrumentableType{svc.InstrumentableGolang, svc.InstrumentableGeneric} {
+		t.Run("traces-only "+language.String()+" process moves in", func(t *testing.T) {
+			reporter, registry := newTargetInfoTestReporter(t, true)
+			created(reporter, 372, language, "provisional", tracesOnly)
+			created(reporter, 1, svc.InstrumentableGeneric, "orders-1", services.ExportModeUnset)
+			created(reporter, 372, language, "orders-1", tracesOnly)
+			assertTargetInfoLanguages(t, registry, "generic")
+
+			terminated(reporter, 372, language, "orders-1", tracesOnly)
+			terminated(reporter, 1, svc.InstrumentableGeneric, "orders-1", services.ExportModeUnset)
+			families := gatheredFamilies(t, registry)
+			assert.Empty(t, families[TargetInfo])
+			assert.Empty(t, families[TracesTargetInfo])
+		})
+	}
 }
 
 func assertTargetInfoLanguages(t *testing.T, registry prometheus.Gatherer, language string) {

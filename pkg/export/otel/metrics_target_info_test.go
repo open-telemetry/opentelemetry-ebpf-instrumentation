@@ -192,22 +192,25 @@ func TestTargetInfoKeepsRuntimeAttributes(t *testing.T) {
 
 	tests := []struct {
 		name     string
+		language svc.InstrumentableType
 		hostName string
 		modes    services.ExportModes
 		moves    bool
 	}{
-		{name: "shell with other labels joins", hostName: "other-host", modes: services.ExportModeUnset},
-		{name: "shell with other labels moves in", hostName: "other-host", modes: services.ExportModeUnset, moves: true},
-		{name: "traces-only shell joins", hostName: "orders-1", modes: tracesOnly},
-		{name: "traces-only shell moves in", hostName: "orders-1", modes: tracesOnly, moves: true},
+		{name: "shell with other labels joins", language: svc.InstrumentableGeneric, hostName: "other-host", modes: services.ExportModeUnset},
+		{name: "shell with other labels moves in", language: svc.InstrumentableGeneric, hostName: "other-host", modes: services.ExportModeUnset, moves: true},
+		{name: "traces-only shell joins", language: svc.InstrumentableGeneric, hostName: "orders-1", modes: tracesOnly},
+		{name: "traces-only shell moves in", language: svc.InstrumentableGeneric, hostName: "orders-1", modes: tracesOnly, moves: true},
+		{name: "traces-only runtime joins", language: svc.InstrumentableGolang, hostName: "orders-1", modes: tracesOnly},
+		{name: "traces-only runtime moves in", language: svc.InstrumentableGolang, hostName: "orders-1", modes: tracesOnly, moves: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			reporter, events := newTargetInfoLanguageTestReporter()
 			java := process(372, svc.InstrumentableJava, uid, "orders-1", services.ExportModeUnset)
-			shell := process(1, svc.InstrumentableGeneric, uid, tt.hostName, tt.modes)
+			shell := process(1, tt.language, uid, tt.hostName, tt.modes)
 			if tt.moves {
-				provisional := process(1, svc.InstrumentableGeneric, provisionalUID, tt.hostName, tt.modes)
+				provisional := process(1, tt.language, provisionalUID, tt.hostName, tt.modes)
 				reporter.onProcessEvent(&exec.ProcessEvent{Type: exec.ProcessEventCreated, File: provisional})
 			}
 			reporter.onProcessEvent(&exec.ProcessEvent{Type: exec.ProcessEventCreated, File: java})
