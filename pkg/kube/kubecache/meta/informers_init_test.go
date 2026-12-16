@@ -570,9 +570,10 @@ func TestPodToIndexableEntityHostNetwork(t *testing.T) {
 }
 
 func TestPodToIndexableEntityAppliesPodMetaFilter(t *testing.T) {
-	inf := &Informers{config: &informersConfig{podMetaFilter: func(om *informer.ObjectMeta) {
+	config := initConfigOpts([]InformerOption{WithPodMetaFilter(func(om *informer.ObjectMeta) {
 		om.Annotations = nil
-	}}}
+	})})
+	inf := &Informers{config: config}
 	entity, err := inf.podToIndexableEntity(&v1.Pod{ObjectMeta: metav1.ObjectMeta{
 		Labels:      map[string]string{"app": "inventory"},
 		Annotations: map[string]string{"team": "inventory"},

@@ -59,7 +59,8 @@ type informersConfig struct {
 
 	localInstance bool
 
-	podMetaFilter func(*informer.ObjectMeta)
+	// a pointer keeps informersConfig comparable, which the Go API compatibility check requires
+	podMetaFilter *func(*informer.ObjectMeta)
 }
 
 type InformerOption func(*informersConfig)
@@ -104,7 +105,9 @@ func RestrictNode(nodeName string) InformerOption {
 // It runs in the informer's transform, and must not keep references to the metadata it receives.
 func WithPodMetaFilter(filter func(*informer.ObjectMeta)) InformerOption {
 	return func(c *informersConfig) {
-		c.podMetaFilter = filter
+		if filter != nil {
+			c.podMetaFilter = &filter
+		}
 	}
 }
 
@@ -402,7 +405,7 @@ func (inf *Informers) podToIndexableEntity(pod *v1.Pod) (any, error) {
 		},
 	}
 	if inf.config.podMetaFilter != nil {
-		inf.config.podMetaFilter(entity.EncodedMeta)
+		(*inf.config.podMetaFilter)(entity.EncodedMeta)
 	}
 	return entity, nil
 }
