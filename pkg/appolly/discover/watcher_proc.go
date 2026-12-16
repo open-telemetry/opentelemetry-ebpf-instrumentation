@@ -658,7 +658,10 @@ func fetchProcessInfo(scanPorts bool) (map[app.PID]ProcessAttrs, error) {
 	}
 
 	for _, pid := range pids {
-		startTime, _ := procs.StartTime(app.PID(pid))
+		startTime, terminated, _ := procs.StartTimeAndTermination(app.PID(pid))
+		if terminated {
+			continue
+		}
 		dev, ino, _ := FindINodeForPID(app.PID(pid))
 		executable := cacheKey{Dev: dev, Ino: ino}
 		if !scanPorts {

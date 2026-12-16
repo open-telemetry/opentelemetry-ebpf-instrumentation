@@ -233,6 +233,13 @@ func (i *Attrs) SetExplicitNamespace(namespace string) {
 	i.clearFlag(autoNamespace)
 }
 
+func (i *Attrs) GetPodUID() string {
+	if i != nil && i.Metadata != nil {
+		return i.Metadata[attr.K8sPodUID]
+	}
+	return ""
+}
+
 func (i *Attrs) SetExportsOTelMetrics() {
 	i.setFlag(exportsOTelMetrics)
 }

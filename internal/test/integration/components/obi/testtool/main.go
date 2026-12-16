@@ -16,6 +16,7 @@
 //	obitesttool seccomp-exec MODE CMD  execs CMD with pidfd_getfd failing EPERM:
 //	                                   none: never, all: always, probe-only: unless it asks for
 //	                                   OBI's startup probe descriptor
+//	obitesttool wait-instrumented URL  waits until OBI's internal metrics at URL report an instrumented process
 package main
 
 import (
@@ -47,7 +48,7 @@ const (
 
 func main() {
 	if len(os.Args) < 2 {
-		fail("usage: obitesttool map-keys|bitmap-pids NAME | host-pid|pid-sampler NSINODE NSPID | can-copy-sockets | new-conn-enrolled | seccomp-exec none|all|probe-only CMD [ARGS...]")
+		fail("usage: obitesttool map-keys|bitmap-pids NAME | host-pid|pid-sampler NSINODE NSPID | can-copy-sockets | new-conn-enrolled | seccomp-exec none|all|probe-only CMD [ARGS...] | wait-instrumented URL")
 	}
 
 	var err error
@@ -86,6 +87,11 @@ func main() {
 			fail("seccomp-exec needs a mode and a command")
 		}
 		err = seccompExec(os.Args[2], os.Args[3:])
+	case "wait-instrumented":
+		if len(os.Args) < 3 {
+			fail("wait-instrumented needs OBI's internal metrics URL")
+		}
+		err = waitInstrumented(os.Args[2])
 	default:
 		err = fmt.Errorf("unknown command %q", os.Args[1])
 	}
