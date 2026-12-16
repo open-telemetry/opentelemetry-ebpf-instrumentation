@@ -82,8 +82,12 @@ int nvmlDeviceGetCount_v2(unsigned *count) {
   return k_success;
 }
 
+static void *device_handle(unsigned index) {
+  return (void *)(uintptr_t)(index + 1);
+}
+
 int nvmlDeviceGetHandleByIndex_v2(unsigned index, void **handle) {
-  *handle = (void *)(uintptr_t)(index + 1);
+  *handle = device_handle(index);
   return k_success;
 }
 
@@ -114,6 +118,15 @@ int nvmlDeviceGetDecoderUtilization(void *handle, unsigned *utilization,
   (void)utilization;
   (void)sampling_period;
   return k_not_supported;
+}
+
+// The older call counts the reserved memory as used.
+int nvmlDeviceGetMemoryInfo(void *handle, uint64_t *memory) {
+  (void)handle;
+  memory[0] = 4096;
+  memory[1] = 2560;
+  memory[2] = 1536;
+  return k_success;
 }
 
 int nvmlDeviceGetMemoryInfo_v2(void *handle, struct memory_v2 *memory) {
@@ -257,7 +270,7 @@ int nvmlEventSetWait_v2(uintptr_t set, struct event_data *data,
 
   reported_xid = true;
   *data = (struct event_data){
-      .device = (void *)(uintptr_t)1,
+      .device = device_handle(0),
       .event_type = k_event_type_xid_critical_error,
       .event_data = k_xid_mmu_fault,
   };

@@ -534,6 +534,8 @@ target, whose image holds the same `testdata/nvml.c` library under
 `/nvml-fixture`. The NVML helper runs against the filesystem of PID 1, so it
 loads that library, which reports the target as the process using the GPU.
 `hw.fan.speed`, which only the AMD and Intel drivers report, comes from a fake
-`amdgpu` card that compose mounts at `/sys/class/drm`. A function that the
-helper starts calling must be added to the fixture library, or the weaver
-coverage check reports its metric as never observed.
+`amdgpu` card that compose mounts at `/sys/class/drm`. The suite relies on the
+agent reading the target filesystem through `/proc/1/root` (`hostRoot` in
+`pkg/internal/gpuolly/agent/agent.go`), so a change to that path must change the
+suite too. A new metric must also be reported by the fixture library, or the
+weaver coverage check reports it as never observed.

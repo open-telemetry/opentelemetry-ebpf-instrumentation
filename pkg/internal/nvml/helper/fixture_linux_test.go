@@ -95,6 +95,26 @@ func TestSampleFromFixtureLibrary(t *testing.T) {
 	}, valuesOf(process.Values), 1e-9)
 }
 
+// Drivers older than the newer memory call report the memory through the older one.
+func TestSampleMemoryFromFixtureLibraryWithoutV2(t *testing.T) {
+	lib, err := openLibrary(fixtureDriverRoot(t))
+	require.NoError(t, err)
+	require.NoError(t, lib.check("initializing NVML", lib.Init()))
+	defer lib.Shutdown()
+
+	lib.MemoryInfoV2 = func(uintptr, *nvmlMemoryV2) int32 { return nvmlNotSupported }
+
+	c, err := newCollector(lib)
+	require.NoError(t, err)
+
+	s := c.sample()
+	require.Len(t, s.Devices, 1)
+	values := valuesOf(s.Devices[0].Values)
+	assert.InDelta(t, 4096, values["hw.gpu.memory.limit/"], 1e-9)
+	assert.InDelta(t, 1536, values["hw.gpu.memory.usage/"], 1e-9)
+	assert.NotContains(t, values, "hw.gpu.memory.reserved/")
+}
+
 func TestFixtureLibraryInitFailure(t *testing.T) {
 	lib, err := openLibrary(fixtureDriverRoot(t))
 	require.NoError(t, err)
