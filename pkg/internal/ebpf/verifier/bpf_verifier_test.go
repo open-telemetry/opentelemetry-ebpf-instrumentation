@@ -26,6 +26,7 @@ import (
 	gpueventbpf "go.opentelemetry.io/obi/pkg/internal/ebpf/gpuevent"
 	logenricherbpf "go.opentelemetry.io/obi/pkg/internal/ebpf/logenricher"
 	loggerbpf "go.opentelemetry.io/obi/pkg/internal/ebpf/logger"
+	pythontracerbpf "go.opentelemetry.io/obi/pkg/internal/ebpf/pythontracer"
 	tpinjectorbpf "go.opentelemetry.io/obi/pkg/internal/ebpf/tpinjector"
 	"go.opentelemetry.io/obi/pkg/internal/ebpf/uprobe"
 	watcherbpf "go.opentelemetry.io/obi/pkg/internal/ebpf/watcher"
@@ -276,6 +277,12 @@ func TestBPFVerifierWithConstants(t *testing.T) {
 		{"g_bpf_debug", []any{true, false}},
 		{"filter_pids", []any{int32(1)}},
 		{"pid_ns_mode", pidNamespaceModes},
+	})
+
+	// pythontracer
+	forEachCombination(t, "pythontracer/Bpf", pythontracerbpf.LoadBpf, []constOption{
+		{"g_bpf_debug", []any{true, false}},
+		{"ringbuf_metrics_enabled", []any{true, false}},
 	})
 
 	// gotracer
