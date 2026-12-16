@@ -8,11 +8,11 @@
 #include <bpfcore/utils.h>
 
 #include <common/exception_emit.h>
-#include <common/trace_parent.h>
 #include <common/tp_info.h>
 #include <common/pin_internal.h>
 #include <common/python_exception.h>
 #include <common/python_task.h>
+#include <common/runtime.h>
 #include <common/scratch_mem.h>
 
 #include <maps/python_thread_state.h>
