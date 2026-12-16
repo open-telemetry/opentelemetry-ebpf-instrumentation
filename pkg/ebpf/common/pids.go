@@ -275,6 +275,10 @@ func (pf *PIDsFilter) CurrentPIDs(t PIDType) map[uint32]map[app.PID]svc.Attrs {
 // ServiceForPID returns the service CurrentPIDs would list for the pid. Filters
 // that can look up one pid directly skip copying the whole table.
 func ServiceForPID(filter ServiceFilter, pid app.PID, ns uint32, t PIDType) (svc.Attrs, bool) {
+	// ServiceForPID is an optional method rather than part of ServiceFilter:
+	// adding a method to an exported interface breaks external implementations,
+	// which VERSIONING.md does not allow before a major release. Filters without
+	// it fall back to CurrentPIDs.
 	if lookup, ok := filter.(interface {
 		ServiceForPID(app.PID, uint32, PIDType) (svc.Attrs, bool)
 	}); ok {
