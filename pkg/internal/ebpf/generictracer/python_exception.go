@@ -89,16 +89,41 @@ func (c *pythonExceptionController) attach(pid app.PID) ([]io.Closer, error) {
 	if err := c.tracer.bpfObjects.PythonExceptionProcs.Put(uint32(pid), pythonExceptionProc(&target.Layout)); err != nil {
 		return nil, fmt.Errorf("storing the Python layout: %w", err)
 	}
-	executable, err := link.OpenExecutable(target.AttachmentPath())
-	if err != nil {
-		return nil, errors.Join(err, c.tracer.bpfObjects.PythonExceptionProcs.Delete(uint32(pid)))
+	opts := uprobe.Options{Addresses: []uint64{target.ProbeOffset}, PID: uint32(pid)}
+	var attached io.Closer
+
+	if origFile := target.AttachmentFile(); origFile != nil {
+		if backing, _ := uprobe.ResolveBackingFile(uprobe.BackingTargetInput{
+			PID:          pid,
+			Original:     origFile,
+			OriginalPath: target.AttachmentPath(),
+			Resolver:     c.tracer,
+			ProbeOffset:  target.ProbeOffset,
+			HasOffset:    target.ProbeOffset != 0,
+		}, c.tracer.log); backing != nil {
+			defer backing.Close()
+			if backingExe, backingPath, openErr := uprobe.OpenExecutableFile(backing); openErr == nil {
+				attached, err = uprobe.Attach(backingExe, backingPath,
+					c.tracer.bpfObjects.ObiUprobePythonErrSetObject, opts)
+				if err != nil {
+					c.tracer.log.Debug("Python exception attachment via backing file failed, retrying original fd",
+						"pid", pid, "error", err)
+				}
+			}
+		}
 	}
 
-	attached, err := uprobe.Attach(executable, target.AttachmentPath(),
-		c.tracer.bpfObjects.ObiUprobePythonErrSetObject,
-		uprobe.Options{Addresses: []uint64{target.ProbeOffset}, PID: uint32(pid)})
-	if err != nil {
-		return nil, errors.Join(err, c.tracer.bpfObjects.PythonExceptionProcs.Delete(uint32(pid)))
+	if attached == nil {
+		executable, openErr := link.OpenExecutable(target.AttachmentPath())
+		if openErr != nil {
+			return nil, errors.Join(openErr, c.tracer.bpfObjects.PythonExceptionProcs.Delete(uint32(pid)))
+		}
+
+		attached, err = uprobe.Attach(executable, target.AttachmentPath(),
+			c.tracer.bpfObjects.ObiUprobePythonErrSetObject, opts)
+		if err != nil {
+			return nil, errors.Join(err, c.tracer.bpfObjects.PythonExceptionProcs.Delete(uint32(pid)))
+		}
 	}
 	c.tracer.log.Debug("Python exception capture attached", "pid", pid,
 		"version", fmt.Sprintf("3.%d", target.Layout.Minor), "offset", fmt.Sprintf("%#x", target.ProbeOffset))

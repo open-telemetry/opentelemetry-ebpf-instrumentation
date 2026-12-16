@@ -29,7 +29,6 @@ import (
 	"unsafe"
 
 	"github.com/cilium/ebpf"
-	"github.com/cilium/ebpf/link"
 	"github.com/prometheus/procfs"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -343,6 +342,8 @@ type Tracer struct {
 	exceptionProbes                   map[executableIdentity][]ebpfcommon.GoProbe
 	exceptionProcesses                map[app.PID]goExceptionProcess
 	attachGoExceptionProbe            func(app.PID, executableIdentity, *ebpfcommon.ProbeDesc) ([]io.Closer, error)
+	backingIdentitiesMu               sync.RWMutex
+	backingIdentities                 map[executableIdentity]procs.FileIdentity
 }
 
 func New(
@@ -355,7 +356,7 @@ func New(
 
 	disabledRouteHarvesting := slices.Contains(cfg.Discovery.DisabledRouteHarvesters, services.RouteHarvesterLanguageGo)
 
-	return &Tracer{
+	t := &Tracer{
 		log:                               log,
 		pidsFilter:                        pidFilter,
 		cfg:                               &cfg.EBPF,
@@ -375,14 +376,16 @@ func New(
 		goAutoSDKTargets:                  map[app.PID]goAutoSDKTargetState{},
 		goAutoSDKActivationProbes:         map[goAutoSDKExecutableKey]goAutoSDKActivationProbe{},
 		goAutoSDKActivationLinks:          map[goAutoSDKActivationLinkKey]goAutoSDKActivationLink{},
-		attachGoAutoSDKProbe:              attachGoAutoSDKActivationProbe,
 		goAutoSDKProcessStartTime:         readGoAutoSDKProcessStartTime,
 		exceptionsEnabled:                 cfg.ExceptionsEnabled() && cfg.Logs.Enabled(),
 		rustEnabled:                       cfg.Rust.Enabled,
 		exceptionProbes:                   map[executableIdentity][]ebpfcommon.GoProbe{},
 		exceptionProcesses:                map[app.PID]goExceptionProcess{},
-		attachGoExceptionProbe:            attachGoExceptionProbe,
+		backingIdentities:                 map[executableIdentity]procs.FileIdentity{},
 	}
+	t.attachGoAutoSDKProbe = t.attachGoAutoSDKActivationProbe
+	t.attachGoExceptionProbe = t.attachGoExceptionProbeDefault
+	return t
 }
 
 func (p *Tracer) AllowPID(pid app.PID, ns uint32, fi *exec.FileInfo) {
@@ -1203,7 +1206,47 @@ func readGoAutoSDKProcessStartTime(pid app.PID) (uint64, error) {
 	return stat.Starttime, nil
 }
 
-func attachGoAutoSDKActivationProbe(
+func (p *Tracer) recordBackingIdentity(dev, ino uint64, id procs.FileIdentity) {
+	if p == nil || id.Ino == 0 {
+		return
+	}
+	p.backingIdentitiesMu.Lock()
+	if p.backingIdentities == nil {
+		p.backingIdentities = map[executableIdentity]procs.FileIdentity{}
+	}
+	p.backingIdentities[executableIdentity{Dev: dev, Ino: ino}] = id
+	p.backingIdentitiesMu.Unlock()
+}
+
+func (p *Tracer) lookupBackingIdentity(dev, ino uint64) procs.FileIdentity {
+	if p == nil {
+		return procs.FileIdentity{}
+	}
+	p.backingIdentitiesMu.RLock()
+	id := p.backingIdentities[executableIdentity{Dev: dev, Ino: ino}]
+	p.backingIdentitiesMu.RUnlock()
+	return id
+}
+
+func (p *Tracer) deleteBackingIdentity(dev, ino uint64) {
+	if p == nil {
+		return
+	}
+	p.backingIdentitiesMu.Lock()
+	delete(p.backingIdentities, executableIdentity{Dev: dev, Ino: ino})
+	p.backingIdentitiesMu.Unlock()
+}
+
+func (p *Tracer) clearBackingIdentities() {
+	if p == nil {
+		return
+	}
+	p.backingIdentitiesMu.Lock()
+	clear(p.backingIdentities)
+	p.backingIdentitiesMu.Unlock()
+}
+
+func (p *Tracer) attachGoAutoSDKActivationProbe(
 	probe goAutoSDKActivationProbe,
 	pid app.PID,
 	dev uint64,
@@ -1223,20 +1266,43 @@ func attachGoAutoSDKActivationProbe(
 		return nil, err
 	}
 
-	targetPath := fmt.Sprintf("/proc/self/fd/%d", target.Fd())
-	executable, err := link.OpenExecutable(targetPath)
+	executable, targetPath, err := uprobe.OpenExecutableFile(target)
 	if err != nil {
 		return nil, fmt.Errorf("opening target executable: %w", err)
 	}
 
-	activationLink, err := uprobe.Attach(
-		executable,
-		targetPath,
-		probe.program,
-		goAutoSDKActivationUprobeOptions(probe, pid),
-	)
-	if err != nil {
-		return nil, err
+	opts := goAutoSDKActivationUprobeOptions(probe, pid)
+	var activationLink io.Closer
+
+	probeOffset := probe.offset
+	if probeOffset == 0 && len(probe.offsets) > 0 {
+		probeOffset = probe.offsets[0]
+	}
+	if backing, _ := uprobe.ResolveBackingFile(uprobe.BackingTargetInput{
+		PID:           pid,
+		Original:      target,
+		OriginalExe:   executable,
+		OriginalPath:  targetPath,
+		Resolver:      p,
+		ProbeOffset:   probeOffset,
+		HasOffset:     probeOffset != 0,
+		KnownIdentity: p.lookupBackingIdentity(dev, ino),
+	}, p.log); backing != nil {
+		defer backing.Close()
+		if backingExe, backingPath, openErr := uprobe.OpenExecutableFile(backing); openErr == nil {
+			activationLink, err = uprobe.Attach(backingExe, backingPath, probe.program, opts)
+			if err != nil && p.log != nil {
+				p.log.Debug("Go Auto SDK activation attachment via backing file failed, retrying original fd",
+					"pid", pid, "error", err)
+			}
+		}
+	}
+
+	if activationLink == nil {
+		activationLink, err = uprobe.Attach(executable, targetPath, probe.program, opts)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if err := validateGoAutoSDKProcessStartTime(pid, startTime); err != nil {
 		_ = activationLink.Close()
@@ -1409,7 +1475,7 @@ func (p *Tracer) ensureGoSDKActivationLinkLocked(pid app.PID, ino, generation ui
 
 	attach := p.attachGoAutoSDKProbe
 	if attach == nil {
-		attach = attachGoAutoSDKActivationProbe
+		attach = p.attachGoAutoSDKActivationProbe
 	}
 	activationLink, err := attach(probe, pid, state.dev, ino, state.startTime)
 	if err != nil {
@@ -1841,6 +1907,7 @@ func (p *Tracer) AddCloser(c ...io.Closer) {
 func (p *Tracer) Close() error {
 	p.drainStaleGoOffsets()
 	p.closeExceptionResources()
+	p.clearBackingIdentities()
 	return ebpfcommon.CloseResources(append(p.closers, &p.bpfObjects)...)
 }
 

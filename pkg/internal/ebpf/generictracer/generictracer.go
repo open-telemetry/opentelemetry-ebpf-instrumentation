@@ -356,6 +356,12 @@ func (p *Tracer) Close() error {
 	if p.rustRuntime != nil {
 		_ = p.rustRuntime.Close()
 	}
+	if p.pythonRuntime != nil {
+		p.pythonRuntime.close()
+	}
+	if p.pythonExceptions != nil {
+		p.pythonExceptions.close()
+	}
 	p.pidsMu.Lock()
 	p.pidsClosed = true
 	p.pidsMu.Unlock()
@@ -468,6 +474,12 @@ func (p *Tracer) KProbes() map[string]ebpfcommon.ProbeDesc {
 		"sys_ioctl": {
 			Required: true,
 			Start:    p.bpfObjects.ObiKprobeSysIoctl,
+		},
+		// Optional: captures the kernel's real backing inode during OverlayFS
+		// uprobe resolution on kernels where /proc/<pid>/maps reports the overlay inode.
+		"uprobe_register": {
+			Required: false,
+			Start:    p.bpfObjects.ObiCaptureGenericExecutableIdentity,
 		},
 	}
 

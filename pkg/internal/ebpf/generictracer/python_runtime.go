@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -63,6 +64,7 @@ type pythonRuntimeController struct {
 	startTime   func(app.PID) (uint64, error)
 
 	mu      sync.Mutex
+	workers sync.WaitGroup
 	targets map[app.PID]*pythonRuntimeLifecycle
 	closed  bool
 }
@@ -71,13 +73,13 @@ func newPythonRuntimeController(tracer *Tracer) *pythonRuntimeController {
 	if tracer == nil || tracer.cfg == nil {
 		return nil
 	}
-	return &pythonRuntimeController{
+	c := &pythonRuntimeController{
 		tracer:    tracer,
 		resolver:  cpythonruntime.NewResolver(),
 		targets:   map[app.PID]*pythonRuntimeLifecycle{},
-		attach:    attachPythonRuntimeTarget,
 		startTime: cpythonruntime.ProcessStartTime,
 	}
+	return c
 }
 
 // newPythonRuntimeGeneration returns a nonzero identity for stale-data checks.
@@ -135,9 +137,13 @@ func (c *pythonRuntimeController) allow(
 		serviceSource.SetRuntimeMetricGeneration(pid, generation)
 	}
 	c.targets[pid] = target
+	c.workers.Add(1)
 	c.mu.Unlock()
 
-	go c.resolveAndAttach(ctx, target)
+	go func() {
+		defer c.workers.Done()
+		c.resolveAndAttach(ctx, target)
+	}()
 }
 
 // pythonRuntimeEligible applies the service feature and export gates.
@@ -162,6 +168,28 @@ func (c *pythonRuntimeController) resolveAndAttach(ctx context.Context, target *
 		return
 	}
 	defer metricTarget.Close()
+
+	// Resolve any OverlayFS host backing file before acquiring c.mu so
+	// mountinfo parsing, host path traversal, and temporary identity probes
+	// never block concurrent controller operations.
+	var backingFile *os.File
+	if c.attach == nil && ctx.Err() == nil {
+		if origFile := metricTarget.AttachmentFile(); origFile != nil && procs.IsOverlayFile(origFile) {
+			probeOffset, hasOffset := nonSemaphorePythonRuntimeOffset(metricTarget)
+			backing, _ := uprobe.ResolveBackingFile(uprobe.BackingTargetInput{
+				PID:          target.pid,
+				Original:     origFile,
+				OriginalPath: metricTarget.AttachmentPath(),
+				Resolver:     c.tracer,
+				ProbeOffset:  probeOffset,
+				HasOffset:    hasOffset,
+			}, c.tracer.log)
+			if backing != nil {
+				backingFile = backing
+				defer backingFile.Close()
+			}
+		}
+	}
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -199,8 +227,17 @@ func (c *pythonRuntimeController) resolveAndAttach(ctx context.Context, target *
 		return
 	}
 
-	attached, probe, err := c.attach(
-		metricTarget, c.tracer.bpfObjects.ObiUprobePythonGcDone, int(target.pid))
+	var (
+		attached io.Closer
+		probe    cpythonruntime.GCCompletionProbe
+	)
+	if c.attach != nil {
+		attached, probe, err = c.attach(
+			metricTarget, c.tracer.bpfObjects.ObiUprobePythonGcDone, int(target.pid))
+	} else {
+		attached, probe, err = c.attachTargetWithBacking(
+			metricTarget, backingFile, c.tracer.bpfObjects.ObiUprobePythonGcDone, int(target.pid))
+	}
 	if err != nil {
 		_ = targets.Delete(key)
 		_ = snapshots.Delete(key)
@@ -225,6 +262,40 @@ func (c *pythonRuntimeController) resolveAndAttach(ctx context.Context, target *
 		"offset", fmt.Sprintf("%#x", probe.FileOffset))
 }
 
+func (c *pythonRuntimeController) attachTargetWithBacking(
+	target *cpythonruntime.MetricTarget,
+	backing *os.File,
+	program *ebpf.Program,
+	pid int,
+) (io.Closer, cpythonruntime.GCCompletionProbe, error) {
+	if target == nil || program == nil || target.AttachmentPath() == "" {
+		return nil, cpythonruntime.GCCompletionProbe{}, errors.New("incomplete Python runtime metric target")
+	}
+
+	if backing != nil {
+		if backingExe, backingPath, openErr := uprobe.OpenExecutableFile(backing); openErr == nil {
+			attached, probe, attachErr := attachPythonRuntimeToExecutable(backingExe, backingPath, target, program, pid)
+			if attachErr == nil {
+				return attached, probe, nil
+			}
+			c.tracer.log.Debug("Python runtime metrics attachment via backing file failed, retrying original fd",
+				"pid", pid, "error", attachErr)
+		}
+	}
+
+	return attachPythonRuntimeTarget(target, program, pid)
+}
+
+func nonSemaphorePythonRuntimeOffset(target *cpythonruntime.MetricTarget) (uint64, bool) {
+	if target.PrimaryProbe.SemaphoreOffset == 0 && target.PrimaryProbe.FileOffset != 0 {
+		return target.PrimaryProbe.FileOffset, true
+	}
+	if target.FallbackProbe != nil && target.FallbackProbe.SemaphoreOffset == 0 && target.FallbackProbe.FileOffset != 0 {
+		return target.FallbackProbe.FileOffset, true
+	}
+	return 0, false
+}
+
 // attachPythonRuntimeTarget attaches to the stable mapped object and safe fallback.
 func attachPythonRuntimeTarget(target *cpythonruntime.MetricTarget, program *ebpf.Program, pid int) (io.Closer, cpythonruntime.GCCompletionProbe, error) {
 	if target == nil || program == nil || target.AttachmentPath() == "" {
@@ -234,14 +305,24 @@ func attachPythonRuntimeTarget(target *cpythonruntime.MetricTarget, program *ebp
 	if err != nil {
 		return nil, cpythonruntime.GCCompletionProbe{}, err
 	}
-	attached, err := attachPythonRuntimeProbe(executable, target.AttachmentPath(), program, pid, target.PrimaryProbe)
+	return attachPythonRuntimeToExecutable(executable, target.AttachmentPath(), target, program, pid)
+}
+
+func attachPythonRuntimeToExecutable(
+	executable *link.Executable,
+	executablePath string,
+	target *cpythonruntime.MetricTarget,
+	program *ebpf.Program,
+	pid int,
+) (io.Closer, cpythonruntime.GCCompletionProbe, error) {
+	attached, err := attachPythonRuntimeProbe(executable, executablePath, program, pid, target.PrimaryProbe)
 	if err == nil {
 		return attached, target.PrimaryProbe, nil
 	}
 	if target.FallbackProbe == nil {
 		return nil, cpythonruntime.GCCompletionProbe{}, err
 	}
-	fallback, fallbackErr := attachPythonRuntimeProbe(executable, target.AttachmentPath(), program, pid, *target.FallbackProbe)
+	fallback, fallbackErr := attachPythonRuntimeProbe(executable, executablePath, program, pid, *target.FallbackProbe)
 	if fallbackErr != nil {
 		return nil, cpythonruntime.GCCompletionProbe{}, errors.Join(err, fallbackErr)
 	}
@@ -339,21 +420,22 @@ func (c *pythonRuntimeController) block(
 	}
 }
 
-// close cancels pending setup and releases every active process target.
+// close cancels pending setup, releases active process targets, and waits for
+// in-flight worker goroutines to finish before the tracer closes BPF objects.
 func (c *pythonRuntimeController) close() {
 	if c == nil {
 		return
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.closed {
-		return
+	if !c.closed {
+		c.closed = true
+		for pid, target := range c.targets {
+			c.cleanupLocked(target)
+			delete(c.targets, pid)
+		}
 	}
-	c.closed = true
-	for pid, target := range c.targets {
-		c.cleanupLocked(target)
-		delete(c.targets, pid)
-	}
+	c.mu.Unlock()
+	c.workers.Wait()
 }
 
 // cleanupLocked releases one target while the controller lock is held.

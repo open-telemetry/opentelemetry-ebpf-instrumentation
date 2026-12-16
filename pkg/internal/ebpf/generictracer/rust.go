@@ -7,7 +7,6 @@ package generictracer // import "go.opentelemetry.io/obi/pkg/internal/ebpf/gener
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"strings"
 	"sync"
@@ -205,9 +204,7 @@ func (c *rustController) attach(pid app.PID, fi *exec.FileInfo) (rustAttachment,
 		c.tracer.log.Debug("Rustls layout unavailable", "pid", pid, "error", executable.tlsErr)
 	}
 	groups := planRustProbes(probes, tls)
-	path := fmt.Sprintf("/proc/self/fd/%d", target.Fd())
-
-	exe, err := link.OpenExecutable(path)
+	origExe, origPath, err := uprobe.OpenExecutableFile(target)
 	if err != nil {
 		return rustAttachment{}, err
 	}
@@ -281,37 +278,79 @@ func (c *rustController) attach(pid app.PID, fi *exec.FileInfo) (rustAttachment,
 		{rustTaskPoll, objects.ObiRustTaskPoll, false},
 	}
 
-	attachAlternative := func(alternative rustProbeSet) ([]io.Closer, error) {
-		var attached []io.Closer
-		for _, probe := range programs {
-			addresses := alternative[probe.kind]
-			if len(addresses) == 0 {
-				continue
+	attachGroupsTo := func(exe *link.Executable, attachPath string) ([]io.Closer, map[string]bool, error) {
+		attachAlternative := func(alternative rustProbeSet) ([]io.Closer, error) {
+			var attached []io.Closer
+			for _, probe := range programs {
+				addresses := alternative[probe.kind]
+				if len(addresses) == 0 {
+					continue
+				}
+
+				l, err := uprobe.Attach(exe, attachPath, probe.program, uprobe.Options{
+					Addresses: addresses, PID: uint32(pid), Return: probe.ret,
+				})
+				if err != nil {
+					return attached, err
+				}
+				attached = append(attached, l)
 			}
 
-			l, err := uprobe.Attach(exe, path, probe.program, uprobe.Options{
-				Addresses: addresses, PID: uint32(pid), Return: probe.ret,
-			})
-			if err != nil {
-				return attached, err
+			for kind, name := range map[rustProbeKind]string{
+				rustHyperReceive:          "hyper::Receiver::poll_recv",
+				rustHyperUnboundedReceive: "tokio::UnboundedReceiver::poll_recv",
+				rustHyperChannelReceive:   "tokio::chan::Rx::recv",
+				rustHyperListReceive:      "tokio::list::Rx::pop",
+			} {
+				if len(alternative[kind]) > 0 {
+					c.tracer.log.Debug("Attached Hyper HTTP receive path", "pid", pid, "probe", name)
+				}
 			}
-			attached = append(attached, l)
+			return attached, nil
 		}
 
-		for kind, name := range map[rustProbeKind]string{
-			rustHyperReceive:          "hyper::Receiver::poll_recv",
-			rustHyperUnboundedReceive: "tokio::UnboundedReceiver::poll_recv",
-			rustHyperChannelReceive:   "tokio::chan::Rx::recv",
-			rustHyperListReceive:      "tokio::list::Rx::pop",
-		} {
-			if len(alternative[kind]) > 0 {
-				c.tracer.log.Debug("Attached Hyper HTTP receive path", "pid", pid, "probe", name)
-			}
-		}
-		return attached, nil
+		return attachRustGroups(groups, attachAlternative)
 	}
 
-	links, features, attachErr := attachRustGroups(groups, attachAlternative)
+	var (
+		links     []io.Closer
+		features  map[string]bool
+		attachErr error
+		attached  bool
+	)
+
+	if len(groups) > 0 && procs.IsOverlayFile(target) {
+		probeOffset, hasOffset := firstRustProbeOffset(groups)
+		if backing, _ := uprobe.ResolveBackingFile(uprobe.BackingTargetInput{
+			PID:          pid,
+			Original:     target,
+			OriginalExe:  origExe,
+			OriginalPath: origPath,
+			Resolver:     c.tracer,
+			ProbeOffset:  probeOffset,
+			HasOffset:    hasOffset,
+		}, c.tracer.log); backing != nil {
+			defer backing.Close()
+			if backingExe, backingPath, openErr := uprobe.OpenExecutableFile(backing); openErr == nil {
+				links, features, attachErr = attachGroupsTo(backingExe, backingPath)
+				if attachErr == nil {
+					attached = true
+				} else {
+					for _, l := range links {
+						_ = l.Close()
+					}
+					links = nil
+					features = nil
+					c.tracer.log.Debug("Rust uprobe attachment via backing file failed, retrying original fd",
+						"pid", pid, "error", attachErr)
+				}
+			}
+		}
+	}
+
+	if !attached {
+		links, features, attachErr = attachGroupsTo(origExe, origPath)
+	}
 
 	if attachErr != nil {
 		c.tracer.log.Debug("Partial Rust probe attachment", "pid", pid, "error", attachErr)
@@ -413,4 +452,19 @@ func (c *rustController) Close() error {
 	c.attaching.Wait()
 
 	return nil
+}
+
+func firstRustProbeOffset(groups []rustProbeGroup) (uint64, bool) {
+	for _, group := range groups {
+		for _, alt := range group.alternatives {
+			for _, addresses := range alt.probes {
+				for _, addr := range addresses {
+					if addr != 0 {
+						return addr, true
+					}
+				}
+			}
+		}
+	}
+	return 0, false
 }

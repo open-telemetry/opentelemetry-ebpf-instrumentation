@@ -248,6 +248,16 @@ func Attach(exe *link.Executable, path string, prog *ebpf.Program, opts Options)
 	return closer, nil
 }
 
+// AttachLegacy attaches uprobes via perf events (with tracefs fallback),
+// bypassing uprobe_multi. Used for temporary identity probes that must invoke
+// the kernel's uprobe_register() path on all supported kernels.
+func AttachLegacy(exe *link.Executable, path string, prog *ebpf.Program, opts Options) (io.Closer, error) {
+	if len(opts.Addresses) == 0 {
+		return nil, errors.New("attaching uprobe: no addresses")
+	}
+	return attachLegacy(exe, path, prog, opts)
+}
+
 func attachMulti(exe *link.Executable, prog *ebpf.Program, opts Options) (io.Closer, error) {
 	multiOpts := multiOptions(opts)
 	if opts.Return {

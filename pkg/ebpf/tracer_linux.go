@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -30,6 +31,8 @@ import (
 	"go.opentelemetry.io/obi/pkg/internal/ebpf/tracefs"
 	"go.opentelemetry.io/obi/pkg/internal/ebpf/uprobe"
 	"go.opentelemetry.io/obi/pkg/internal/goexec"
+	"go.opentelemetry.io/obi/pkg/internal/procs"
+	"go.opentelemetry.io/obi/pkg/internal/shutdown"
 	"go.opentelemetry.io/obi/pkg/obi"
 	"go.opentelemetry.io/obi/pkg/pipe/msg"
 )
@@ -39,16 +42,15 @@ func ptlog() *slog.Logger { return slog.With("component", "ebpf.ProcessTracer") 
 type instrumenter struct {
 	key                   ExecutableKey
 	uprobeKey             ExecutableKey
+	backingIdentity       procs.FileIdentity
 	offsets               *goexec.Offsets
 	closables             []io.Closer
 	processScopedGoProbes []processScopedGoProbeRegistration
 	modules               map[uint64]struct{}
+	targetResolver        uprobe.TargetResolver
+	attachUprobeFn        func(*link.Executable, string, *ebpf.Program, uprobe.Options) (io.Closer, error)
 	metrics               imetrics.Reporter
 	processName           string
-}
-
-type uprobeTargetResolver interface {
-	ResolveUprobeTarget(*link.Executable, string, uint64) (uint64, uint64, error)
 }
 
 const goUprobeTargetProbeSymbol = "runtime.newproc1"
@@ -84,6 +86,9 @@ func closeLoadedSpecs(bundles []*common.SpecBundle) {
 }
 
 func unloadInternalMaps(eventContext *common.EBPFEventContext) {
+	if eventContext == nil {
+		return
+	}
 	eventContext.MapsLock.Lock()
 	defer eventContext.MapsLock.Unlock()
 
@@ -130,6 +135,14 @@ func (pt *ProcessTracer) Run(
 ) {
 	pt.log.Debug("starting process tracer")
 
+	// Start child tracers with the parent cancellation context so ring-buffer
+	// draining begins immediately on shutdown, while holding tracer-owned BPF
+	// resource destruction behind probesReleasedCh until closeInstrumenters()
+	// drains any in-flight executable attachment (NewExecutable /
+	// NewExecutableFile / NewExecutableInstance).
+	probesReleasedCh := make(chan struct{})
+	tracerCtx := shutdown.WithResourceCloseBarrier(ctx, probesReleasedCh)
+
 	// Searches for traceable functions
 	trcrs := pt.Programs
 	wg := sync.WaitGroup{}
@@ -143,7 +156,7 @@ func (pt *ProcessTracer) Run(
 		})
 		go func() {
 			defer wg.Done()
-			t.Run(ctx, ebpfEventContext, out)
+			t.Run(tracerCtx, ebpfEventContext, out)
 			runningTracers[idx].done.Store(true)
 		}()
 	}
@@ -155,10 +168,11 @@ func (pt *ProcessTracer) Run(
 	go func() {
 		pt.closeInstrumenters()
 		probesReleased.Store(true)
+		close(probesReleasedCh)
 		wg.Wait()
+		unloadInternalMaps(ebpfEventContext)
 		close(tracersEnded)
 	}()
-	unloadInternalMaps(ebpfEventContext)
 
 	hasWarned := false
 	for {
@@ -452,11 +466,14 @@ func (pt *ProcessTracer) NewExecutable(exe *link.Executable, ie *Instrumentable)
 		return errTracerStopped
 	}
 
-	return pt.attachExecutable(exe, ie.FileInfo.ProExeLinkPath(), ie)
+	return pt.attachExecutable(exe, ie.FileInfo.ProExeLinkPath(), nil, ie)
 }
 
 // NewExecutableFile attaches to a pinned executable. The caller owns file and must
 // keep it open until this method returns.
+//
+// Like NewExecutable, instrumentablesMu serializes executable attachment
+// (including any OverlayFS backing-file resolution) against unlink and Close.
 func (pt *ProcessTracer) NewExecutableFile(file *os.File, ie *Instrumentable) error {
 	// held for the whole attachment so shutdown either waits for it or rejects it
 	pt.instrumentablesMu.Lock()
@@ -466,23 +483,24 @@ func (pt *ProcessTracer) NewExecutableFile(file *os.File, ie *Instrumentable) er
 		return errTracerStopped
 	}
 
-	exePath := fmt.Sprintf("/proc/self/fd/%d", file.Fd())
-	exe, err := link.OpenExecutable(exePath)
+	exe, exePath, err := uprobe.OpenExecutableFile(file)
 	if err != nil {
 		return err
 	}
 
-	return pt.attachExecutable(exe, exePath, ie)
+	return pt.attachExecutable(exe, exePath, file, ie)
 }
 
 // The caller holds instrumentablesMu for the entire attachment and commit.
-func (pt *ProcessTracer) attachExecutable(exe *link.Executable, exePath string, ie *Instrumentable) error {
+func (pt *ProcessTracer) attachExecutable(exe *link.Executable, exePath string, file *os.File, ie *Instrumentable) error {
+	resolver := pt.findUprobeTargetResolver()
 	i := instrumenter{
-		key:         ExecutableKey{Dev: ie.FileInfo.Dev(), Ino: ie.FileInfo.Ino()},
-		offsets:     ie.Offsets, // this is needed for the function offsets, not fields
-		modules:     map[uint64]struct{}{},
-		metrics:     pt.metrics,
-		processName: ie.FileInfo.ExecutableName(),
+		key:            ExecutableKey{Dev: ie.FileInfo.Dev(), Ino: ie.FileInfo.Ino()},
+		offsets:        ie.Offsets, // this is needed for the function offsets, not fields
+		modules:        map[uint64]struct{}{},
+		targetResolver: resolver,
+		metrics:        pt.metrics,
+		processName:    ie.FileInfo.ExecutableName(),
 	}
 	committed := false
 	offsetsRegistered := false
@@ -511,7 +529,23 @@ func (pt *ProcessTracer) attachExecutable(exe *link.Executable, exePath string, 
 	}
 	offsetsRegistered = true
 
-	if uprobeKey, ok := pt.resolveUprobeTarget(exe, exePath, ie.Offsets); ok {
+	// Resolve kernel target identity on the original pinned FD before any
+	// backing-file substitution so reuse checks and verification stay anchored
+	// to the real executable.
+	uprobeKey, hasUprobeKey := pt.resolveUprobeTarget(exe, exePath, ie.Offsets)
+	triedSecondary := false
+	if !hasUprobeKey && pt.Type == Go && resolver != nil {
+		if secondaryOff, ok := firstGoProbeOffsetExcluding(ie.Offsets, primaryGoUprobeTargetOffset(ie.Offsets)); ok {
+			triedSecondary = true
+			if dev, ino, err := resolver.ResolveUprobeTarget(exe, exePath, secondaryOff); err == nil && ino != 0 {
+				uprobeKey = ExecutableKey{Dev: dev, Ino: ino}
+				hasUprobeKey = true
+			} else if err != nil {
+				ptlog().Debug("resolving secondary kernel uprobe target failed", "error", err)
+			}
+		}
+	}
+	if hasUprobeKey {
 		i.uprobeKey = uprobeKey
 		if existing := pt.instrumenterForUprobeTarget(uprobeKey); existing != nil {
 			for _, p := range pt.Programs {
@@ -532,9 +566,52 @@ func (pt *ProcessTracer) attachExecutable(exe *link.Executable, exePath string, 
 		}
 	}
 
+	var (
+		backingFile *os.File
+		backingExe  *link.Executable
+		backingPath string
+	)
+	if file != nil && procs.IsOverlayFile(file) && hasAnyGoProbes(pt.Programs) {
+		var knownIdentity procs.FileIdentity
+		var probeOffset uint64
+		var hasOffset bool
+		if hasUprobeKey {
+			knownIdentity = procs.FileIdentityFromKernel(uprobeKey.Dev, uprobeKey.Ino)
+		} else if !triedSecondary {
+			var excludeOffset uint64
+			if pt.Type == Go {
+				excludeOffset = primaryGoUprobeTargetOffset(ie.Offsets)
+			}
+			probeOffset, hasOffset = firstGoProbeOffsetExcluding(ie.Offsets, excludeOffset)
+		}
+		if backing, resolvedID := uprobe.ResolveBackingFile(uprobe.BackingTargetInput{
+			PID:           ie.FileInfo.Pid(),
+			Original:      file,
+			OriginalExe:   exe,
+			OriginalPath:  exePath,
+			Resolver:      resolver,
+			ProbeOffset:   probeOffset,
+			HasOffset:     hasOffset,
+			KnownIdentity: knownIdentity,
+		}, pt.log); resolvedID.Ino != 0 {
+			i.backingIdentity = resolvedID
+			if backing != nil {
+				backingFile = backing
+				defer backingFile.Close()
+				if openedExe, openedPath, openErr := uprobe.OpenExecutableFile(backingFile); openErr == nil {
+					backingExe = openedExe
+					backingPath = openedPath
+				} else {
+					pt.log.Debug("opening resolved backing executable failed, using original fd",
+						"pid", ie.FileInfo.Pid(), "error", openErr)
+				}
+			}
+		}
+	}
+
 	for _, p := range pt.Programs {
 		// Go style Uprobes
-		if err := i.goprobes(exe, exePath, p); err != nil {
+		if err := i.attachGoProbesWithFallback(backingExe, backingPath, exe, exePath, p, pt.log); err != nil {
 			printVerifierErrorInfo(err)
 			return err
 		}
@@ -557,6 +634,92 @@ func (pt *ProcessTracer) attachExecutable(exe *link.Executable, exePath string, 
 	return nil
 }
 
+func (i *instrumenter) attachGoProbesWithFallback(
+	backingExe *link.Executable,
+	backingPath string,
+	origExe *link.Executable,
+	origPath string,
+	p Tracer,
+	log *slog.Logger,
+) error {
+	if backingExe == nil {
+		return i.goprobes(origExe, origPath, p)
+	}
+
+	prevClosables := len(i.closables)
+	prevProcessScoped := len(i.processScopedGoProbes)
+	hadAttachErr, err := i.goprobesDetailed(backingExe, backingPath, p)
+	if err == nil && !hadAttachErr {
+		return nil
+	}
+
+	closeAllReverse(i.closables[prevClosables:])
+	i.closables = i.closables[:prevClosables]
+	i.processScopedGoProbes = i.processScopedGoProbes[:prevProcessScoped]
+	if err != nil && !hadAttachErr {
+		return err
+	}
+	if log != nil {
+		log.Debug("Go uprobe attachment via backing file failed, retrying original fd",
+			"process", i.processName, "had_attach_error", hadAttachErr, "error", err)
+	}
+
+	return i.goprobes(origExe, origPath, p)
+}
+
+func hasAnyGoProbes(programs []Tracer) bool {
+	for _, p := range programs {
+		if len(p.GoProbes()) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func firstGoProbeOffsetExcluding(offsets *goexec.Offsets, excludeOffset uint64) (uint64, bool) {
+	if offsets == nil {
+		return 0, false
+	}
+	if probes := offsets.Funcs[goUprobeTargetProbeSymbol]; len(probes) > 0 &&
+		probes[0].Start != 0 && probes[0].Start != excludeOffset {
+		return probes[0].Start, true
+	}
+
+	symbols := make([]string, 0, len(offsets.Funcs))
+	for sym := range offsets.Funcs {
+		symbols = append(symbols, sym)
+	}
+	slices.Sort(symbols)
+
+	for _, sym := range symbols {
+		for _, off := range offsets.Funcs[sym] {
+			if off.Start != 0 && off.Start != excludeOffset {
+				return off.Start, true
+			}
+		}
+	}
+	return 0, false
+}
+
+func (pt *ProcessTracer) findUprobeTargetResolver() uprobe.TargetResolver {
+	for _, p := range pt.Programs {
+		if resolver, ok := p.(uprobe.TargetResolver); ok {
+			return resolver
+		}
+	}
+	return nil
+}
+
+func primaryGoUprobeTargetOffset(offsets *goexec.Offsets) uint64 {
+	if offsets == nil {
+		return 0
+	}
+	if probes := offsets.Funcs[goUprobeTargetProbeSymbol]; len(probes) > 0 {
+		return probes[0].Start
+	}
+	return 0
+}
+
 func (pt *ProcessTracer) resolveUprobeTarget(
 	exe *link.Executable,
 	exePath string,
@@ -571,22 +734,18 @@ func (pt *ProcessTracer) resolveUprobeTarget(
 		return ExecutableKey{}, false
 	}
 
-	for _, p := range pt.Programs {
-		resolver, ok := p.(uprobeTargetResolver)
-		if !ok {
-			continue
-		}
-
-		dev, ino, err := resolver.ResolveUprobeTarget(exe, exePath, probes[0].Start)
-		if err != nil {
-			ptlog().Debug("resolving kernel uprobe target failed", "error", err)
-			return ExecutableKey{}, false
-		}
-
-		return ExecutableKey{Dev: dev, Ino: ino}, true
+	resolver := pt.findUprobeTargetResolver()
+	if resolver == nil {
+		return ExecutableKey{}, false
 	}
 
-	return ExecutableKey{}, false
+	dev, ino, err := resolver.ResolveUprobeTarget(exe, exePath, probes[0].Start)
+	if err != nil {
+		ptlog().Debug("resolving kernel uprobe target failed", "error", err)
+		return ExecutableKey{}, false
+	}
+
+	return ExecutableKey{Dev: dev, Ino: ino}, true
 }
 
 // the instrumentable maps below are read and written with instrumentablesMu held by the caller
@@ -614,6 +773,22 @@ func (pt *ProcessTracer) commitInstrumenterForKey(key ExecutableKey, i *instrume
 	pt.Instrumentables[key] = i
 	ie.ExecutableGeneration = pt.recordExecutableGeneration(key)
 	i.registerProcessScopedGoProbes(key)
+	var releaseBackingIdentity func()
+	if ie != nil && ie.FileInfo != nil {
+		backingID := i.backingIdentity
+		if i.uprobeKey.Ino != 0 {
+			backingID = procs.FileIdentityFromKernel(i.uprobeKey.Dev, i.uprobeKey.Ino)
+		}
+		if backingID.Ino != 0 {
+			releaseBackingIdentity = procs.ProvideBackingIdentity(
+				ie.FileInfo.Pid(),
+				ie.FileInfo.Dev(),
+				ie.FileInfo.Ino(),
+				backingID,
+			)
+			defer releaseBackingIdentity()
+		}
+	}
 	for _, p := range pt.Programs {
 		if executableTracer, ok := p.(executableScopedTracer); ok {
 			executableTracer.RegisterExecutable(ie.FileInfo)

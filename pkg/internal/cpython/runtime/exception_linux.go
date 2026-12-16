@@ -111,6 +111,14 @@ func (t *ExceptionTarget) AttachmentPath() string {
 	return fmt.Sprintf("/proc/self/fd/%d", t.attachment.Fd())
 }
 
+// AttachmentFile returns the pinned mapped object file descriptor.
+func (t *ExceptionTarget) AttachmentFile() *os.File {
+	if t == nil {
+		return nil
+	}
+	return t.attachment
+}
+
 // Close releases the mapped object after attachment finishes.
 func (t *ExceptionTarget) Close() error {
 	return t.attachment.Close()

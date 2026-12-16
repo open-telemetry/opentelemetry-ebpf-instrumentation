@@ -6,6 +6,7 @@ package ebpfcommon // import "go.opentelemetry.io/obi/pkg/ebpf/common"
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"sync"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/appolly/app"
 	"go.opentelemetry.io/obi/pkg/appolly/discover/exec"
 	"go.opentelemetry.io/obi/pkg/internal/goexec"
+	"go.opentelemetry.io/obi/pkg/internal/procs"
 )
 
 type goExecutableID struct {
@@ -71,21 +73,57 @@ func (r *GoSymbolRegistry) AddExecutable(info *exec.FileInfo) error {
 		return errors.New("executable info is nil")
 	}
 
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	r.initMaps()
 	key := goExecutableID{device: info.Dev(), inode: info.Ino()}
-	if _, ok := r.executables[key]; ok {
+	r.mu.RLock()
+	_, exists := r.executables[key]
+	r.mu.RUnlock()
+	if exists {
 		return nil
 	}
 
+	// Open and optionally resolve the host backing file outside r.mu so
+	// filesystem traversal never stalls concurrent symbol lookups.
 	file, err := info.OpenExecutable()
 	if err != nil {
 		return fmt.Errorf("opening Go executable: %w", err)
 	}
+	if backing := openGoSymbolBackingFile(info, file); backing != nil {
+		_ = file.Close()
+		file = backing
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.initMaps()
+	if _, exists := r.executables[key]; exists {
+		_ = file.Close()
+		return nil
+	}
 	r.executables[key] = &goSymbolTableEntry{file: file}
 	return nil
+}
+
+func openGoSymbolBackingFile(info *exec.FileInfo, original *os.File) *os.File {
+	if !procs.IsOverlayFile(original) {
+		return nil
+	}
+
+	identity, ok := procs.LookupProvidedBackingIdentity(info.Pid(), info.Dev(), info.Ino())
+	if !ok {
+		slog.Debug("overlayfs backing identity unavailable for Go symbol registry, keeping original fd",
+			"pid", info.Pid())
+		return nil
+	}
+
+	backing, err := procs.OpenBackingFile(info.Pid(), original, identity)
+	if err != nil {
+		slog.Debug("overlayfs backing file lookup failed for Go symbol registry, keeping original fd",
+			"pid", info.Pid(), "error", err)
+		return nil
+	}
+
+	return backing
 }
 
 // RemoveExecutable releases the executable's symbol table, waiting for any

@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -153,13 +154,18 @@ func (c *usdtLinkCloser) Close() error {
 }
 
 func (i *instrumenter) goprobes(exe *link.Executable, exePath string, p Tracer) error {
+	_, err := i.goprobesDetailed(exe, exePath, p)
+	return err
+}
+
+func (i *instrumenter) goprobesDetailed(exe *link.Executable, exePath string, p Tracer) (bool, error) {
 	goProbes := p.GoProbes()
 
 	i.gatherGoOffsets(goProbes)
 
-	closers, attachedSymbols, err := i.instrumentProbesWithResults(exe, exePath, goProbes)
+	closers, attachedSymbols, hadAttachErr, err := i.instrumentProbesDetailed(exe, exePath, goProbes)
 	if err != nil {
-		return err
+		return hadAttachErr, err
 	}
 	if noGoProbeAttached(attachedSymbols) {
 		ilog().Warn("no Go probes attached to executable, it will produce no telemetry",
@@ -181,7 +187,10 @@ func (i *instrumenter) goprobes(exe *link.Executable, exePath string, p Tracer) 
 				if goProbeGroupConflictsWithAttached(resolvedGroup, attachedGroupSymbols) {
 					continue
 				}
-				groupClosers := i.instrumentOptionalGoProbeGroup(exe, exePath, resolvedGroup.group)
+				groupClosers, groupAttachErr := i.instrumentOptionalGoProbeGroupDetailed(exe, exePath, resolvedGroup.group)
+				if groupAttachErr {
+					hadAttachErr = true
+				}
 				// a group of process-scoped probes only attaches nothing here
 				if len(groupClosers) == 0 && !goProbeGroupOnlyProcessScoped(resolvedGroup.group) {
 					continue
@@ -207,7 +216,7 @@ func (i *instrumenter) goprobes(exe *link.Executable, exePath string, p Tracer) 
 		}
 	}
 
-	return nil
+	return hadAttachErr, nil
 }
 
 func (i *instrumenter) registerProcessScopedGoProbes(key ExecutableKey) {
@@ -232,23 +241,43 @@ func noGoProbeAttached(attachedSymbols map[string]bool) bool {
 	return true
 }
 
-func (i *instrumenter) instrumentProbes(
-	exe *link.Executable,
-	exePath string,
-	probes map[string][]*ebpfcommon.ProbeDesc,
-) ([]io.Closer, error) {
-	closers, _, err := i.instrumentProbesWithResults(exe, exePath, probes)
-	return closers, err
-}
-
 func (i *instrumenter) instrumentProbesWithResults(
 	exe *link.Executable,
 	exePath string,
 	probes map[string][]*ebpfcommon.ProbeDesc,
 ) ([]io.Closer, map[string]bool, error) {
+	closers, attachedSymbols, _, err := i.instrumentProbesDetailed(exe, exePath, probes)
+	return closers, attachedSymbols, err
+}
+
+var (
+	errMissingReturnOffsets = errors.New("setting uretprobe (attaching to offset): missing return offsets")
+	errUSDTBackendAttach    = errors.New("attaching USDT uprobe")
+)
+
+func (i *instrumenter) attachUprobe(
+	exe *link.Executable,
+	exePath string,
+	prog *ebpf.Program,
+	opts uprobe.Options,
+) (io.Closer, error) {
+	if i.attachUprobeFn != nil {
+		return i.attachUprobeFn(exe, exePath, prog, opts)
+	}
+	return uprobe.Attach(exe, exePath, prog, opts)
+}
+
+func (i *instrumenter) instrumentProbesDetailed(
+	exe *link.Executable,
+	exePath string,
+	probes map[string][]*ebpfcommon.ProbeDesc,
+) ([]io.Closer, map[string]bool, bool, error) {
 	log := ilog().With("probes", "instrumentProbes")
 
-	var closers []io.Closer
+	var (
+		closers      []io.Closer
+		hadAttachErr bool
+	)
 	attachedSymbols := make(map[string]bool, len(probes))
 
 	for symbolName, probeArray := range probes {
@@ -260,7 +289,7 @@ func (i *instrumenter) instrumentProbesWithResults(
 				symbolAttached = false
 				if probe.Required {
 					closeAll(closers)
-					return nil, nil, fmt.Errorf("required symbol %q was not resolved", symbolName)
+					return nil, nil, false, fmt.Errorf("required symbol %q was not resolved", symbolName)
 				}
 				log.Debug("skipping unresolved optional uprobe", "function", symbolName)
 				continue
@@ -271,6 +300,10 @@ func (i *instrumenter) instrumentProbesWithResults(
 			switch {
 			case err != nil:
 				symbolAttached = false
+				isBackendAttachErr := !errors.Is(err, errMissingReturnOffsets)
+				if isBackendAttachErr {
+					hadAttachErr = true
+				}
 				closeAll(cls)
 
 				if probe.Required {
@@ -278,7 +311,7 @@ func (i *instrumenter) instrumentProbesWithResults(
 					if i.metrics != nil {
 						i.metrics.InstrumentationError(i.processName, imetrics.InstrumentationErrorAttachingUprobe)
 					}
-					return nil, nil, fmt.Errorf("instrumenting function %q: %w", symbolName, err)
+					return nil, nil, isBackendAttachErr, fmt.Errorf("instrumenting function %q: %w", symbolName, err)
 				}
 
 				// error will be common here since this could be no openssl loaded
@@ -287,7 +320,7 @@ func (i *instrumenter) instrumentProbesWithResults(
 				symbolAttached = false
 				if probe.Required {
 					closeAll(closers)
-					return nil, nil, fmt.Errorf("required symbol %q did not attach a probe", symbolName)
+					return nil, nil, true, fmt.Errorf("required symbol %q did not attach a probe", symbolName)
 				}
 				log.Debug("no uprobe links attached", "function", symbolName)
 			default:
@@ -297,7 +330,7 @@ func (i *instrumenter) instrumentProbesWithResults(
 		attachedSymbols[symbolName] = symbolAttached
 	}
 
-	return closers, attachedSymbols, nil
+	return closers, attachedSymbols, hadAttachErr, nil
 }
 
 type goProbeAttacher func(string, *ebpfcommon.ProbeDesc) ([]io.Closer, error)
@@ -374,12 +407,12 @@ func recordGoProbeGroupSymbols(
 	}
 }
 
-func (i *instrumenter) instrumentOptionalGoProbeGroup(
+func (i *instrumenter) instrumentOptionalGoProbeGroupDetailed(
 	exe *link.Executable,
 	exePath string,
 	group ebpfcommon.GoProbeGroup,
-) []io.Closer {
-	return instrumentOptionalGoProbeGroup(group, func(_ string, probe *ebpfcommon.ProbeDesc) ([]io.Closer, error) {
+) ([]io.Closer, bool) {
+	return instrumentOptionalGoProbeGroupDetailed(group, func(_ string, probe *ebpfcommon.ProbeDesc) ([]io.Closer, error) {
 		return i.uprobe(exe, exePath, probe)
 	})
 }
@@ -388,6 +421,14 @@ func instrumentOptionalGoProbeGroup(
 	group ebpfcommon.GoProbeGroup,
 	attach goProbeAttacher,
 ) []io.Closer {
+	closers, _ := instrumentOptionalGoProbeGroupDetailed(group, attach)
+	return closers
+}
+
+func instrumentOptionalGoProbeGroupDetailed(
+	group ebpfcommon.GoProbeGroup,
+	attach goProbeAttacher,
+) ([]io.Closer, bool) {
 	log := ilog().With("probes", "instrumentOptionalGoProbeGroup", "group", group.Name)
 
 	for _, candidate := range group.Probes {
@@ -397,7 +438,7 @@ func instrumentOptionalGoProbeGroup(
 			(candidate.Probe.End != nil && len(candidate.Probe.ReturnOffsets) == 0) {
 			log.Debug("skipping optional uprobe group because a symbol was not resolved",
 				"function", candidate.Symbol)
-			return nil
+			return nil, false
 		}
 	}
 
@@ -416,13 +457,13 @@ func instrumentOptionalGoProbeGroup(
 			closeAllReverse(closers)
 			log.Debug("error instrumenting optional uprobe group",
 				"function", candidate.Symbol, "error", err)
-			return nil
+			return nil, err != nil && !errors.Is(err, errMissingReturnOffsets)
 		}
 
 		closers = append(closers, attached...)
 	}
 
-	return closers
+	return closers, false
 }
 
 func (i *instrumenter) kprobes(p KprobesTracer) error {
@@ -516,7 +557,11 @@ func (i *instrumenter) uprobeModules(p Tracer, pid app.PID, maps []*procfs.ProcM
 				mod.probes = append(mod.probes, filtered)
 			}
 		} else {
-			modules[instrumentedIno] = &uprobeModule{lib: lib, instrPath: instrPath, probes: []map[string][]*ebpfcommon.ProbeDesc{pMap}}
+			modules[instrumentedIno] = &uprobeModule{
+				lib:       lib,
+				instrPath: instrPath,
+				probes:    []map[string][]*ebpfcommon.ProbeDesc{pMap},
+			}
 		}
 	}
 
@@ -741,71 +786,198 @@ func (i *instrumenter) uprobes(pid app.PID, p Tracer, maps []*procfs.ProcMap) er
 	modules := i.uprobeModules(p, pid, maps, exePath, exeIno, log)
 
 	for instrumentedIno, m := range modules {
-		target, err := os.Open(m.instrPath)
-		if err != nil {
-			log.Debug("can't open uprobe target", "error", err)
-			continue
-		}
-		defer target.Close()
-		info, err := target.Stat()
-		if err != nil {
-			continue
-		}
-		stat, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || stat.Ino != instrumentedIno {
-			continue
-		}
-		// Symbol inspection and all attachment backends must resolve the same inode.
-		m.instrPath = fmt.Sprintf("/proc/self/fd/%d", target.Fd())
-
-		// We've already instrumented this module for the executable we have in hand, likely another earlier PID
-		if i.hasModule(instrumentedIno) {
-			log.Debug("already instrumented module for executable, ignoring...", "path", m.instrPath, "ino", instrumentedIno)
-			continue
-		}
-
-		// Check if this is a library used by multiple executables. For example, a shared libssl.so between multiple executables.
-		if p.AlreadyInstrumentedLib(instrumentedIno) {
-			log.Debug("module already instrumented by other processes, incrementing reference count", "lib", m.lib, "path", m.instrPath, "ino", instrumentedIno)
-			i.addModule(instrumentedIno)             // remember this mapping for linking/unlinking for this executable instance
-			p.AddInstrumentedLibRef(instrumentedIno) // record one more use of this shared library
-			continue
-		}
-
-		libExe, err := link.OpenExecutable(m.instrPath)
-		if err != nil {
-			log.Debug("can't open executable for inspection", "error", err)
-			continue
-		}
-
-		closers, instrumented := i.instrumentUprobeModule(libExe, m, log)
-		if !instrumented {
-			continue
-		}
-
-		log.Debug("adding module for instrumenter and incrementing reference count", "path", m.instrPath, "ino", instrumentedIno)
-
-		// We bump the count of uses of the underlying shared library with a new executable
-		p.RecordInstrumentedLib(instrumentedIno, closers)
-		i.addModule(instrumentedIno)
+		i.instrumentSingleUprobeModule(pid, p, instrumentedIno, m, log)
 	}
 
 	return nil
 }
 
-func (i *instrumenter) instrumentUprobeModule(
-	exe *link.Executable,
-	module *uprobeModule,
+func (i *instrumenter) instrumentSingleUprobeModule(
+	pid app.PID,
+	p Tracer,
+	instrumentedIno uint64,
+	m *uprobeModule,
 	log *slog.Logger,
-) ([]io.Closer, bool) {
-	var moduleClosers []io.Closer
-	instrumented := false
+) {
+	target, err := os.Open(m.instrPath)
+	if err != nil {
+		log.Debug("can't open uprobe target", "error", err)
+		return
+	}
+	defer target.Close()
 
-	offsetErrs, err := gatherOffsets(module.instrPath, module.probes, log)
+	info, err := target.Stat()
+	if err != nil {
+		return
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat.Ino != instrumentedIno {
+		return
+	}
+
+	// Symbol inspection and all attachment backends must resolve the same inode.
+	origPath := "/proc/self/fd/" + strconv.Itoa(int(target.Fd()))
+	m.instrPath = origPath
+
+	// We've already instrumented this module for the executable we have in hand, likely another earlier PID
+	if i.hasModule(instrumentedIno) {
+		log.Debug("already instrumented module for executable, ignoring...", "path", origPath, "ino", instrumentedIno)
+		return
+	}
+
+	// Check if this is a library used by multiple executables. For example, a shared libssl.so between multiple executables.
+	if p.AlreadyInstrumentedLib(instrumentedIno) {
+		log.Debug("module already instrumented by other processes, incrementing reference count", "lib", m.lib, "path", origPath, "ino", instrumentedIno)
+		i.addModule(instrumentedIno)             // remember this mapping for linking/unlinking for this executable instance
+		p.AddInstrumentedLibRef(instrumentedIno) // record one more use of this shared library
+		return
+	}
+
+	offsetErrs, err := gatherOffsets(origPath, m.probes, log)
 	if err != nil {
 		log.Debug("error gathering offsets", "error", err)
-		return nil, false
+		return
 	}
+
+	origExe, err := link.OpenExecutable(origPath)
+	if err != nil {
+		log.Debug("can't open executable for inspection", "error", err)
+		return
+	}
+
+	var (
+		closers      []io.Closer
+		instrumented bool
+		hadAttachErr bool
+	)
+
+	if i.targetResolver != nil && hasViableUprobeCandidate(m.probes, offsetErrs) && procs.IsOverlayFile(target) {
+		probeOffset, hasOffset := findSafeUprobeOffset(origPath, m.probes, offsetErrs)
+		if backing, _ := uprobe.ResolveBackingFile(uprobe.BackingTargetInput{
+			PID:          pid,
+			Original:     target,
+			OriginalExe:  origExe,
+			OriginalPath: origPath,
+			Resolver:     i.targetResolver,
+			ProbeOffset:  probeOffset,
+			HasOffset:    hasOffset,
+		}, log); backing != nil {
+			defer backing.Close()
+			if backingExe, backingPath, openErr := uprobe.OpenExecutableFile(backing); openErr == nil {
+				closers, instrumented, hadAttachErr = i.attachGatheredUprobeModule(backingExe, backingPath, m, offsetErrs, log)
+				if hadAttachErr || !instrumented {
+					log.Debug("uprobe attachment via backing file failed, retrying original fd",
+						"lib", m.lib, "pid", pid, "had_attach_error", hadAttachErr)
+					closeAll(closers)
+					closers = nil
+					instrumented = false
+					hadAttachErr = false
+				}
+			} else {
+				log.Debug("can't open backing executable for uprobe module, using original fd",
+					"lib", m.lib, "error", openErr)
+			}
+		}
+	}
+
+	if !instrumented {
+		closers, instrumented, hadAttachErr = i.attachGatheredUprobeModule(origExe, origPath, m, offsetErrs, log)
+	}
+	if !instrumented || (hadAttachErr && len(closers) == 0) {
+		closeAll(closers)
+		return
+	}
+
+	log.Debug("adding module for instrumenter and incrementing reference count", "path", origPath, "ino", instrumentedIno)
+
+	// We bump the count of uses of the underlying shared library with a new executable
+	p.RecordInstrumentedLib(instrumentedIno, closers)
+	i.addModule(instrumentedIno)
+}
+
+func hasViableUprobeCandidate(
+	probeMaps []map[string][]*ebpfcommon.ProbeDesc,
+	offsetErrs []error,
+) bool {
+	for idx, probes := range probeMaps {
+		if offsetErrs[idx] != nil {
+			continue
+		}
+		for _, descs := range probes {
+			for _, probe := range descs {
+				if probe == nil || probe.Skip {
+					continue
+				}
+				if probe.Start == nil && probe.End == nil {
+					continue
+				}
+				if probe.End != nil && len(probe.ReturnOffsets) == 0 {
+					continue
+				}
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func findSafeUprobeOffset(
+	elfPath string,
+	probeMaps []map[string][]*ebpfcommon.ProbeDesc,
+	offsetErrs []error,
+) (uint64, bool) {
+	elfFile, err := elf.Open(elfPath)
+	if err != nil {
+		return 0, false
+	}
+	defer elfFile.Close()
+
+	blocked, err := collectAllUSDTSemaphoreOffsets(elfFile)
+	if err != nil {
+		return 0, false
+	}
+
+	for idx, probes := range probeMaps {
+		if offsetErrs[idx] != nil {
+			continue
+		}
+		for _, descs := range probes {
+			for _, probe := range descs {
+				if probe == nil || probe.Skip {
+					continue
+				}
+				if probe.StartOffset != 0 {
+					if _, conflict := blocked[probe.StartOffset]; !conflict {
+						return probe.StartOffset, true
+					}
+				}
+				for _, retOff := range probe.ReturnOffsets {
+					if retOff == 0 {
+						continue
+					}
+					if _, conflict := blocked[retOff]; !conflict {
+						return retOff, true
+					}
+				}
+			}
+		}
+	}
+
+	return findSafeELFFunctionOffset(elfFile, blocked)
+}
+
+func (i *instrumenter) attachGatheredUprobeModule(
+	exe *link.Executable,
+	attachPath string,
+	module *uprobeModule,
+	offsetErrs []error,
+	log *slog.Logger,
+) ([]io.Closer, bool, bool) {
+	var (
+		moduleClosers []io.Closer
+		instrumented  bool
+		hadAttachErr  bool
+	)
 
 	for idx, probes := range module.probes {
 		if offsetErrs[idx] != nil {
@@ -813,7 +985,10 @@ func (i *instrumenter) instrumentUprobeModule(
 			continue
 		}
 
-		closers, err := i.instrumentProbes(exe, module.instrPath, probes)
+		closers, _, mapAttachErr, err := i.instrumentProbesDetailed(exe, attachPath, probes)
+		if mapAttachErr {
+			hadAttachErr = true
+		}
 		if err != nil {
 			log.Debug("error instrumenting probes", "error", err)
 			continue
@@ -823,7 +998,7 @@ func (i *instrumenter) instrumentUprobeModule(
 		instrumented = true
 	}
 
-	return moduleClosers, instrumented
+	return moduleClosers, instrumented, hadAttachErr
 }
 
 func (i *instrumenter) usdtProbes(pid app.PID, ns uint32, p Tracer, maps []*procfs.ProcMap) error {
@@ -854,74 +1029,244 @@ func (i *instrumenter) usdtProbes(pid app.PID, ns uint32, p Tracer, maps []*proc
 			continue
 		}
 
-		instrPath, _, mappedPath, found := resolveInstrPath(pid, baseLib, maps, exePath, 0)
-		if !found {
-			ilog().Debug("skipping USDT library not found in process maps", "pid", pid, "lib", baseLib)
-			continue
-		}
-
-		target, err := os.Open(instrPath)
+		libClosers, err := i.instrumentUSDTLibrary(pid, ns, baseLib, probes, maps, exePath)
 		if err != nil {
-			ilog().Debug("can't open USDT target", "pid", pid, "path", instrPath, "error", err)
-			continue
+			closeAll(usdtClosers)
+			return err
 		}
-		defer target.Close()
-		instrPath = fmt.Sprintf("/proc/self/fd/%d", target.Fd())
-
-		exe, err := link.OpenExecutable(instrPath)
-		if err != nil {
-			ilog().Debug("can't open executable for USDT instrumentation", "pid", pid, "path", instrPath, "error", err)
-			continue
-		}
-
-		elfFile, err := elf.Open(instrPath)
-		if err != nil {
-			ilog().Debug("can't open ELF for USDT inspection", "pid", pid, "path", instrPath, "error", err)
-			continue
-		}
-
-		fallbackBlocked := map[*ebpfcommon.USDTFallback]bool{}
-		for _, probe := range probes {
-			closers, err := i.instrumentUSDTProbe(exe, instrPath, elfFile, pid, ns, maps, mappedPath, probe)
-			if probe.Fallback != nil {
-				fallbackBlocked[probe.Fallback] = fallbackBlocked[probe.Fallback] || !errors.Is(err, errUSDTProbeNotFound)
-			}
-			if err != nil {
-				if probe.Required {
-					elfFile.Close()
-					closeAll(usdtClosers)
-					return err
-				}
-				ilog().Debug("error instrumenting optional USDT probe",
-					"pid", pid,
-					"lib", baseLib,
-					"provider", probe.Provider,
-					"name", probe.Name,
-					"error", err,
-				)
-				continue
-			}
-			usdtClosers = append(usdtClosers, closers...)
-		}
-
-		for fallback, blocked := range fallbackBlocked {
-			if blocked {
-				continue
-			}
-			closers, err := i.instrumentUSDTFallback(exe, instrPath, elfFile, pid, fallback)
-			if err != nil {
-				ilog().Debug("can't instrument USDT fallback uprobes", "pid", pid, "lib", baseLib, "error", err)
-				continue
-			}
-			ilog().Debug("USDT probes not found, instrumenting fallback uprobes", "pid", pid, "lib", baseLib)
-			usdtClosers = append(usdtClosers, closers...)
-		}
-
-		elfFile.Close()
+		usdtClosers = append(usdtClosers, libClosers...)
 	}
 
 	i.closables = append(i.closables, usdtClosers...)
 	return nil
+}
+
+func (i *instrumenter) instrumentUSDTLibrary(
+	pid app.PID,
+	ns uint32,
+	baseLib string,
+	probes []*ebpfcommon.USDTProbeDesc,
+	maps []*procfs.ProcMap,
+	exePath string,
+) ([]io.Closer, error) {
+	instrPath, _, mappedPath, found := resolveInstrPath(pid, baseLib, maps, exePath, 0)
+	if !found {
+		ilog().Debug("skipping USDT library not found in process maps", "pid", pid, "lib", baseLib)
+		return nil, nil
+	}
+
+	target, err := os.Open(instrPath)
+	if err != nil {
+		ilog().Debug("can't open USDT target", "pid", pid, "path", instrPath, "error", err)
+		return nil, nil
+	}
+	defer target.Close()
+
+	origPath := "/proc/self/fd/" + strconv.Itoa(int(target.Fd()))
+	origExe, err := link.OpenExecutable(origPath)
+	if err != nil {
+		ilog().Debug("can't open executable for USDT instrumentation", "pid", pid, "path", origPath, "error", err)
+		return nil, nil
+	}
+
+	elfFile, err := elf.Open(origPath)
+	if err != nil {
+		ilog().Debug("can't open ELF for USDT inspection", "pid", pid, "path", origPath, "error", err)
+		return nil, nil
+	}
+	defer elfFile.Close()
+
+	if i.targetResolver != nil && procs.IsOverlayFile(target) {
+		probeOffset, hasOffset := nonSemaphoreUSDTOffset(elfFile, pid, maps, mappedPath, probes)
+		if backing, _ := uprobe.ResolveBackingFile(uprobe.BackingTargetInput{
+			PID:          pid,
+			Original:     target,
+			OriginalExe:  origExe,
+			OriginalPath: origPath,
+			Resolver:     i.targetResolver,
+			ProbeOffset:  probeOffset,
+			HasOffset:    hasOffset,
+		}, ilog()); backing != nil {
+			defer backing.Close()
+			if backingExe, backingPath, openErr := uprobe.OpenExecutableFile(backing); openErr == nil {
+				closers, hadAttachErr, attachErr := i.attachUSDTLibrary(
+					backingExe, backingPath, elfFile, pid, ns, baseLib, maps, mappedPath, probes,
+				)
+				if attachErr == nil && !hadAttachErr {
+					return closers, nil
+				}
+				closeAll(closers)
+				if attachErr != nil && !hadAttachErr {
+					return nil, attachErr
+				}
+				ilog().Debug("USDT attachment via backing file failed, retrying original fd",
+					"pid", pid, "lib", baseLib, "had_attach_error", hadAttachErr, "error", attachErr)
+			} else {
+				ilog().Debug("can't open backing executable for USDT instrumentation, using original fd",
+					"pid", pid, "lib", baseLib, "error", openErr)
+			}
+		}
+	}
+
+	closers, _, err := i.attachUSDTLibrary(origExe, origPath, elfFile, pid, ns, baseLib, maps, mappedPath, probes)
+	return closers, err
+}
+
+func (i *instrumenter) attachUSDTLibrary(
+	exe *link.Executable,
+	attachPath string,
+	elfFile *elf.File,
+	pid app.PID,
+	ns uint32,
+	baseLib string,
+	maps []*procfs.ProcMap,
+	mappedPath string,
+	probes []*ebpfcommon.USDTProbeDesc,
+) ([]io.Closer, bool, error) {
+	var (
+		usdtClosers  []io.Closer
+		hadAttachErr bool
+	)
+
+	fallbackBlocked := map[*ebpfcommon.USDTFallback]bool{}
+	for _, probe := range probes {
+		closers, err := i.instrumentUSDTProbe(exe, attachPath, elfFile, pid, ns, maps, mappedPath, probe)
+		if probe.Fallback != nil {
+			fallbackBlocked[probe.Fallback] = fallbackBlocked[probe.Fallback] || !errors.Is(err, errUSDTProbeNotFound)
+		}
+		if err != nil {
+			isBackendErr := errors.Is(err, errUSDTBackendAttach)
+			if isBackendErr {
+				hadAttachErr = true
+			}
+			if probe.Required {
+				closeAll(usdtClosers)
+				return nil, isBackendErr, err
+			}
+			ilog().Debug("error instrumenting optional USDT probe",
+				"pid", pid,
+				"lib", baseLib,
+				"provider", probe.Provider,
+				"name", probe.Name,
+				"error", err,
+			)
+			continue
+		}
+		usdtClosers = append(usdtClosers, closers...)
+	}
+
+	for fallback, blocked := range fallbackBlocked {
+		if blocked {
+			continue
+		}
+		closers, err := i.instrumentUSDTFallback(exe, attachPath, elfFile, pid, fallback)
+		if err != nil {
+			if errors.Is(err, errUSDTBackendAttach) {
+				hadAttachErr = true
+			}
+			ilog().Debug("can't instrument USDT fallback uprobes", "pid", pid, "lib", baseLib, "error", err)
+			continue
+		}
+		ilog().Debug("USDT probes not found, instrumenting fallback uprobes", "pid", pid, "lib", baseLib)
+		usdtClosers = append(usdtClosers, closers...)
+	}
+
+	return usdtClosers, hadAttachErr, nil
+}
+
+// nonSemaphoreUSDTOffset builds the complete set of semaphore-bearing USDT
+// sites across all providers in elfFile before picking a non-conflicting
+// instruction offset for a RefCtrOffset=0 temporary identity probe.
+func nonSemaphoreUSDTOffset(
+	elfFile *elf.File,
+	pid app.PID,
+	maps []*procfs.ProcMap,
+	mappedPath string,
+	probes []*ebpfcommon.USDTProbeDesc,
+) (uint64, bool) {
+	blocked, err := collectAllUSDTSemaphoreOffsets(elfFile)
+	if err != nil {
+		return 0, false
+	}
+
+	hasAttachableTarget := false
+	for _, probe := range probes {
+		targets, err := collectUSDTTargets(elfFile, pid, maps, mappedPath, probe.Provider, probe.Name)
+		if err != nil {
+			continue
+		}
+		if len(targets) > 0 {
+			hasAttachableTarget = true
+		}
+		for _, target := range targets {
+			if target.SemaOff != 0 || target.RelIP == 0 {
+				continue
+			}
+			if _, conflict := blocked[target.RelIP]; !conflict {
+				return target.RelIP, true
+			}
+		}
+	}
+
+	for _, probe := range probes {
+		if probe.Fallback == nil {
+			continue
+		}
+		addresses, err := usdtFallbackAddresses(elfFile, probe.Fallback)
+		if err != nil {
+			continue
+		}
+		for _, list := range addresses {
+			if len(list) > 0 {
+				hasAttachableTarget = true
+			}
+			for _, addr := range list {
+				if _, conflict := blocked[addr]; !conflict && addr != 0 {
+					return addr, true
+				}
+			}
+		}
+	}
+
+	if !hasAttachableTarget {
+		return 0, false
+	}
+
+	return findSafeELFFunctionOffset(elfFile, blocked)
+}
+
+func findSafeELFFunctionOffset(elfFile *elf.File, blocked map[uint64]struct{}) (uint64, bool) {
+	for _, readSyms := range []func() ([]elf.Symbol, error){elfFile.Symbols, elfFile.DynamicSymbols} {
+		syms, err := readSyms()
+		if err != nil {
+			continue
+		}
+		for _, sym := range syms {
+			if elf.ST_TYPE(sym.Info) != elf.STT_FUNC || sym.Size == 0 || sym.Value == 0 {
+				continue
+			}
+			offset, ok := elfVaddrToFileOffset(elfFile, sym.Value)
+			if !ok || offset == 0 {
+				continue
+			}
+			if _, conflict := blocked[offset]; !conflict {
+				return offset, true
+			}
+		}
+	}
+	return 0, false
+}
+
+func elfVaddrToFileOffset(elfFile *elf.File, vaddr uint64) (uint64, bool) {
+	for _, prog := range elfFile.Progs {
+		if prog.Type != elf.PT_LOAD || prog.Flags&elf.PF_X == 0 {
+			continue
+		}
+		if vaddr >= prog.Vaddr && vaddr < prog.Vaddr+prog.Filesz {
+			return vaddr - prog.Vaddr + prog.Off, true
+		}
+	}
+	return 0, false
 }
 
 func (i *instrumenter) instrumentUSDTProbe(
@@ -987,7 +1332,7 @@ func (i *instrumenter) instrumentUSDTProbe(
 			"sema_off", fmt.Sprintf("%#x", target.SemaOff),
 		)
 
-		up, err := uprobe.Attach(exe, exePath, probe.Program, uprobe.Options{
+		up, err := i.attachUprobe(exe, exePath, probe.Program, uprobe.Options{
 			Addresses:    []uint64{target.RelIP},
 			PID:          uint32(pid),
 			RefCtrOffset: target.SemaOff,
@@ -995,7 +1340,7 @@ func (i *instrumenter) instrumentUSDTProbe(
 		if err != nil {
 			_ = ipMapCleanup.Close()
 			closeAll(closers)
-			return nil, fmt.Errorf("attaching USDT probe %s:%s at %#x: %w", probe.Provider, probe.Name, target.RelIP, err)
+			return nil, fmt.Errorf("%w %s:%s at %#x: %w", errUSDTBackendAttach, probe.Provider, probe.Name, target.RelIP, err)
 		}
 		closers = append(closers, &usdtLinkCloser{link: up, cleanup: ipMapCleanup})
 	}
@@ -1025,14 +1370,14 @@ func (i *instrumenter) instrumentUSDTFallback(
 			if attach.program == nil {
 				continue
 			}
-			closer, err := uprobe.Attach(exe, exePath, attach.program, uprobe.Options{
+			closer, err := i.attachUprobe(exe, exePath, attach.program, uprobe.Options{
 				Addresses: addresses[idx],
 				PID:       uint32(pid),
 				Return:    attach.ret,
 			})
 			if err != nil {
 				closeAll(closers)
-				return nil, fmt.Errorf("attaching USDT fallback uprobe to %v: %w", probe.Symbols, err)
+				return nil, fmt.Errorf("%w fallback %v: %w", errUSDTBackendAttach, probe.Symbols, err)
 			}
 			closers = append(closers, closer)
 		}
@@ -1108,8 +1453,15 @@ func (i *instrumenter) uprobe(
 ) ([]io.Closer, error) {
 	var closers []io.Closer
 
+	if probe.End != nil && len(probe.ReturnOffsets) == 0 {
+		if i.metrics != nil {
+			i.metrics.InstrumentationError(i.processName, imetrics.InstrumentationErrorAttachingUprobe)
+		}
+		return nil, errMissingReturnOffsets
+	}
+
 	if probe.Start != nil {
-		up, err := uprobe.Attach(exe, exePath, probe.Start, uprobe.Options{
+		up, err := i.attachUprobe(exe, exePath, probe.Start, uprobe.Options{
 			Addresses: []uint64{probe.StartOffset},
 		})
 		if err != nil {
@@ -1123,15 +1475,8 @@ func (i *instrumenter) uprobe(
 	}
 
 	if probe.End != nil {
-		if len(probe.ReturnOffsets) == 0 {
-			if i.metrics != nil {
-				i.metrics.InstrumentationError(i.processName, imetrics.InstrumentationErrorAttachingUprobe)
-			}
-			return closers, errors.New("setting uretprobe (attaching to offset): missing return offsets")
-		}
-
 		// every RET instruction of the function shares one attachment
-		up, err := uprobe.Attach(exe, exePath, probe.End, uprobe.Options{
+		up, err := i.attachUprobe(exe, exePath, probe.End, uprobe.Options{
 			Addresses: probe.ReturnOffsets,
 		})
 		if err != nil {
@@ -1488,6 +1833,16 @@ func applyResolvedSymbolOffsets(
 	probe.StartOffset = sym.Off
 	if returnErr != nil {
 		log.Debug("error finding return offsets", "symbol", symbolName, "path", instrPath, "matched_symbol", sym.Name, "error", returnErr)
+		if probe.End != nil && !probe.Required {
+			probe.ReturnOffsets = nil
+			probe.Skip = true
+		}
+		return
+	}
+	if probe.End != nil && len(returnOffsets) == 0 && !probe.Required {
+		log.Debug("skipping optional uprobe without return offsets", "symbol", symbolName, "path", instrPath, "matched_symbol", sym.Name)
+		probe.ReturnOffsets = nil
+		probe.Skip = true
 		return
 	}
 	probe.ReturnOffsets = returnOffsets
@@ -1555,7 +1910,10 @@ func (i *instrumenter) gatherGoOffsets(goProbes map[string][]*ebpfcommon.ProbeDe
 			}
 			if resolvedForProbe == 0 {
 				probeCopy := *probe
-				if applyGoProbeOffset(&probeCopy, offsets[0]) {
+				if probeCopy.End != nil && len(offsets[0].Returns) == 0 && !probeCopy.Required {
+					probeCopy.Skip = true
+					resolved = append(resolved, &probeCopy)
+				} else if applyGoProbeOffset(&probeCopy, offsets[0]) {
 					resolved = append(resolved, &probeCopy)
 				}
 			}

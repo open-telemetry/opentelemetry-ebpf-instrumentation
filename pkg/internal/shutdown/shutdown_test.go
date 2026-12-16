@@ -114,6 +114,30 @@ func TestRegisterReaderWithoutDrainsIsNoop(t *testing.T) {
 	RegisterReader(t.Context())()
 }
 
+func TestResourceCloseBarrier(t *testing.T) {
+	// Without a barrier, WaitResourceCloseBarrier returns immediately.
+	WaitResourceCloseBarrier(t.Context())
+
+	barrier := make(chan struct{})
+	ctx, cancel := context.WithCancel(t.Context())
+	ctx = WithResourceCloseBarrier(ctx, barrier)
+
+	// Canceling ctx must not release the resource-close barrier.
+	cancel()
+	require.Error(t, ctx.Err())
+
+	released := make(chan struct{})
+	go func() {
+		WaitResourceCloseBarrier(ctx)
+		close(released)
+	}()
+
+	assert.Never(t, func() bool { return isClosed(released) }, budget, pollEvery)
+
+	close(barrier)
+	assert.Eventually(t, func() bool { return isClosed(released) }, eventual, pollEvery)
+}
+
 func TestWaitSettledWaitsForAReaderRegisteredDuringTheGrace(t *testing.T) {
 	drains := NewDrains()
 	ctx := WithDrains(t.Context(), drains)

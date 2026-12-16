@@ -22,32 +22,24 @@
 
 #include <common/pin_internal.h>
 #include <common/preempt_guard.h>
+#include <common/uprobe_identity.h>
 
 #include <gotracer/go_offsets.h>
 
-enum { k_max_go_executable_identity_requests = 64 };
-
-// Serialized transient TID entry held only during uprobe_register; userspace
+// Serialized transient thread entry held only during uprobe_register; userspace
 // inserts and deletes entries, BPF only looks up and updates in place.
 struct {
     __uint(type, BPF_MAP_TYPE_HASH);
-    __type(key, u32);
+    __type(key, uprobe_identity_key_t);
     __type(value, executable_key_t);
-    __uint(max_entries, k_max_go_executable_identity_requests);
+    __uint(max_entries, k_max_uprobe_identity_requests);
     __uint(map_flags, BPF_F_NO_PREALLOC);
     __uint(pinning, OBI_PIN_INTERNAL);
 } go_executable_identity_requests SEC(".maps");
 
 SEC("kprobe/uprobe_register")
 int GUARDED_PROG(obi_capture_go_executable_identity, struct pt_regs *, ctx) {
-    const u32 tid = (u32)bpf_get_current_pid_tgid();
-    executable_key_t *identity = bpf_map_lookup_elem(&go_executable_identity_requests, &tid);
-    if (!identity) {
-        return 0;
-    }
-
-    struct inode *inode = (struct inode *)PT_REGS_PARM1_CORE(ctx);
-    executable_key_from_inode(inode, identity);
+    capture_uprobe_executable_identity(&go_executable_identity_requests, ctx);
     return 0;
 }
 

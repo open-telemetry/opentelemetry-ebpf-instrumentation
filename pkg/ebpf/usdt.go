@@ -200,25 +200,18 @@ func FindUSDTProbeTargets(elfFile *elf.File, provider, name string) ([]USDTProbe
 	return targets, nil
 }
 
-func collectUSDTTargets(
-	elfFile *elf.File,
-	pid app.PID,
-	maps []*procfs.ProcMap,
-	mappedPath string,
-	provider string,
-	name string,
-) ([]usdtTarget, error) {
+func walkUSDTNotes(elfFile *elf.File, fn func(baseAddr uint64, note usdtNote) error) error {
 	notes := elfFile.Section(".note.stapsdt")
 	if notes == nil {
-		return nil, nil
+		return nil
 	}
 	if notes.Type != elf.SHT_NOTE {
-		return nil, fmt.Errorf("invalid .note.stapsdt section type %s", notes.Type)
+		return fmt.Errorf("invalid .note.stapsdt section type %s", notes.Type)
 	}
 
 	data, err := notes.Data()
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	var baseAddr uint64
@@ -226,12 +219,11 @@ func collectUSDTTargets(
 		baseAddr = base.Addr
 	}
 
-	targets := []usdtTarget{}
 	headerSize := binary.Size(sdtHeader{})
 	for offset := 0; offset+headerSize <= len(data); {
 		header, err := readSDTHeader(elfFile.ByteOrder, data[offset:offset+headerSize])
 		if err != nil {
-			return nil, err
+			return err
 		}
 		namesz := int(header.NameSize)
 		descsz := int(header.DescSize)
@@ -242,27 +234,79 @@ func collectUSDTTargets(
 		descEnd := descStart + descsz
 		next := descStart + align4(descsz)
 		if namesz <= 0 || descsz <= 0 || nameEnd > len(data) || descEnd > len(data) || next > len(data) {
-			return nil, errors.New("malformed .note.stapsdt entry")
+			return errors.New("malformed .note.stapsdt entry")
 		}
 
 		noteName := strings.TrimRight(string(data[offset:nameEnd]), "\x00")
 		if header.Type == obiUSDTNoteType && noteName == obiUSDTNoteName {
 			note, err := parseUSDTNote(elfFile.Class, elfFile.ByteOrder, data[descStart:descEnd])
 			if err != nil {
-				return nil, err
+				return err
 			}
-			if note.Provider == provider && note.Name == name {
-				target, err := usdtTargetFromNote(elfFile, pid, maps, mappedPath, baseAddr, note)
-				if err != nil {
-					return nil, err
-				}
-				targets = append(targets, target)
+			if err := fn(baseAddr, note); err != nil {
+				return err
 			}
 		}
 		offset = next
 	}
 
+	return nil
+}
+
+func collectUSDTTargets(
+	elfFile *elf.File,
+	pid app.PID,
+	maps []*procfs.ProcMap,
+	mappedPath string,
+	provider string,
+	name string,
+) ([]usdtTarget, error) {
+	targets := []usdtTarget{}
+	err := walkUSDTNotes(elfFile, func(baseAddr uint64, note usdtNote) error {
+		if note.Provider != provider || note.Name != name {
+			return nil
+		}
+		target, err := usdtTargetFromNote(elfFile, pid, maps, mappedPath, baseAddr, note)
+		if err != nil {
+			return err
+		}
+		targets = append(targets, target)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
 	return targets, nil
+}
+
+// collectAllUSDTSemaphoreOffsets parses every stapsdt note across all providers
+// in elfFile and returns the file offsets of all semaphore-bearing USDT sites.
+// Probing any returned offset with RefCtrOffset=0 conflicts in Linux uprobes.
+func collectAllUSDTSemaphoreOffsets(elfFile *elf.File) (map[uint64]struct{}, error) {
+	blocked := map[uint64]struct{}{}
+	err := walkUSDTNotes(elfFile, func(baseAddr uint64, note usdtNote) error {
+		if note.Semaphore == 0 {
+			return nil
+		}
+		location, err := adjustedUSDTAddress(baseAddr, note.Base, note.Location)
+		if err != nil {
+			return err
+		}
+		relIP, err := elfFileOffset(elfFile, location, true)
+		if err != nil {
+			return err
+		}
+		if relIP != 0 {
+			blocked[relIP] = struct{}{}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return blocked, nil
 }
 
 func usdtTargetFromNote(

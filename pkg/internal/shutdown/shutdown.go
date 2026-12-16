@@ -71,6 +71,28 @@ func Bounded(ctx context.Context, maxTimeout time.Duration) (context.Context, co
 
 type drainsKey struct{}
 
+type resourceCloseBarrierKey struct{}
+
+// WithResourceCloseBarrier attaches a barrier channel to ctx that delays BPF
+// resource destruction until done is closed, without delaying context
+// cancellation or ring-buffer draining.
+func WithResourceCloseBarrier(ctx context.Context, done <-chan struct{}) context.Context {
+	if done == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, resourceCloseBarrierKey{}, done)
+}
+
+// WaitResourceCloseBarrier blocks until any resource-close barrier attached to
+// ctx is closed. Returns immediately when ctx has no barrier.
+func WaitResourceCloseBarrier(ctx context.Context) {
+	done, ok := ctx.Value(resourceCloseBarrierKey{}).(<-chan struct{})
+	if !ok || done == nil {
+		return
+	}
+	<-done
+}
+
 type Drains struct {
 	mu     sync.Mutex
 	active int

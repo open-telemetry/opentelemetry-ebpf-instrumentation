@@ -380,3 +380,93 @@ func (c *testCloser) Close() error {
 	c.closed.Store(true)
 	return nil
 }
+
+type blockingPythonResolver struct {
+	onResolve func(context.Context) (*cpythonruntime.MetricTarget, error)
+}
+
+func (r *blockingPythonResolver) Resolve(ctx context.Context, _ app.PID, _ uint64) (*cpythonruntime.MetricTarget, error) {
+	return r.onResolve(ctx)
+}
+
+type closerFunc func() error
+
+func (f closerFunc) Close() error { return f() }
+
+func TestTracerCloseDrainsInFlightPythonRuntimeWorkersBeforeClosingBPF(t *testing.T) {
+	const waitTimeout = 5 * time.Second
+
+	started := make(chan struct{})
+	cancelled := make(chan struct{})
+	release := make(chan struct{})
+	var workerDone atomic.Bool
+	var bpfClosedBeforeWorker atomic.Bool
+
+	resolver := &blockingPythonResolver{
+		onResolve: func(ctx context.Context) (*cpythonruntime.MetricTarget, error) {
+			close(started)
+			<-ctx.Done()
+			close(cancelled)
+			// Simulate non-cancellable work such as ResolveBackingFile / ResolveTargetIdentity
+			// completing after cancellation.
+			<-release
+			workerDone.Store(true)
+			return nil, context.Canceled
+		},
+	}
+	tracer := &Tracer{log: slog.Default()}
+	tracer.closers = append(tracer.closers, closerFunc(func() error {
+		if !workerDone.Load() {
+			bpfClosedBeforeWorker.Store(true)
+		}
+		return nil
+	}))
+	controller := &pythonRuntimeController{
+		tracer:      tracer,
+		resolver:    resolver,
+		targetMap:   newTestPythonMap(),
+		snapshotMap: newTestPythonMap(),
+		startTime:   func(app.PID) (uint64, error) { return 100, nil },
+		targets:     map[app.PID]*pythonRuntimeLifecycle{},
+	}
+	tracer.pythonRuntime = controller
+
+	lifecycle := pythonRuntimeTestFile(app.PID(os.Getpid()), 100)
+	controller.allow(lifecycle.Pid(), 42, lifecycle, lifecycle)
+	select {
+	case <-started:
+	case <-time.After(waitTimeout):
+		t.Fatal("timed out waiting for pythonRuntime worker to start")
+	}
+
+	closeDone := make(chan error, 1)
+	go func() {
+		closeDone <- tracer.Close()
+	}()
+
+	select {
+	case <-cancelled:
+	case <-time.After(waitTimeout):
+		t.Fatal("timed out waiting for Tracer.Close to cancel pythonRuntime worker")
+	}
+	select {
+	case err := <-closeDone:
+		t.Fatalf("Tracer.Close returned early before worker finished (err=%v)", err)
+	default:
+	}
+	assert.False(t, bpfClosedBeforeWorker.Load(),
+		"Tracer.Close must drain in-flight pythonRuntime workers before closing BPF resources")
+
+	close(release)
+	select {
+	case err := <-closeDone:
+		require.NoError(t, err)
+	case <-time.After(waitTimeout):
+		t.Fatal("timed out waiting for Tracer.Close to finish after releasing worker")
+	}
+	assert.True(t, workerDone.Load())
+	assert.False(t, bpfClosedBeforeWorker.Load())
+
+	// Subsequent allow() after close() must be ignored without spawning workers.
+	controller.allow(lifecycle.Pid(), 42, lifecycle, lifecycle)
+}

@@ -12,7 +12,6 @@ import (
 	"slices"
 
 	"github.com/cilium/ebpf"
-	"github.com/cilium/ebpf/link"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app"
 	"go.opentelemetry.io/obi/pkg/appolly/discover/exec"
@@ -177,17 +176,16 @@ func (p *Tracer) attachExceptionProbeLocked(pid app.PID, executable executableId
 	return links
 }
 
-// attachGoExceptionProbe attaches probe to pid only: an entry probe at the
+// attachGoExceptionProbeDefault attaches probe to pid only: an entry probe at the
 // function start, or a return probe at each of its RET instructions.
-func attachGoExceptionProbe(pid app.PID, executable executableIdentity, probe *ebpfcommon.ProbeDesc) ([]io.Closer, error) {
+func (p *Tracer) attachGoExceptionProbeDefault(pid app.PID, executable executableIdentity, probe *ebpfcommon.ProbeDesc) ([]io.Closer, error) {
 	target, err := openTargetExecutable(pid, executable.Dev, executable.Ino)
 	if err != nil {
 		return nil, err
 	}
 	defer target.Close()
 
-	targetPath := fmt.Sprintf("/proc/self/fd/%d", target.Fd())
-	exe, err := link.OpenExecutable(targetPath)
+	exe, targetPath, err := uprobe.OpenExecutableFile(target)
 	if err != nil {
 		return nil, fmt.Errorf("opening target executable: %w", err)
 	}
@@ -196,7 +194,36 @@ func attachGoExceptionProbe(pid app.PID, executable executableIdentity, probe *e
 	if probe.End != nil {
 		program, addresses = probe.End, probe.ReturnOffsets
 	}
-	closer, err := uprobe.Attach(exe, targetPath, program, uprobe.Options{Addresses: addresses, PID: uint32(pid)})
+	opts := uprobe.Options{Addresses: addresses, PID: uint32(pid)}
+
+	var probeOffset uint64
+	if len(addresses) > 0 {
+		probeOffset = addresses[0]
+	}
+	if backing, _ := uprobe.ResolveBackingFile(uprobe.BackingTargetInput{
+		PID:           pid,
+		Original:      target,
+		OriginalExe:   exe,
+		OriginalPath:  targetPath,
+		Resolver:      p,
+		ProbeOffset:   probeOffset,
+		HasOffset:     probeOffset != 0,
+		KnownIdentity: p.lookupBackingIdentity(executable.Dev, executable.Ino),
+	}, p.log); backing != nil {
+		defer backing.Close()
+		if backingExe, backingPath, openErr := uprobe.OpenExecutableFile(backing); openErr == nil {
+			closer, attachErr := uprobe.Attach(backingExe, backingPath, program, opts)
+			if attachErr == nil {
+				return []io.Closer{closer}, nil
+			}
+			if p.log != nil {
+				p.log.Debug("Go exception probe attachment via backing file failed, retrying original fd",
+					"pid", pid, "error", attachErr)
+			}
+		}
+	}
+
+	closer, err := uprobe.Attach(exe, targetPath, program, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -247,6 +274,11 @@ func (p *Tracer) readExceptionEvents(ctx context.Context, eventContext *ebpfcomm
 // The symbol table is only loaded for the first exception.
 func (p *Tracer) RegisterExecutable(fileInfo *exec.FileInfo) {
 	p.markGoOffsetsActive(fileInfo)
+	if fileInfo != nil {
+		if backingID, ok := procs.LookupProvidedBackingIdentity(fileInfo.Pid(), fileInfo.Dev(), fileInfo.Ino()); ok {
+			p.recordBackingIdentity(fileInfo.Dev(), fileInfo.Ino(), backingID)
+		}
+	}
 	if !p.exceptionsEnabled || fileInfo == nil {
 		return
 	}
@@ -258,6 +290,7 @@ func (p *Tracer) RegisterExecutable(fileInfo *exec.FileInfo) {
 
 func (p *Tracer) UnregisterExecutable(dev, ino uint64) {
 	p.markGoOffsetsStale(dev, ino)
+	p.deleteBackingIdentity(dev, ino)
 	if !p.exceptionsEnabled {
 		return
 	}

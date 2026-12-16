@@ -139,6 +139,7 @@ func sharedRingbuf[T any](
 		sf := eventContext.SharedRingBuffer
 		return func(ctx context.Context, closers []io.Closer, _ *msg.Queue[[]T]) {
 			sf.AlreadyForwarded(ctx)
+			shutdown.WaitResourceCloseBarrier(ctx)
 			closeAll(logger, closers)
 		}
 	}
@@ -243,13 +244,17 @@ func (rbf *ringBufForwarder[T]) readAndForward(ctx context.Context, out *msg.Que
 	drainCtx, cancelDrain := rbf.drainContext(ctx)
 	defer cancelDrain()
 	rbf.closers = append(rbf.closers, eventsReader)
-	defer rbf.closeAllResources()
+	defer func() {
+		shutdown.WaitResourceCloseBarrier(ctx)
+		rbf.closeAllResources()
+	}()
 
 	// If the underlying context is closed, it closes the events reader
 	// once the pending events are drained, so the function can exit.
 	go rbf.bgListenContextCancelation(ctx, drainCtx, eventsReader)
 	rbf.readAndForwardInner(ctx, drainCtx, eventsReader, out)
 	endDrain()
+	cancelDrain()
 }
 
 func (rbf *ringBufForwarder[T]) drainContext(ctx context.Context) (context.Context, context.CancelFunc) {
@@ -530,13 +535,14 @@ func (rbf *ringBufForwarder[T]) bgListenSharedContextCancelation(ctx, drainCtx c
 	<-ctx.Done()
 	<-drainCtx.Done()
 	rbf.logger.Debug("context is cancelled. Closing eBPF resources", "len", len(closers))
-	// Close the events reader before the eBPF objects so a readerLoop that did not
-	// finish draining within drainTimeout unblocks immediately via ErrClosed,
-	// rather than waiting for potentially hundreds of eBPF closers to finish.
+	// Close the events reader before waiting on resource close or closing eBPF
+	// objects so a readerLoop that did not finish draining within drainTimeout
+	// unblocks immediately via ErrClosed.
 	rbf.logger.Debug("closing events reader")
 	rbf.readerLock.Lock()
 	_ = eventsReader.Close()
 	rbf.readerLock.Unlock()
+	shutdown.WaitResourceCloseBarrier(ctx)
 	closeAll(rbf.logger, closers)
 }
 
