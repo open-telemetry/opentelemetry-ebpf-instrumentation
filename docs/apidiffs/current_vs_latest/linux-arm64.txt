@@ -460,7 +460,7 @@ Compatible changes:
 - go.opentelemetry.io/obi/pkg/export/otel: NewInternalMetricsReporterWithProvider: added
   candidate: func NewInternalMetricsReporterWithProvider(ctx context.Context, provider go.opentelemetry.io/otel/metric.MeterProvider, internalMetrics *go.opentelemetry.io/obi/pkg/export/imetrics.InternalMetricsConfig) (*InternalMetricsReporter, error)
 - go.opentelemetry.io/obi/pkg/export/otel: ReportGPUMetrics: added
-  candidate: func ReportGPUMetrics(ctx context.Context, ctxInfo *go.opentelemetry.io/obi/pkg/pipe/global.ContextInfo, cfg *go.opentelemetry.io/obi/pkg/export/otel/otelcfg.MetricsConfig, selectorCfg *go.opentelemetry.io/obi/pkg/export/attributes.SelectorConfig, snapshot *go.opentelemetry.io/obi/pkg/internal/gpuolly.Snapshot) (retErr error)
+  candidate: func ReportGPUMetrics(ctx context.Context, ctxInfo *go.opentelemetry.io/obi/pkg/pipe/global.ContextInfo, cfg *go.opentelemetry.io/obi/pkg/export/otel/otelcfg.MetricsConfig, selectorCfg *go.opentelemetry.io/obi/pkg/export/attributes.SelectorConfig, snapshot *go.opentelemetry.io/obi/pkg/internal/gpuolly.Snapshot, nodeAttrs []go.opentelemetry.io/otel/attribute.KeyValue) (retErr error)
 - go.opentelemetry.io/obi/pkg/export/otel: StatMetricsConfig.DstNamesPerSource: added
   candidate: field DstNamesPerSource int
 - go.opentelemetry.io/obi/pkg/export/otel/metric: WithExemplarFilter: added
