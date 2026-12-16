@@ -69,6 +69,13 @@ func appendTCPLargeBuffer(parseCtx *EBPFParseContext, record *ringbuf.Record) (r
 	}
 
 	chunk := record.RawSample[hdrSize : hdrSize+event.Len]
+	if event.Action == largeBufferActionAppend {
+		if span, ignore, matched := appendMongoResponse(parseCtx, key, chunk); matched {
+			return span, ignore, nil
+		}
+	} else if event.Action == largeBufferActionInit && parseCtx.pendingMongoResponses != nil {
+		parseCtx.pendingMongoResponses.Remove(key)
+	}
 
 	initFunc := func(b []byte) {
 		lb := largebuf.NewLargeBuffer()

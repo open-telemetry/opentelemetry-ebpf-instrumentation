@@ -6,12 +6,16 @@ services:
       context: ../../../internal/test/integration/components/mongo/
       dockerfile: Dockerfile
     image: mongo
+    command: ["mongod", "--networkMessageCompressors", "snappy,zlib,zstd"]
 
   testserver:
     build:
       context: ../../../internal/test/integration/components/pythonmongo/
       dockerfile: Dockerfile
     image: hatest-testserver-python-mongo
+    environment:
+      MONGO_COMPRESSOR: "${MONGO_COMPRESSOR:-}"
+      MONGO_BLOB_BYTES: "${MONGO_BLOB_BYTES:-0}"
     ports:
       - "${TEST_SERVICE_PORTS}"
     depends_on:
@@ -44,6 +48,7 @@ services:
       OTEL_EBPF_SERVICE_NAMESPACE: "integration-test"
       OTEL_EBPF_METRICS_INTERVAL: "1s"
       OTEL_EBPF_BPF_BATCH_TIMEOUT: "10ms"
+      OTEL_EBPF_BPF_BUFFER_SIZE_TCP: "${MONGO_CAPTURE_BYTES:-0}"
       OTEL_EBPF_LOG_LEVEL: "DEBUG"
       OTEL_EBPF_BPF_DEBUG: "TRUE"
       OTEL_EBPF_HOSTNAME: "obi"

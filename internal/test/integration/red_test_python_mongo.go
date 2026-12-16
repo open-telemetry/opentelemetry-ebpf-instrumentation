@@ -20,6 +20,18 @@ import (
 	ti "go.opentelemetry.io/obi/pkg/test/integration"
 )
 
+func waitForPythonMongoInstrumentation(t *testing.T) {
+	t.Helper()
+	pq := promtest.Client{HostPort: prometheusHostPort}
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		ti.DoHTTPGet(ct, "http://localhost:8381/mongo", http.StatusOK)
+		results, err := pq.Query(`db_client_operation_duration_seconds_count{db_operation_name="delete",service_namespace="integration-test"}`)
+		require.NoError(ct, err)
+		enoughPromResults(ct, results)
+		require.Positive(ct, totalPromCount(ct, results))
+	}, testTimeout, time.Second)
+}
+
 func testREDMetricsForPythonMongoLibrary(t *testing.T, testCase TestCase) {
 	uri := testCase.Route
 	urlPath := testCase.Subpath

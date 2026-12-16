@@ -10,8 +10,12 @@ client = None
 @app.get("/mongo")
 async def query():
     global client
+    compressor = os.environ.get("MONGO_COMPRESSOR", "")
     if client is None:
-        client = MongoClient(os.environ.get("MONGO_URI", "mongodb://mongo:27017/"))
+        client = MongoClient(
+            os.environ.get("MONGO_URI", "mongodb://mongo:27017/"),
+            compressors=[compressor] if compressor else [],
+        )
 
     # Select database and collection
     db = client["mydatabase"]
@@ -34,6 +38,12 @@ async def query():
 
     # Delete
     collection.delete_one({"name": "Alice"})
+
+    if compressor:
+        # Fail the HTTP request if negotiation silently fell back to plaintext.
+        stats = client.admin.command("serverStatus")["network"]["compression"][compressor]
+        assert stats["decompressor"]["bytesIn"] > 0
+        assert stats["compressor"]["bytesIn"] > 0
 
 # TODO (mongo) add error tests + other types of requests
 if __name__ == "__main__":
