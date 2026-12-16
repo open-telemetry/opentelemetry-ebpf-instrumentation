@@ -12,12 +12,13 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/shirou/gopsutil/v4/process"
+	"github.com/prometheus/procfs"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app"
 	"go.opentelemetry.io/obi/pkg/appolly/services"
 	ebpfcommon "go.opentelemetry.io/obi/pkg/ebpf/common"
 	"go.opentelemetry.io/obi/pkg/internal/nvml"
+	"go.opentelemetry.io/obi/pkg/internal/procs"
 	"go.opentelemetry.io/obi/pkg/obi"
 	"go.opentelemetry.io/obi/pkg/pipe/msg"
 	"go.opentelemetry.io/obi/pkg/pipe/swarm"
@@ -625,12 +626,15 @@ func logDeprecationAndConflicts(cfg *obi.Config) {
 
 // replaceable function to allow unit tests with faked processes
 var processInfo = func(pp ProcessAttrs) (*services.ProcessInfo, error) {
-	proc, err := process.NewProcess(int32(pp.pid))
+	proc, err := procfs.NewProc(int(pp.pid))
 	if err != nil {
 		return nil, fmt.Errorf("can't read process: %w", err)
 	}
-	ppid, _ := proc.Ppid()
-	exePath, err := proc.Exe()
+	var ppid int
+	if stat, err := proc.Stat(); err == nil {
+		ppid = stat.PPID
+	}
+	exePath, err := procs.ExePath(pp.pid)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			// this might happen if you query from the port a service that does not have executable path.
@@ -640,13 +644,14 @@ var processInfo = func(pp ProcessAttrs) (*services.ProcessInfo, error) {
 			return nil, fmt.Errorf("can't read /proc/<pid>/fd information: %w", err)
 		}
 	}
-	cmdLine, err := proc.Cmdline()
-	// the command line includes the process name, let's get rid of it.
-	if err == nil {
-		_, cmdLine, _ = strings.Cut(cmdLine, " ")
+	var cmdLine string
+	if raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pp.pid)); err == nil {
+		args := strings.FieldsFunc(string(raw), func(r rune) bool { return r == 0 })
+		// the command line includes the process name, let's get rid of it.
+		_, cmdLine, _ = strings.Cut(strings.Join(args, " "), " ")
 	}
 	return &services.ProcessInfo{
-		Pid:       app.PID(proc.Pid),
+		Pid:       pp.pid,
 		PPid:      app.PID(ppid),
 		ExePath:   exePath,
 		CmdArgs:   cmdLine,
