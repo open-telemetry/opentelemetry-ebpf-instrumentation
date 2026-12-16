@@ -52,7 +52,6 @@ const (
 
 	// what the shapes with wrong parents wait for
 	tokioThreadBirth = "a thread inherits the request of the task that starts it"
-	tokioLocalSpawn  = "release builds get a probe on spawn_local"
 
 	// what the backend answers, followed by the traceparent it received
 	tokioEchoMarker = "pong traceparent="
@@ -95,10 +94,6 @@ func (c tokioABCase) skipsGates(profile string) bool {
 }
 
 var tokioMultiThreadCases = []tokioABCase{
-	// Gated in release only as long as the compiler keeps the task allocation of the
-	// fixture's closure out of line: OBI has no other probe on the creation of a
-	// blocking task. If an update of the fixture inlines it, the case needs the
-	// release-only skip of spawn_local.
 	{name: "spawn_blocking", serverA: "/blocking-a", serverB: "/blocking-b", correlated: true},
 	{name: "thread_spawn", serverA: "/thread-a", serverB: "/thread-b", knownWrongParents: tokioThreadBirth},
 	{name: "pool_born_in_request", serverA: "/pool-a", serverB: "/pool-b", knownWrongParents: tokioThreadBirth},
@@ -118,18 +113,8 @@ var tokioMultiThreadCases = []tokioABCase{
 var tokioCurrentThreadCases = []tokioABCase{
 	{name: "direct", serverA: "/direct-a", serverB: "/direct-b", correlated: true},
 	{name: "spawn", serverA: "/spawn-a", serverB: "/spawn-b", correlated: true},
-	{
-		name:    "spawn_local",
-		serverA: "/local-a", serverB: "/local-b",
-		correlated:        true,
-		knownWrongParents: tokioLocalSpawn, releaseOnly: true,
-	},
-	{
-		name:    "nested",
-		serverA: "/nested-a", serverB: "/nested-b",
-		correlated:        true,
-		knownWrongParents: tokioLocalSpawn, releaseOnly: true,
-	},
+	{name: "spawn_local", serverA: "/local-a", serverB: "/local-b", correlated: true},
+	{name: "nested", serverA: "/nested-a", serverB: "/nested-b", correlated: true},
 	{name: "pooled_reuse", serverA: "/pool-a", serverB: "/pool-b", sequential: true, correlated: true},
 	{name: "pooled_reuse_overlap", serverA: "/pool-a", serverB: "/pool-b", correlated: true},
 }

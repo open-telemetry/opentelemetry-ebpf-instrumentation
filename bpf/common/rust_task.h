@@ -259,7 +259,7 @@ static __always_inline void rust_copy_context(u64 id, void *map, const rust_task
 static __always_inline void rust_inherit_task_context(u64 id, const rust_task_key_t *key) {
     rust_copy_context(id, &rust_task_context, key);
 
-    // The task is not published to any worker yet, so nothing reads this copy concurrently.
+    // No thread can poll the new task yet, so nothing reads this copy concurrently.
     tp_info_pid_t *inherited = bpf_map_lookup_elem(&rust_task_context, key);
     if (inherited && inherited->valid) {
         inherited->response_sent = 1;

@@ -5,10 +5,14 @@ fixture:
     files:
     - docker-compose-lgtm.yml
     - docker-compose-obi-java-amqp.yml
+    - ../obi-ready/docker-compose-obi-ready.yml
   finalize:
     command: ../finalize-weaver.sh
     timeout: 3m
 input:
+  - compose:
+      service: obi-ready
+      command: ["http://localhost:8999/internal/metrics"]
   - path: /message
     retry:
       timeout: 10s

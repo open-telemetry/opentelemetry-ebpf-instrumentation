@@ -61,6 +61,8 @@ Compatible changes:
   candidate: field RequestAuthority string
 - go.opentelemetry.io/obi/pkg/appolly/app/request: VendorOpenAI.Dimensions: added
   candidate: field Dimensions int
+- go.opentelemetry.io/obi/pkg/appolly/app/svc: (*go.opentelemetry.io/obi/pkg/appolly/app/svc.Attrs).GetPodUID: added
+  candidate: func (*Attrs).GetPodUID() string
 - go.opentelemetry.io/obi/pkg/appolly/app/svc: (*go.opentelemetry.io/obi/pkg/appolly/app/svc.Attrs).SetExplicitNamespace: added
   candidate: func (*Attrs).SetExplicitNamespace(namespace string)
 - go.opentelemetry.io/obi/pkg/appolly/app/svc: Attrs.Exceptions: added
@@ -460,11 +462,13 @@ Compatible changes:
 - go.opentelemetry.io/obi/pkg/export/otel: NewInternalMetricsReporterWithProvider: added
   candidate: func NewInternalMetricsReporterWithProvider(ctx context.Context, provider go.opentelemetry.io/otel/metric.MeterProvider, internalMetrics *go.opentelemetry.io/obi/pkg/export/imetrics.InternalMetricsConfig) (*InternalMetricsReporter, error)
 - go.opentelemetry.io/obi/pkg/export/otel: ReportGPUMetrics: added
-  candidate: func ReportGPUMetrics(ctx context.Context, ctxInfo *go.opentelemetry.io/obi/pkg/pipe/global.ContextInfo, cfg *go.opentelemetry.io/obi/pkg/export/otel/otelcfg.MetricsConfig, selectorCfg *go.opentelemetry.io/obi/pkg/export/attributes.SelectorConfig, snapshot *go.opentelemetry.io/obi/pkg/internal/gpuolly.Snapshot) (retErr error)
+  candidate: func ReportGPUMetrics(ctx context.Context, ctxInfo *go.opentelemetry.io/obi/pkg/pipe/global.ContextInfo, cfg *go.opentelemetry.io/obi/pkg/export/otel/otelcfg.MetricsConfig, selectorCfg *go.opentelemetry.io/obi/pkg/export/attributes.SelectorConfig, snapshot *go.opentelemetry.io/obi/pkg/internal/gpuolly.Snapshot, nodeAttrs []go.opentelemetry.io/otel/attribute.KeyValue) (retErr error)
 - go.opentelemetry.io/obi/pkg/export/otel: StatMetricsConfig.DstNamesPerSource: added
   candidate: field DstNamesPerSource int
 - go.opentelemetry.io/obi/pkg/export/otel/metric: WithExemplarFilter: added
   candidate: func WithExemplarFilter(filter go.opentelemetry.io/obi/pkg/export/otel/metric/components/exemplar.Filter) Option
+- go.opentelemetry.io/obi/pkg/export/otel/metric: WithoutSpanContext: added
+  candidate: func WithoutSpanContext() Option
 - go.opentelemetry.io/obi/pkg/export/otel/metric/components/exemplar: AlwaysOffFilter: added
   candidate: func AlwaysOffFilter(_ context.Context) bool
 - go.opentelemetry.io/obi/pkg/export/otel/otelcfg: (*go.opentelemetry.io/obi/pkg/export/otel/otelcfg.MetricsConfig).GetExemplarFilter: added

@@ -29,13 +29,15 @@ type gpuInstrument struct {
 }
 
 // ReportGPUMetrics exports the readings of the snapshot, each time the
-// metrics are collected, until ctx is done.
+// metrics are collected, until ctx is done. nodeAttrs identify the
+// Kubernetes node of the GPUs, if any.
 func ReportGPUMetrics(
 	ctx context.Context,
 	ctxInfo *global.ContextInfo,
 	cfg *otelcfg.MetricsConfig,
 	selectorCfg *attributes.SelectorConfig,
 	snapshot *gpuolly.Snapshot,
+	nodeAttrs []attribute.KeyValue,
 ) (retErr error) {
 	exporter, err := ctxInfo.OTELMetricsExporter.Instantiate(ctx)
 	if err != nil {
@@ -44,8 +46,9 @@ func ReportGPUMetrics(
 	defer releaseExporterOnError(ctx, exporter, &retErr)
 
 	provider := metric.NewMeterProvider(
-		metric.WithResource(createGPUResource(ctxInfo.NodeMeta.HostID)),
+		metric.WithResource(createGPUResource(ctxInfo.NodeMeta.HostID, nodeAttrs, selectorCfg.SelectionCfg)),
 		metric.WithReader(metric.NewPeriodicReader(instrumentMetricsExporter(ctxInfo.Metrics, exporter), metric.WithInterval(cfg.Interval))),
+		metric.WithoutSpanContext(),
 	)
 
 	attrProv, err := attributes.NewAttrSelector(ctxInfo.MetricAttributeGroups, selectorCfg)
@@ -116,8 +119,10 @@ func observeGPUMetrics(meter metric2.Meter, attrProv *attributes.AttrSelector, s
 }
 
 // The GPU metrics describe the devices of the host, so no attribute selection removes host.id from them.
-func createGPUResource(hostID string) *resource.Resource {
-	return resource.NewWithAttributes(attr.OBISchemaURL, append(baseResourceAttrs(), semconv.HostID(hostID))...)
+func createGPUResource(hostID string, nodeAttrs []attribute.KeyValue, selection attributes.Selection) *resource.Resource {
+	attrs := append(baseResourceAttrs(), semconv.HostID(hostID))
+	attrs = append(attrs, otelcfg.FilterResourceAttrs(nodeAttrs, selection)...)
+	return resource.NewWithAttributes(attr.OBISchemaURL, attrs...)
 }
 
 func newGPUObservable(meter metric2.Meter, m gpuolly.Metric) (metric2.Float64Observable, error) {

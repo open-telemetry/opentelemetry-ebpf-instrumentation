@@ -8,6 +8,7 @@ package generictracer // import "go.opentelemetry.io/obi/pkg/internal/ebpf/gener
 import (
 	"bufio"
 	"context"
+	"debug/elf"
 	"fmt"
 	"io"
 	"log/slog"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"github.com/cilium/ebpf/rlimit"
+	"github.com/ianlancetaylor/demangle"
 	"github.com/stretchr/testify/require"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app"
@@ -27,6 +29,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/appolly/app/svc"
 	ebpftracer "go.opentelemetry.io/obi/pkg/ebpf"
 	ebpfcommon "go.opentelemetry.io/obi/pkg/ebpf/common"
+	"go.opentelemetry.io/obi/pkg/internal/procs"
 	"go.opentelemetry.io/obi/pkg/obi"
 	"go.opentelemetry.io/obi/pkg/pipe/msg"
 )
@@ -37,14 +40,33 @@ func TestRustTokioTaskInheritance(t *testing.T) {
 		t.Skip("requires the rusttokio fixture")
 	}
 	require.NoError(t, rlimit.RemoveMemlock())
-	for _, runtime := range []string{"current_thread", "multi_thread"} {
-		t.Run(runtime, func(t *testing.T) {
+	for _, shape := range []struct {
+		name string
+		env  []string
+		// The creation hook the child is there for, and a part of the name of the function
+		// it attaches to for the child.
+		hook     rustProbeKind
+		function string
+	}{
+		{name: "current_thread", env: []string{"OBI_RUST_CURRENT_THREAD=1"}},
+		{name: "multi_thread"},
+		{
+			name: "spawn_local",
+			env:  []string{"OBI_RUST_CURRENT_THREAD=1", "OBI_RUST_CHILD=spawn_local"},
+			// bind is emitted once per future type: the request task's copy says nothing about the child
+			hook: rustTaskBindLocal, function: ">>::bind::<rusttokio::child_task::",
+		},
+		{
+			name: "spawn_blocking",
+			env:  []string{"OBI_RUST_CHILD=spawn_blocking"},
+			hook: rustTaskSpawnBlocking, function: "::spawn_task",
+		},
+	} {
+		t.Run(shape.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, binary)
-			if runtime == "current_thread" {
-				cmd.Env = append(os.Environ(), "OBI_RUST_CURRENT_THREAD=1")
-			}
+			cmd.Env = append(os.Environ(), shape.env...)
 			stdout, err := cmd.StdoutPipe()
 			require.NoError(t, err)
 			// The child blocks on stdin inside its poll until it is killed.
@@ -75,6 +97,11 @@ func TestRustTokioTaskInheritance(t *testing.T) {
 			executable, err := fi.OpenExecutable()
 			require.NoError(t, err)
 			defer executable.Close()
+			if shape.function != "" {
+				// Where the allocation probe also sees the child, it could pass the checks below alone.
+				require.True(t, rustFixtureHasHook(t, executable, shape.hook, shape.function),
+					"the fixture build inlined the function of the child's creation hook")
+			}
 			require.NoError(t, process.NewExecutableFile(executable, &ebpftracer.Instrumentable{Type: svc.InstrumentableRust, FileInfo: fi}))
 			var capabilities BpfRustCapabilitiesT
 			require.NoError(t, tracer.bpfObjects.RustCapabilities.Lookup(uint32(pid), &capabilities))
@@ -142,4 +169,19 @@ func TestRustTokioTaskInheritance(t *testing.T) {
 			require.NotZero(t, polledTask.ResponseSent, "the child's poll key must hold its copy")
 		})
 	}
+}
+
+func rustFixtureHasHook(t *testing.T, executable *os.File, hook rustProbeKind, function string) bool {
+	f, err := elf.NewFile(executable)
+	require.NoError(t, err)
+	symbols, err := procs.FindExeSymbolsMatching(f, func(name string) bool {
+		decoded, err := demangle.ToString(name, demangle.NoClones, demangle.MaxLength(16))
+		if err != nil {
+			return false
+		}
+		kind, ok := rustSymbolKind(decoded)
+		return ok && kind == hook && strings.Contains(decoded, function)
+	})
+	require.NoError(t, err)
+	return len(symbols) > 0
 }

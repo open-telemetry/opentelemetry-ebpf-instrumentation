@@ -76,6 +76,7 @@ func newMeterProvider(res *resource.Resource, exporter *sdkmetric.Exporter, cfg 
 		metric.WithResource(res),
 		metric.WithReader(metric.NewPeriodicReader(*exporter, metric.WithInterval(cfg.Interval))),
 		metric.WithExemplarFilter(cfg.GetExemplarFilter()),
+		metric.WithoutSpanContext(),
 	)
 }
 

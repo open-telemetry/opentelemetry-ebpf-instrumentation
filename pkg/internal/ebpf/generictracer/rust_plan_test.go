@@ -53,6 +53,27 @@ func TestRustPublicSpawnFallback(t *testing.T) {
 	}
 }
 
+// A build can keep the allocation hook for some task types and not for others, so the
+// spawn hooks attach next to it, not instead of it.
+func TestRustSpawnHooksAttachWithAllocation(t *testing.T) {
+	for name, kind := range map[string]rustProbeKind{"local": rustTaskBindLocal, "blocking": rustTaskSpawnBlocking} {
+		t.Run(name, func(t *testing.T) {
+			var symbols rustProbeSymbols
+			symbols.addresses[rustTaskNew] = []uint64{1}
+			symbols.addresses[kind] = []uint64{2}
+
+			var attached []rustProbeSet
+			_, features, err := attachRustGroups(planRustProbes(symbols, BpfRustlsConfigT{}), func(alternative rustProbeSet) ([]io.Closer, error) {
+				attached = append(attached, alternative)
+				return nil, nil
+			})
+			require.NoError(t, err)
+			require.True(t, features["task-create"])
+			require.Equal(t, []rustProbeSet{{rustTaskNew: {1}}, {kind: {2}}}, attached)
+		})
+	}
+}
+
 func TestRustlsProbeFallbacks(t *testing.T) {
 	var symbols rustProbeSymbols
 	for _, kind := range []rustProbeKind{rustlsFlush, rustlsFlushBuffer, rustlsRead, rustlsReaderRead, rustlsChunk, rustlsWrite} {

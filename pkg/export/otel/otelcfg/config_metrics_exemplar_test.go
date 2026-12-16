@@ -5,11 +5,14 @@ package otelcfg
 
 import (
 	"context"
+	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"go.opentelemetry.io/otel/trace"
+
+	"go.opentelemetry.io/obi/pkg/export/otel/metric/components/exemplar"
 )
 
 func TestMetricsConfigGetExemplarFilter(t *testing.T) {
@@ -22,13 +25,14 @@ func TestMetricsConfigGetExemplarFilter(t *testing.T) {
 
 	tests := []struct {
 		name           string
+		want           exemplar.Filter
 		wantSampled    bool
 		wantUnsampled  bool
 		wantUnfiltered bool
 	}{
-		{name: "always_on", wantSampled: true, wantUnsampled: true},
-		{name: "always_off"},
-		{name: "trace_based", wantSampled: true},
+		{name: "always_on", want: exemplar.AlwaysOnFilter, wantSampled: true, wantUnsampled: true},
+		{name: "always_off", want: exemplar.AlwaysOffFilter},
+		{name: "trace_based", want: exemplar.SampledFilter, wantSampled: true},
 		{name: "", wantUnfiltered: true},
 	}
 
@@ -40,6 +44,9 @@ func TestMetricsConfigGetExemplarFilter(t *testing.T) {
 				return
 			}
 			require.NotNil(t, filter)
+			// The meter provider recognizes these filters by identity to skip
+			// reservoirs that can never hold an exemplar.
+			require.Equal(t, reflect.ValueOf(test.want).Pointer(), reflect.ValueOf(filter).Pointer())
 			require.Equal(t, test.wantSampled, filter(sampled))
 			require.Equal(t, test.wantUnsampled, filter(unsampled))
 		})
