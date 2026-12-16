@@ -5,16 +5,23 @@ package procs // import "go.opentelemetry.io/obi/pkg/internal/procs"
 
 import "debug/elf"
 
-// ClickHouse exits at startup when its loaded machine code no longer matches this hash
-const (
-	clickHouseHashSection = ".clickhouse.hash"
-	// used up to ClickHouse 22.5
-	legacyClickHouseHashSection = ".note.ClickHouse.hash"
-)
+// selfHashSections hold the reference hash of executables that hash their own loaded machine
+// code at startup and exit when it differs, as it does once a uprobe breakpoint is written to it.
+var selfHashSections = []string{
+	".clickhouse.hash",      // ClickHouse since 22.6
+	".note.ClickHouse.hash", // ClickHouse 21.1 to 22.5
+}
 
-// VerifiesOwnCode reports whether a uprobe in the executable would make it refuse to start.
+// VerifiesOwnCode reports whether a uprobe anywhere in the executable would make it refuse to start.
+// Only ClickHouse is known to do this today; the check is kept generic so other executables can be
+// added to selfHashSections.
 func VerifiesOwnCode(f *elf.File) bool {
-	return f.Section(clickHouseHashSection) != nil || f.Section(legacyClickHouseHashSection) != nil
+	for _, name := range selfHashSections {
+		if f.Section(name) != nil {
+			return true
+		}
+	}
+	return false
 }
 
 type Sym struct {
