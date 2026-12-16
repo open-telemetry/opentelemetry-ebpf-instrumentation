@@ -24,6 +24,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/appolly/discover/exec"
 	ebpfcommon "go.opentelemetry.io/obi/pkg/ebpf/common"
 	"go.opentelemetry.io/obi/pkg/export/imetrics"
+	"go.opentelemetry.io/obi/pkg/internal/ebpf/uprobe"
 	"go.opentelemetry.io/obi/pkg/internal/goexec"
 	"go.opentelemetry.io/obi/pkg/obi"
 )
@@ -360,6 +361,14 @@ func (r *rollbackRecorderTracer) RollbackUncommittedOffsets(_ *exec.FileInfo, ke
 }
 
 func TestAttachExecutableRollsBackUncommittedOffsetsOnFailure(t *testing.T) {
+	originalUprobeAttach := uprobeAttach
+	t.Cleanup(func() { uprobeAttach = originalUprobeAttach })
+	attachCalls := 0
+	uprobeAttach = func(*link.Executable, string, *cebpf.Program, uprobe.Options) (io.Closer, error) {
+		attachCalls++
+		return nil, errors.New("required uprobe failed")
+	}
+
 	file, err := os.Open("/proc/self/exe")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = file.Close() })
@@ -394,10 +403,12 @@ func TestAttachExecutableRollsBackUncommittedOffsetsOnFailure(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, pt.Close()) })
 
 	require.Error(t, pt.NewExecutableFile(file, ie))
+	assert.Equal(t, 1, attachCalls)
 	assert.Equal(t, []bool{false}, recorder.rollbacks)
 
 	// When an existing instrumenter already owns the key, rollback must keep executable-scoped offsets.
 	pt.Instrumentables[key] = &instrumenter{key: key, modules: map[uint64]struct{}{}}
 	require.Error(t, pt.NewExecutableFile(file, ie))
+	assert.Equal(t, 2, attachCalls)
 	assert.Equal(t, []bool{false, true}, recorder.rollbacks)
 }

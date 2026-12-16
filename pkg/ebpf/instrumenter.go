@@ -51,6 +51,7 @@ var (
 	attachKretprobe = func(symbol string, program *ebpf.Program) (io.Closer, error) {
 		return kprobe.Attach(symbol, program, true)
 	}
+	uprobeAttach = uprobe.Attach
 )
 
 func closeAll(closers []io.Closer) {
@@ -264,7 +265,7 @@ func (i *instrumenter) attachUprobe(
 	if i.attachUprobeFn != nil {
 		return i.attachUprobeFn(exe, exePath, prog, opts)
 	}
-	return uprobe.Attach(exe, exePath, prog, opts)
+	return uprobeAttach(exe, exePath, prog, opts)
 }
 
 func (i *instrumenter) instrumentProbesDetailed(
