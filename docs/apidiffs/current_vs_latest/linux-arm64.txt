@@ -219,8 +219,6 @@ Compatible changes:
   candidate: func (*PIDsFilter).EndForkedChild(child go.opentelemetry.io/obi/pkg/appolly/app/request.PidInfo, at time.Duration)
 - go.opentelemetry.io/obi/pkg/ebpf/common: (*go.opentelemetry.io/obi/pkg/ebpf/common.PIDsFilter).RemoveOTelTracesPIDFilter: added
   candidate: func (*PIDsFilter).RemoveOTelTracesPIDFilter()
-- go.opentelemetry.io/obi/pkg/ebpf/common: (*go.opentelemetry.io/obi/pkg/ebpf/common.PIDsFilter).ServiceForPID: added
-  candidate: func (*PIDsFilter).ServiceForPID(pid go.opentelemetry.io/obi/pkg/appolly/app.PID, ns uint32, t PIDType) (go.opentelemetry.io/obi/pkg/appolly/app/svc.Attrs, bool)
 - go.opentelemetry.io/obi/pkg/ebpf/common: (*go.opentelemetry.io/obi/pkg/ebpf/common.PIDsFilter).SetOTelTracesPIDFilter: added
   candidate: func (*PIDsFilter).SetOTelTracesPIDFilter(filter OTelTracesPIDFilter)
 - go.opentelemetry.io/obi/pkg/ebpf/common: ContextRecordParserFunc: added

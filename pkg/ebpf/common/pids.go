@@ -272,24 +272,22 @@ func (pf *PIDsFilter) CurrentPIDs(t PIDType) map[uint32]map[app.PID]svc.Attrs {
 	return cp
 }
 
-// ServiceForPID returns the service CurrentPIDs would list for the pid. Filters
-// that can look up one pid directly skip copying the whole table.
+// ServiceForPID returns the service CurrentPIDs would list for the pid.
 func ServiceForPID(filter ServiceFilter, pid app.PID, ns uint32, t PIDType) (svc.Attrs, bool) {
-	// ServiceForPID is an optional method rather than part of ServiceFilter:
-	// adding a method to an exported interface breaks external implementations,
-	// which VERSIONING.md does not allow before a major release. Filters without
-	// it fall back to CurrentPIDs.
-	if lookup, ok := filter.(interface {
-		ServiceForPID(app.PID, uint32, PIDType) (svc.Attrs, bool)
-	}); ok {
-		return lookup.ServiceForPID(pid, ns, t)
+	// Only an exact *PIDsFilter skips copying the whole table: a type embedding
+	// it may override CurrentPIDs to hide pids, so it must go through its own
+	// CurrentPIDs. The lookup is not a ServiceFilter method because adding one
+	// would break external implementations, which VERSIONING.md does not allow
+	// before a major release.
+	if pf, ok := filter.(*PIDsFilter); ok {
+		return pf.serviceForPID(pid, ns, t)
 	}
 
 	service, ok := filter.CurrentPIDs(t)[ns][pid]
 	return service, ok
 }
 
-func (pf *PIDsFilter) ServiceForPID(pid app.PID, ns uint32, t PIDType) (svc.Attrs, bool) {
+func (pf *PIDsFilter) serviceForPID(pid app.PID, ns uint32, t PIDType) (svc.Attrs, bool) {
 	pf.mux.RLock()
 	defer pf.mux.RUnlock()
 
