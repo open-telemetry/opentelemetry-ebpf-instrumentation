@@ -1300,3 +1300,76 @@ func TestJevSpan_TokenAvailability(t *testing.T) {
 		})
 	}
 }
+
+// --- Benchmarks ---
+
+const benchmarkOpenAIRequestBody = `{"model":"gpt-4o","messages":[{"role":"user","content":"Summarize this ticket"}],"temperature":0.7}`
+
+// BenchmarkJevSpan_UnrelatedPath measures the dominant case: an ordinary
+// non-Jev HTTP exchange whose path does not match System One. The detector
+// must reject it without touching either body.
+func BenchmarkJevSpan_UnrelatedPath(b *testing.B) {
+	req, err := http.NewRequest(http.MethodPost, "https://api.openai.com/v1/chat/completions", strings.NewReader(benchmarkOpenAIRequestBody))
+	if err != nil {
+		b.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer sk-test")
+	resp := makeJevResponse(http.Header{"Content-Type": []string{"application/json"}}, `{"id":"chatcmpl-1","choices":[]}`)
+
+	base := &request.Span{}
+	base.Path = "/v1/chat/completions"
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, ok := JevSpan(base, req, resp); ok {
+			b.Fatal("unrelated path must not be classified as Jev")
+		}
+	}
+}
+
+// BenchmarkJevSpan_PathMatchNoMetadata measures a request that hits the
+// System One path suffix but carries no TypeSafe headers and targets an
+// unrelated host: the gate must reject before reading bodies.
+func BenchmarkJevSpan_PathMatchNoMetadata(b *testing.B) {
+	req, err := http.NewRequest(http.MethodPost, "https://internal.example.com/api/v1/systemone", strings.NewReader(benchmarkOpenAIRequestBody))
+	if err != nil {
+		b.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp := makeJevResponse(http.Header{"Content-Type": []string{"application/json"}}, `{"error":"not found"}`)
+
+	base := &request.Span{}
+	base.Path = "/api/v1/systemone"
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, ok := JevSpan(base, req, resp); ok {
+			b.Fatal("request without Jev metadata must not be classified")
+		}
+	}
+}
+
+// BenchmarkJevSpan_FullParse measures a genuine Jev exchange end to end so
+// the cost of the gated parse path is visible next to the rejection cases.
+func BenchmarkJevSpan_FullParse(b *testing.B) {
+	base := &request.Span{}
+	base.Path = "/api/v1/systemone"
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		req, err := http.NewRequest(http.MethodPost, "https://api.typesafe.ai/api/v1/systemone", strings.NewReader(jevRequestBody))
+		if err != nil {
+			b.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp := makeJevResponse(http.Header{"Content-Type": []string{"application/json"}}, jevResponseBody)
+
+		if _, ok := JevSpan(base, req, resp); !ok {
+			b.Fatal("Jev request must be classified")
+		}
+	}
+}
