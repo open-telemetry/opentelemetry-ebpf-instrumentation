@@ -61,6 +61,54 @@ func TestShardRerunsOnlyUnresolvedTests(t *testing.T) {
 	}
 }
 
+func TestShardPreservesWeaverReportsWhenTestsAlreadyPassed(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.attempt = 2
+	previous := filepath.Join(cfg.previousDir, "attempt-1")
+	state := checkpoint{
+		Version: checkpointVersion, Scope: cfg.scope, Attempt: 1, Reusable: true,
+		Results: map[string]string{"TestAlpha": "pass", "TestBeta": "pass", "TestGamma": "skip"},
+	}
+	if err := saveCheckpoint(previous, state); err != nil {
+		t.Fatal(err)
+	}
+	reports := map[string]string{
+		"weaver-report-TestAlpha.json":   `{"test":"alpha"}`,
+		"weaver-report-TestAlpha-2.json": `{"test":"alpha rerun"}`,
+	}
+	for name, report := range reports {
+		if err := os.WriteFile(filepath.Join(previous, name), []byte(report), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commandLog := fakeGo(t, "", "0")
+	for retry := range 2 {
+		cfg.coverageDir = t.TempDir()
+		if err := runShard(cfg); err != nil {
+			t.Fatal(err)
+		}
+		for name, want := range reports {
+			data, err := os.ReadFile(filepath.Join(cfg.coverageDir, name))
+			if err != nil || string(data) != want {
+				t.Fatalf("attempt %d did not restore %s: %q, %v", cfg.attempt, name, data, err)
+			}
+		}
+		if _, err := os.Stat(commandLog); !os.IsNotExist(err) {
+			t.Fatal("reran tests after all tests had completed")
+		}
+		if retry == 0 {
+			// Carry the restored output into the next snapshot without keeping the first artifact.
+			if err := os.CopyFS(cfg.stateDir, os.DirFS(cfg.coverageDir)); err != nil {
+				t.Fatal(err)
+			}
+			advanceAttempt(t, &cfg)
+			if err := os.RemoveAll(previous); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
 func TestLoadCheckpointDownloadLayouts(t *testing.T) {
 	for _, layout := range []string{"single artifact", "multiple artifacts"} {
 		t.Run(layout, func(t *testing.T) {
