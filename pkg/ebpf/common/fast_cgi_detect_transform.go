@@ -71,9 +71,10 @@ func readFastCGIHeader(b []byte) *fastCGIHeader {
 	}
 }
 
-// readFastCGILength reads a FastCGI name/value length. Values below 128 use
-// one byte; values with the high bit set use four bytes, with the remaining
-// 31 bits encoded in network byte order.
+// readFastCGILength reads a FastCGI name/value length.
+// See FastCGI spec section 3.4 (Name-Value Pairs).
+// Values below 128 use one byte; values with the high bit set use four bytes,
+// with the remaining 31 bits encoded in network byte order.
 func readFastCGILength(b []byte) (int, []byte, bool) {
 	if len(b) == 0 {
 		return 0, b, false
