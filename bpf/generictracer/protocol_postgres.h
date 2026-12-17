@@ -36,8 +36,7 @@ enum {
 };
 
 // Emit a large buffer event for Postgres protocol.
-// The return value is used to control the flow for this specific protocol.
-// -1: wait additional data; 0: continue, regardless of errors.
+// Always returns 0: Postgres never waits for additional data.
 static __always_inline int postgres_send_large_buffer(tcp_req_t *req,
                                                       const void *u_buf,
                                                       u32 bytes_len,

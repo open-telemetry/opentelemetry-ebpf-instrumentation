@@ -3,24 +3,6 @@ name: Integration tests
 on:
   push:
     branches: [main, release-*]
-  pull_request:
-    branches: [main, release-*]
-    paths:
-      - ".github/workflows/pull_request_integration_tests.yml"
-      - ".github/actions/free-disk/**"
-      - ".github/actions/build-java-agent/**"
-      - "javaagent.Dockerfile*"
-      - ".dockerignore"
-      - "**.go"
-      - "go.mod"
-      - "go.sum"
-      - "Makefile"
-      - "bpf/**"
-      - "cmd/**"
-      - "configs/**"
-      - "internal/**"
-      - "pkg/**"
-      - "scripts/**"
   workflow_call:
     inputs:
       ref:
@@ -37,7 +19,7 @@ on:
 
 concurrency:
   # A late retry must not cancel a newer commit's initial run.
-  group: pr-integration-${{ github.head_ref || github.run_id }}-${{ github.run_attempt > 1 && format('retry-{0}', github.run_id) || 'initial' }}
+  group: pr-integration-${{ github.head_ref || github.run_id }}-${{ github.run_attempt > 1 && format('retry-{0}', github.run_id) || 'initial' }}-${{ github.event_name == 'pull_request' && github.run_id || 'standalone' }}
   cancel-in-progress: true
 
 permissions:
@@ -652,11 +634,12 @@ jobs:
           go build -o "${RUNNER_TEMP}/run-integration-shard" ./scripts/run-integration-shard
           exec "${RUNNER_TEMP}/run-integration-shard"
 
-      - name: Stage shard coverage data
+      - name: Stage shard coverage and Weaver reports
         if: always() && steps.integration-tests.outcome != 'skipped'
         run: |
           mkdir -p testoutput/integration-retry
-          find testoutput -maxdepth 1 -type f \( -name 'covmeta.*' -o -name 'covcounters.*' \) \
+          find testoutput -maxdepth 1 -type f \( -name 'covmeta.*' -o -name 'covcounters.*' \
+            -o -name 'weaver-report-*.json' \) \
             -exec cp -t testoutput/integration-retry/ -- {} +
 
       - name: Upload shard results
@@ -759,6 +742,7 @@ jobs:
 
   bpf-metrics-aggregate:
     name: Aggregate eBPF metrics (PoC)
+    continue-on-error: true
     needs: [test]
     # Run after the matrix completes, including when shards fail, but skip
     # entirely if the matrix was cancelled or skipped (nothing to aggregate).

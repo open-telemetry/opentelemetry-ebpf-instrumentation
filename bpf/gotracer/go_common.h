@@ -47,14 +47,6 @@ enum { W3C_KEY_LENGTH = 11, W3C_VAL_LENGTH = 55 };
 static unsigned char tp_encoded[] = {
     0x4d, 0x83, 0x21, 0x6b, 0x1d, 0x85, 0xa9, 0x3f}; // hpack encoded "traceparent"
 
-// Temporary information about a function invocation. It stores the invocation time of a function
-// as well as the value of registers at the invocation time. This way we can retrieve them at the
-// return uprobes so we can know the values of the function arguments (which are passed as registers
-// since Go 1.17).
-// This element is created in the function start probe and stored in the ongoing_http_requests hashmaps.
-// Then it is retrieved in the return uprobes and used to know the HTTP call duration as well as its
-// attributes (method, path, and status code).
-
 typedef struct http_server_connection {
     connection_info_t conn;
     u32 _pad;

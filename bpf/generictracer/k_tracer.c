@@ -743,9 +743,6 @@ int BPF_KPROBE_GUARDED(obi_kprobe_tcp_rate_check_app_limited, struct sock *sk) {
     return 0;
 }
 
-// This is really a fallback for the kprobe to ensure we send a large request if it was
-// delayed. The code under the `if (size < KPROBES_LARGE_RESPONSE_LEN) {` block should do it
-// but it's possible that the kernel sends the data in smaller chunks.
 SEC("kretprobe/tcp_sendmsg")
 int BPF_KRETPROBE_GUARDED(obi_kretprobe_tcp_sendmsg, int sent_len) {
     (void)ctx;
@@ -767,6 +764,7 @@ int BPF_KRETPROBE_GUARDED(obi_kretprobe_tcp_sendmsg, int sent_len) {
             finish_possible_delayed_http_request(&s_args->p_conn);
         }
 
+        // Last resort: sends the kprobe couldn't read are handled from the socket filter copy.
         flush_backup_send_buffer(ctx, id, s_args);
     }
 

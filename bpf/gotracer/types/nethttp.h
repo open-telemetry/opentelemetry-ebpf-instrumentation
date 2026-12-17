@@ -26,6 +26,8 @@ typedef struct http_client_data {
     u8 _pad[7];
 } http_client_data_t;
 
+// Per-request state in ongoing_http_server_requests, filled by the header,
+// ServeHTTP and HTTP/2 handler probes; serve_http_returns turns it into the span.
 typedef struct server_http_func_invocation {
     u64 start_monotime_ns;
     u64 content_length;
