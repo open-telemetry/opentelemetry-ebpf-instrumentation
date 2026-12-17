@@ -365,6 +365,53 @@ var (
 	}
 )
 
+func TestKafkaPipelinedMetadata(t *testing.T) {
+	// The response to Metadata 58 shares a TCP record with Fetch 59.
+	fetch := fetchV13TwoTopics(fetchUUID1, fetchUUID2)
+	binary.BigEndian.PutUint32(fetch[8:], 59)
+	reply := []byte{
+		0, 0, 0, 0, 0, 0, 0, 58, 0, // size, correlation ID, tagged fields
+		0, 0, 0, 0, 1, 0, 0, 0, 0, 1, // throttle, brokers, cluster, controller
+		2, 0, 0, 7, 'o', 'r', 'd', 'e', 'r', 's',
+	}
+	reply = append(reply, fetchUUID1[:]...)
+	binary.BigEndian.PutUint32(reply, uint32(len(reply)-4))
+
+	for _, tt := range []struct {
+		name     string
+		protocol BpfProtocolType
+		version  uint16
+		id       uint32
+		response []byte
+		want     string
+	}{
+		{"matched", ProtocolTypeKafka, 13, 58, reply, "orders"},
+		{"unmatched", ProtocolTypeKafka, 13, 57, reply, "*"},
+		{"unsupported version", ProtocolTypeKafka, 14, 58, reply, "*"},
+		{"truncated", ProtocolTypeKafka, 13, 58, reply[:len(reply)-1], "*"},
+		{"no flags", ProtocolTypeKafka, 0, 0, reply, "*"},
+		{"other protocol flags", ProtocolTypeUnknown, 13, 58, reply, "*"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cache, err := simplelru.NewLRU[kafkaparser.UUID, string](2, nil)
+			require.NoError(t, err)
+			event := &TCPRequestInfo{ProtocolType: tt.protocol, ProtocolFlag1: tt.id, ProtocolFlag2: tt.version}
+			infos, ignore, err := ProcessPossibleKafkaEvent(event, largebuf.NewLargeBufferFrom(fetch), largebuf.NewLargeBufferFrom(tt.response), cache, nil)
+			require.NoError(t, err)
+			require.False(t, ignore)
+			require.Len(t, infos, 2)
+			assert.Equal(t, Fetch, infos[0].Operation)
+			assert.Equal(t, tt.want, infos[0].Topic)
+			assert.Equal(t, "*", infos[1].Topic)
+
+			later, _, err := ProcessKafkaEvent(largebuf.NewLargeBufferFrom(fetch), nil, cache, nil, KafkaProcess{}, BpfConnectionInfoT{})
+			require.NoError(t, err)
+			require.Len(t, later, 2)
+			assert.Equal(t, tt.want, later[0].Topic)
+		})
+	}
+}
+
 func TestProcessKafkaRequestFetchMultiTopic(t *testing.T) {
 	pkt := fetchV13TwoTopics(fetchUUID1, fetchUUID2)
 

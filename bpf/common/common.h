@@ -164,13 +164,14 @@ typedef struct tcp_req {
     u64 end_monotime_ns;
     u64 extra_id;
     u32 task_tid;
-    u8 _pad3[4];
+    u32 protocol_flag_1;
     u32 req_len;
     u32 resp_len;
     u32 lb_req_bytes;
     u32 lb_res_bytes;
     enum event_source_type event_source;
-    u8 _pad2[3];
+    u8 _pad2[1];
+    u16 protocol_flag_2;
     unsigned char buf[k_tcp_max_len];
     unsigned char rbuf[k_tcp_res_len];
     // we need this to filter traces from unsolicited processes that share the executable
