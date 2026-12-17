@@ -205,9 +205,9 @@ lint: lint-run
 lint-fix: lint-fix-run
 
 .PHONY: lint-run lint-fix-run
-lint-run: vanity-import-check lint-dependency-policy lint-collectt lint-preempt-guard lint-bpf-includes
+lint-run: vanity-import-check lint-dependency-policy lint-collectt lint-preempt-guard lint-bpf-includes lint-bpf-maps
 lint-fix-run: LINT_EXTRA_ARGS = --fix
-lint-fix-run: vanity-import-fix-check lint-dependency-policy lint-collectt-fix lint-preempt-guard lint-bpf-includes
+lint-fix-run: vanity-import-fix-check lint-dependency-policy lint-collectt-fix lint-preempt-guard lint-bpf-includes lint-bpf-maps
 .NOTPARALLEL: lint-fix-run
 lint-run lint-fix-run:
 	@echo "### Linting code"
@@ -290,6 +290,11 @@ lint-preempt-guard:
 lint-bpf-includes:
 	@echo "### Checking shared eBPF headers do not include tracer headers"
 	@./scripts/lint-bpf-includes.sh
+
+.PHONY: lint-bpf-maps
+lint-bpf-maps:
+	@echo "### Checking generated eBPF objects have no unused maps"
+	@go run ./tools/lint-bpf-maps $(BPF_FIND_GEN_GO:.go=.o)
 
 .PHONY: lint-collectt
 lint-collectt:
@@ -422,9 +427,13 @@ bpf_generate = printf '%s\n' $(foreach p,$(1),$(foreach t,$(BPF_TARGET_LIST),$(t
 	xargs -n 2 -P "$${BPF_GENERATE_JOBS:-$$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc)}" \
 		sh -c 'BPF_TARGETS="$$0" exec go generate -run BPF2GO "$$1"'
 
-# Find the generated Go and object files of the selected targets (used as Make targets)
-BPF_GEN_GO := $(filter $(foreach a,$(BPF_TARGET_FILE_ARCHES),%_$(a)_bpfel.go),\
+# Find the generated Go files of the selected targets. Recursive, so a recipe
+# that expands it runs after generation sees the new files.
+BPF_FIND_GEN_GO = $(filter $(foreach a,$(BPF_TARGET_FILE_ARCHES),%_$(a)_bpfel.go),\
 	$(shell find $(BPF_ROOT) -type f \( -name 'bpf*_bpfe[lb].go' -o -name 'net_*_bpfe[lb].go' -o -name 'netsk_*_bpfe[lb].go' -o -name 'stats_*_bpfe[lb].go' \)))
+
+# The generated Go and object files of the selected targets (used as Make targets)
+BPF_GEN_GO := $(BPF_FIND_GEN_GO)
 BPF_GEN_OBJ := $(BPF_GEN_GO:.go=.o)
 BPF_GEN_ALL := $(BPF_GEN_GO) $(BPF_GEN_OBJ)
 # A selected architecture without any generated file (e.g. after BPF_TARGETS=arm64)

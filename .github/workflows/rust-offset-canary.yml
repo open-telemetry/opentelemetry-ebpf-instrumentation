@@ -1,20 +1,13 @@
 name: Rustls offset canary
 
 on:
-  pull_request:
-    branches: [main, release-*]
-    paths:
-      - ".github/workflows/rust-offset-canary.yml"
-      - "go.mod"
-      - "go.sum"
-      - "configs/offsets/rust/**"
-      - "configs/offsets/rust_*.json"
-      - "internal/dwarfutil/**"
-      - "internal/rustabi/**"
-      - "pkg/internal/ebpf/generictracer/rust_offsets.json"
-      - "scripts/rust-offsets/**"
   push:
     branches: [main, release-*]
+  workflow_call:
+
+concurrency:
+  group: rust-offset-canary-${{ github.head_ref || github.run_id }}-${{ github.event_name == 'pull_request' && github.run_id || 'standalone' }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

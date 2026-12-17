@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/containers/common/pkg/cgroupv2"
 	"github.com/hashicorp/golang-lru/v2/expirable"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app"
@@ -54,7 +53,7 @@ type processContainer struct {
 }
 
 func newProcessPods(store *kube.Store) *processPods {
-	byCgroup, _ := cgroupv2.Enabled()
+	byCgroup := container.IsCgroup2Mount(container.CgroupRoot)
 	pidNamespaceKnown := ebpfcommon.PIDNamespaceKnown()
 	if !pidNamespaceKnown {
 		log().Info("can't read the pid namespace of /proc: hostNetwork pods keep the labels of their Node")

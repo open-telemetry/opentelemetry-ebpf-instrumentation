@@ -30,6 +30,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/appolly/services"
 	ebpfcommon "go.opentelemetry.io/obi/pkg/ebpf/common"
 	ebpfconvenience "go.opentelemetry.io/obi/pkg/internal/ebpf/convenience"
+	"go.opentelemetry.io/obi/pkg/internal/procs"
 	"go.opentelemetry.io/obi/pkg/obi"
 )
 
@@ -298,7 +299,7 @@ func TestClientSocketsIterator(t *testing.T) {
 	table, err := clientSockets(pid, clients)
 	require.NoError(t, err)
 	isClient := func(c net.Conn) bool {
-		inode, ok := fdSocketInode(pid, connFD(t, c.(*net.TCPConn)))
+		inode, ok := procs.SocketInode(pid, connFD(t, c.(*net.TCPConn)))
 		require.True(t, ok)
 		return table.clients[inode]
 	}

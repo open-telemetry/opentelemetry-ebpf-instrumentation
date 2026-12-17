@@ -304,7 +304,7 @@ func (e *HTTPEnrichment) UnmarshalYAML(value *yaml.Node) error {
 
 	var rules []config.HTTPParsingRule
 	if decoded.Rules.Kind != 0 {
-		if err := decode(&decoded.Rules, &rules); err != nil {
+		if err := decodeLegacy(&decoded.Rules, &rules); err != nil {
 			return err
 		}
 	}
