@@ -12,9 +12,8 @@
 #include <common/puma_task_id.h>
 #include <common/strings.h>
 
+#include <maps/pid_tid_to_conn.h>
 #include <maps/puma_tasks.h>
-
-#include <generictracer/maps/pid_tid_to_conn.h>
 
 #include <logger/bpf_dbg.h>
 
