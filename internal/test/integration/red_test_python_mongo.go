@@ -154,10 +154,14 @@ func testREDMetricsPythonMongoLegacy(t *testing.T) {
 		Route: "http://localhost:8381", Subpath: "mongo-legacy", Comm: "main", Namespace: "integration-test",
 	}
 	for _, tc := range []struct{ operation, collection string }{
+		{"insert", "legacyitems"},
+		{"update", "legacyitems"},
+		{"delete", "legacyitems"},
 		{"find", "legacyitems"},
 		{"getMore", "legacyitems"},
 		{"count", "legacyitems"},
 		{"count", "querywrappeditems"},
+		{"killCursors", ""},
 		{"find", "largesenditems"},
 		{"find", "aftersenditems"},
 		{"find", "splitheaderitems"},
@@ -166,7 +170,7 @@ func testREDMetricsPythonMongoLegacy(t *testing.T) {
 		{"find", "afterretryitems"},
 	} {
 		span := TestCaseSpan{
-			Name: tc.operation + " " + tc.collection,
+			Name: tc.operation,
 			Attributes: []attribute.KeyValue{
 				attribute.String("db.system.name", "mongodb"),
 				attribute.String("db.operation.name", tc.operation),
@@ -174,9 +178,12 @@ func testREDMetricsPythonMongoLegacy(t *testing.T) {
 				attribute.Int("server.port", 27017),
 			},
 		}
-		span.Attributes = append(span.Attributes,
-			attribute.String("db.namespace", "legacydb"),
-			attribute.String("db.collection.name", tc.collection))
+		if tc.collection != "" {
+			span.Name += " " + tc.collection
+			span.Attributes = append(span.Attributes,
+				attribute.String("db.namespace", "legacydb"),
+				attribute.String("db.collection.name", tc.collection))
+		}
 		testCase.Spans = append(testCase.Spans, span)
 	}
 	testCase.Spans = append(testCase.Spans, TestCaseSpan{

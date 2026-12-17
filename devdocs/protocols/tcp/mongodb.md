@@ -13,6 +13,10 @@ removed them in 5.1 except for `OP_QUERY` connection handshakes.
 | `OP_QUERY` | `find` for collection queries; the command name for queries against `<database>.$cmd` |
 | `OP_REPLY` | Completes a captured query or cursor request using `responseTo` |
 | `OP_GET_MORE` | `getMore` on the named collection |
+| `OP_INSERT` | `insert` on the named collection |
+| `OP_UPDATE` | `update` on the named collection |
+| `OP_DELETE` | `delete` on the named collection |
+| `OP_KILL_CURSORS` | `killCursors`; database and collection are unavailable in this message |
 
 OBI derives the database and collection from the legacy namespace, splitting at
 the first dot. Commands wrapped in `$query` or `query` are supported. Collectionless
@@ -28,10 +32,12 @@ and cursor-not-found flags; application documents are never interpreted as
 command status. Commands use their reply's `ok` field. Exhaust queries complete
 when the server closes the cursor or returns an error.
 
-Legacy inserts, updates, deletes, and cursor kills are skipped without producing
-spans or duration metrics. Their frames are consumed so subsequent queries on
-the connection can still be decoded. A `getLastError` command is reported as its
-own request and reply; its outcome is not assigned to a preceding write.
+Legacy inserts, updates, deletes, and cursor kills have no direct reply. OBI
+reports their captured send duration, which is zero when sent in one socket
+operation, with span status unset. This does not confirm server success. A
+subsequent `getLastError` command is reported separately, including any write
+error; its outcome and duration are not assigned to the preceding write.
+[Legacy message formats](https://www.mongodb.com/docs/manual/legacy-opcodes/)
 
 ## Capture limits
 
@@ -43,8 +49,8 @@ handshakes.
 Legacy decoding reassembles split headers and bodies and walks coalesced frames
 using their declared lengths. It retains at most 4 KiB of each frame's leading
 bytes and 128 outstanding requests per connection. The shared TCP decoder cache
-holds at most 1,024 process and connection pairs. Socket operations are published
-without waiting for connection close.
+holds at most 1,024 process and connection pairs. Replyless operations are
+reported while the socket remains open.
 
 The normal TCP capture budget still applies. Uncaptured payload can be skipped
 when its wire length is known, but an uncaptured frame header stops decoding
