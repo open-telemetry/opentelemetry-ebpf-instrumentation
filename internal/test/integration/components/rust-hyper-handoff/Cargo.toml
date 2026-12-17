@@ -8,7 +8,7 @@ publish = false
 
 [dependencies]
 axum = "=0.8.9"
-reqwest = { version = "=0.13.4", default-features = false, features = ["json", "query"] }
+reqwest = { version = "=0.13.4", default-features = false, features = ["blocking", "json", "query"] }
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "=1.54.1", features = ["full"] }
 

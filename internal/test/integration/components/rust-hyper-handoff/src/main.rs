@@ -108,6 +108,27 @@ async fn checkout(
     Ok(Json(inventory))
 }
 
+// reqwest's blocking client sends from a runtime thread of its own, which this
+// request's blocking task starts.
+async fn checkout_blocking(
+    State(app): State<Arc<App>>,
+) -> Result<Json<InventoryResponse>, HttpError> {
+    let inventory = app.inventory.clone();
+    tokio::task::spawn_blocking(move || {
+        reqwest::blocking::Client::builder()
+            .no_proxy()
+            .build()?
+            .get(&inventory)
+            .send()?
+            .error_for_status()?
+            .json::<InventoryResponse>()
+    })
+    .await
+    .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+    .map(Json)
+    .map_err(bad_gateway)
+}
+
 fn bad_gateway(error: reqwest::Error) -> HttpError {
     (StatusCode::BAD_GATEWAY, error.to_string())
 }
@@ -131,6 +152,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "0.0.0.0:8092",
                 Router::new()
                     .route("/checkout/{order}", get(checkout))
+                    .route("/checkout-blocking", get(checkout_blocking))
                     .with_state(app),
             )
         }

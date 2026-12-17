@@ -48,6 +48,10 @@ typedef struct entry {
 } entry_t;
 
 static entry_t entries[k_entries];
+// The thread that started the caller's thread, and the request it is serving.
+static pid_key_t spawning_thread = {.pid = 1, .tid = 7, .ns = 1};
+static u8 spawned_thread;
+static tp_info_pid_t spawning_server;
 static rust_capabilities_t capabilities = {.task_context = 1};
 static rust_thread_state_t threads[k_workers];
 static const u64 ids[k_workers] = {[k_caller] = 1ULL << 32 | 1, [k_driver] = 1ULL << 32 | 2};
@@ -105,6 +109,19 @@ static entry_t *find(void *map, const void *key) {
 static void *lookup(void *map, const void *key) {
     if (map == &rust_capabilities) {
         return &capabilities;
+    }
+    if (map == &clone_map) {
+        // Every other thread was started by the spawning thread.
+        return spawned_thread && memcmp(key, &spawning_thread, sizeof(spawning_thread))
+                   ? &spawning_thread
+                   : NULL;
+    }
+    if (map == &server_traces) {
+        const trace_key_t *t_key = key;
+        return spawning_server.valid &&
+                       !memcmp(&t_key->p_key, &spawning_thread, sizeof(spawning_thread))
+                   ? &spawning_server
+                   : NULL;
     }
     if (map == &rust_threads) {
         for (u32 i = 0; i < k_workers; i++) {
@@ -172,6 +189,8 @@ static void reset(void) {
     memset(threads, 0, sizeof(threads));
     queue = (queue_t){};
     unreadable = NULL;
+    spawned_thread = 0;
+    spawning_server = (tp_info_pid_t){};
     threads[k_caller] = (rust_thread_state_t){.tasks = {100}, .depth = 1, .polled_task = 1};
     threads[k_driver] = (rust_thread_state_t){.tasks = {200}, .depth = 1, .polled_task = 1};
     set_parent(k_caller, 1);
@@ -367,6 +386,60 @@ static void test_reuse_without_parent(void) {
     expect_parent(k_driver, 0);
 }
 
+static rust_task_key_t clear_caller_context(void) {
+    rust_task_key_t caller = {};
+    assert(rust_current_task(ids[k_caller], &caller));
+    erase(&rust_task_context, &caller);
+    return caller;
+}
+
+static void serve_on_spawning_thread(u8 trace) {
+    spawned_thread = 1;
+    spawning_server = (tp_info_pid_t){.tp = {.trace_id = {trace}, .span_id = {trace}},
+                                      .valid = 1,
+                                      .req_type = k_event_type_http_request};
+    const rust_server_span_key_t live =
+        rust_server_span_key(obi_pid(ids[k_caller]), &spawning_server.tp);
+    const u8 marker = 1;
+    store(&rust_live_spans, &live, &marker, 0);
+}
+
+static void test_sender_on_thread_spawned_by_request(void) {
+    reset();
+    clear_caller_context();
+    serve_on_spawning_thread(5);
+
+    send_request();
+    receive_request();
+    expect_parent(k_driver, 5);
+}
+
+static void test_sender_ignores_ended_ancestor_request(void) {
+    reset();
+    clear_caller_context();
+    spawned_thread = 1;
+    spawning_server = (tp_info_pid_t){.tp = {.trace_id = {5}, .span_id = {5}},
+                                      .valid = 1,
+                                      .response_sent = 1,
+                                      .req_type = k_event_type_http_request};
+
+    send_request();
+    receive_request();
+    expect_parent(k_driver, 0);
+}
+
+static void test_sender_expired_context_skips_ancestor(void) {
+    reset();
+    rust_task_key_t caller = clear_caller_context();
+    const tp_info_pid_t expired = {.tp = {.trace_id = {1}, .span_id = {1}}, .valid = 0};
+    store(&rust_task_context, &caller, &expired, 0);
+    serve_on_spawning_thread(5);
+
+    send_request();
+    receive_request();
+    expect_parent(k_driver, 0);
+}
+
 static void test_missing_queued_parent(void) {
     reset();
     send_request();
@@ -391,5 +464,8 @@ int main(void) {
     test_channel_destruction_and_reuse();
     test_reuse_without_parent();
     test_missing_queued_parent();
+    test_sender_on_thread_spawned_by_request();
+    test_sender_ignores_ended_ancestor_request();
+    test_sender_expired_context_skips_ancestor();
     return 0;
 }

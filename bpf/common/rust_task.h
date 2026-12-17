@@ -11,6 +11,7 @@
 #include <common/trace_key.h>
 #include <logger/bpf_dbg.h>
 
+#include <maps/clone_map.h>
 #include <maps/rust_tasks.h>
 #include <maps/server_traces.h>
 #include <pid/pid.h>
@@ -211,6 +212,28 @@ static __always_inline const tp_info_pid_t *rust_thread_server_trace(void) {
     t_key.extra_id = extra_runtime_id();
 
     return bpf_map_lookup_elem(&server_traces, &t_key);
+}
+
+static __always_inline const tp_info_pid_t *rust_ancestor_server_trace(void) {
+    enum { k_max_depth = 5 };
+    trace_key_t t_key = {};
+    task_tid(&t_key.p_key);
+    t_key.extra_id = extra_runtime_id();
+
+    for (u8 i = 0; i < k_max_depth; ++i) {
+        const pid_key_t *parent = bpf_map_lookup_elem(&clone_map, &t_key.p_key);
+        if (!parent) {
+            return NULL;
+        }
+
+        t_key.p_key = *parent;
+        const tp_info_pid_t *server = bpf_map_lookup_elem(&server_traces, &t_key);
+        if (server && server->valid) {
+            return server;
+        }
+    }
+
+    return NULL;
 }
 
 // Returns the context work handed off by the current thread inherits: the polled
