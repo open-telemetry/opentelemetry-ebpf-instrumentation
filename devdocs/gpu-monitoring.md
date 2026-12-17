@@ -257,7 +257,10 @@ extensions:
             interval: 30s
 ```
 
-`interval` is the time between two readings of the GPUs. `driver_root` is
+`interval` is the time between two readings of the GPUs. OBI exports the most
+recent reading, and the NVIDIA utilization metrics are averages since the
+previous one, so an `interval` equal to the export interval of the metrics,
+or to the scrape interval of Prometheus, covers all the time. `driver_root` is
 described in [Where OBI looks for NVML](#where-obi-looks-for-nvml). As for the
 other metrics, an OpenTelemetry or Prometheus metrics exporter has to be
 enabled; the GPU device metrics are the only feature that can be enabled on
@@ -286,9 +289,14 @@ the OBI binary:
    and the NVIDIA library of the host, and nothing is written to the host.
 3. Every `interval`, the helper prints one JSON line with the metric values of
    each GPU and of each process that uses it, already in the units of the
-   metrics. The record is defined in `pkg/internal/nvml/sample`. NVML only
-   keeps the utilization of the processes for a few seconds, so the helper
-   reads it every second and sends its average over the `interval`.
+   metrics. The record is defined in `pkg/internal/nvml/sample`. The driver
+   samples the utilization of the GPU periodically, every 200 ms on a Tesla
+   T4, also when it is idle, attributes each sample to one process, and only
+   keeps the samples of the last few seconds. The helper reads the new
+   samples every second and sends their average over the `interval`, for the
+   GPU and for each process, so the result does not depend on how the reads
+   line up with the samples. The samples whose processes cannot be read are
+   left out of the averages of the processes.
 4. OBI keeps the values of the most recent sample and reports them each time
    the metrics are collected. The series of a GPU or a process that went away
    disappear at the next sample.
@@ -400,9 +408,9 @@ Notes on what the values mean:
   that merges several GPUs does not go backwards, and an exporter that reports
   a counter as a difference does not lose its baseline. The gauges of that GPU
   are no longer reported.
-- `hw.gpu.memory.controller.utilization` is the fraction of the last sample
-  period during which the GPU memory was being read or written, which
-  `nvidia-smi` shows as memory utilization. `hw.gpu.memory.utilization` is the
+- `hw.gpu.memory.controller.utilization` is the fraction of time during which
+  the GPU memory was being read or written, which `nvidia-smi` shows as memory
+  utilization. `hw.gpu.memory.utilization` is the
   fraction of the memory in use.
 - `hw.sensor_location` is `die` and `mem` for NVIDIA, the latter only on the
   GPUs that measure their memory temperature, mostly those with HBM memory.
@@ -423,8 +431,15 @@ Notes on what the values mean:
 - `hw.gpu.clock.throttled` reports `1` for each reason that currently limits
   the clocks of the GPU and `0` for the others.
 - `process.gpu.utilization` is the average utilization of the process since
-  the previous reading. The other utilization metrics are what the GPU
-  reports when it is read.
+  the previous reading, also for a process that released its GPU context in
+  the meantime. For NVIDIA, `hw.gpu.utilization` and
+  `hw.gpu.memory.controller.utilization` are averages over the same samples.
+  The first reading after the helper starts covers the samples that the
+  driver kept from before. Without a new sample since the previous reading,
+  such as with an `interval` shorter than the sample period of the driver,
+  `process.gpu.utilization` is omitted and the GPU reports its current
+  utilization. The other utilization metrics are what the GPU reports when it
+  is read.
 
 Every metric carries `hw.id` and `hw.name`. For NVIDIA, `hw.id` is the NVML
 identifier of the GPU, such as `GPU-4dd8a2f9-1c57-6a0b-9d3e-2f5b7c8e9a10`. It
@@ -465,8 +480,9 @@ up-down counters, and keeps the highest value of gauges.
 ### Limitations
 
 - The GPU usage of a process is only reported for NVIDIA GPUs.
-- NVML does not report utilization per process on every GPU. Where it does
-  not, `process.gpu.utilization` is omitted.
+- NVML does not report utilization per process, or the samples of the driver
+  it is averaged over, on every GPU. Where it does not,
+  `process.gpu.utilization` is omitted.
 - The NVIDIA GPUs are listed when the helper starts. A GPU added later is
   reported after the helper restarts. A listed GPU that cannot be opened,
   such as one that fell off the bus, is logged and tried again at every
