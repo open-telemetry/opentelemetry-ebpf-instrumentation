@@ -11,6 +11,8 @@ Compatible changes:
   candidate: func (*OpenAIInput).GetQuestions() string
 - go.opentelemetry.io/obi/pkg/appolly/app/request: (*go.opentelemetry.io/obi/pkg/appolly/app/request.Span).ISO8583DurationSource: added
   candidate: func (*Span).ISO8583DurationSource() string
+- go.opentelemetry.io/obi/pkg/appolly/app/request: (*go.opentelemetry.io/obi/pkg/appolly/app/request.Span).MetricsExportedByService: added
+  candidate: func (*Span).MetricsExportedByService() bool
 - go.opentelemetry.io/obi/pkg/appolly/app/request: DecisionOperationName: added
   candidate: const DecisionOperationName untyped string = "decision"
 - go.opentelemetry.io/obi/pkg/appolly/app/request: EventTypeISO8583Client: added
