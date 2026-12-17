@@ -34,6 +34,7 @@ import (
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/rlimit"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go.opentelemetry.io/otel/trace"
@@ -243,21 +244,32 @@ func testRustlsPlaintext(t *testing.T, binary string, currentThread, h2, fallbac
 		for i := range requests {
 			require.NoError(t, send(i))
 			var keys []BpfRustTaskKeyT
-			var key BpfRustTaskKeyT
-			var binding BpfSslPidConnectionInfoT
-			entries := tracer.bpfObjects.RustlsConnections.Iterate()
-			for entries.Next(&key, &binding) {
-				if key.Pid == uint32(pid) && binding.P_conn.Conn.D_port == uint16(listener.Port) {
-					keys = append(keys, key)
-					if seen[key.Addr] {
-						reused++
+			// The server reads the client's reply to its KeyUpdate after the response and
+			// rebinds its decrypter, possibly during the scan. A scan whose current key is
+			// deleted restarts from the first key, so rescan until two distinct keys remain.
+			require.EventuallyWithT(t, func(c *assert.CollectT) {
+				keys = nil
+				bound := map[uint64]bool{}
+				var key BpfRustTaskKeyT
+				var binding BpfSslPidConnectionInfoT
+				entries := tracer.bpfObjects.RustlsConnections.Iterate()
+				for entries.Next(&key, &binding) {
+					if key.Pid == uint32(pid) && binding.P_conn.Conn.D_port == uint16(listener.Port) && !bound[key.Addr] {
+						bound[key.Addr] = true
+						keys = append(keys, key)
 					}
-					seen[key.Addr] = true
 				}
+				assert.NoError(c, entries.Err())
+				assert.Len(c, keys, 2, "only the current encrypter and decrypter may remain bound after handshake/key replacement")
+			}, 2*time.Second, 10*time.Millisecond, "request %d", i)
+			for _, key := range keys {
+				if seen[key.Addr] {
+					reused++
+				}
+				seen[key.Addr] = true
 			}
-			require.NoError(t, entries.Err())
-			require.Len(t, keys, 2, "only the current encrypter and decrypter may remain bound after handshake/key replacement")
 			client.CloseIdleConnections()
+			var binding BpfSslPidConnectionInfoT
 			require.Eventually(t, func() bool {
 				for _, key := range keys {
 					if !errors.Is(tracer.bpfObjects.RustlsConnections.Lookup(key, &binding), ebpf.ErrKeyNotExist) {
