@@ -30,6 +30,11 @@ int GUARDED_PROG(obi_uprobe_python_err_set_object, struct pt_regs *, ctx) {
     const u64 id = bpf_get_current_pid_tgid();
     const u32 host_pid = pid_from_pid_tgid(id);
     const u32 process_pid = obi_pid(id);
+    // Rejecting pid 0, a task outside OBI's pid namespace, keeps the verifier
+    // from exploring the capture body again for that known value.
+    if (!process_pid) {
+        return 0;
+    }
     const python_exception_proc_t *proc =
         bpf_map_lookup_elem(&python_exception_procs, &process_pid);
     if (!proc) {
