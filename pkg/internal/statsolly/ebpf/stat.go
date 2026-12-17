@@ -104,6 +104,9 @@ const (
 // REMINDER: any attribute here must be also added to the functions StatGetters
 // in pkg/internal/statsolly/ebpf/stat_getters.go and getDefinitions in
 // pkg/export/attributes/attr_defs.go
+// The role read from sock_role (TCPRtt, TCPIo, TCPRetransmitRole and TCPFailedConnection after
+// the handshake) is set only when network.tcp.handshake.role is selected for that metric or
+// filter.stats filters on it; otherwise it is 0 (unknown).
 type Stat struct {
 	Type                    StatType                 `json:"type"`
 	TCPRtt                  *TCPRtt                  `json:"-"`

@@ -400,7 +400,13 @@ func TestBPFVerifierWithConstants(t *testing.T) {
 	forEachCombination(t, "statsolly/Stats", statsolly.LoadStats, []constOption{
 		{"g_bpf_debug", []any{true, false}},
 		{"stats_wakeup_data_bytes", []any{uint32(0), uint32(1 << 20)}},
-		{"stats_tcp_retransmit_role_enabled", []any{true, false}},
 		{"pid_ns_mode", pidNamespaceModes},
+	})
+	forEachCombination(t, "statsolly/StatsRoles", statsolly.LoadStats, []constOption{
+		{"g_bpf_debug", []any{true, false}},
+		{"stats_tcp_rtt_role_enabled", []any{true, false}},
+		{"stats_tcp_failed_connection_role_enabled", []any{true, false}},
+		{"stats_tcp_io_role_enabled", []any{true, false}},
+		{"stats_tcp_retransmit_role_enabled", []any{true, false}},
 	})
 }

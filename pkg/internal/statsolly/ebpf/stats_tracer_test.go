@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -362,25 +363,43 @@ func TestConnRoleUsed(t *testing.T) {
 	}
 }
 
-func TestTCPRetransmitRoleUsed(t *testing.T) {
+func TestRoleConstants(t *testing.T) {
+	const (
+		rtt               = "stats_tcp_rtt_role_enabled"
+		failedConnections = "stats_tcp_failed_connection_role_enabled"
+		io                = "stats_tcp_io_role_enabled"
+		retransmits       = "stats_tcp_retransmit_role_enabled"
+	)
+	onlyEnabled := func(names ...string) map[string]bool {
+		want := map[string]bool{rtt: false, failedConnections: false, io: false, retransmits: false}
+		for _, n := range names {
+			want[n] = true
+		}
+		return want
+	}
+
 	for _, tc := range []struct {
 		name     string
 		features export.Features
 		sel      attributes.Selection
-		want     bool
+		want     map[string]bool
 	}{
-		{name: "default selection", features: export.FeatureStatsTCPRetransmits, sel: attributes.Selection{}, want: false},
-		{name: "retransmits", features: export.FeatureStatsTCPRetransmits, sel: selectRole(attributes.StatTCPRetransmits), want: true},
-		{name: "retransmits selected, retransmits disabled", features: export.FeatureStatsTCPRtt, sel: selectRole(attributes.StatTCPRetransmits), want: false},
-		{name: "rtt selected only", features: export.FeatureStatsTCPRtt | export.FeatureStatsTCPRetransmits, sel: selectRole(attributes.StatTCPRtt), want: false},
+		{name: "default selection", features: export.FeatureStats, sel: attributes.Selection{}, want: onlyEnabled()},
+		{name: "rtt", features: export.FeatureStats, sel: selectRole(attributes.StatTCPRtt), want: onlyEnabled(rtt)},
+		{name: "failed connections", features: export.FeatureStats, sel: selectRole(attributes.StatTCPFailedConnections), want: onlyEnabled(failedConnections)},
+		{name: "io", features: export.FeatureStats, sel: selectRole(attributes.StatTCPIo), want: onlyEnabled(io)},
+		{name: "retransmits", features: export.FeatureStats, sel: selectRole(attributes.StatTCPRetransmits), want: onlyEnabled(retransmits)},
+		{name: "rtt and io", features: export.FeatureStats, sel: selectRole(attributes.StatTCPRtt, attributes.StatTCPIo), want: onlyEnabled(rtt, io)},
+		{name: "retransmits selected, retransmits disabled", features: export.FeatureStatsTCPRtt, sel: selectRole(attributes.StatTCPRetransmits), want: onlyEnabled()},
+		{name: "successful connections only", features: export.FeatureStats, sel: selectRole(attributes.StatTCPSuccessfulConnections), want: onlyEnabled()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			attrSel, err := attributes.NewAttrSelector(attributes.UndefinedGroup, &attributes.SelectorConfig{SelectionCfg: tc.sel})
 			if err != nil {
 				t.Fatalf("creating attr selector: %v", err)
 			}
-			if got := tcpRetransmitRoleUsed(&tc.features, attrSel); got != tc.want {
-				t.Errorf("tcpRetransmitRoleUsed: got %v, want %v", got, tc.want)
+			if got := roleConstants(&tc.features, attrSel); !maps.Equal(got, tc.want) {
+				t.Errorf("roleConstants: got %v, want %v", got, tc.want)
 			}
 		})
 	}

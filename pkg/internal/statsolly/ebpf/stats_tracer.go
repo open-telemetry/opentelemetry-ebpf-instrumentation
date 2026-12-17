@@ -93,16 +93,23 @@ func tlog() *slog.Logger {
 // every consumer, so it is needed if any enabled metric that reads it selects the attribute.
 // The tcp successful connection probe derives the role from oldstate and never reads sock_role.
 func connRoleUsed(features *export.Features, attrSel *attributes.AttrSelector) bool {
-	return (features.StatsTCPRtt() && roleSelected(attrSel, attributes.StatTCPRtt)) ||
-		(features.StatsTCPFailedConnections() && roleSelected(attrSel, attributes.StatTCPFailedConnections)) ||
-		(features.StatsTCPIo() && roleSelected(attrSel, attributes.StatTCPIo)) ||
-		tcpRetransmitRoleUsed(features, attrSel)
+	for _, used := range roleConstants(features, attrSel) {
+		if used {
+			return true
+		}
+	}
+	return false
 }
 
-// tcpRetransmitRoleUsed must match the export side: when false, the retransmit probe skips
-// the role lookup and no exporter reads the role.
-func tcpRetransmitRoleUsed(features *export.Features, attrSel *attributes.AttrSelector) bool {
-	return features.StatsTCPRetransmits() && roleSelected(attrSel, attributes.StatTCPRetransmits)
+// roleConstants must match the export side: when a metric's constant is false, its probe skips
+// the sock_role lookup and no exporter reads the role.
+func roleConstants(features *export.Features, attrSel *attributes.AttrSelector) map[string]bool {
+	return map[string]bool{
+		"stats_tcp_rtt_role_enabled":               features.StatsTCPRtt() && roleSelected(attrSel, attributes.StatTCPRtt),
+		"stats_tcp_failed_connection_role_enabled": features.StatsTCPFailedConnections() && roleSelected(attrSel, attributes.StatTCPFailedConnections),
+		"stats_tcp_io_role_enabled":                features.StatsTCPIo() && roleSelected(attrSel, attributes.StatTCPIo),
+		"stats_tcp_retransmit_role_enabled":        features.StatsTCPRetransmits() && roleSelected(attrSel, attributes.StatTCPRetransmits),
+	}
 }
 
 func roleSelected(attrSel *attributes.AttrSelector, metric attributes.Name) bool {
@@ -160,12 +167,14 @@ func NewStatsFetcher(cfg *config.EBPFTracer, features *export.Features, selector
 	ebpfconvenience.SetupMapSizes(spec, cfg.MapsConfig.GlobalScaleFactor)
 
 	constants := map[string]any{
-		"g_bpf_debug":                       cfg.BpfDebug,
-		"stats_wakeup_data_bytes":           uint32(cfg.StatsWakeupDataBytes),
-		"stats_tcp_retransmit_role_enabled": tcpRetransmitRoleUsed(features, attrSel),
+		"g_bpf_debug":             cfg.BpfDebug,
+		"stats_wakeup_data_bytes": uint32(cfg.StatsWakeupDataBytes),
 	}
 	// tcp_io records the socket's pid in OBI's pid namespace, which these constants describe
 	maps.Copy(constants, ebpfcommon.PIDFilterConstants())
+	for name, used := range roleConstants(features, attrSel) {
+		constants[name] = used
+	}
 
 	sharedMaps := map[string]*ebpf.Map{}
 	var mu sync.Mutex
