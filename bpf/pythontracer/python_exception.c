@@ -7,11 +7,14 @@
 #include <bpfcore/bpf_helpers.h>
 #include <bpfcore/bpf_tracing.h>
 
+#include <common/exception_emit.h>
 #include <common/preempt_guard.h>
 
-#include <generictracer/python_exception.h>
-#include <generictracer/python_exception_capture.h>
+#include <maps/python_exception_procs.h>
+
 #include <pid/pid.h>
+
+#include <pythontracer/python_exception_capture.h>
 
 // Entry of _PyErr_SetObject(tstate, type, value), which every new raise passes
 // through. User space attaches it only to processes that capture exceptions.

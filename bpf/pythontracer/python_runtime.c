@@ -16,8 +16,6 @@
 
 #include <pythontracer/maps/python_runtime_metrics.h>
 
-char __license[] SEC("license") = "Dual MIT/GPL";
-
 enum {
     k_python_gc_generations = 3,
 };

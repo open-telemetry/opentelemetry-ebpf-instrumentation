@@ -13,7 +13,6 @@
 #include "nginx.c"
 #include "nodejs.c"
 #include "python.c"
-#include "python_exception.c"
 #include "protocol_handler.c"
 #include "ruby.c"
 #include "rust.c"

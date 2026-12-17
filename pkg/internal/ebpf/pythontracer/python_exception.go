@@ -3,13 +3,12 @@
 
 //go:build linux
 
-package generictracer // import "go.opentelemetry.io/obi/pkg/internal/ebpf/generictracer"
+package pythontracer // import "go.opentelemetry.io/obi/pkg/internal/ebpf/pythontracer"
 
 import (
 	"errors"
 	"fmt"
 	"io"
-	"sync"
 
 	"github.com/cilium/ebpf/link"
 
@@ -25,82 +24,63 @@ type pythonExceptionProcess struct {
 	links   []io.Closer
 }
 
-// pythonExceptionController attaches the _PyErr_SetObject probe to each Python
-// process that captures exceptions, so other processes sharing libpython never trap.
-type pythonExceptionController struct {
-	tracer    *Tracer
-	resolve   func(app.PID) (*cpythonruntime.ExceptionTarget, error)
-	mu        sync.Mutex
-	processes map[app.PID]pythonExceptionProcess
-	closed    bool
-}
-
-func newPythonExceptionController(tracer *Tracer) *pythonExceptionController {
-	if !tracer.exceptionsEnabled() {
-		return nil
-	}
-	return &pythonExceptionController{
-		tracer:    tracer,
-		resolve:   cpythonruntime.ResolveExceptionTarget,
-		processes: map[app.PID]pythonExceptionProcess{},
-	}
-}
-
 func (p *Tracer) exceptionsEnabled() bool {
 	return p.cfg.ExceptionsEnabled() && p.cfg.Logs.Enabled()
 }
 
-func (c *pythonExceptionController) allow(pid app.PID, service *exec.FileInfo) {
-	if c == nil || service.SDKLanguage() != svc.InstrumentablePython ||
+// allowExceptions attaches the _PyErr_SetObject probe to each Python process
+// that captures exceptions, so other processes sharing libpython never trap.
+func (p *Tracer) allowExceptions(pid app.PID, service *exec.FileInfo) {
+	if service.SDKLanguage() != svc.InstrumentablePython ||
 		!service.ServiceAttrs().Exceptions.Enabled || !service.ServiceAttrs().Exceptions.Python.IsEnabled() {
 		return
 	}
 
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.closed {
+	p.exceptionsMu.Lock()
+	defer p.exceptionsMu.Unlock()
+	if p.exceptionProcesses == nil {
 		return
 	}
-	if existing, ok := c.processes[pid]; ok {
+	if existing, ok := p.exceptionProcesses[pid]; ok {
 		if existing.service == service {
 			return
 		}
-		c.detachLocked(pid)
+		p.detachExceptionsLocked(pid)
 	}
 
-	links, err := c.attach(pid)
+	links, err := p.attachExceptions(pid)
 	if err != nil {
-		c.tracer.log.Debug("Python exception capture unavailable", "pid", pid, "error", err)
+		p.log.Debug("Python exception capture unavailable", "pid", pid, "error", err)
 		return
 	}
-	c.processes[pid] = pythonExceptionProcess{service: service, links: links}
+	p.exceptionProcesses[pid] = pythonExceptionProcess{service: service, links: links}
 }
 
-func (c *pythonExceptionController) attach(pid app.PID) ([]io.Closer, error) {
-	if c.tracer.bpfObjects.PythonExceptionProcs == nil {
+func (p *Tracer) attachExceptions(pid app.PID) ([]io.Closer, error) {
+	if p.bpfObjects.PythonExceptionProcs == nil {
 		return nil, errors.New("exception maps are not loaded")
 	}
-	target, err := c.resolve(pid)
+	target, err := p.resolveException(pid)
 	if err != nil {
 		return nil, err
 	}
 	defer target.Close()
 
-	if err := c.tracer.bpfObjects.PythonExceptionProcs.Put(uint32(pid), pythonExceptionProc(&target.Layout)); err != nil {
+	if err := p.bpfObjects.PythonExceptionProcs.Put(uint32(pid), pythonExceptionProc(&target.Layout)); err != nil {
 		return nil, fmt.Errorf("storing the Python layout: %w", err)
 	}
 	executable, err := link.OpenExecutable(target.AttachmentPath())
 	if err != nil {
-		return nil, errors.Join(err, c.tracer.bpfObjects.PythonExceptionProcs.Delete(uint32(pid)))
+		return nil, errors.Join(err, p.bpfObjects.PythonExceptionProcs.Delete(uint32(pid)))
 	}
 
 	attached, err := uprobe.Attach(executable, target.AttachmentPath(),
-		c.tracer.bpfObjects.ObiUprobePythonErrSetObject,
+		p.bpfObjects.ObiUprobePythonErrSetObject,
 		uprobe.Options{Addresses: []uint64{target.ProbeOffset}, PID: uint32(pid)})
 	if err != nil {
-		return nil, errors.Join(err, c.tracer.bpfObjects.PythonExceptionProcs.Delete(uint32(pid)))
+		return nil, errors.Join(err, p.bpfObjects.PythonExceptionProcs.Delete(uint32(pid)))
 	}
-	c.tracer.log.Debug("Python exception capture attached", "pid", pid,
+	p.log.Debug("Python exception capture attached", "pid", pid,
 		"version", fmt.Sprintf("3.%d", target.Layout.Minor), "offset", fmt.Sprintf("%#x", target.ProbeOffset))
 	return []io.Closer{attached}, nil
 }
@@ -111,35 +91,29 @@ func closePythonExceptionLinks(closers []io.Closer) {
 	}
 }
 
-func (c *pythonExceptionController) block(pid app.PID) {
-	if c == nil {
-		return
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.detachLocked(pid)
+func (p *Tracer) detachExceptions(pid app.PID) {
+	p.exceptionsMu.Lock()
+	defer p.exceptionsMu.Unlock()
+	p.detachExceptionsLocked(pid)
 }
 
-func (c *pythonExceptionController) close() {
-	if c == nil {
-		return
+func (p *Tracer) closeExceptions() {
+	p.exceptionsMu.Lock()
+	defer p.exceptionsMu.Unlock()
+	for pid := range p.exceptionProcesses {
+		p.detachExceptionsLocked(pid)
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.closed = true
-	for pid := range c.processes {
-		c.detachLocked(pid)
-	}
+	p.exceptionProcesses = nil
 }
 
-func (c *pythonExceptionController) detachLocked(pid app.PID) {
-	process, ok := c.processes[pid]
+func (p *Tracer) detachExceptionsLocked(pid app.PID) {
+	process, ok := p.exceptionProcesses[pid]
 	if !ok {
 		return
 	}
 	closePythonExceptionLinks(process.links)
-	_ = c.tracer.bpfObjects.PythonExceptionProcs.Delete(uint32(pid))
-	delete(c.processes, pid)
+	_ = p.bpfObjects.PythonExceptionProcs.Delete(uint32(pid))
+	delete(p.exceptionProcesses, pid)
 }
 
 func pythonExceptionProc(layout *cpythonruntime.ExceptionLayout) BpfPythonExceptionProcT {
