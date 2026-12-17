@@ -356,7 +356,7 @@ func TestConnRoleUsed(t *testing.T) {
 			if err != nil {
 				t.Fatalf("creating attr selector: %v", err)
 			}
-			if got := connRoleUsed(&tc.features, attrSel); got != tc.want {
+			if got := connRoleUsed(&tc.features, attrSel, false); got != tc.want {
 				t.Errorf("connRoleUsed: got %v, want %v", got, tc.want)
 			}
 		})
@@ -382,9 +382,12 @@ func TestRoleConstants(t *testing.T) {
 		name     string
 		features export.Features
 		sel      attributes.Selection
+		filtered bool
 		want     map[string]bool
 	}{
 		{name: "default selection", features: export.FeatureStats, sel: attributes.Selection{}, want: onlyEnabled()},
+		{name: "filtered, default selection", features: export.FeatureStats, sel: attributes.Selection{}, filtered: true, want: onlyEnabled(rtt, failedConnections, io, retransmits)},
+		{name: "filtered, only rtt enabled", features: export.FeatureStatsTCPRtt, sel: attributes.Selection{}, filtered: true, want: onlyEnabled(rtt)},
 		{name: "rtt", features: export.FeatureStats, sel: selectRole(attributes.StatTCPRtt), want: onlyEnabled(rtt)},
 		{name: "failed connections", features: export.FeatureStats, sel: selectRole(attributes.StatTCPFailedConnections), want: onlyEnabled(failedConnections)},
 		{name: "io", features: export.FeatureStats, sel: selectRole(attributes.StatTCPIo), want: onlyEnabled(io)},
@@ -398,7 +401,7 @@ func TestRoleConstants(t *testing.T) {
 			if err != nil {
 				t.Fatalf("creating attr selector: %v", err)
 			}
-			if got := roleConstants(&tc.features, attrSel); !maps.Equal(got, tc.want) {
+			if got := roleConstants(&tc.features, attrSel, tc.filtered); !maps.Equal(got, tc.want) {
 				t.Errorf("roleConstants: got %v, want %v", got, tc.want)
 			}
 		})

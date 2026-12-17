@@ -90,10 +90,10 @@ func tlog() *slog.Logger {
 }
 
 // connRoleUsed reports whether sock_role must be filled. A single shared probe writes it for
-// every consumer, so it is needed if any enabled metric that reads it selects the attribute.
+// every consumer, so it is needed if any enabled metric that reads it uses the attribute.
 // The tcp successful connection probe derives the role from oldstate and never reads sock_role.
-func connRoleUsed(features *export.Features, attrSel *attributes.AttrSelector) bool {
-	for _, used := range roleConstants(features, attrSel) {
+func connRoleUsed(features *export.Features, attrSel *attributes.AttrSelector, roleFiltered bool) bool {
+	for _, used := range roleConstants(features, attrSel, roleFiltered) {
 		if used {
 			return true
 		}
@@ -101,14 +101,18 @@ func connRoleUsed(features *export.Features, attrSel *attributes.AttrSelector) b
 	return false
 }
 
-// roleConstants must match the export side: when a metric's constant is false, its probe skips
-// the sock_role lookup and no exporter reads the role.
-func roleConstants(features *export.Features, attrSel *attributes.AttrSelector) map[string]bool {
+// roleConstants must match the readers of the role: when a metric's constant is false, its probe
+// skips the sock_role lookup, so neither an exporter nor the attribute filter may read the role.
+// The filter applies to every stat metric, so filtering on the role enables all of them.
+func roleConstants(features *export.Features, attrSel *attributes.AttrSelector, roleFiltered bool) map[string]bool {
+	roleUsed := func(metric attributes.Name) bool {
+		return roleFiltered || roleSelected(attrSel, metric)
+	}
 	return map[string]bool{
-		"stats_tcp_rtt_role_enabled":               features.StatsTCPRtt() && roleSelected(attrSel, attributes.StatTCPRtt),
-		"stats_tcp_failed_connection_role_enabled": features.StatsTCPFailedConnections() && roleSelected(attrSel, attributes.StatTCPFailedConnections),
-		"stats_tcp_io_role_enabled":                features.StatsTCPIo() && roleSelected(attrSel, attributes.StatTCPIo),
-		"stats_tcp_retransmit_role_enabled":        features.StatsTCPRetransmits() && roleSelected(attrSel, attributes.StatTCPRetransmits),
+		"stats_tcp_rtt_role_enabled":               features.StatsTCPRtt() && roleUsed(attributes.StatTCPRtt),
+		"stats_tcp_failed_connection_role_enabled": features.StatsTCPFailedConnections() && roleUsed(attributes.StatTCPFailedConnections),
+		"stats_tcp_io_role_enabled":                features.StatsTCPIo() && roleUsed(attributes.StatTCPIo),
+		"stats_tcp_retransmit_role_enabled":        features.StatsTCPRetransmits() && roleUsed(attributes.StatTCPRetransmits),
 	}
 }
 
@@ -116,7 +120,7 @@ func roleSelected(attrSel *attributes.AttrSelector, metric attributes.Name) bool
 	return slices.Contains(attrSel.For(metric), attr.NetworkTCPHandshakeRole)
 }
 
-func NewStatsFetcher(cfg *config.EBPFTracer, features *export.Features, selectorCfg *attributes.SelectorConfig) (*StatsFetcher, error) {
+func NewStatsFetcher(cfg *config.EBPFTracer, features *export.Features, selectorCfg *attributes.SelectorConfig, roleFiltered bool) (*StatsFetcher, error) {
 	tlog := tlog()
 	if err := rlimit.RemoveMemlock(); err != nil {
 		tlog.Warn("can't remove mem lock. The agent could not be able to start eBPF programs",
@@ -135,7 +139,7 @@ func NewStatsFetcher(cfg *config.EBPFTracer, features *export.Features, selector
 	if err != nil {
 		return nil, fmt.Errorf("creating attr selector: %w", err)
 	}
-	roleUsed := connRoleUsed(features, attrSel)
+	roleUsed := connRoleUsed(features, attrSel, roleFiltered)
 
 	var toDisable []string
 	if !features.StatsTCPFailedConnections() {
@@ -172,7 +176,7 @@ func NewStatsFetcher(cfg *config.EBPFTracer, features *export.Features, selector
 	}
 	// tcp_io records the socket's pid in OBI's pid namespace, which these constants describe
 	maps.Copy(constants, ebpfcommon.PIDFilterConstants())
-	for name, used := range roleConstants(features, attrSel) {
+	for name, used := range roleConstants(features, attrSel, roleFiltered) {
 		constants[name] = used
 	}
 

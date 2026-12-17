@@ -15,7 +15,7 @@ struct {
     __uint(max_entries, 1 << 16);
 } sock_role SEC(".maps");
 
-// true only when the metric selects network.tcp.handshake.role: otherwise no exporter reads it
+// true only when the metric selects network.tcp.handshake.role or filter.stats filters on it
 volatile const bool stats_tcp_rtt_role_enabled = false;
 volatile const bool stats_tcp_failed_connection_role_enabled = false;
 volatile const bool stats_tcp_io_role_enabled = false;
