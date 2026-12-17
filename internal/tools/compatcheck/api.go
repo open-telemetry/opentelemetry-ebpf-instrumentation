@@ -301,7 +301,7 @@ func compareAPIProjection(oldAPI, candidateAPI *apiSnapshot, version, platform s
 		// "<constant>: value changed from <old> to <new>" identifies a value
 		// change, but cannot tell us whether its documented meaning is preserved.
 		if strings.Contains(change.Message, ": value changed from ") {
-			if compatibleFeatureAllChange(beforeObj, afterObj, platform) {
+			if compatibleBitmaskChange(beforeObj, afterObj, platform) {
 				change.Compatible = true
 			} else {
 				reason = "A constant value changed; the checker cannot determine whether its documented contract changed incompatibly."

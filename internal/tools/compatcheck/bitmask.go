@@ -10,26 +10,26 @@ import (
 	"strings"
 )
 
-// FeatureAll preserves legacy feature selection when new features are opt-in.
-// Its mask may exclude new flags while retaining every released flag's value
-// and membership; other constant-value changes still require review.
-func compatibleFeatureAllChange(beforeObj, afterObj types.Object, platform string) bool {
+// A full unsigned mask may exclude new flags while retaining every released
+// flag's value and membership. Other constant-value changes still need review.
+func compatibleBitmaskChange(beforeObj, afterObj types.Object, platform string) bool {
 	before, beforeOK := beforeObj.(*types.Const)
 	after, afterOK := afterObj.(*types.Const)
-	if !beforeOK || !afterOK || before.Name() != "FeatureAll" || after.Name() != "FeatureAll" ||
+	if !beforeOK || !afterOK || !before.Exported() || before.Name() != after.Name() ||
 		before.Pkg() == nil || after.Pkg() == nil ||
-		before.Pkg().Path() != coreModule+"/pkg/export" || after.Pkg().Path() != before.Pkg().Path() {
+		after.Pkg().Path() != before.Pkg().Path() {
 		return false
 	}
 	oldScope, newScope := before.Pkg().Scope(), after.Pkg().Scope()
-	oldFeatures, oldOK := oldScope.Lookup("Features").(*types.TypeName)
-	newFeatures, newOK := newScope.Lookup("Features").(*types.TypeName)
-	if !oldOK || !newOK || oldFeatures.IsAlias() || newFeatures.IsAlias() ||
-		!types.Identical(before.Type(), oldFeatures.Type()) || !types.Identical(after.Type(), newFeatures.Type()) {
+	oldType, oldOK := types.Unalias(before.Type()).(*types.Named)
+	newType, newOK := types.Unalias(after.Type()).(*types.Named)
+	if !oldOK || !newOK || oldType.Obj().Pkg() == nil || newType.Obj().Pkg() == nil ||
+		oldType.Obj().Pkg().Path() != before.Pkg().Path() || newType.Obj().Pkg().Path() != after.Pkg().Path() ||
+		oldType.Obj().Name() != newType.Obj().Name() {
 		return false
 	}
-	oldBasic, oldOK := oldFeatures.Type().Underlying().(*types.Basic)
-	newBasic, newOK := newFeatures.Type().Underlying().(*types.Basic)
+	oldBasic, oldOK := oldType.Underlying().(*types.Basic)
+	newBasic, newOK := newType.Underlying().(*types.Basic)
 	if !oldOK || !newOK || oldBasic.Info()&types.IsUnsigned == 0 || oldBasic.Kind() != newBasic.Kind() {
 		return false
 	}
@@ -48,13 +48,14 @@ func compatibleFeatureAllChange(beforeObj, afterObj types.Object, platform strin
 		return false
 	}
 	cleared := oldValue &^ newValue
+	hasReleasedFlag := false
 	for _, name := range oldScope.Names() {
 		flag, ok := oldScope.Lookup(name).(*types.Const)
-		if !ok || !flag.Exported() || name == "FeatureAll" || !types.Identical(flag.Type(), oldFeatures.Type()) {
+		if !ok || !flag.Exported() || name == before.Name() || !types.Identical(flag.Type(), oldType) {
 			continue
 		}
 		replacement, ok := newScope.Lookup(name).(*types.Const)
-		if !ok || !types.Identical(replacement.Type(), newFeatures.Type()) ||
+		if !ok || !types.Identical(replacement.Type(), newType) ||
 			!constant.Compare(flag.Val(), token.EQL, replacement.Val()) {
 			return false
 		}
@@ -62,11 +63,17 @@ func compatibleFeatureAllChange(beforeObj, afterObj types.Object, platform strin
 		if !ok || cleared&value != 0 {
 			return false
 		}
+		if value != 0 && value&(value-1) == 0 {
+			hasReleasedFlag = true
+		}
+	}
+	if !hasReleasedFlag {
+		return false
 	}
 	var addedFlags uint64
 	for _, name := range newScope.Names() {
 		flag, ok := newScope.Lookup(name).(*types.Const)
-		if !ok || !flag.Exported() || oldScope.Lookup(name) != nil || !types.Identical(flag.Type(), newFeatures.Type()) {
+		if !ok || !flag.Exported() || oldScope.Lookup(name) != nil || !types.Identical(flag.Type(), newType) {
 			continue
 		}
 		value, ok := constant.Uint64Val(flag.Val())

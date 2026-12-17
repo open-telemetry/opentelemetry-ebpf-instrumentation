@@ -231,28 +231,33 @@ func TestPRAndReleaseResults(t *testing.T) {
 	}
 }
 
-func TestFeatureAllReleaseClassification(t *testing.T) {
-	const original = "package export;type Features uint;const FeatureOld Features=1;const FeatureAll Features=^Features(0)"
-	const added = ";const FeatureNew Features=2;const FeatureOther Features=4"
-	const masked = "package export;type Features uint;const FeatureOld Features=1;const FeatureAll Features=^Features(0)&^(FeatureNew|FeatureOther)" + added
-	const clearedOld = "package export;type Features uint;const FeatureOld Features=1;const FeatureAll Features=^Features(0)&^(FeatureOld|FeatureNew|FeatureOther)" + added
+func TestBitmaskReleaseClassification(t *testing.T) {
+	const original = "package options;type Capabilities uint;const Read Capabilities=1;const Everything Capabilities=^Capabilities(0)"
+	const added = ";const Write Capabilities=2;const Execute Capabilities=4"
+	const masked = "package options;type Capabilities uint;const Read Capabilities=1;const Everything Capabilities=^Capabilities(0)&^(Write|Execute)" + added
+	const clearedOld = "package options;type Capabilities uint;const Read Capabilities=1;const Everything Capabilities=^Capabilities(0)&^(Read|Write|Execute)" + added
 	for _, tc := range []struct {
-		name, target, candidate, proposed string
-		code                              int
-		prClass, releaseClass             releaseClass
-		unclassified                      int
+		name, released, target, candidate, proposed string
+		code                                        int
+		prClass, releaseClass                       releaseClass
+		unclassified                                int
 	}{
-		{name: "new feature exclusions", target: original, candidate: masked, prClass: releaseMinor, releaseClass: releaseMinor},
-		{name: "minor accepts new feature exclusions", target: original, candidate: masked, proposed: "v1.1.0", prClass: releaseMinor, releaseClass: releaseMinor},
-		{name: "patch rejects new feature exclusions", target: original, candidate: masked, proposed: "v1.0.1", code: exitBreak, prClass: releaseMinor, releaseClass: releaseMinor},
-		{name: "inherited new feature exclusions", target: masked, candidate: masked, prClass: releasePatch, releaseClass: releaseMinor},
-		{name: "released feature exclusion remains unresolved", target: original, candidate: clearedOld, code: exitError, prClass: releaseIncomplete, releaseClass: releaseIncomplete, unclassified: 1},
+		{name: "new flag exclusions", target: original, candidate: masked, prClass: releaseMinor, releaseClass: releaseMinor},
+		{name: "minor accepts new flag exclusions", target: original, candidate: masked, proposed: "v1.1.0", prClass: releaseMinor, releaseClass: releaseMinor},
+		{name: "patch rejects new flag exclusions", target: original, candidate: masked, proposed: "v1.0.1", code: exitBreak, prClass: releaseMinor, releaseClass: releaseMinor},
+		{name: "inherited new flag exclusions", target: masked, candidate: masked, prClass: releasePatch, releaseClass: releaseMinor},
+		{name: "released flag exclusion remains unresolved", target: original, candidate: clearedOld, code: exitError, prClass: releaseIncomplete, releaseClass: releaseIncomplete, unclassified: 1},
+		{name: "released flag value change remains unresolved", target: original, candidate: strings.Replace(masked, "Read Capabilities=1", "Read Capabilities=8", 1), code: exitError, prClass: releaseIncomplete, releaseClass: releaseIncomplete, unclassified: 2},
+		{name: "uint8 flag exclusions", released: strings.Replace(original, "uint", "uint8", 1), target: strings.Replace(original, "uint", "uint8", 1), candidate: strings.Replace(masked, "uint", "uint8", 1), prClass: releaseMinor, releaseClass: releaseMinor},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			mockReleasesAt(t, coreModule, "pkg/export/api.go", map[string]string{"v1.0.0": original})
+			if tc.released == "" {
+				tc.released = original
+			}
+			mockReleasesAt(t, coreModule, "pkg/options/api.go", map[string]string{"v1.0.0": tc.released})
 			root := t.TempDir()
 			writeFile(t, filepath.Join(root, "go.mod"), "module "+coreModule+"\n\ngo 1.26.0\n")
-			writeFile(t, filepath.Join(root, "pkg/export/api.go"), tc.target)
+			writeFile(t, filepath.Join(root, "pkg/options/api.go"), tc.target)
 			writeFile(t, filepath.Join(root, "versions.yaml"), "module-sets:\n  obi:\n    version: v1.0.0\n")
 			writeFile(t, filepath.Join(root, "Makefile"), "docker-generate:\n\t@true\n")
 			for _, args := range [][]string{{"init", "--quiet"}, {"add", "."}, {"-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Establish target"}} {
@@ -265,7 +270,7 @@ func TestFeatureAllReleaseClassification(t *testing.T) {
 				t.Fatal(err)
 			}
 			target = strings.TrimSpace(target)
-			writeFile(t, filepath.Join(root, "pkg/export/api.go"), tc.candidate)
+			writeFile(t, filepath.Join(root, "pkg/options/api.go"), tc.candidate)
 			path := filepath.Join(t.TempDir(), "report.json")
 			dir := filepath.Join(root, "docs/apidiffs")
 			var output bytes.Buffer
@@ -294,8 +299,8 @@ func TestFeatureAllReleaseClassification(t *testing.T) {
 			if tc.unclassified != 0 {
 				section = unresolved
 			}
-			if !strings.Contains(section, coreModule+"/pkg/export: FeatureAll: value changed") {
-				t.Fatalf("FeatureAll change missing from expected report section:\n%s", apiReport)
+			if !strings.Contains(section, coreModule+"/pkg/options: Everything: value changed") {
+				t.Fatalf("Everything change missing from expected report section:\n%s", apiReport)
 			}
 		})
 	}

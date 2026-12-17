@@ -34,10 +34,11 @@
 // required_release classifies changes relative to the target; release_required
 // includes inherited changes.
 // Unresolved comparisons make the corresponding assessment incomplete.
-// FeatureAll may exclude newly introduced exported single-bit Features flags while
-// preserving every released flag's type, value, and aggregate membership.
-// This keeps new features opt-in and is classified as a compatible minor change;
-// other constant-value changes still require review.
+// A full mask of a named unsigned type may exclude newly introduced exported
+// single-bit flags while preserving every released constant of that type and
+// its mask membership. At least one released single-bit flag must establish the
+// bitmask pattern. The checker classifies this pattern as a compatible minor
+// change; other constant-value changes still require review.
 // Function constraint relaxations that may change type argument inference
 // require source compatibility review and are reported as unresolved.
 //
