@@ -3,24 +3,6 @@ name: Integration tests K8S
 on:
   push:
     branches: [main, release-*]
-  pull_request:
-    branches: [main, release-*]
-    paths:
-      - ".github/workflows/pull_request_k8s_integration_tests.yml"
-      - ".github/actions/free-disk/**"
-      - ".github/actions/build-java-agent/**"
-      - "javaagent.Dockerfile*"
-      - ".dockerignore"
-      - "**.go"
-      - "go.mod"
-      - "go.sum"
-      - "Makefile"
-      - "bpf/**"
-      - "cmd/**"
-      - "configs/**"
-      - "internal/**"
-      - "pkg/**"
-      - "scripts/**"
   workflow_call:
     inputs:
       ref:
@@ -28,13 +10,15 @@ on:
         required: false
         type: string
     secrets:
+      CODECOV_TOKEN:
+        required: false
       DOCKER_TOKEN_EBPF_INSTRUMENTATION:
         description: "Docker Hub token for pulling images (optional)"
         required: false
 
 concurrency:
   # A late retry must not cancel a newer commit's initial run.
-  group: pr-integration-k8s-${{ github.head_ref || github.run_id }}-${{ github.run_attempt > 1 && format('retry-{0}', github.run_id) || 'initial' }}
+  group: pr-integration-k8s-${{ github.head_ref || github.run_id }}-${{ github.run_attempt > 1 && format('retry-{0}', github.run_id) || 'initial' }}-${{ github.event_name == 'pull_request' && github.run_id || 'standalone' }}
   cancel-in-progress: true
 
 permissions:

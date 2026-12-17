@@ -6,12 +6,14 @@ on:
       - ".github/workflows/go-trace-api-example.yml"
       - "examples/go-trace-api/**"
   pull_request:
+    branches-ignore: [main, release-*]
     paths:
       - ".github/workflows/go-trace-api-example.yml"
       - "examples/go-trace-api/**"
 
+  workflow_call:
 concurrency:
-  group: go-trace-api-example-${{ github.head_ref || github.run_id }}
+  group: go-trace-api-example-${{ github.head_ref || github.run_id }}-${{ github.event_name == 'pull_request' && github.run_id || 'standalone' }}
   cancel-in-progress: true
 
 permissions:
