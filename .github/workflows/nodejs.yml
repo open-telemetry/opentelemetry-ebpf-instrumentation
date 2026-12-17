@@ -3,11 +3,6 @@ name: Node.js Span Bridge CI
 on:
   push:
     branches: ["main", "release-*"]
-  pull_request:
-    branches: ["main", "release-*"]
-    paths:
-      - "pkg/internal/nodejs/**"
-      - ".github/workflows/nodejs.yml"
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -17,7 +12,7 @@ on:
         type: string
 
 concurrency:
-  group: nodejs-${{ github.head_ref || github.run_id }}
+  group: nodejs-${{ github.head_ref || github.run_id }}-${{ github.event_name == 'pull_request' && github.run_id || 'standalone' }}
   cancel-in-progress: true
 
 permissions:
