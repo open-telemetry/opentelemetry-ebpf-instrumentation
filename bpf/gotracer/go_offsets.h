@@ -190,6 +190,8 @@ typedef enum {
     _grpc_syscall_conn_type_addr,
     _tls_conn_type_addr,
     _tcp_conn_type_addr,
+    // Go type hashes
+    _error_string_hash,
     _last_go_offset,
 } go_offset_const;
 
@@ -203,6 +205,7 @@ enum : u32 {
     k_go_string_len_offset = 8,
     k_go_slice_len_offset = 8,
     k_go_iface_data_offset = 8,
+    k_go_itab_hash_offset = 16,
 };
 
 typedef struct go_offset_t {
