@@ -305,6 +305,9 @@ Compatible changes:
   candidate: func ConnectionInfoTTLOrDefault(ttl time.Duration) time.Duration
 - go.opentelemetry.io/obi/pkg/export: DefaultConnectionInfoTTL: added
   candidate: const DefaultConnectionInfoTTL time.Duration = 900000000000
+- go.opentelemetry.io/obi/pkg/export: FeatureAll: value changed from 18446744073709551615 to 18446744073709158399
+  released: const FeatureAll Features = 18446744073709551615
+  candidate: const FeatureAll Features = 18446744073709158399
 - go.opentelemetry.io/obi/pkg/export: FeatureConnectionInfo: added
   candidate: const FeatureConnectionInfo Features = 131072
 - go.opentelemetry.io/obi/pkg/export: FeatureStatsTCPResets: added
@@ -666,6 +669,4 @@ Incompatible changes:
   candidate: field Bytes uint64
 
 Unresolved changes:
-- go.opentelemetry.io/obi/pkg/export: FeatureAll: value changed from 18446744073709551615 to 18446744073709158399
-  released: const FeatureAll Features = 18446744073709551615
-  candidate: const FeatureAll Features = 18446744073709158399
+  none
