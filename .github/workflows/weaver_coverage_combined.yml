@@ -180,4 +180,5 @@ jobs:
         with:
           name: weaver-coverage-combined-${{ github.event.workflow_run.head_sha || github.sha }}
           path: weaver-coverage-out/coverage.json
+          overwrite: true
           retention-days: 30
