@@ -11,7 +11,7 @@ function fixture(selected = ['unit'], results = {}) {
   return {
     select: { result: 'success', outputs: { workflows: JSON.stringify(selected) } },
     security: { result: 'success' },
-    compatibility: { result: 'success' },
+    compatibility: { result: 'skipped' },
     unit: { result: 'success' },
     integration: { result: 'skipped' },
     ...Object.fromEntries(Object.entries(results).map(([name, result]) => [name, { result }])),
@@ -22,32 +22,35 @@ test('passing selected workflows and intentional skips satisfy the gate', () => 
   assert.deepEqual(requiredChecks(fixture()), []);
 });
 
-test('documentation can skip unit and integration tests', () => {
+test('documentation can skip Compatibility, unit and integration tests', () => {
   assert.deepEqual(requiredChecks(fixture([], { unit: 'skipped' })), []);
 });
 
-for (const result of ['failure', 'cancelled', 'skipped', 'in_progress', undefined]) {
-  test(`a selected workflow cannot report ${result}`, () => {
-    assert.deepEqual(requiredChecks(fixture(['unit'], { unit: result })), [`unit: ${result}`]);
+for (const name of ['unit', 'compatibility']) {
+  for (const result of ['failure', 'cancelled', 'skipped', 'in_progress', undefined]) {
+    test(`selected ${name} cannot report ${result}`, () => {
+      assert.deepEqual(requiredChecks(fixture([name], { [name]: result })), [`${name}: ${result}`]);
+    });
+  }
+  test(`missing selected ${name} cannot satisfy the gate`, () => {
+    const needs = fixture([name]);
+    delete needs[name];
+    assert.throws(() => requiredChecks(needs), /Invalid required workflow selection/);
   });
 }
 
-test('a missing selected workflow cannot satisfy the gate', () => {
-  const needs = fixture();
-  delete needs.unit;
-  assert.throws(() => requiredChecks(needs), /Invalid required workflow selection/);
+test('selected Compatibility succeeds when its workflow passes', () => {
+  assert.deepEqual(requiredChecks(fixture(['compatibility'], { compatibility: 'success' })), []);
 });
 
-for (const name of ['security', 'compatibility']) {
-  test(`the unconditional ${name} dependency must be present and successful`, () => {
-    for (const result of ['failure', 'cancelled', 'skipped']) {
-      assert.deepEqual(requiredChecks(fixture([], { [name]: result })), [`${name}: ${result}`]);
-    }
-    const needs = fixture();
-    delete needs[name];
-    assert.deepEqual(requiredChecks(needs), [`Missing required dependency: ${name}`]);
-  });
-}
+test('the unconditional security dependency must be present and successful', () => {
+  for (const result of ['failure', 'cancelled', 'skipped']) {
+    assert.deepEqual(requiredChecks(fixture([], { security: result })), [`security: ${result}`]);
+  }
+  const needs = fixture();
+  delete needs.security;
+  assert.deepEqual(requiredChecks(needs), ['Missing required dependency: security']);
+});
 
 for (const result of ['failure', 'cancelled', 'skipped']) {
   test(`workflow selection reporting ${result} fails the gate`, () => {
@@ -65,8 +68,8 @@ test('missing or malformed selection outputs cannot silently skip tests', () => 
 });
 
 test('gate changes require every dependency to succeed', () => {
-  assert.deepEqual(requiredChecks(fixture(['all'])), ['integration: skipped']);
-  assert.deepEqual(requiredChecks(fixture(['all'], { integration: 'success' })), []);
+  assert.deepEqual(requiredChecks(fixture(['all'])), ['compatibility: skipped', 'integration: skipped']);
+  assert.deepEqual(requiredChecks(fixture(['all'], { integration: 'success', compatibility: 'success' })), []);
 });
 
 test('any observed dependency failure blocks the gate', () => {
@@ -94,18 +97,19 @@ test('the gate explicitly needs every validation job in the workflow', () => {
   const names = [...filters.matchAll(/^([\w-]+):$/gm)].map(match => match[1]);
   assert.deepEqual(new Set(names),
     new Set(['all', ...jobs.filter(name =>
-      !['select', 'security', 'compatibility', 'required-checks', 'weaver-coverage'].includes(name))]));
+      !['select', 'security', 'required-checks', 'weaver-coverage'].includes(name))]));
   assert.match(workflow, /types: \[opened, synchronize, reopened, edited\]/);
   assert.match(workflow, /run: node --test \.github\/scripts\/pr-ci\/\*\.test\.cjs/);
   assert.doesNotMatch(workflow, /workflow_run:|statuses: write/);
 });
 
-test('Compatibility checks every tested PR revision while Go API findings stay advisory', () => {
+test('Compatibility checks selected PR revisions while Go API findings stay advisory', () => {
   const directory = path.resolve(__dirname, '../..');
   const workflow = fs.readFileSync(path.join(directory, 'workflows/pull_request_ci.yml'), 'utf8');
   const job = workflow.split('\n  compatibility:\n')[1].split(/\n  [\w-]+:\n/)[0];
   assert.match(job, /uses: \$\/\.github\/workflows\/compatibility.yml/);
-  assert.doesNotMatch(job, /^    (?:if|needs):/m);
+  assert.match(job, /^    needs: select$/m);
+  assert.ok(job.includes("if: contains(fromJSON(needs.select.outputs.workflows), 'all') || contains(fromJSON(needs.select.outputs.workflows), 'compatibility')"));
   assert.ok(job.includes('ref: ${{ github.sha }}'));
   assert.ok(job.includes("target_ref: ${{ format('{0}^1', github.sha) }}"));
 

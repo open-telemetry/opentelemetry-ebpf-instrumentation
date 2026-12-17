@@ -40,6 +40,8 @@ jobs:
 
   compatibility:
     name: Compatibility
+    needs: select
+    if: contains(fromJSON(needs.select.outputs.workflows), 'all') || contains(fromJSON(needs.select.outputs.workflows), 'compatibility')
     uses: $/.github/workflows/compatibility.yml
     with:
       ref: ${{ github.sha }}
