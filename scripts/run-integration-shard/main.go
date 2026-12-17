@@ -410,7 +410,7 @@ func restoreCoverage(source, destination string) error {
 	if err := os.MkdirAll(destination, 0o755); err != nil {
 		return err
 	}
-	for _, pattern := range []string{"covmeta.*", "covcounters.*"} {
+	for _, pattern := range []string{"covmeta.*", "covcounters.*", "weaver-report-*.json"} {
 		paths, err := filepath.Glob(filepath.Join(source, pattern))
 		if err != nil {
 			return err

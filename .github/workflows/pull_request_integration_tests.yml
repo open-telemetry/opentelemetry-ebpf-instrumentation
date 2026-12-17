@@ -634,11 +634,12 @@ jobs:
           go build -o "${RUNNER_TEMP}/run-integration-shard" ./scripts/run-integration-shard
           exec "${RUNNER_TEMP}/run-integration-shard"
 
-      - name: Stage shard coverage data
+      - name: Stage shard coverage and Weaver reports
         if: always() && steps.integration-tests.outcome != 'skipped'
         run: |
           mkdir -p testoutput/integration-retry
-          find testoutput -maxdepth 1 -type f \( -name 'covmeta.*' -o -name 'covcounters.*' \) \
+          find testoutput -maxdepth 1 -type f \( -name 'covmeta.*' -o -name 'covcounters.*' \
+            -o -name 'weaver-report-*.json' \) \
             -exec cp -t testoutput/integration-retry/ -- {} +
 
       - name: Upload shard results
