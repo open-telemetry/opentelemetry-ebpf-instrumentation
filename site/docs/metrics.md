@@ -786,7 +786,7 @@ Whether a reason is currently limiting the clocks of the GPU: `1` (true) or `0` 
 
 ## `hw.gpu.memory.controller.utilization`
 
-Fraction of time during the last sample period that the GPU memory was being read or written.
+Fraction of time that the GPU memory was being read or written.
 
 | Instrument | Unit | Stability |
 | --- | --- | --- |

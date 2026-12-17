@@ -25,14 +25,27 @@ enum {
   k_clocks_event_sw_power_cap = 0x4,
   k_event_type_xid_critical_error = 0x8,
   k_xid_mmu_fault = 31,
+  k_sampling_gpu_utilization = 1,
+  k_sampling_memory_utilization = 2,
+  k_value_type_unsigned_int = 1,
 };
+
+// The utilizations of the samples of the driver, unlike the current ones.
+enum {
+  k_sampled_gpu_utilization = 40,
+  k_sampled_memory_controller_utilization = 20,
+};
+
+// Each read of the samples of the driver returns one, taken a second after
+// the timestamp that the helper passes, in microseconds like those of NVML.
+static const unsigned long long k_sample_period_us = 1000000;
 
 // The process that the fixture reports as running on the GPU. The integration
 // test shares the PID namespace of the target, where the target is PID 1.
 static const unsigned k_gpu_process_pid = 1;
 
 // The layouts of nvmlMemory_v2_t, nvmlProcessInfo_t,
-// nvmlProcessUtilizationSample_t and nvmlEventData_t.
+// nvmlProcessUtilizationSample_t, nvmlSample_t and nvmlEventData_t.
 struct memory_v2 {
   unsigned version;
   unsigned long long total;
@@ -55,6 +68,14 @@ struct process_utilization {
   unsigned mem_util;
   unsigned enc_util;
   unsigned dec_util;
+};
+
+struct sample {
+  unsigned long long timestamp;
+  union {
+    unsigned unsigned_int;
+    unsigned long long unsigned_long_long;
+  } value;
 };
 
 struct event_data {
@@ -239,6 +260,37 @@ int nvmlDeviceGetProcessUtilization(void *handle,
       .pid = k_gpu_process_pid,
       .timestamp = since + 1,
       .sm_util = 60,
+  };
+  *count = 1;
+  return k_success;
+}
+
+int nvmlDeviceGetSamples(void *handle, int type, unsigned long long since,
+                         unsigned *value_type, unsigned *count,
+                         struct sample *samples) {
+  unsigned value;
+
+  (void)handle;
+  switch (type) {
+  case k_sampling_gpu_utilization:
+    value = k_sampled_gpu_utilization;
+    break;
+  case k_sampling_memory_utilization:
+    value = k_sampled_memory_controller_utilization;
+    break;
+  default:
+    return k_not_supported;
+  }
+
+  *value_type = k_value_type_unsigned_int;
+  if (samples == NULL || *count < 1) {
+    *count = 1;
+    return samples == NULL ? k_success : k_insufficient_size;
+  }
+
+  samples[0] = (struct sample){
+      .timestamp = since + k_sample_period_us,
+      .value.unsigned_int = value,
   };
   *count = 1;
   return k_success;
