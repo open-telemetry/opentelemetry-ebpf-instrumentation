@@ -188,7 +188,7 @@ func startHTTPClientTargetWithMode(
 	_ = collectClientLines(t, "target stderr", stderr)
 	waitForClientLine(t, stdoutLines, "READY", 30*time.Second)
 
-	stopTracer := attachGoTracer(t, app.PID(cmd.Process.Pid), mode)
+	stopTracer, _ := attachGoTracer(t, app.PID(cmd.Process.Pid), mode)
 	t.Cleanup(func() {
 		stopTarget()
 		stopTracer()
@@ -211,7 +211,7 @@ func TestGRPCClientTraceparentRespectsPropagationMode(t *testing.T) {
 		t.Skip("kernel does not support bpf_probe_write_user context propagation (e.g. lockdown); skipping")
 	}
 
-	targetBin := buildGRPCClientTarget(t)
+	targetBin := buildGRPCClientTarget(t, "tpgrpcclient")
 	tests := []struct {
 		name      string
 		mode      config.ContextPropagationMode
@@ -242,7 +242,7 @@ func TestGRPCClientTraceparentWithInlineWriteBuffer(t *testing.T) {
 		t.Skip("kernel does not support bpf_probe_write_user context propagation (e.g. lockdown); skipping")
 	}
 
-	targetBin := buildLegacyGRPCClientTarget(t)
+	targetBin := buildLegacyGRPCClientTarget(t, "tpgrpcclient", nil)
 	elfFile, err := elf.Open(targetBin)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = elfFile.Close() })
@@ -278,7 +278,7 @@ func TestGRPCClientTraceparentWithSharedWriteBuffer(t *testing.T) {
 		t.Skip("kernel does not support bpf_probe_write_user context propagation (e.g. lockdown); skipping")
 	}
 
-	targetBin := buildGRPCClientTarget(t)
+	targetBin := buildGRPCClientTarget(t, "tpgrpcclient")
 	for _, tt := range []struct {
 		name string
 		tls  bool
@@ -303,7 +303,7 @@ func TestGRPCClientTraceparentWriteFailureContinuity(t *testing.T) {
 		t.Skip("kernel does not support bpf_probe_write_user context propagation (e.g. lockdown); skipping")
 	}
 
-	targetBin := buildGRPCClientTarget(t)
+	targetBin := buildGRPCClientTarget(t, "tpgrpcclient")
 	// This harness attaches only gotracer, so a rolled-back direct write sends no traceparent.
 	for _, tt := range []struct {
 		name      string
@@ -394,30 +394,31 @@ func startHTTP2ClientTarget(t *testing.T, bin string, useTLS bool) func(t *testi
 	}
 }
 
-func buildGRPCClientTarget(t *testing.T) string {
+func buildGRPCClientTarget(t *testing.T, name string) string {
 	t.Helper()
 
-	bin := filepath.Join(t.TempDir(), "tpgrpcclient")
-	cmd := osexec.Command("go", "build", "-o", bin, "testdata/tpgrpcclient/main.go")
+	bin := filepath.Join(t.TempDir(), name)
+	cmd := osexec.Command("go", "build", "-o", bin, filepath.Join("testdata", name, "main.go"))
 	out, err := cmd.CombinedOutput()
-	require.NoErrorf(t, err, "go build tpgrpcclient:\n%s", string(out))
+	require.NoErrorf(t, err, "go build %s:\n%s", name, string(out))
 	return bin
 }
 
-func buildLegacyGRPCClientTarget(t *testing.T) string {
+func buildLegacyGRPCClientTarget(t *testing.T, name string, env []string, buildArgs ...string) string {
 	t.Helper()
 
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"),
-		[]byte("module tpgrpcclient\n\ngo 1.25.0\n\nrequire google.golang.org/grpc v1.83.0\n"), 0o600))
-	source, err := filepath.Abs("testdata/tpgrpcclient/main.go")
+		[]byte("module "+name+"\n\ngo 1.25.0\n\nrequire google.golang.org/grpc v1.83.0\n"), 0o600))
+	source, err := filepath.Abs(filepath.Join("testdata", name, "main.go"))
 	require.NoError(t, err)
-	bin := filepath.Join(dir, "tpgrpcclient")
-	cmd := osexec.Command("go", "build", "-mod=mod", "-o", bin, source)
+	bin := filepath.Join(dir, name)
+	args := append([]string{"build", "-mod=mod", "-o", bin}, buildArgs...)
+	cmd := osexec.Command("go", append(args, source)...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOWORK=off")
+	cmd.Env = append(append(os.Environ(), "GOWORK=off"), env...)
 	out, err := cmd.CombinedOutput()
-	require.NoErrorf(t, err, "go build legacy tpgrpcclient:\n%s", string(out))
+	require.NoErrorf(t, err, "go build legacy %s:\n%s", name, string(out))
 	return bin
 }
 
@@ -453,7 +454,7 @@ func startGRPCClientTarget(
 	_ = collectClientLines(t, "target stderr", stderr)
 	waitForClientLine(t, stdoutLines, "READY", 30*time.Second)
 
-	stopTracer := attachGoTracer(t, app.PID(cmd.Process.Pid), mode)
+	stopTracer, _ := attachGoTracer(t, app.PID(cmd.Process.Pid), mode)
 	t.Cleanup(func() {
 		_, _ = io.WriteString(stdin, "EXIT\n")
 		cancel()
@@ -471,8 +472,13 @@ func startGRPCClientTarget(
 }
 
 // attachGoTracer wires up the real ProcessTracer with the gotracer against the
-// given PID, mirroring the production discovery/attach path.
-func attachGoTracer(t *testing.T, pid app.PID, mode config.ContextPropagationMode) func() {
+// given PID, mirroring the production discovery/attach path. Spans reach only the
+// subscribers of the returned queue.
+func attachGoTracer(
+	t *testing.T,
+	pid app.PID,
+	mode config.ContextPropagationMode,
+) (func(), *msg.Queue[[]request.Span]) {
 	t.Helper()
 
 	cfg := obi.DefaultConfig
@@ -518,7 +524,7 @@ func attachGoTracer(t *testing.T, pid app.PID, mode config.ContextPropagationMod
 			t.Error("timed out waiting for gotracer ProcessTracer to stop")
 		}
 		spans.Close()
-	}
+	}, spans
 }
 
 // goFunctionNames returns the union of Go symbols the gotracer probes, matching

@@ -27,7 +27,15 @@ typedef struct grpc_client_func_invocation {
     u64 method_len;
     tp_info_t tp;
     u64 flags;
+    u8 is_stream;
+    u8 _pad[7];
 } grpc_client_func_invocation_t;
+
+typedef struct grpc_client_stream {
+    grpc_client_func_invocation_t inv;
+    connection_info_t conn;
+    u32 _pad;
+} grpc_client_stream_t;
 
 typedef struct grpc_stream_key {
     go_addr_key_t conn;

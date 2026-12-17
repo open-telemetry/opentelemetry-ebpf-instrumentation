@@ -489,7 +489,8 @@ static __always_inline void clientConnStart(void *goroutine_addr,
                                             void *ctx_ptr,
                                             void *method_ptr,
                                             void *method_len,
-                                            u64 stack_off) {
+                                            u64 stack_off,
+                                            u8 is_stream) {
     grpc_client_func_invocation_t invocation = {
         .start_monotime_ns = bpf_ktime_get_ns(),
         .cc = (u64)cc_ptr,
@@ -497,6 +498,7 @@ static __always_inline void clientConnStart(void *goroutine_addr,
         .method_len = (u64)method_len,
         .tp = {0},
         .flags = 0,
+        .is_stream = is_stream,
     };
     off_table_t *ot = get_offsets_table();
     go_addr_key_t g_key = {};
@@ -538,7 +540,7 @@ int GUARDED_PROG(obi_uprobe_ClientConn_Invoke, struct pt_regs *, ctx) {
     void *method_len = GO_PARAM5(ctx);
 
     clientConnStart(
-        goroutine_addr, cc_ptr, ctx_ptr, method_ptr, method_len, go_obi_ctx__stack_off(ctx));
+        goroutine_addr, cc_ptr, ctx_ptr, method_ptr, method_len, go_obi_ctx__stack_off(ctx), 0);
 
     return 0;
 }
@@ -557,7 +559,7 @@ int GUARDED_PROG(obi_uprobe_ClientConn_NewStream, struct pt_regs *, ctx) {
     void *method_len = GO_PARAM6(ctx);
 
     clientConnStart(
-        goroutine_addr, cc_ptr, ctx_ptr, method_ptr, method_len, go_obi_ctx__stack_off(ctx));
+        goroutine_addr, cc_ptr, ctx_ptr, method_ptr, method_len, go_obi_ctx__stack_off(ctx), 1);
 
     return 0;
 }
@@ -572,26 +574,13 @@ static __always_inline void cleanup_grpc_request_refs(const go_addr_key_t *reque
     bpf_map_delete_elem(&grpc_owned_stream_by_request, request_key);
 }
 
-static __always_inline int grpc_connect_done(struct pt_regs *ctx, void *err) {
-    void *goroutine_addr = GOROUTINE_PTR(ctx);
-    bpf_dbg_printk("goroutine_addr=%lx", goroutine_addr);
-    go_addr_key_t g_key = {};
-    go_addr_key_from_id(&g_key, goroutine_addr);
-
-    cleanup_grpc_request_refs(&g_key);
-
-    grpc_client_func_invocation_t *invocation =
-        bpf_map_lookup_elem(&ongoing_grpc_client_requests, &g_key);
-
-    if (invocation == NULL) {
-        bpf_dbg_printk("can't read grpc client invocation metadata");
-        goto done;
-    }
-
+static __always_inline void grpc_client_submit(const grpc_client_func_invocation_t *invocation,
+                                               const connection_info_t *info,
+                                               u16 status) {
     http_request_trace_t *trace = events_ringbuf_reserve(sizeof(http_request_trace_t), 0);
     if (!trace) {
         bpf_dbg_printk("can't reserve space in the ringbuffer");
-        goto done;
+        return;
     }
 
     task_pid(&trace->pid);
@@ -621,10 +610,8 @@ static __always_inline int grpc_connect_done(struct pt_regs *ctx, void *err) {
     if (!read_go_str_n("method", method_ptr, (u64)method_len, trace->path, sizeof(trace->path))) {
         bpf_dbg_printk("can't read grpc client method");
         bpf_ringbuf_discard(trace, 0);
-        goto done;
+        return;
     }
-
-    connection_info_t *info = bpf_map_lookup_elem(&ongoing_client_connections, &g_key);
 
     if (info) {
         __builtin_memcpy(&trace->conn, info, sizeof(connection_info_t));
@@ -633,14 +620,36 @@ static __always_inline int grpc_connect_done(struct pt_regs *ctx, void *err) {
     }
 
     trace->tp = invocation->tp;
-
-    trace->status =
-        (err)
-            ? 2
-            : 0; // Getting the gRPC client status is complex, if there's an error we set Code.Unknown = 2
+    trace->status = status;
 
     // submit the completed trace via ringbuffer
     bpf_ringbuf_submit(trace, get_flags());
+}
+
+// Getting the gRPC client status is complex, if there's an error we set Code.Unknown = 2
+static __always_inline u16 grpc_client_status(const void *err) {
+    return err ? 2 : 0;
+}
+
+static __always_inline int grpc_connect_done(struct pt_regs *ctx, void *err) {
+    void *goroutine_addr = GOROUTINE_PTR(ctx);
+    bpf_dbg_printk("goroutine_addr=%lx", goroutine_addr);
+    go_addr_key_t g_key = {};
+    go_addr_key_from_id(&g_key, goroutine_addr);
+
+    cleanup_grpc_request_refs(&g_key);
+
+    grpc_client_func_invocation_t *invocation =
+        bpf_map_lookup_elem(&ongoing_grpc_client_requests, &g_key);
+
+    if (invocation == NULL) {
+        bpf_dbg_printk("can't read grpc client invocation metadata");
+        goto done;
+    }
+
+    grpc_client_submit(invocation,
+                       bpf_map_lookup_elem(&ongoing_client_connections, &g_key),
+                       grpc_client_status(err));
 
 done:
     go_obi_ctx__end(&g_key, k_obi_ctx_grpc_client, invocation ? &invocation->tp : NULL);
@@ -705,6 +714,101 @@ int GUARDED_PROG(obi_uprobe_clientStream_RecvMsg_return, struct pt_regs *, ctx) 
     bpf_dbg_printk("=== uprobe/clientStream_RecvMsg ===");
     void *err = (void *)GO_PARAM1(ctx);
     return grpc_connect_done(ctx, err);
+}
+
+// A stream can be received on another goroutine, so its span moves to the returned *clientStream
+SEC("uprobe/newClientStreamWithParams")
+int GUARDED_PROG(obi_uprobe_newClientStreamWithParams_return, struct pt_regs *, ctx) {
+    void *cs = GO_PARAM2(ctx); // data word of the returned interface
+    if (!cs) {
+        return 0;
+    }
+
+    go_addr_key_t cs_key = {};
+    go_addr_key_from_id(&cs_key, cs);
+
+    go_addr_key_t g_key = {};
+    go_addr_key_from_id(&g_key, GOROUTINE_PTR(ctx));
+
+    const grpc_client_func_invocation_t *invocation =
+        bpf_map_lookup_elem(&ongoing_grpc_client_requests, &g_key);
+    if (!invocation || !invocation->is_stream) {
+        // a stream finished before its span moved here leaves an entry at a now reused address
+        bpf_map_delete_elem(&ongoing_grpc_client_streams, &cs_key);
+        return 0;
+    }
+
+    grpc_client_stream_t stream = {.inv = *invocation};
+    const connection_info_t *info = bpf_map_lookup_elem(&ongoing_client_connections, &g_key);
+    if (info) {
+        stream.conn = *info;
+    }
+
+    bpf_map_update_elem(&ongoing_grpc_client_streams, &cs_key, &stream, BPF_ANY);
+
+    go_obi_ctx__end(&g_key, k_obi_ctx_grpc_client, &stream.inv.tp);
+    bpf_map_delete_elem(&ongoing_grpc_client_requests, &g_key);
+    return 0;
+}
+
+// io.EOF has no symbol in stripped binaries and PIE moves its itab, so it is matched by the
+// itab's type hash and the error text
+static __always_inline bool go_error_is_eof(const void *err_itab, const void *err_data) {
+    static const char k_eof[] = "EOF";
+
+    off_table_t *ot = get_offsets_table();
+    const u64 error_string_hash = go_offset_of(ot, (go_offset){.v = _error_string_hash});
+    if (!error_string_hash || error_string_hash == (u64)-1 || !err_itab || !err_data) {
+        return false;
+    }
+
+    u32 err_hash = 0;
+    if (bpf_probe_read_user(&err_hash, sizeof(err_hash), err_itab + k_go_itab_hash_offset) != 0 ||
+        err_hash != (u32)error_string_hash) {
+        return false;
+    }
+
+    go_string_t text = {};
+    if (bpf_probe_read_user(&text, sizeof(text), err_data) != 0 || text.len != sizeof(k_eof) - 1) {
+        return false;
+    }
+
+    // the u32 keeps the bytes aligned: the verifier rejects misaligned stack reads
+    union {
+        u32 word;
+        unsigned char bytes[sizeof(k_eof) - 1];
+    } buf = {};
+    if (bpf_probe_read_user(buf.bytes, sizeof(buf.bytes), text.str) != 0) {
+        return false;
+    }
+
+    return bpf_memcmp(buf.bytes, k_eof, sizeof(buf.bytes)) == 0;
+}
+
+// grpc-go calls this once per stream, on the goroutine that ends it; io.EOF means status OK
+SEC("uprobe/clientStream_finish")
+int GUARDED_PROG(obi_uprobe_clientStream_finish, struct pt_regs *, ctx) {
+    go_addr_key_t cs_key = {};
+    go_addr_key_from_id(&cs_key, GO_PARAM1(ctx));
+
+    const grpc_client_stream_t *found = bpf_map_lookup_elem(&ongoing_grpc_client_streams, &cs_key);
+    if (!found) {
+        return 0;
+    }
+
+    // the cancellation watcher and RecvMsg can finish the same stream at once: one delete wins
+    const grpc_client_stream_t stream = *found;
+    if (bpf_map_delete_elem(&ongoing_grpc_client_streams, &cs_key) != 0) {
+        return 0;
+    }
+
+    void *err = GO_PARAM2(ctx);
+    if (go_error_is_eof(err, GO_PARAM3(ctx))) {
+        err = NULL;
+    }
+
+    grpc_client_submit(&stream.inv, &stream.conn, grpc_client_status(err));
+    return 0;
 }
 
 // The gRPC client stream is written on another goroutine in transport loopyWriter (controlbuf.go).
