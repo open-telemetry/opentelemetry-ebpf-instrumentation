@@ -5,6 +5,7 @@ package scripts
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -76,9 +77,7 @@ func TestCompatibilitySummary(t *testing.T) {
 					"baselines":        []map[string]string{{"version": "v1.0.0"}},
 					"required_release": "patch", "release_required": "patch",
 				}
-				for key, value := range tc.fields {
-					report[key] = value
-				}
+				maps.Copy(report, tc.fields)
 				data, err := json.Marshal(report)
 				require.NoError(t, err)
 				if tc.rawReport != "" {
