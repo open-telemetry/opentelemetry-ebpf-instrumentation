@@ -93,7 +93,7 @@ jobs:
           artifact-name: bpf-base-${{ github.run_id }}
 
   go-api:
-    name: Go API (${{ matrix.arch }}, advisory)
+    name: Go API (${{ matrix.arch }})
     needs: [generate-bpf, generate-target-bpf, release-metadata]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
@@ -141,7 +141,6 @@ jobs:
 
       - name: Compare public Go API
         id: compare
-        continue-on-error: true
         env:
           COMPAT_RELEASE_METADATA: ${{ github.workspace }}/testoutput/compatibility-metadata/release-metadata.json
           COMPAT_TARGET: ${{ needs.generate-bpf.outputs.target_sha }}
@@ -165,7 +164,7 @@ jobs:
             exit 1
           fi
 
-      - name: Summarize advisory result
+      - name: Summarize Go API result
         id: summary
         if: always()
         env:

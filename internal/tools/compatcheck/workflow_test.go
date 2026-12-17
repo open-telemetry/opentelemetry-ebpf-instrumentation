@@ -39,8 +39,8 @@ func TestAPIReportDriftCheck(t *testing.T) {
 		name, report, changed, message string
 	}{
 		{name: "clean reports", report: `{"api_reports_generated":true}`},
-		{name: "advisory incompatibility", report: `{"api_reports_generated":true,"required_release":"major"}`},
-		{name: "advisory unresolved comparison", report: `{"api_reports_generated":true,"error":"unresolved source compatibility"}`},
+		{name: "generated reports with incompatibility", report: `{"api_reports_generated":true,"required_release":"major"}`},
+		{name: "generated reports with unresolved comparison", report: `{"api_reports_generated":true,"error":"unresolved source compatibility"}`},
 		{name: "missing report", message: "generation did not complete"},
 		{name: "malformed report", report: "invalid JSON", message: "generation did not complete"},
 		{name: "missing generation status", report: `{}`, message: "generation did not complete"},

@@ -43,7 +43,9 @@
 // Direct invocation uses -api-report-dir docs/apidiffs. CI regenerates the files
 // and requires api_reports_generated in the JSON report before checking drift.
 // This field is true only after all reports are written, independently of the
-// compatibility assessment. Generation failures fail CI; findings stay advisory.
+// compatibility assessment. Generation failures, new incompatibilities, and
+// incomplete PR assessments fail CI. Inherited findings remain separate and do
+// not fail the PR assessment.
 // These reports omit commit IDs, source locations, and PR attribution, so commits
 // and unrelated edits do not change their content.
 // When the latest applicable release advances, generation also archives the

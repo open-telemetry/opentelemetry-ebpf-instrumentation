@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const requiredChecks = require('./index.cjs');
@@ -103,7 +105,7 @@ test('the gate explicitly needs every validation job in the workflow', () => {
   assert.doesNotMatch(workflow, /workflow_run:|statuses: write/);
 });
 
-test('Compatibility checks selected PR revisions while Go API findings stay advisory', () => {
+test('Compatibility enforces the Go API assessment for selected PR revisions', t => {
   const directory = path.resolve(__dirname, '../..');
   const workflow = fs.readFileSync(path.join(directory, 'workflows/pull_request_ci.yml'), 'utf8');
   const job = workflow.split('\n  compatibility:\n')[1].split(/\n  [\w-]+:\n/)[0];
@@ -118,7 +120,34 @@ test('Compatibility checks selected PR revisions while Go API findings stay advi
   assert.match(child, /  push:\n    branches: \[main\]/);
   const comparison = child.split('\n      - name: Compare public Go API\n')[1]
     .split('\n      - name:')[0];
-  assert.match(comparison, /continue-on-error: true/);
+  assert.doesNotMatch(comparison, /continue-on-error:/);
+  const assessment = child.split('\n  go-api:\n')[1];
+  assert.doesNotMatch(assessment, /^    continue-on-error:/m);
+  for (const name of ['Summarize Go API result', 'Upload comparison report']) {
+    const step = assessment.split(`\n      - name: ${name}\n`)[1].split('\n      - name:')[0];
+    assert.match(step, /if: always\(\)/);
+  }
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-ci-compatibility-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, 'Makefile'),
+    'check-compat:\n' +
+    '\t@mkdir -p testoutput\n' +
+    '\t@echo \'{"api_reports_generated":true}\' > testoutput/compatibility.json\n' +
+    '\t@exit $$COMPARISON_EXIT_CODE\n');
+  const run = comparison.split('        run: |\n')[1].replace(/^ {10}/gm, '');
+  for (const code of [0, 1, 2]) {
+    const result = spawnSync('bash', ['-eo', 'pipefail', '-c', run], {
+      cwd: root, encoding: 'utf8', env: { ...process.env, COMPARISON_EXIT_CODE: String(code) },
+    });
+    assert.ifError(result.error);
+    assert.equal(result.signal, null);
+    assert.equal(result.status === 0, code === 0, result.stderr);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'testoutput/compatibility.json'))).api_reports_generated, true);
+    const conclusion = result.status === 0 ? 'success' : 'failure';
+    assert.deepEqual(requiredChecks(fixture(['compatibility'], { compatibility: conclusion })),
+      code === 0 ? [] : ['compatibility: failure']);
+  }
 });
 
 

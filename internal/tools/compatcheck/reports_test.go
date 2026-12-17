@@ -108,54 +108,87 @@ func TestAPIReportArchive(t *testing.T) {
 }
 
 func TestAPIReportDoesNotWaiveCompatibility(t *testing.T) {
-	const original = "package public;func Original(int){}"
-	mockRelease(t, "v1.0.0", coreModule, original)
-	root := publicAPIFixture(t, original, "")
-	writeFile(t, filepath.Join(root, "versions.yaml"), "module-sets:\n  obi:\n    version: v1.0.0\n")
-	writeFile(t, filepath.Join(root, "Makefile"), "docker-generate:\n\t@true\n")
-	for _, args := range [][]string{{"init", "--quiet"}, {"add", "."}, {"-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Establish target"}} {
-		if _, err := git(t.Context(), root, args...); err != nil {
-			t.Fatal(err)
-		}
-	}
-	writeFile(t, filepath.Join(root, "pkg/public/api.go"), "package public;func Original(string){};func Added(){}")
-	dir := filepath.Join(root, "docs/apidiffs")
-	path := filepath.Join(dir, "current_vs_latest/linux-amd64.txt")
-	var output bytes.Buffer
-	reportPath := filepath.Join(root, "result.json")
-	args := []string{"--repo", root, "--arch", "amd64", "--api-report-dir", dir, "--report", reportPath}
-	if code := run(t.Context(), args, &output, &output); code != exitBreak {
-		t.Fatalf("report generation hides incompatibility: exit=%d\n%s", code, &output)
-	}
-	first, err := os.ReadFile(path)
-	if err != nil || !bytes.Contains(first, []byte("Added: added")) || !bytes.Contains(first, []byte("Original: changed")) {
-		t.Fatalf("missing additions/incompatibilities: %v\n%s", err, first)
-	}
-	data, err := os.ReadFile(reportPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var result report
-	if err := json.Unmarshal(data, &result); err != nil || !result.APIReportsGenerated {
-		t.Fatalf("incompatibility hid successful report generation: %v %+v", err, result)
-	}
-	if _, err := git(t.Context(), root, "add", "."); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := git(t.Context(), root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Record API changes"); err != nil {
-		t.Fatal(err)
-	}
-	output.Reset()
-	if code := run(t.Context(), args, &output, &output); code != 0 {
-		t.Fatalf("inherited PR assessment: exit=%d\n%s", code, &output)
-	}
-	second, err := os.ReadFile(path)
-	if err != nil || !bytes.Equal(first, second) {
-		t.Fatalf("commit/target changes churn report: %v\n%s\n%s", err, first, second)
-	}
-	output.Reset()
-	if code := run(t.Context(), append(args, "--release-version", "v1.1.0"), &output, &output); code != exitBreak {
-		t.Fatalf("committing report waives release incompatibility: exit=%d\n%s", code, &output)
+	const original = "package public;func Original(int){};const Count=1"
+	const broken = "package public;func Original(string){};const Count=1"
+	const unresolved = "package public;func Original(int){};const Count=2"
+	const addition = original + ";func Added(){}"
+	for _, tc := range []struct {
+		name, target, candidate, change    string
+		code, releaseCode                  int
+		prClass, releaseClass              releaseClass
+		introduced, existing               int
+		unclassified, existingUnclassified int
+	}{
+		{name: "new break", target: original, candidate: broken + ";func Added(){}", change: "Original: changed", code: exitBreak, releaseCode: exitBreak, prClass: releaseMajor, releaseClass: releaseMajor, introduced: 1},
+		{name: "new unresolved comparison", target: original, candidate: unresolved, change: "Count: value changed", code: exitError, releaseCode: exitError, prClass: releaseIncomplete, releaseClass: releaseIncomplete, unclassified: 1},
+		{name: "inherited break", target: broken, candidate: broken, change: "Original: changed", releaseCode: exitBreak, prClass: releasePatch, releaseClass: releaseMajor, existing: 1},
+		{name: "inherited unresolved comparison", target: unresolved, candidate: unresolved, change: "Count: value changed", releaseCode: exitError, prClass: releasePatch, releaseClass: releaseIncomplete, existingUnclassified: 1},
+		{name: "compatible addition", target: original, candidate: addition, change: "Added: added", prClass: releaseMinor, releaseClass: releaseMinor},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mockRelease(t, "v1.0.0", coreModule, original)
+			root := publicAPIFixture(t, tc.target, "")
+			writeFile(t, filepath.Join(root, "versions.yaml"), "module-sets:\n  obi:\n    version: v1.0.0\n")
+			writeFile(t, filepath.Join(root, "Makefile"), "docker-generate:\n\t@true\n")
+			for _, args := range [][]string{{"init", "--quiet"}, {"add", "."}, {"-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Establish target"}} {
+				if _, err := git(t.Context(), root, args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			base, err := git(t.Context(), root, "rev-parse", "HEAD")
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(root, "pkg/public/api.go"), tc.candidate)
+			dir := filepath.Join(root, "docs/apidiffs")
+			path := filepath.Join(dir, "current_vs_latest/linux-amd64.txt")
+			reportPath := filepath.Join(t.TempDir(), "result.json")
+			args := []string{"--repo", root, "--target", base, "--arch", "amd64", "--api-report-dir", dir, "--report", reportPath, "--cache-dir", t.TempDir()}
+			var first []byte
+			for _, committed := range []bool{false, true} {
+				if committed {
+					for _, args := range [][]string{{"add", "pkg/public/api.go", "docs/apidiffs"}, {"-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Record API changes"}} {
+						if _, err := git(t.Context(), root, args...); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				var output bytes.Buffer
+				if code := run(t.Context(), args, &output, &output); code != tc.code {
+					t.Fatalf("committed=%v: exit=%d, want %d\n%s", committed, code, tc.code, &output)
+				}
+				data, err := os.ReadFile(reportPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var result report
+				if err := json.Unmarshal(data, &result); err != nil {
+					t.Fatal(err)
+				}
+				if !result.APIReportsGenerated || result.BaseCommit != base || result.RequiredRelease != tc.prClass || result.ReleaseRequired != tc.releaseClass || len(result.Findings) != tc.introduced || len(result.ExistingFindings) != tc.existing || len(result.Unclassified) != tc.unclassified || len(result.ExistingUnclassified) != tc.existingUnclassified {
+					t.Fatalf("committed=%v: report generation changed compatibility assessment: %s", committed, data)
+				}
+				current, err := os.ReadFile(path)
+				if err != nil || !bytes.Contains(current, []byte(tc.change)) {
+					t.Fatalf("missing API change: %v\n%s", err, current)
+				}
+				if !committed {
+					first = current
+					continue
+				}
+				if !bytes.Equal(first, current) {
+					t.Fatalf("committing reports changes contents:\n%s\n%s", first, current)
+				}
+				status, err := git(t.Context(), root, "status", "--porcelain", "--", "docs/apidiffs")
+				if err != nil || status != "" {
+					t.Fatalf("committed reports have drift: %v\n%s", err, status)
+				}
+			}
+			var output bytes.Buffer
+			if code := run(t.Context(), append(args, "--release-version", "v1.1.0"), &output, &output); code != tc.releaseCode {
+				t.Fatalf("committing reports changed release enforcement: exit=%d, want %d\n%s", code, tc.releaseCode, &output)
+			}
+		})
 	}
 }
 
