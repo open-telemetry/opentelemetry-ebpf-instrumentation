@@ -104,6 +104,7 @@ integration:
   - "configs/**"
   - "internal/**"
   - "pkg/**"
+  - "schemas/obi/**"
   - "scripts/**"
 
 k8s:
@@ -121,6 +122,7 @@ k8s:
   - "configs/**"
   - "internal/**"
   - "pkg/**"
+  - "schemas/obi/**"
   - "scripts/**"
 
 oats:
@@ -138,6 +140,7 @@ oats:
   - "configs/**"
   - "internal/**"
   - "pkg/**"
+  - "schemas/obi/**"
   - "scripts/**"
 
 vm:
