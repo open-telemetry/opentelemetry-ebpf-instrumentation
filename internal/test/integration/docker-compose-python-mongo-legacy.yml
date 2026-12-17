@@ -1,0 +1,4 @@
+services:
+  mongo:
+    build: !reset null
+    image: "${LEGACY_MONGO_IMAGE:-mongo:5.0.31@sha256:54bcd8da3ea5eec561b68c605046c55c6b304387dc4c2bf5b3a5f5064fbb7495}"

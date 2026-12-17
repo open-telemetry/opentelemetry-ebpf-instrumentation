@@ -32,6 +32,15 @@
 
 #include <logger/bpf_dbg.h>
 
+static __always_inline bool tcp_should_capture_mongo_legacy(const call_protocol_args_t *args) {
+    // A continuation may begin inside a frame, so preserve its TCP capture path.
+    const tcp_req_t *mongo = bpf_map_lookup_elem(&ongoing_tcp_req, &args->pid_conn);
+    const bool continuing =
+        mongo && mongo->mongo_legacy && mongo->ssl == args->ssl &&
+        mongo_request_opcode(args->small_buf, args->bytes_len) != k_mongo_op_msg;
+    return continuing || mongo_legacy_request(args->small_buf, args->bytes_len);
+}
+
 static __always_inline void set_tcp_trace_info(u32 type,
                                                connection_info_t *conn,
                                                lw_thread_t lw_thread,
@@ -171,9 +180,13 @@ static __always_inline void handle_unknown_tcp_connection(void *ctx, call_protoc
     // for example if an unrelated service is bound to the process port (like the metrics server)
     const u32 netns = task_netns();
     u64 previous_record = 0;
+    args->mongo_legacy = false;
     if (existing) {
         if (existing->direction == direction && existing->end_monotime_ns != 0) {
             previous_record = existing->start_monotime_ns;
+            args->mongo_legacy =
+                existing->mongo_legacy &&
+                mongo_request_opcode(args->small_buf, args->bytes_len) != k_mongo_op_msg;
             bpf_map_delete_elem(&ongoing_tcp_req, pid_conn);
             existing = 0;
         }
@@ -229,14 +242,18 @@ static __always_inline void handle_unknown_tcp_connection(void *ctx, call_protoc
         if (req) {
             __builtin_memset(req, 0, sizeof(*req));
             req->is_server = is_server;
-            req->req_len = bytes_len;
+            req->mongo_legacy =
+                !is_server &&
+                (args->mongo_legacy || mongo_legacy_request(args->small_buf, args->bytes_len));
+            req->req_len = args->full_len;
             bpf_clamp_umax(bytes_len, k_tcp_max_len);
             req->flags = k_event_type_tcp_request;
             req->conn_info = pid_conn->conn;
             fixup_connection_info(&req->conn_info, direction, orig_dport);
             req->ssl = args->ssl;
             req->direction = direction;
-            req->start_monotime_ns = bpf_ktime_get_ns();
+            req->start_monotime_ns =
+                args->tcp_send_start ? args->tcp_send_start : bpf_ktime_get_ns();
             req->end_monotime_ns = 0;
             req->resp_len = 0;
             req->len = bytes_len;
@@ -248,7 +265,9 @@ static __always_inline void handle_unknown_tcp_connection(void *ctx, call_protoc
             req->task_tid = req_task.tid;
             req->protocol_type = protocol_type;
             task_pid(&req->pid);
-            bpf_probe_read(req->buf, bytes_len, u_buf);
+            if (bytes_len > 0) {
+                bpf_probe_read(req->buf, bytes_len, u_buf);
+            }
 
             args->tcp_previous_record_ts = previous_record;
             req->tp.ts = bpf_ktime_get_ns();
@@ -264,6 +283,9 @@ static __always_inline void handle_unknown_tcp_connection(void *ctx, call_protoc
         }
     } else if (existing->direction == direction) {
         tcp_capture_append(existing, args);
+        if (existing->mongo_legacy) {
+            preempt_guarded_tail_call_static(ctx, &jump_table, k_tail_mongo_request);
+        }
     } else {
         tcp_capture_response(existing, args);
     }
@@ -298,8 +320,6 @@ int GUARDED_PROG(obi_protocol_tcp, void *, ctx) {
 // k_tail_continue_protocol_tcp
 SEC("kprobe/tcp")
 int GUARDED_PROG(obi_continue_protocol_tcp, void *, ctx) {
-    (void)ctx;
-
     call_protocol_args_t *args = protocol_args();
     if (!args) {
         return 0;
@@ -317,6 +337,32 @@ int GUARDED_PROG(obi_continue_protocol_tcp, void *, ctx) {
 
     tcp_capture_first(req, args);
     bpf_map_update_elem(&ongoing_tcp_req, &args->pid_conn, req, BPF_ANY);
+    if (req->mongo_legacy) {
+        preempt_guarded_tail_call_static(ctx, &jump_table, k_tail_mongo_request);
+    }
 
+    return 0;
+}
+
+// Publish legacy socket operations so userspace can assemble and correlate frames.
+// Keep emission apart from TCP setup to bound verifier state exploration.
+SEC("kprobe/mongo_request")
+int GUARDED_PROG(obi_mongo_request, void *, ctx) {
+    (void)ctx;
+    call_protocol_args_t *args = protocol_args();
+    if (!args) {
+        return 0;
+    }
+
+    tcp_req_t *req = bpf_map_lookup_elem(&ongoing_tcp_req, &args->pid_conn);
+    if (!req || !req->mongo_legacy || req->flags != k_event_type_tcp_multiplex ||
+        req->end_monotime_ns) {
+        return 0;
+    }
+
+    req->end_monotime_ns = bpf_ktime_get_ns();
+    req->resp_len = 0;
+    emit_tcp_request(req, 0);
+    cleanup_trace_info(req, &args->pid_conn);
     return 0;
 }

@@ -446,17 +446,7 @@ func (i *instrumenter) kprobes(p KprobesTracer) error {
 }
 
 func (i *instrumenter) kprobe(funcName string, programs ebpfcommon.ProbeDesc) error {
-	if programs.Start != nil {
-		kp, err := attachKprobe(funcName, programs.Start)
-		if err != nil {
-			if i.metrics != nil {
-				i.metrics.InstrumentationError(i.processName, imetrics.InstrumentationErrorAttachingKprobe)
-			}
-			return fmt.Errorf("setting kprobe: %w", err)
-		}
-		i.closables = append(i.closables, kp)
-	}
-
+	var retprobe io.Closer
 	if programs.End != nil {
 		kp, err := attachKretprobe(funcName, programs.End)
 		if err != nil {
@@ -465,7 +455,24 @@ func (i *instrumenter) kprobe(funcName string, programs ebpfcommon.ProbeDesc) er
 			}
 			return fmt.Errorf("setting kretprobe: %w", err)
 		}
+		retprobe = kp
+	}
+
+	if programs.Start != nil {
+		kp, err := attachKprobe(funcName, programs.Start)
+		if err != nil {
+			if retprobe != nil {
+				_ = retprobe.Close()
+			}
+			if i.metrics != nil {
+				i.metrics.InstrumentationError(i.processName, imetrics.InstrumentationErrorAttachingKprobe)
+			}
+			return fmt.Errorf("setting kprobe: %w", err)
+		}
 		i.closables = append(i.closables, kp)
+	}
+	if retprobe != nil {
+		i.closables = append(i.closables, retprobe)
 	}
 
 	return nil

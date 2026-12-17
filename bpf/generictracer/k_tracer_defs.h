@@ -47,11 +47,12 @@ static __always_inline call_protocol_args_t *make_protocol_args(const pid_connec
                                                                 const protocol_selector_t protocols,
                                                                 void *u_buf,
                                                                 int bytes_len,
+                                                                u32 full_len,
                                                                 u8 ssl,
                                                                 u8 direction,
                                                                 u16 orig_dport,
                                                                 struct sock *sk) {
-    if (bytes_len <= 0) {
+    if (bytes_len < 0 || full_len == 0) {
         return 0;
     }
 
@@ -62,6 +63,8 @@ static __always_inline call_protocol_args_t *make_protocol_args(const pid_connec
 
     args->ssl = ssl;
     args->bytes_len = bytes_len;
+    args->full_len = full_len;
+    args->tcp_send_start = 0;
     args->direction = direction;
     args->orig_dport = orig_dport;
     args->sock_ptr = (u64)sk;
@@ -76,12 +79,15 @@ static __always_inline call_protocol_args_t *make_protocol_args(const pid_connec
     __builtin_memset(args->small_buf, 0, sizeof(args->small_buf));
     u32 small_buf_len = (u32)bytes_len;
     bpf_clamp_umax(small_buf_len, sizeof(args->small_buf));
-    bpf_probe_read(args->small_buf, small_buf_len, (void *)args->u_buf);
+    if (small_buf_len) {
+        bpf_probe_read(args->small_buf, small_buf_len, (void *)args->u_buf);
+    }
 
     return args;
 }
 
-// user_buf is the user buffer that u_buf holds a truncated copy of, or NULL.
+// user_len is the full operation length, even when a scatter/gather receive
+// has no contiguous user_buf behind the captured prefix in u_buf.
 static __always_inline void handle_user_buf_with_connection(void *ctx,
                                                             pid_connection_info_t *pid_conn,
                                                             void *u_buf,
@@ -92,11 +98,15 @@ static __always_inline void handle_user_buf_with_connection(void *ctx,
                                                             u8 direction,
                                                             u16 orig_dport,
                                                             struct sock *sk) {
+    if (bytes_len <= 0) {
+        return;
+    }
     call_protocol_args_t *args = make_protocol_args(pid_conn,
                                                     k_lw_thread_none,
                                                     k_protocol_selector_all,
                                                     u_buf,
                                                     bytes_len,
+                                                    max(user_len, (u32)bytes_len),
                                                     ssl,
                                                     direction,
                                                     orig_dport,
@@ -135,7 +145,7 @@ static __always_inline void handle_light_weight_thread_buf(void *ctx,
                                                            u8 direction,
                                                            u16 orig_dport) {
     call_protocol_args_t *args = make_protocol_args(
-        pid_conn, lw_thread, protocols, u_buf, bytes_len, ssl, direction, orig_dport, 0);
+        pid_conn, lw_thread, protocols, u_buf, bytes_len, bytes_len, ssl, direction, orig_dport, 0);
     if (!args) {
         return;
     }

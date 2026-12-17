@@ -149,6 +149,60 @@ func testREDMetricsPythonMongoOnly(t *testing.T) {
 	}
 }
 
+func testREDMetricsPythonMongoLegacy(t *testing.T) {
+	testCase := TestCase{
+		Route: "http://localhost:8381", Subpath: "mongo-legacy", Comm: "main", Namespace: "integration-test",
+	}
+	for _, tc := range []struct{ operation, collection string }{
+		{"find", "legacyitems"},
+		{"getMore", "legacyitems"},
+		{"count", "legacyitems"},
+		{"count", "querywrappeditems"},
+		{"find", "largesenditems"},
+		{"find", "aftersenditems"},
+		{"find", "splitheaderitems"},
+		{"find", "aftersplititems"},
+		{"find", "shortsenditems"},
+		{"find", "afterretryitems"},
+	} {
+		span := TestCaseSpan{
+			Name: tc.operation + " " + tc.collection,
+			Attributes: []attribute.KeyValue{
+				attribute.String("db.system.name", "mongodb"),
+				attribute.String("db.operation.name", tc.operation),
+				attribute.String("span.kind", "client"),
+				attribute.Int("server.port", 27017),
+			},
+		}
+		span.Attributes = append(span.Attributes,
+			attribute.String("db.namespace", "legacydb"),
+			attribute.String("db.collection.name", tc.collection))
+		testCase.Spans = append(testCase.Spans, span)
+	}
+	testCase.Spans = append(testCase.Spans, TestCaseSpan{
+		Name: "aggregate admin",
+		Attributes: []attribute.KeyValue{
+			attribute.String("db.system.name", "mongodb"),
+			attribute.String("db.operation.name", "aggregate"),
+			attribute.String("db.namespace", "admin"),
+			attribute.String("span.kind", "client"),
+			attribute.Int("server.port", 27017),
+		},
+	})
+	testCase.Spans = append(testCase.Spans, TestCaseSpan{
+		Name: "getLastError legacydb",
+		Attributes: []attribute.KeyValue{
+			attribute.String("db.system.name", "mongodb"),
+			attribute.String("db.operation.name", "getLastError"),
+			attribute.String("db.namespace", "legacydb"),
+			attribute.String("span.kind", "client"),
+			attribute.Int("server.port", 27017),
+		},
+	})
+	waitForMongoTestComponents(t, testCase.Route, "/"+testCase.Subpath)
+	testREDMetricsForPythonMongoLibrary(t, testCase)
+}
+
 func waitForMongoTestComponents(t *testing.T, url string, subpath string) {
 	pq := promtest.Client{HostPort: prometheusHostPort}
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {

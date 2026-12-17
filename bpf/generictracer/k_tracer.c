@@ -44,6 +44,7 @@
 #include <generictracer/protocol_postgres.h>
 #include <generictracer/protocol_mssql.h>
 #include <generictracer/protocol_tcp.h>
+#include <generictracer/tcp_send.h>
 #include <generictracer/ssl_defs.h>
 #include <generictracer/tls_prefix.h>
 
@@ -505,6 +506,8 @@ int BPF_KPROBE_GUARDED(obi_kprobe_tcp_sendmsg, struct sock *sk, struct msghdr *m
 
     bpf_dbg_printk("=== kprobe/tcp_sendmsg id=%d, sock=%llx, size=%d ===", id, sk, size);
 
+    bpf_map_delete_elem(&pending_tcp_sends, &id);
+
     send_args_t s_args = {.size = size, .buffer_read = 0, .sock_ptr = (u64)sk};
 
     if (parse_sock_info(sk, &s_args.p_conn.conn)) {
@@ -617,6 +620,15 @@ int BPF_KPROBE_GUARDED(obi_kprobe_tcp_sendmsg, struct sock *sk, struct msghdr *m
                     }
 
                     if (!ssl) {
+                        if (tcp_send_needs_completion(&s_args.p_conn, buf, size)) {
+                            const u64 sock_p = (u64)sk;
+                            bpf_map_delete_elem(&active_send_args, &id);
+                            bpf_map_delete_elem(&active_send_sock_args, &sock_p);
+                            tcp_stage_send(id, &s_args, buf, size, bpf_ktime_get_ns());
+                            bpf_map_delete_elem(&msg_buffers, &e_key);
+                            return 0;
+                        }
+
                         s_args.buffer_read = 1;
 
                         const u64 sock_p = (u64)sk;
@@ -625,8 +637,16 @@ int BPF_KPROBE_GUARDED(obi_kprobe_tcp_sendmsg, struct sock *sk, struct msghdr *m
 
                         bpf_map_delete_elem(&msg_buffers, &e_key);
                         // Logically last for !ssl.
-                        handle_buf_with_connection(
-                            ctx, &s_args.p_conn, buf, size, NO_SSL, TCP_SEND, orig_dport, sk);
+                        handle_user_buf_with_connection(ctx,
+                                                        &s_args.p_conn,
+                                                        buf,
+                                                        size,
+                                                        NULL,
+                                                        s_args.size,
+                                                        NO_SSL,
+                                                        TCP_SEND,
+                                                        orig_dport,
+                                                        sk);
                     }
                 }
                 bpf_map_delete_elem(&msg_buffers, &e_key);
@@ -646,8 +666,60 @@ int BPF_KPROBE_GUARDED(obi_kprobe_tcp_sendmsg, struct sock *sk, struct msghdr *m
     return 0;
 }
 
-// This is a backup path kprobe in case tcp_sendmsg doesn't fire, which
-// happens on certain kernels if sk_msg is attached.
+SEC("kprobe/tcp_bpf_sendmsg")
+int BPF_KPROBE_GUARDED(obi_kprobe_tcp_bpf_sendmsg,
+                       struct sock *sk,
+                       struct msghdr *msg,
+                       size_t size) {
+    (void)ctx;
+    const u64 id = bpf_get_current_pid_tgid();
+    if (!valid_pid(id)) {
+        return 0;
+    }
+    bpf_map_delete_elem(&pending_tcp_sends, &id);
+    bpf_map_delete_elem(&active_tcp_bpf_sends, &id);
+
+    send_args_t s_args = {.size = size, .sock_ptr = (u64)sk};
+    if (!parse_sock_info(sk, &s_args.p_conn.conn)) {
+        return 0;
+    }
+    const u16 orig_dport = s_args.p_conn.conn.d_port;
+    sort_connection_info(&s_args.p_conn.conn);
+    s_args.p_conn.pid = pid_from_pid_tgid(id);
+    s_args.orig_dport = orig_dport;
+    connect_ssl_to_connection(id, &s_args.p_conn, TCP_SEND, orig_dport);
+    if (is_ssl_connection(&s_args.p_conn)) {
+        return 0;
+    }
+
+    const u64 observed = bpf_ktime_get_ns();
+    bpf_map_update_elem(&active_tcp_bpf_sends, &id, &observed, BPF_ANY);
+
+    unsigned char *buf = iovec_memory();
+    const u32 captured_len = buf ? read_msghdr_buf(msg, buf, size) : 0;
+    if (!captured_len) {
+        // apply_bytes can accept a retry without another sk_msg callback.
+        const tcp_req_t *req = bpf_map_lookup_elem(&ongoing_tcp_req, &s_args.p_conn);
+        if (req && req->mongo_legacy && req->ssl == NO_SSL) {
+            tcp_stage_send(id, &s_args, NULL, 0, observed);
+        }
+        return 0;
+    }
+    if (!tcp_send_needs_completion(&s_args.p_conn, buf, captured_len)) {
+        return 0;
+    }
+
+    cp_support_established(&s_args.p_conn);
+    setup_connection_to_pid_mapping(id, &s_args.p_conn, orig_dport);
+    const u64 sock_p = (u64)sk;
+    bpf_map_delete_elem(&active_send_args, &id);
+    bpf_map_delete_elem(&active_send_sock_args, &sock_p);
+    tcp_stage_send(id, &s_args, buf, captured_len, observed);
+    return 0;
+}
+
+// Sockets with sk_msg can bypass tcp_sendmsg. Stage readable backup data when
+// tcp_bpf_sendmsg will complete it; otherwise publish here without a return probe.
 SEC("kprobe/tcp_rate_check_app_limited")
 int BPF_KPROBE_GUARDED(obi_kprobe_tcp_rate_check_app_limited, struct sock *sk) {
     const u64 id = bpf_get_current_pid_tgid();
@@ -657,6 +729,11 @@ int BPF_KPROBE_GUARDED(obi_kprobe_tcp_rate_check_app_limited, struct sock *sk) {
     }
 
     bpf_dbg_printk("=== kprobe/tcp_rate_check_app_limited(sendmsg) id=%d, sock=%llx ===", id, sk);
+
+    const tcp_send_snapshot_t *pending = bpf_map_lookup_elem(&pending_tcp_sends, &id);
+    if (pending && pending->captured_len) {
+        return 0;
+    }
 
     send_args_t s_args = {
         .buffer_read = 0,
@@ -704,6 +781,7 @@ int BPF_KPROBE_GUARDED(obi_kprobe_tcp_rate_check_app_limited, struct sock *sk) {
                 // handle_buf_with_connection logic and then mark it as seen by making
                 // m_buf->pos be the size of the buffer.
                 if (!m_buf->pos) {
+                    const u32 full_len = m_buf->full_len;
                     const u16 size = use_fallback
                                          ? min(m_buf->real_size, (u16)k_kprobes_http2_buf_size)
                                          : m_buf->real_size;
@@ -717,6 +795,15 @@ int BPF_KPROBE_GUARDED(obi_kprobe_tcp_rate_check_app_limited, struct sock *sk) {
                     }
 
                     if (!ssl) {
+                        if (tcp_stage_bpf_send(id, &s_args, buf, size)) {
+                            const u64 sock_p = (u64)sk;
+                            bpf_map_delete_elem(&active_send_args, &id);
+                            bpf_map_delete_elem(&active_send_sock_args, &sock_p);
+                            bpf_map_delete_elem(&msg_buffers, &e_key);
+                            return 0;
+                        }
+
+                        bpf_map_delete_elem(&pending_tcp_sends, &id);
                         s_args.buffer_read = 1;
                         s_args.size = size;
                         bpf_dbg_printk("msg_buffer: size=%d, buf=[%s]", size, buf);
@@ -726,8 +813,16 @@ int BPF_KPROBE_GUARDED(obi_kprobe_tcp_rate_check_app_limited, struct sock *sk) {
 
                         bpf_map_delete_elem(&msg_buffers, &e_key);
                         // Logically last for !ssl.
-                        handle_buf_with_connection(
-                            ctx, &s_args.p_conn, buf, size, NO_SSL, TCP_SEND, orig_dport, sk);
+                        handle_user_buf_with_connection(ctx,
+                                                        &s_args.p_conn,
+                                                        buf,
+                                                        size,
+                                                        NULL,
+                                                        full_len,
+                                                        NO_SSL,
+                                                        TCP_SEND,
+                                                        orig_dport,
+                                                        sk);
                     }
                 }
                 bpf_map_delete_elem(&msg_buffers, &e_key);
@@ -735,11 +830,53 @@ int BPF_KPROBE_GUARDED(obi_kprobe_tcp_rate_check_app_limited, struct sock *sk) {
         }
 
         if (ssl) {
+            bpf_map_delete_elem(&pending_tcp_sends, &id);
             tcp_send_ssl_check(id, (void *)(*ssl), &s_args.p_conn, orig_dport);
             bpf_map_delete_elem(&active_send_args, &id);
         }
     }
 
+    return 0;
+}
+
+static __always_inline bool tcp_finish_pending_send(void *ctx, u64 id, int sent_len) {
+    tcp_send_snapshot_t *completed = tcp_complete_send(id, sent_len);
+    if (completed) {
+        if (!completed->captured_len) {
+            const tcp_req_t *req = bpf_map_lookup_elem(&ongoing_tcp_req, &completed->info);
+            if (!req || !req->mongo_legacy || req->ssl != NO_SSL) {
+                return true;
+            }
+        }
+        call_protocol_args_t *args = make_protocol_args(&completed->info,
+                                                        k_lw_thread_none,
+                                                        k_protocol_selector_all,
+                                                        completed->buf,
+                                                        completed->captured_len,
+                                                        completed->sent_len,
+                                                        NO_SSL,
+                                                        TCP_SEND,
+                                                        completed->orig_dport,
+                                                        (struct sock *)completed->sock_ptr);
+        if (args) {
+            args->tcp_send_start = completed->observed;
+            preempt_guarded_tail_call(ctx, &jump_table, k_tail_handle_buf_with_args);
+        }
+        return true;
+    }
+
+    return false;
+}
+
+SEC("kretprobe/tcp_bpf_sendmsg")
+int BPF_KRETPROBE_GUARDED(obi_kretprobe_tcp_bpf_sendmsg, int sent_len) {
+    const u64 id = bpf_get_current_pid_tgid();
+    bpf_map_delete_elem(&active_tcp_bpf_sends, &id);
+    if (valid_pid(id)) {
+        tcp_finish_pending_send(ctx, id, sent_len);
+    } else {
+        bpf_map_delete_elem(&pending_tcp_sends, &id);
+    }
     return 0;
 }
 
@@ -752,10 +889,15 @@ int BPF_KRETPROBE_GUARDED(obi_kretprobe_tcp_sendmsg, int sent_len) {
     const u64 id = bpf_get_current_pid_tgid();
 
     if (!valid_pid(id)) {
+        bpf_map_delete_elem(&pending_tcp_sends, &id);
         return 0;
     }
 
     bpf_dbg_printk("=== kretprobe/tcp_sendmsg id=%d, sent_len=%d ===", id, sent_len);
+
+    if (tcp_finish_pending_send(ctx, id, sent_len)) {
+        return 0;
+    }
 
     send_args_t *s_args = bpf_map_lookup_elem(&active_send_args, &id);
     if (s_args) {
@@ -1214,11 +1356,18 @@ static __always_inline int return_recvmsg(void *ctx, struct sock *in_sock, u64 i
         return 0;
     }
 
-    // We want the full response (or most of it) to be able to parse HTTP headers/body.
-    // Avoid processing 0 or 1 byte packets (eg. AWS api's response to PUT requests) as
-    // they would end the request tracking prematurely.
-    if (copied_len <= 1) {
-        return 0;
+    // HTTP can use one-byte notifications that would end tracking prematurely.
+    // Established MongoDB streams need every byte to keep their frame boundaries.
+    if (copied_len == 1) {
+        if (!parse_sock_info((struct sock *)sock_ptr, &info.conn)) {
+            return 0;
+        }
+        sort_connection_info(&info.conn);
+        info.pid = pid_from_pid_tgid(id);
+        const tcp_req_t *req = bpf_map_lookup_elem(&ongoing_tcp_req, &info);
+        if (!req || !req->mongo_legacy) {
+            return 0;
+        }
     }
 
     unsigned char *buf = 0;
@@ -1620,6 +1769,7 @@ int GUARDED_PROG(obi_tp_sched_process_exit, void *, ctx) {
     const u64 pid_tgid = bpf_get_current_pid_tgid();
     bpf_map_delete_elem(&node_manual_ctx_shadow, &pid_tgid);
     bpf_map_delete_elem(&rust_threads, &pid_tgid);
+    bpf_map_delete_elem(&pending_tcp_sends, &pid_tgid);
     // not obi_ctx__del(): the manual span override writes the entry even when
     // trace context population is off
     bpf_map_delete_elem(&traces_ctx_v1, &pid_tgid);

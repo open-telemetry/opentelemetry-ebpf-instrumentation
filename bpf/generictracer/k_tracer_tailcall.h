@@ -29,6 +29,7 @@
     /* TCP */                                                                                      \
     entry(k_tail_protocol_tcp, obi_protocol_tcp, void *)                                           \
     entry(k_tail_continue_protocol_tcp, obi_continue_protocol_tcp, void *)                         \
+    entry(k_tail_mongo_request, obi_mongo_request, void *)                                         \
     /* Generic */                                                                                  \
     entry(k_tail_handle_buf_with_args, obi_handle_buf_with_args, void *)                           \
     /* HTTP/2 + gRPC */                                                                            \

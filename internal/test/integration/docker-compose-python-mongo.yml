@@ -26,6 +26,7 @@ services:
     volumes:
       - ./configs/:/configs
       - ./system/sys/kernel/security:/sys/kernel/security
+      - /sys/fs/cgroup:/sys/fs/cgroup:ro
       - ../../../testoutput:/coverage
       - ../../../testoutput/run-python:/var/run/obi
     image: hatest-obi
@@ -53,6 +54,7 @@ services:
       OTEL_EBPF_METRICS_INSTRUMENTATIONS: "mongo"
       OTEL_EBPF_METRICS_FEATURES: "application"
       OTEL_EBPF_PROTOCOL_DEBUG_PRINT: "true"
+      OTEL_EBPF_BPF_CONTEXT_PROPAGATION: "${OTEL_EBPF_BPF_CONTEXT_PROPAGATION:-disabled}"
     depends_on:
       testserver:
         condition: service_started
