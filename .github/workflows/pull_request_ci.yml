@@ -38,6 +38,13 @@ jobs:
           filters: .github/pr-ci-paths.yml
           predicate-quantifier: some-with-excludes
 
+  compatibility:
+    name: Compatibility
+    uses: $/.github/workflows/compatibility.yml
+    with:
+      ref: ${{ github.sha }}
+      target_ref: ${{ format('{0}^1', github.sha) }}
+
   checks:
     name: PR checks
     needs: select
@@ -197,6 +204,7 @@ jobs:
     # Coverage reporting is deliberately excluded from the merge gate.
     needs:
       - select
+      - compatibility
       - checks
       - lint
       - unit

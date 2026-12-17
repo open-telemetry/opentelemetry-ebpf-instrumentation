@@ -10,7 +10,7 @@ module.exports = function requiredChecks(needs) {
     typeof name !== 'string' || (name !== 'all' && !Object.hasOwn(needs, name)))) {
     throw new Error('Invalid required workflow selection');
   }
-  const required = new Set(['select', 'security', ...selected]);
+  const required = new Set(['select', 'security', 'compatibility', ...selected]);
   const failures = [];
   for (const name of required) {
     if (name !== 'all' && !Object.hasOwn(needs, name)) {

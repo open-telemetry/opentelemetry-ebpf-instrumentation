@@ -1,8 +1,6 @@
 name: Compatibility
 
 on:
-  pull_request:
-    branches: [main]
   push:
     branches: [main]
   workflow_call:
@@ -20,7 +18,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: compatibility-${{ github.head_ref || inputs.ref || github.ref }}
+  group: compatibility-${{ github.head_ref || inputs.ref || github.ref }}-${{ github.event_name == 'pull_request' && github.run_id || 'standalone' }}
   cancel-in-progress: true
 
 env:
