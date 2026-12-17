@@ -17,18 +17,22 @@ import (
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/features"
 	"github.com/cilium/ebpf/link"
+
 	ebpfconvenience "go.opentelemetry.io/obi/pkg/internal/ebpf/convenience"
 )
 
 // We separate the fentry/fexit tracing programs by adding this suffix
 const tracingSuffix = "_tracing"
 
-// The k_func.h macro makes two wrappers around the same probe, e.g.
+var haveProgramType = features.HaveProgramType
+
+// ExtractTrampolineTemplates separates unbound fentry and fexit wrappers from
+// their matching kprobes. The k_func.h macro makes two wrappers per probe, e.g.
 //
 //	tcp_recvmsg          > kprobe wrapper
 //	tcp_recvmsg_tracing  > fentry/fexit wrapper
 //
-// Conceptually, the transformation that chooseTracingProgram makes is:
+// Conceptually, the transformation that ExtractTrampolineTemplates makes is:
 // Before:
 //
 //	spec.Programs["tcp_recvmsg"]         = kprobe fallback
@@ -39,11 +43,11 @@ const tracingSuffix = "_tracing"
 //	spec.Programs["tcp_recvmsg"] = kprobe fallback
 //	templates["tcp_recvmsg"]     = fentry template
 //
-// chooseTracingProgram does not decide whether fentry works on the
+// ExtractTrampolineTemplates does not decide whether fentry works on the
 // current kernel or not. It just separates and identifies the preferred
 // implementation so attachment code can attempt it later and fall back to the
 // kprobe if necessary.
-func chooseTracingProgram(spec *ebpf.CollectionSpec) map[string]*ebpf.ProgramSpec {
+func ExtractTrampolineTemplates(spec *ebpf.CollectionSpec) map[string]*ebpf.ProgramSpec {
 	templates := map[string]*ebpf.ProgramSpec{}
 
 	for name, prog := range spec.Programs {
@@ -75,7 +79,7 @@ func (t *Trampolines) Close() {
 }
 
 func (t *Trampolines) LoadAndAssign(spec *ebpf.CollectionSpec, objects any, opts *ebpf.CollectionOptions) error {
-	templates := chooseTracingProgram(spec)
+	templates := ExtractTrampolineTemplates(spec)
 
 	if len(templates) == 0 {
 		return ebpfconvenience.LoadAndAssign(spec, objects, opts)
@@ -94,7 +98,7 @@ func (t *Trampolines) LoadAndAssign(spec *ebpf.CollectionSpec, objects any, opts
 		t.probes = map[*ebpf.Program]func(string) (io.Closer, error){}
 	}
 
-	unsupported := errors.Is(features.HaveProgramType(ebpf.Tracing), ebpf.ErrNotSupported)
+	unsupported := errors.Is(haveProgramType(ebpf.Tracing), ebpf.ErrNotSupported)
 
 	for name := range templates {
 		prog := coll.Programs[name]
@@ -248,7 +252,6 @@ func attachTracing(attachmentBundle *ebpf.CollectionSpec, root string, bMaps map
 		Program:    coll.Programs[root],
 		AttachType: prog.AttachType,
 	})
-
 	if err != nil {
 		return nil, err
 	}
