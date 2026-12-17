@@ -91,9 +91,11 @@ build:
 
 integration:
   - ".github/workflows/pull_request_integration_tests.yml"
+  - ".github/workflows/weaver_coverage_combined.yml"
   - ".github/actions/free-disk/**"
   - ".github/actions/build-java-agent/**"
   - "javaagent.Dockerfile*"
+  - "dependencies.Dockerfile"
   - ".dockerignore"
   - "**/*.go"
   - "go.mod"
@@ -109,9 +111,11 @@ integration:
 
 k8s:
   - ".github/workflows/pull_request_k8s_integration_tests.yml"
+  - ".github/workflows/weaver_coverage_combined.yml"
   - ".github/actions/free-disk/**"
   - ".github/actions/build-java-agent/**"
   - "javaagent.Dockerfile*"
+  - "dependencies.Dockerfile"
   - ".dockerignore"
   - "**/*.go"
   - "go.mod"
@@ -127,9 +131,11 @@ k8s:
 
 oats:
   - ".github/workflows/pull_request_oats_test.yml"
+  - ".github/workflows/weaver_coverage_combined.yml"
   - ".github/actions/free-disk/**"
   - ".github/actions/build-java-agent/**"
   - "javaagent.Dockerfile*"
+  - "dependencies.Dockerfile"
   - ".dockerignore"
   - "**/*.go"
   - "go.mod"

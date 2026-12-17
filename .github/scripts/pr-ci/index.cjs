@@ -11,6 +11,9 @@ module.exports = function requiredChecks(needs) {
     throw new Error('Invalid required workflow selection');
   }
   const required = new Set(['select', 'security', ...selected]);
+  if (required.has('all') || ['integration', 'k8s', 'oats'].some(name => required.has(name))) {
+    required.add('weaver-coverage');
+  }
   const failures = [];
   for (const name of required) {
     if (name !== 'all' && !Object.hasOwn(needs, name)) {
