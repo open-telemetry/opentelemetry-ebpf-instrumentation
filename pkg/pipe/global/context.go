@@ -85,6 +85,8 @@ type ContextInfo struct {
 	// to connect your own stat exporters outside the OBI code base. If left unset, OBI will
 	// create its own private queue.
 	// This is useful when OBI runs in vendored mode
+	// TCP IO deltas larger than uint32 arrive as multiple records with the same
+	// connection metadata; their byte counts sum to the complete delta.
 	OverrideStatsExportQueue *msg.Queue[[]*statsebpf.Stat]
 
 	// ExtraResourceAttributes allows extending (or overriding) the reported resource attributes in the traces exporters

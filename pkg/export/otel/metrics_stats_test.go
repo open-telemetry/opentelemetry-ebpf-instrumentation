@@ -13,6 +13,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/instrumentation"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 
+	"go.opentelemetry.io/obi/internal/test/collector"
 	"go.opentelemetry.io/obi/pkg/export"
 	"go.opentelemetry.io/obi/pkg/export/attributes"
 	otelmetric "go.opentelemetry.io/obi/pkg/export/otel/metric"
@@ -112,4 +113,28 @@ func startLimitedStatExporter(t *testing.T) (*statMetricsExporter, *msg.Queue[[]
 	require.NoError(t, err)
 	go me.Do(t.Context())
 	return me, input
+}
+
+func TestStatMetricsExporterPreservesLargeByteDelta(t *testing.T) {
+	records := make(chan collector.MetricRecord, 10)
+	cfg := shutdownTestConfig(records, 10)
+	input := msg.NewQueue[[]*ebpf.Stat](msg.ChannelBufferLen(3))
+	run, err := StatMetricsExporterProvider(
+		&global.ContextInfo{OTELMetricsExporter: &otelcfg.MetricsExporterInstancer{Cfg: cfg}},
+		&StatMetricsConfig{
+			Metrics:     cfg,
+			SelectorCfg: &attributes.SelectorConfig{},
+			CommonCfg:   &perapp.GlobalMetricsConfig{Features: export.FeatureStatsTCPIo},
+		}, input,
+	)(t.Context())
+	require.NoError(t, err)
+	runUntilInputCloses(t, run, func() {
+		for stat := range ebpf.LegacyStats(&ebpf.Record{Type: ebpf.StatTypeTCPIo, TCPIo: &ebpf.TCPIo64{Bytes: 5 << 30}}) {
+			input.SendCtx(t.Context(), []*ebpf.Stat{stat})
+		}
+		input.Close()
+	})
+	got := readMetricsByName(t, records, time.Second, attributes.StatTCPIo.OTEL)
+	require.Len(t, got, 1)
+	assert.Equal(t, int64(5<<30), got[0].IntVal)
 }

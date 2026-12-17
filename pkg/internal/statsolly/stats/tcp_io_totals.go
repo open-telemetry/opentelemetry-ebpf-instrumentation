@@ -102,7 +102,7 @@ func (t *TCPIoTotals) closeDelta(key tcpIoKey, total uint64) uint64 {
 // sweep reads every socket's running totals and returns a stat for each direction that grew.
 // The read takes many syscalls and runs without the lock, so close events are parsed meanwhile.
 // Only one sweep may run at a time.
-func (t *TCPIoTotals) sweep(read func() (tcpIoSnapshot, error)) ([]*ebpf.Stat, error) {
+func (t *TCPIoTotals) sweep(read func() (tcpIoSnapshot, error)) ([]*ebpf.Record, error) {
 	t.beginRead()
 	snapshot, err := read()
 
@@ -115,7 +115,7 @@ func (t *TCPIoTotals) sweep(read func() (tcpIoSnapshot, error)) ([]*ebpf.Stat, e
 	}
 
 	current := make(map[tcpIoKey]tcpIoExported, len(t.exported))
-	var stats []*ebpf.Stat
+	var stats []*ebpf.Record
 	for i := range snapshot.entries {
 		entry := &snapshot.entries[i]
 		stats = t.sweepDirection(current, stats, entry, uint8(ebpf.CodeDirectionTransmit), entry.accum.TransmitBytes)
@@ -156,8 +156,8 @@ func (t *TCPIoTotals) endRead() {
 }
 
 func (t *TCPIoTotals) sweepDirection(
-	current map[tcpIoKey]tcpIoExported, stats []*ebpf.Stat, entry *tcpIoEntry, direction uint8, total uint64,
-) []*ebpf.Stat {
+	current map[tcpIoKey]tcpIoExported, stats []*ebpf.Record, entry *tcpIoEntry, direction uint8, total uint64,
+) []*ebpf.Record {
 	if total == 0 {
 		return stats
 	}
@@ -174,9 +174,9 @@ func (t *TCPIoTotals) sweepDirection(
 	if total <= last.total {
 		return stats
 	}
-	return append(stats, &ebpf.Stat{
+	return append(stats, &ebpf.Record{
 		Type: ebpf.StatTypeTCPIo,
-		TCPIo: &ebpf.TCPIo{
+		TCPIo: &ebpf.TCPIo64{
 			Direction: direction,
 			Role:      entry.accum.Role,
 			Bytes:     total - last.total,
@@ -330,7 +330,7 @@ func NewTCPIoSweeper(
 
 // Loop marks out as closeable at once when the sweeper is nil, so a queue shared with the
 // ring buffer tracer still closes.
-func (s *TCPIoSweeper) Loop(out *msg.Queue[[]*ebpf.Stat]) swarm.RunFunc {
+func (s *TCPIoSweeper) Loop(out *msg.Queue[[]*ebpf.Record]) swarm.RunFunc {
 	return func(ctx context.Context) {
 		defer out.MarkCloseable()
 		if s == nil {
@@ -366,7 +366,7 @@ func (s *TCPIoSweeper) Loop(out *msg.Queue[[]*ebpf.Stat]) swarm.RunFunc {
 // lastSweep waits until the probes stop adding: the shutdown signal detaches them, and the map
 // stays readable because StatsFetcher.Close detaches the probes only. Each detach waits for an
 // RCU grace period, which can take longer than a drain budget, so the wait has its own deadline.
-func (s *TCPIoSweeper) lastSweep(detachCtx, sendCtx context.Context, out *msg.Queue[[]*ebpf.Stat]) {
+func (s *TCPIoSweeper) lastSweep(detachCtx, sendCtx context.Context, out *msg.Queue[[]*ebpf.Record]) {
 	// no budget to read the map or to send
 	if shutdown.DrainTimeout(s.shutdownTimeout) <= 0 {
 		return
@@ -401,7 +401,7 @@ func (s *TCPIoSweeper) detachWait(drainTimeout time.Duration) time.Duration {
 	return exportBudget - 2*drainTimeout
 }
 
-func (s *TCPIoSweeper) sweepAndSend(ctx context.Context, out *msg.Queue[[]*ebpf.Stat]) {
+func (s *TCPIoSweeper) sweepAndSend(ctx context.Context, out *msg.Queue[[]*ebpf.Record]) {
 	stats, err := s.totals.sweep(func() (tcpIoSnapshot, error) { return s.reader.read(ctx) })
 	if err != nil {
 		if ctx.Err() != nil {

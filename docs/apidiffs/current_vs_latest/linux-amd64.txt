@@ -661,9 +661,7 @@ Compatible changes:
   candidate: const SourceGCE Source = "gce"
 
 Incompatible changes:
-- go.opentelemetry.io/obi/pkg/internal/statsolly/ebpf: TCPIo.Bytes: changed from uint32 to uint64
-  released: field Bytes uint32
-  candidate: field Bytes uint64
+  none
 
 Unresolved changes:
 - go.opentelemetry.io/obi/pkg/export: FeatureAll: value changed from 18446744073709551615 to 18446744073709158399

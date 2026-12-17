@@ -6,6 +6,7 @@ package stats
 import (
 	"encoding/binary"
 	"errors"
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -75,14 +76,14 @@ func TestSweepExportsBothDirectionsWithTheirAttributes(t *testing.T) {
 	got := sweepEntries(t, totals, entry)
 
 	require.Len(t, got, 2)
-	assert.Equal(t, &ebpf.Stat{
+	assert.Equal(t, &ebpf.Record{
 		Type:        ebpf.StatTypeTCPIo,
-		TCPIo:       &ebpf.TCPIo{Direction: testTransmit, Role: uint8(ebpf.CodeRoleClient), Bytes: 300},
+		TCPIo:       &ebpf.TCPIo64{Direction: testTransmit, Role: uint8(ebpf.CodeRoleClient), Bytes: 300},
 		CommonAttrs: withProcess(commonAttrs(entry.accum.Conn)),
 	}, got[0])
-	assert.Equal(t, &ebpf.Stat{
+	assert.Equal(t, &ebpf.Record{
 		Type:        ebpf.StatTypeTCPIo,
-		TCPIo:       &ebpf.TCPIo{Direction: testReceive, Role: uint8(ebpf.CodeRoleClient), Bytes: 600},
+		TCPIo:       &ebpf.TCPIo64{Direction: testReceive, Role: uint8(ebpf.CodeRoleClient), Bytes: 600},
 		CommonAttrs: withProcess(commonAttrs(entry.accum.Conn)),
 	}, got[1])
 }
@@ -97,6 +98,30 @@ func TestSweepExportsOnlyTheGrowth(t *testing.T) {
 	assert.Equal(t, uint64(150), got[0].TCPIo.Bytes)
 
 	assert.Empty(t, sweepEntries(t, totals, ioEntry(testStartNs, 450, 600)))
+}
+
+func TestSweepKeepsLargeDeltasInSingleRecords(t *testing.T) {
+	for _, bytes := range []uint64{math.MaxUint32 + 1, 5 << 30, math.MaxUint64} {
+		totals := NewTCPIoTotals()
+		got := sweepEntries(t, totals, ioEntry(testStartNs, bytes, bytes))
+		require.Len(t, got, 2)
+		assert.Equal(t, bytes, got[0].TCPIo.Bytes)
+		assert.Equal(t, bytes, got[1].TCPIo.Bytes)
+		assert.Empty(t, sweepEntries(t, totals, ioEntry(testStartNs, bytes, bytes)))
+		assert.Zero(t, totals.closeDelta(ioKey(testTransmit), bytes))
+		assert.Zero(t, totals.closeDelta(ioKey(testReceive), bytes))
+	}
+}
+
+func TestCloseKeepsFullWidthDeltaInSingleRecord(t *testing.T) {
+	for _, bytes := range []uint64{math.MaxUint32 + 1, 5 << 30, math.MaxUint64} {
+		raw := newWireStat(ebpf.StatTypeTCPIo, wireSizeTCPIo, wireTCPIoConnOffset, ebpf.Conn{})
+		binary.NativeEndian.PutUint64(raw[wireTCPIoBytesOffset:], bytes)
+		stat, ignore, err := parseStat(NewTCPIoTotals(), &ringbuf.Record{RawSample: raw})
+		require.NoError(t, err)
+		require.False(t, ignore)
+		assert.Equal(t, bytes, stat.TCPIo.Bytes)
+	}
 }
 
 func TestSweepSkipsDirectionsWithoutBytes(t *testing.T) {
@@ -235,7 +260,7 @@ func TestParseStatIgnoresACloseAlreadyExportedBySweeps(t *testing.T) {
 
 func TestNilSweeperMarksTheQueueCloseable(t *testing.T) {
 	var sweeper *TCPIoSweeper
-	out := msg.NewQueue[[]*ebpf.Stat](msg.ChannelBufferLen(1))
+	out := msg.NewQueue[[]*ebpf.Record](msg.ChannelBufferLen(1))
 	output := out.Subscribe()
 
 	sweeper.Loop(out)(t.Context())
@@ -256,12 +281,12 @@ func ioEntry(startNs, transmit, receive uint64) tcpIoEntry {
 	}}
 }
 
-func sweepEntries(t *testing.T, totals *TCPIoTotals, entries ...tcpIoEntry) []*ebpf.Stat {
+func sweepEntries(t *testing.T, totals *TCPIoTotals, entries ...tcpIoEntry) []*ebpf.Record {
 	t.Helper()
 	return sweepSnapshot(t, totals, tcpIoSnapshot{entries: entries})
 }
 
-func sweepSnapshot(t *testing.T, totals *TCPIoTotals, snapshot tcpIoSnapshot) []*ebpf.Stat {
+func sweepSnapshot(t *testing.T, totals *TCPIoTotals, snapshot tcpIoSnapshot) []*ebpf.Record {
 	t.Helper()
 	got, err := totals.sweep(func() (tcpIoSnapshot, error) { return snapshot, nil })
 	require.NoError(t, err)

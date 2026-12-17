@@ -10,48 +10,67 @@ import (
 	attr "go.opentelemetry.io/obi/pkg/export/attributes/names"
 )
 
-// StatGetters returns the attributes.Getter function that returns the string value of a given
-// attribute name.
-//
-//nolint:cyclop
+// StatGetters provides attribute access for the legacy export record.
 func StatGetters(name attr.Name) (attributes.Getter[*Stat, attribute.KeyValue], bool) {
-	var getter attributes.Getter[*Stat, attribute.KeyValue]
+	getter, ok := statGetters(name, func(io *TCPIo) uint8 { return io.Role }, func(io *TCPIo) uint8 { return io.Direction })
+	return func(s *Stat) attribute.KeyValue { return getter((*statFields[TCPIo])(s)) }, ok
+}
+
+// RecordGetters shares the legacy record's attribute definitions.
+func RecordGetters(name attr.Name) (attributes.Getter[*Record, attribute.KeyValue], bool) {
+	getter, ok := statGetters(name, func(io *TCPIo64) uint8 { return io.Role }, func(io *TCPIo64) uint8 { return io.Direction })
+	return func(s *Record) attribute.KeyValue { return getter((*statFields[TCPIo64])(s)) }, ok
+}
+
+//nolint:cyclop
+func statGetters[IO any](name attr.Name, roleOf, directionOf func(*IO) uint8) (attributes.Getter[*statFields[IO], attribute.KeyValue], bool) {
+	var getter attributes.Getter[*statFields[IO], attribute.KeyValue]
 	switch name {
 	case attr.OBIIP:
-		getter = func(s *Stat) attribute.KeyValue { return attribute.String(string(attr.OBIIP), s.CommonAttrs.OBIIP) }
+		getter = func(s *statFields[IO]) attribute.KeyValue {
+			return attribute.String(string(attr.OBIIP), s.CommonAttrs.OBIIP)
+		}
 	case attr.SrcAddress:
-		getter = func(s *Stat) attribute.KeyValue {
+		getter = func(s *statFields[IO]) attribute.KeyValue {
 			return attribute.String(string(attr.SrcAddress), s.CommonAttrs.SrcAddr.IP().String())
 		}
 	case attr.DstAddress:
-		getter = func(s *Stat) attribute.KeyValue {
+		getter = func(s *statFields[IO]) attribute.KeyValue {
 			return attribute.String(string(attr.DstAddress), s.CommonAttrs.DstAddr.IP().String())
 		}
 	case attr.SrcPort:
-		getter = func(s *Stat) attribute.KeyValue {
+		getter = func(s *statFields[IO]) attribute.KeyValue {
 			return attribute.Int(string(attr.SrcPort), int(s.CommonAttrs.SrcPort))
 		}
 	case attr.DstPort:
-		getter = func(s *Stat) attribute.KeyValue {
+		getter = func(s *statFields[IO]) attribute.KeyValue {
 			return attribute.Int(string(attr.DstPort), int(s.CommonAttrs.DstPort))
 		}
 	case attr.SrcName:
-		getter = func(s *Stat) attribute.KeyValue { return attribute.String(string(attr.SrcName), s.CommonAttrs.SrcName) }
+		getter = func(s *statFields[IO]) attribute.KeyValue {
+			return attribute.String(string(attr.SrcName), s.CommonAttrs.SrcName)
+		}
 	case attr.DstName:
-		getter = func(s *Stat) attribute.KeyValue { return attribute.String(string(attr.DstName), s.CommonAttrs.DstName) }
+		getter = func(s *statFields[IO]) attribute.KeyValue {
+			return attribute.String(string(attr.DstName), s.CommonAttrs.DstName)
+		}
 	case attr.SrcZone:
-		getter = func(s *Stat) attribute.KeyValue { return attribute.String(string(attr.SrcZone), s.CommonAttrs.SrcZone) }
+		getter = func(s *statFields[IO]) attribute.KeyValue {
+			return attribute.String(string(attr.SrcZone), s.CommonAttrs.SrcZone)
+		}
 	case attr.DstZone:
-		getter = func(s *Stat) attribute.KeyValue { return attribute.String(string(attr.DstZone), s.CommonAttrs.DstZone) }
+		getter = func(s *statFields[IO]) attribute.KeyValue {
+			return attribute.String(string(attr.DstZone), s.CommonAttrs.DstZone)
+		}
 	case attr.TCPFailedConnectionReason:
-		getter = func(s *Stat) attribute.KeyValue {
+		getter = func(s *statFields[IO]) attribute.KeyValue {
 			if s.TCPFailedConnection == nil {
 				return attribute.String(string(attr.TCPFailedConnectionReason), string(Unknown))
 			}
 			return attribute.String(string(attr.TCPFailedConnectionReason), tcpFailReasonStr(s.TCPFailedConnection.Reason))
 		}
 	case attr.NetworkTCPHandshakeRole:
-		getter = func(s *Stat) attribute.KeyValue {
+		getter = func(s *statFields[IO]) attribute.KeyValue {
 			var role uint8
 			switch s.Type {
 			case StatTypeTCPFailedConnection:
@@ -61,23 +80,23 @@ func StatGetters(name attr.Name) (attributes.Getter[*Stat, attribute.KeyValue], 
 			case StatTypeTCPSuccessfulConnection:
 				role = s.TCPSuccessfulConnection.Role
 			case StatTypeTCPIo:
-				role = s.TCPIo.Role
+				role = roleOf(s.TCPIo)
 			}
 			return attribute.String(string(attr.NetworkTCPHandshakeRole), networkTCPHandshakeRoleStr(role))
 		}
 	case attr.NetworkIoDirection:
-		getter = func(s *Stat) attribute.KeyValue {
+		getter = func(s *statFields[IO]) attribute.KeyValue {
 			var direction uint8
 			switch {
 			case s.TCPIo != nil:
-				direction = s.TCPIo.Direction
+				direction = directionOf(s.TCPIo)
 			case s.TCPReset != nil:
 				direction = s.TCPReset.Direction
 			}
 			return attribute.String(string(attr.NetworkIoDirection), networkIoDirectionStr(NetworkIoDirectionCode(direction)))
 		}
 	case attr.NetworkTCPResetCause:
-		getter = func(s *Stat) attribute.KeyValue {
+		getter = func(s *statFields[IO]) attribute.KeyValue {
 			if s.TCPReset == nil {
 				return attribute.KeyValue{}
 			}
@@ -90,7 +109,9 @@ func StatGetters(name attr.Name) (attributes.Getter[*Stat, attribute.KeyValue], 
 		}
 
 	default:
-		getter = func(s *Stat) attribute.KeyValue { return attribute.String(string(name), s.CommonAttrs.Metadata[name]) }
+		getter = func(s *statFields[IO]) attribute.KeyValue {
+			return attribute.String(string(name), s.CommonAttrs.Metadata[name])
+		}
 	}
 	return getter, getter != nil
 }
@@ -98,6 +119,20 @@ func StatGetters(name attr.Name) (attributes.Getter[*Stat, attribute.KeyValue], 
 func StatStringGetters(name attr.Name) (attributes.Getter[*Stat, string], bool) {
 	if g, ok := StatGetters(name); ok {
 		return func(s *Stat) string {
+			// an invalid KeyValue means "omit this attribute": map it to the empty
+			// label value rather than Value.Emit()'s "unknown" placeholder
+			if kv := g(s); kv.Valid() {
+				return kv.Value.Emit()
+			}
+			return ""
+		}, true
+	}
+	return nil, false
+}
+
+func RecordStringGetters(name attr.Name) (attributes.Getter[*Record, string], bool) {
+	if g, ok := RecordGetters(name); ok {
+		return func(s *Record) string {
 			// an invalid KeyValue means "omit this attribute": map it to the empty
 			// label value rather than Value.Emit()'s "unknown" placeholder
 			if kv := g(s); kv.Valid() {

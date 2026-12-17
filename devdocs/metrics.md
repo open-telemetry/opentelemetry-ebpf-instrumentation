@@ -118,12 +118,12 @@ To add a new metric, follow these guidelines:
     - add a program name constant (e.g. `progObiStatsKprobeTCPCloseSrtt`) matching the C symbol;
     - add a hook-point constant (kernel function name for kprobes, `group/name` for tracepoints);
     - add an entry to the appropriate `kprobes`/`kretprobes`/`tracepoints`/`raw tracepoints` slice inside `NewStatsFetcher`, with `enabled` driven by the `features.StatsXxx()` predicate added in step 4. Disabled probes are replaced with a no-op stub before loading, preventing unused eBPF code from being loaded into the kernel.
-6. In the [tracer_ringbuf.go](../pkg/internal/statsolly/stats/tracer_ringbuf.go), simply add a function that handles that metric. This function will convert the event to a `ebpf.Stat`.
-7. Then, modify the `Stat` struct accordingly, by adding a data structure containing all the necessary fields. For example `TCPRtt` struct.
+6. In the [tracer_ringbuf.go](../pkg/internal/statsolly/stats/tracer_ringbuf.go), add a function that converts the event to an `ebpf.Record`.
+7. Add its payload to the shared `statFields` layout in [stat.go](../pkg/internal/statsolly/ebpf/stat.go), and preserve it in the export conversion in [record.go](../pkg/internal/statsolly/ebpf/record.go). `Record` is the internal pipeline representation; `Stat` preserves the external export queue's API.
 8. Define the metric `Name` in [pkg/export/attributes/metric.go](../pkg/export/attributes/metric.go), wrapping it in `metric(...)` and setting its `Section`, `OTEL`, `Unit` and `Type`. Never set `Prom` by hand: it is derived from the other three.
 9. Register the metric in `getDefinitions` in [pkg/export/attributes/attr_defs.go](../pkg/export/attributes/attr_defs.go), wiring it to the relevant `AttrReportGroup`s (e.g. `statsAttributes`, `statsKubeAttributes`) and any ad-hoc attributes it needs.
-10. If new attributes are introduced, add the matching getters to `StatGetters` in [pkg/internal/statsolly/ebpf/stat_getters.go](../pkg/internal/statsolly/ebpf/stat_getters.go).
-11. Wire up the metric in the exporters. Each exporter owns one observe-method per stat type (e.g. `observeTCPRtt`, `observeTCPFailedConnections`) that translates the `ebpf.Stat` into a given observation, with its attribute set resolved through the attribute selector's `For` method:
+10. If new attributes are introduced, add them to the shared getters in [stat_getters.go](../pkg/internal/statsolly/ebpf/stat_getters.go), used by both `RecordGetters` and the legacy `StatGetters`.
+11. Wire up the metric in the exporters. Each exporter translates the compatible `ebpf.Stat` into an observation, with its attribute set resolved through the attribute selector's `For` method:
 
     - `newStatsReporter` in [pkg/export/prom/prom_stats.go](../pkg/export/prom/prom_stats.go) for Prometheus
     - `newStatMetricsExporter` in [pkg/export/otel/metrics_stats.go](../pkg/export/otel/metrics_stats.go) for OTEL
@@ -137,6 +137,8 @@ Transmit counts the bytes handed to TCP for sending, at `tcp_sendmsg_locked` and
 ### `obi_stat_tcp_io_bytes_total` export timing
 
 The kernel keeps a running transmit and receive total per socket in the `tcp_io_accum` map, together with the connection and the role read at the first send or receive. User space reads the map every 10 seconds and exports what each total grew since the previous read. When the kernel destroys the socket, the `tcp_destroy_sock` raw tracepoint deletes the entry and sends the final totals through the `stats_events` ring buffer, and user space exports the bytes that no read covered yet. A `tcp_disconnect` kprobe does the same for a socket that is disconnected and kept, for example with `connect(AF_UNSPEC)`: when it connects again, its bytes go to a new entry with the addresses and ports of the new connection. The bytes of a connection therefore appear at most about 10 seconds after they were sent or received, whether or not the connection is still open.
+
+The running totals, delta calculations, and internal pipeline records use 64 bits. After decoration and filtering, an adapter converts records for the shared export queue consumed by OTLP, Prometheus, and any custom exporters connected through `ContextInfo.OverrideStatsExportQueue`. It preserves the released `TCPIo.Bytes` type, `uint32`, by splitting larger deltas into records with the same connection attributes, direction, and role. Their byte counts sum to the full delta. Conversion uses bounded batches and stops before the shutdown export deadline to leave time for exporters to flush.
 
 ### Known limitations
 
