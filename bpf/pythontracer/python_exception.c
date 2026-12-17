@@ -9,9 +9,15 @@
 
 #include <common/preempt_guard.h>
 
-#include <generictracer/python_exception.h>
-#include <generictracer/python_exception_capture.h>
+#include <maps/python_exception_procs.h>
+
 #include <pid/pid.h>
+
+#include <pythontracer/python_exception_capture.h>
+
+// Set from user space when any selected workload captures exceptions. Declared
+// here because common/exception_emit.h would add emit maps this tracer never uses.
+volatile const bool g_exceptions_enabled;
 
 // Entry of _PyErr_SetObject(tstate, type, value), which every new raise passes
 // through. User space attaches it only to processes that capture exceptions.
