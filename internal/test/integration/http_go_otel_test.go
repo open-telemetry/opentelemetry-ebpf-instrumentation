@@ -285,6 +285,61 @@ func TestHTTPGoOTelAvoidsInstrumentedApp(t *testing.T) {
 	runWeaverValidation(t)
 }
 
+// DNS lookups are only captured by the generic tracer, so the Go-specific
+// tracers are skipped for the self-instrumented app.
+func TestHTTPGoOTelAvoidsInstrumentedAppKeepsDNS(t *testing.T) {
+	network := setupDockerNetwork(t)
+	setupContainerPrometheus(t, network, "prometheus-config.yml")
+	setupContainerJaeger(t, network)
+	setupContainerWeaver(t, network)
+	setupContainerCollector(t, network, "otelcol-config-weaver.yml")
+	setupGoOTelTestServer(t, network, []string{
+		"OTEL_EXPORTER_OTLP_METRICS_ENDPOINT=http://otelcol:4319",
+		"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://jaeger:4318",
+	})
+
+	if t.Failed() {
+		return
+	}
+
+	o := obi{
+		Logs: createLogOutput(t, "go-otel-avoids-instrumented-app-keeps-dns"),
+		Env: []string{
+			"OTEL_EBPF_OPEN_PORT=8080",
+			"OTEL_EBPF_SKIP_GO_SPECIFIC_TRACERS=true",
+		},
+	}
+	if !KernelLockdownMode() {
+		o.SecurityConfigSuffix = "_none"
+	}
+	o.instrument(t, network, "obi-config-go-otel.yml")
+
+	t.Run("DNS metrics: http service instrumented with OTel, generic tracer", func(t *testing.T) {
+		waitForAvoidedTelemetry(t, "/smoke", "metrics")
+		testDNSMetricsKept(t)
+	})
+
+	runWeaverValidation(t)
+}
+
+// The service exports OTLP metrics, but its SDK records no DNS lookups, so OBI
+// keeps dns.lookup.duration for it. The app never resolves weaver on its own:
+// every lookup of that name happens after OBI flagged the service.
+func testDNSMetricsKept(t *testing.T) {
+	pq := promtest.Client{HostPort: prometheusHostPort}
+
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		ti.DoHTTPGet(ct, "http://localhost:8080/dns?host=weaver.", 200)
+
+		results, err := pq.Query(`dns_lookup_duration_seconds_count{` +
+			`dns_question_name="weaver.",` +
+			`service_name="rolldice"}`)
+		require.NoError(ct, err)
+		enoughPromResults(ct, results)
+		assert.LessOrEqual(ct, 1, totalPromCount(ct, results))
+	}, testTimeout, time.Second)
+}
+
 func TestHTTPGoOTelDisabledOptInstrumentedApp(t *testing.T) {
 	network := setupDockerNetwork(t)
 	setupContainerPrometheus(t, network, "prometheus-config.yml")

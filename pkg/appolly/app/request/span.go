@@ -2545,6 +2545,16 @@ func (s *Span) IsExportTracesSpan(defaultOtlpGRPCPort int) bool {
 	return s.isTracesExportURL() || s.sendsOnlyTracesOnOtelPort(defaultOtlpGRPCPort)
 }
 
+// MetricsExportedByService reports whether a service exporting OTLP metrics already
+// covers this span's RED metric: all but DNS lookups, which only .NET records.
+func (s *Span) MetricsExportedByService() bool {
+	if !s.Service.ExportsOTelMetrics() {
+		return false
+	}
+
+	return !s.IsDNSSpan() || s.Service.SDKLanguage == svc.InstrumentableDotnet
+}
+
 func (s *Span) IsSelfReferenceSpan() bool {
 	return s.Peer == s.Host && (s.Service.UID.Namespace == s.OtherNamespace || s.OtherNamespace == "")
 }

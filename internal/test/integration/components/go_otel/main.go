@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -137,6 +138,17 @@ func (s *Server) smoke(w http.ResponseWriter, _ *http.Request) {
 	fmt.Fprintf(w, "OK")
 }
 
+func (s *Server) dns(w http.ResponseWriter, r *http.Request) {
+	host := r.URL.Query().Get("host")
+	addrs, err := net.DefaultResolver.LookupHost(r.Context(), host)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	fmt.Fprintf(w, "%v", addrs)
+}
+
 var logger *zap.Logger
 
 func setupHandlers() {
@@ -147,6 +159,9 @@ func setupHandlers() {
 
 	smokeHandler := otelhttp.NewHandler(http.HandlerFunc(s.smoke), "Smoke")
 	http.Handle("/smoke", smokeHandler)
+
+	dnsHandler := otelhttp.NewHandler(http.HandlerFunc(s.dns), "DNS")
+	http.Handle("/dns", dnsHandler)
 }
 
 func main() {
