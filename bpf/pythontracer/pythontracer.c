@@ -6,6 +6,7 @@
 #include <bpfcore/vmlinux.h>
 #include <bpfcore/bpf_helpers.h>
 
+#include "python.c"
 #include "python_exception.c"
 #include "python_runtime.c"
 

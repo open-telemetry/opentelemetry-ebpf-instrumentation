@@ -74,6 +74,18 @@ That keeps Python async correlation aligned with the generic parent-trace flow
 already used elsewhere in the tracer: once the owning request connection is
 known, OBI resolves the parent span from `server_traces_aux`.
 
+### Tracer ownership
+
+The Python tracer owns these probes. It runs alongside the generic tracer with
+its own BPF collection and attaches the probes to `libpython` and `_asyncio`
+like any other library probe, counting its references to each library across
+the processes that load it. Asyncio tracking has no configuration switch, so
+the Python tracer is part of every application tracer group.
+
+The task, context and connection maps are shared with the generic tracer. It
+fills `pid_tid_to_conn` and `server_traces_aux`, and reads the task state when
+it looks up the parent trace of a request.
+
 ## Runtime Model
 
 The design depends on three CPython behaviors:
@@ -207,7 +219,7 @@ state generation no longer matches.
 
 ### Probe attachment is version-aware
 
-The userspace tracer adapts probe attachment in three places:
+The Python tracer adapts probe attachment in three places:
 
 - `_asyncio.task_step` uses one start probe for Python 3.9-3.11 and another for
   Python 3.12+ because the task argument moved from `PT_REGS_PARM1` to

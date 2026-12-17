@@ -8,6 +8,7 @@ package pythontracer
 import (
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -45,3 +46,18 @@ func TestLoadSpecsConstants(t *testing.T) {
 type bpfMetricsReporter struct{ imetrics.NoopReporter }
 
 func (bpfMetricsReporter) BpfInternalMetricsScrapeInterval() time.Duration { return time.Second }
+
+func TestPythonAsyncMapsScopePointersByProcess(t *testing.T) {
+	spec, err := LoadBpf()
+	require.NoError(t, err)
+
+	const pythonAddrKeySize = uint32(unsafe.Sizeof(struct {
+		PID  uint64
+		Addr uint64
+	}{}))
+
+	for _, name := range []string{"python_context_task", "python_task_state"} {
+		require.Contains(t, spec.Maps, name)
+		assert.Equal(t, pythonAddrKeySize, spec.Maps[name].KeySize)
+	}
+}
