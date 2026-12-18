@@ -51,7 +51,7 @@ dependencies {
     testImplementation("org.junit.jupiter:junit-jupiter-api:5.14.5")
     testImplementation("org.junit.platform:junit-platform-launcher:1.14.5")
     testImplementation("org.apache.httpcomponents:httpclient:$apacheHttpClientVersion")
-    testImplementation("org.awaitility:awaitility:4.4.0")
+    testImplementation("org.awaitility:awaitility:4.4.1")
 
     testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine:5.14.5")
 }
