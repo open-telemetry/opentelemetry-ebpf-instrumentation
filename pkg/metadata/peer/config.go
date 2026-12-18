@@ -49,6 +49,14 @@ type MetadataConfig struct {
 	Token            string                `yaml:"token"`
 	TLS              MetadataTLSConfig     `yaml:"tls"`
 	Central          MetadataCentralConfig `yaml:"central"`
+	InBand           MetadataInBandConfig  `yaml:"in_band"`
+}
+
+// MetadataInBandConfig configures caller identities sent through the application port of the called service.
+type MetadataInBandConfig struct {
+	Enabled bool `yaml:"enabled"`
+	// Interval between messages for each caller service and destination.
+	Interval time.Duration `yaml:"interval" validate:"gte=1ms"`
 }
 
 // MetadataCentralConfig configures the connection to the central metadata service in ModeCentral.
@@ -78,6 +86,7 @@ func DefaultConfig() MetadataConfig {
 		MaxCallerEntries: 16384,
 		MaxResponseBytes: 1 << 20,
 		MaxCacheBytes:    64 << 20,
+		InBand:           MetadataInBandConfig{Interval: 30 * time.Second},
 	}
 }
 
@@ -97,6 +106,7 @@ func (c MetadataConfig) WithDefaults() MetadataConfig {
 	setDurationDefault(&c.CallerTTL, d.CallerTTL)
 	setDurationDefault(&c.CacheTTL, d.CacheTTL)
 	setDurationDefault(&c.RequestTimeout, d.RequestTimeout)
+	setDurationDefault(&c.InBand.Interval, d.InBand.Interval)
 	c.PeerCIDRs = append([]string(nil), c.PeerCIDRs...)
 	return c
 }
@@ -159,6 +169,11 @@ func (c MetadataConfig) Validate() error {
 
 	if c.MaxCacheBytes < c.MaxResponseBytes {
 		return errors.New("peer metadata max_cache_bytes must be at least max_response_bytes")
+	}
+
+	// A receiver forgets a caller after caller_ttl, so messages must be refreshed before.
+	if c.InBand.Enabled && c.InBand.Interval >= c.CallerTTL {
+		return errors.New("peer metadata in_band.interval must be lower than caller_ttl")
 	}
 
 	return nil
