@@ -92,7 +92,7 @@ static __always_inline tcp_io_accum_t *create_tcp_io_accum(struct sock *sk) {
         return NULL;
     }
     const u8 *role_ptr = bpf_map_lookup_elem(&sock_role, &sk);
-    new_accum.role = role_ptr ? *role_ptr : role_unknown;
+    new_accum.role = role_ptr ? *role_ptr : k_role_unknown;
 
     // fails if another CPU created the entry first: the lookup then returns that one
     bpf_map_update_elem(&tcp_io_accum, &sk, &new_accum, BPF_NOEXIST);
@@ -109,7 +109,7 @@ accumulate_tcp_io(struct sock *sk, enum network_io_direction direction, u32 byte
         return;
     }
 
-    u64 *total = direction == direction_transmit ? &accum->transmit_bytes : &accum->receive_bytes;
+    u64 *total = direction == k_direction_transmit ? &accum->transmit_bytes : &accum->receive_bytes;
     __sync_fetch_and_add(total, bytes);
 }
 
@@ -126,8 +126,8 @@ static __always_inline void flush_tcp_io_accum(struct sock *sk) {
     bpf_map_delete_elem(&tcp_io_accum, &sk);
 
     const u64 sock_ptr = (u64)(uintptr_t)sk;
-    submit_tcp_io(sock_ptr, &accum, direction_transmit, accum.transmit_bytes);
-    submit_tcp_io(sock_ptr, &accum, direction_receive, accum.receive_bytes);
+    submit_tcp_io(sock_ptr, &accum, k_direction_transmit, accum.transmit_bytes);
+    submit_tcp_io(sock_ptr, &accum, k_direction_receive, accum.receive_bytes);
 }
 
 // Not tcp_close: no send can follow the destroy and recreate the entry, and MPTCP subflows
@@ -180,7 +180,7 @@ int BPF_KPROBE(obi_stats_kprobe_tcp_close_srtt, struct sock *sk) {
     se->srtt_us = srtt_us;
     se->conn = conn;
     const u8 *role_ptr = bpf_map_lookup_elem(&sock_role, &sk);
-    se->role = role_ptr ? *role_ptr : role_unknown;
+    se->role = role_ptr ? *role_ptr : k_role_unknown;
 
     bpf_d_printk(
         "tcp rtt: s_port=%d, d_port=%d, srtt_us=%u", se->conn.s_port, se->conn.d_port, se->srtt_us);
@@ -203,7 +203,7 @@ static __always_inline void account_tcp_send(const long sent) {
         return;
     }
 
-    accumulate_tcp_io(sk, direction_transmit, (u32)sent);
+    accumulate_tcp_io(sk, k_direction_transmit, (u32)sent);
 }
 
 // Not tcp_sendmsg: sockmap sockets send through tcp_bpf_sendmsg, which pushes into
@@ -238,7 +238,7 @@ int BPF_KPROBE(obi_stats_kprobe_tcp_cleanup_rbuf, struct sock *sk, int copied) {
         return 0;
     }
 
-    accumulate_tcp_io(sk, direction_receive, (u32)copied);
+    accumulate_tcp_io(sk, k_direction_receive, (u32)copied);
     return 0;
 }
 
