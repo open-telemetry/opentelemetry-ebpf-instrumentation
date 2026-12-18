@@ -13,7 +13,7 @@ name: Weaver coverage (combined)
 # filters, or one that failed early, would leave its signals unobserved. Pushes
 # to main and release branches always run all three.
 
-on: # zizmor: ignore[dangerous-triggers] cross-workflow artifact aggregation requires workflow_run; the job checks out the trusted default branch (never the PR head) and only consumes PR reports as data artifacts, so no untrusted code runs in this privileged context
+on: # zizmor: ignore[dangerous-triggers] trusted default-branch tooling consumes only registry and report data from tested commits
   workflow_run:
     workflows:
       - "Integration tests"
@@ -47,10 +47,7 @@ jobs:
     timeout-minutes: 15
     if: github.repository == 'open-telemetry/opentelemetry-ebpf-instrumentation'
     steps:
-      # Check out the trusted default branch, NOT the workflow_run head SHA: only
-      # weaver reports — pure data — are pulled from the PR's runs, as artifacts
-      # below. The coverage tool and schema come from the default branch, whose
-      # semconv registry is the correct denominator once a schema change merges.
+      # Keep build scripts and coverage tooling on the trusted default branch.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
@@ -146,6 +143,20 @@ jobs:
           echo "collected ${count} weaver report file(s)"
           echo "count=${count}" >> "$GITHUB_OUTPUT"
 
+      - name: Select registry from tested revision
+        if: steps.gate.outputs.ready == 'true' && (steps.collect.outputs.count != '0' || steps.gate.outputs.complete == 'true')
+        env:
+          TESTED_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$TESTED_SHA" =~ ^[0-9a-fA-F]{40}$ ]]
+          git fetch --no-tags --depth=1 origin "$TESTED_SHA"
+          # Registry links could escape the data directory; dependencies are fetched separately.
+          git ls-tree -r "$TESTED_SHA" -- schemas/obi | \
+            awk '$1 == "120000" || $1 == "160000" { print "Registry links are not supported" > "/dev/stderr"; bad = 1 } END { exit bad }'
+          git restore --source="$TESTED_SHA" --worktree -- schemas/obi ':(exclude)schemas/obi/.deps'
+          echo "Using Weaver registry from ${TESTED_SHA}"
+
       - name: Upstream semconv registry cache
         if: steps.gate.outputs.ready == 'true' && (steps.collect.outputs.count != '0' || steps.gate.outputs.complete == 'true')
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 # zizmor: ignore[cache-poisoning] pinned upstream semconv tarball, keyed on the version in schemas/obi/manifest.yaml
@@ -169,4 +180,5 @@ jobs:
         with:
           name: weaver-coverage-combined-${{ github.event.workflow_run.head_sha || github.sha }}
           path: weaver-coverage-out/coverage.json
+          overwrite: true
           retention-days: 30

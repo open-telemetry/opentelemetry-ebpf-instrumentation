@@ -203,7 +203,6 @@ jobs:
   required-checks:
     name: Required checks
     if: always()
-    # Coverage reporting is deliberately excluded from the merge gate.
     needs:
       - select
       - compatibility
@@ -224,6 +223,7 @@ jobs:
       - markdown
       - trace-example
       - store-demo
+      - weaver-coverage
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

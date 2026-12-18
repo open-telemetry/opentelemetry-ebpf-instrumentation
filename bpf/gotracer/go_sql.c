@@ -335,7 +335,6 @@ static __always_inline int process_sql_return(void *goroutine_addr, u8 error, u8
         return 0;
     }
     go_obi_ctx__end(&g_key, k_obi_ctx_sql, &invocation->tp);
-    bpf_map_delete_elem(&ongoing_sql_queries, &g_key);
 
     sql_request_trace_t *trace = events_ringbuf_reserve(sizeof(sql_request_trace_t), 0);
     if (trace) {
@@ -370,6 +369,8 @@ static __always_inline int process_sql_return(void *goroutine_addr, u8 error, u8
     } else {
         bpf_dbg_printk("can't reserve space in the ringbuffer");
     }
+
+    bpf_map_delete_elem(&ongoing_sql_queries, &g_key);
     return 0;
 }
 

@@ -105,9 +105,11 @@ build:
 
 integration:
   - ".github/workflows/pull_request_integration_tests.yml"
+  - ".github/workflows/weaver_coverage_combined.yml"
   - ".github/actions/free-disk/**"
   - ".github/actions/build-java-agent/**"
   - "javaagent.Dockerfile*"
+  - "dependencies.Dockerfile"
   - ".dockerignore"
   - "**/*.go"
   - "go.mod"
@@ -118,13 +120,16 @@ integration:
   - "configs/**"
   - "internal/**"
   - "pkg/**"
+  - "schemas/obi/**"
   - "scripts/**"
 
 k8s:
   - ".github/workflows/pull_request_k8s_integration_tests.yml"
+  - ".github/workflows/weaver_coverage_combined.yml"
   - ".github/actions/free-disk/**"
   - ".github/actions/build-java-agent/**"
   - "javaagent.Dockerfile*"
+  - "dependencies.Dockerfile"
   - ".dockerignore"
   - "**/*.go"
   - "go.mod"
@@ -135,13 +140,16 @@ k8s:
   - "configs/**"
   - "internal/**"
   - "pkg/**"
+  - "schemas/obi/**"
   - "scripts/**"
 
 oats:
   - ".github/workflows/pull_request_oats_test.yml"
+  - ".github/workflows/weaver_coverage_combined.yml"
   - ".github/actions/free-disk/**"
   - ".github/actions/build-java-agent/**"
   - "javaagent.Dockerfile*"
+  - "dependencies.Dockerfile"
   - ".dockerignore"
   - "**/*.go"
   - "go.mod"
@@ -152,6 +160,7 @@ oats:
   - "configs/**"
   - "internal/**"
   - "pkg/**"
+  - "schemas/obi/**"
   - "scripts/**"
 
 vm:

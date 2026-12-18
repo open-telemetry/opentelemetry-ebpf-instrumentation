@@ -37,6 +37,8 @@
 #define ENETUNREACH 101
 #endif
 
+volatile const bool stats_tcp_retransmit_role_enabled = false;
+
 static __always_inline enum tcp_fail_reason sk_err_to_reason(const int err) {
     switch (err) {
     case ECONNREFUSED:
@@ -66,7 +68,8 @@ typedef struct tcp_failed_connection {
 
 typedef struct tcp_retransmit {
     u8 flags; // Must be first, we use it to tell what kind of event we have on the ring buffer
-    u8 _pad[3];
+    enum tcp_handshake_role role;
+    u8 _pad[2];
     connection_info_t conn;
 } tcp_retransmit_t;
 
@@ -171,7 +174,7 @@ int obi_stats_tp_inet_sock_set_state_tcp_failed_connection(
     se->conn = conn;
 
     const u8 *role_ptr = bpf_map_lookup_elem(&sock_role, &sk);
-    se->role = failed_connection_role(args->oldstate, role_ptr ? *role_ptr : role_unknown);
+    se->role = handshake_role(args->oldstate, role_ptr ? *role_ptr : role_unknown);
 
     bpf_ringbuf_submit(se, stats_events_flags());
 
@@ -215,6 +218,22 @@ int obi_stats_tp_inet_sock_set_state_tcp_successful_connection(
     return 0;
 }
 
+static __always_inline enum tcp_handshake_role tcp_retransmit_role(struct sock *sk) {
+    if (!stats_tcp_retransmit_role_enabled) {
+        return role_unknown;
+    }
+
+    // a SYN resend runs before the handshake stores the role
+    const u8 state = BPF_CORE_READ(sk, __sk_common.skc_state);
+    const enum tcp_handshake_role state_role = handshake_role(state, role_unknown);
+    if (state_role != role_unknown) {
+        return state_role;
+    }
+
+    const u8 *role_ptr = bpf_map_lookup_elem(&sock_role, &sk);
+    return role_ptr ? *role_ptr : role_unknown;
+}
+
 SEC("raw_tracepoint/tcp_retransmit_skb")
 int obi_stats_raw_tp_tcp_retransmit_skb(struct bpf_raw_tracepoint_args *ctx) {
 
@@ -233,6 +252,7 @@ int obi_stats_raw_tp_tcp_retransmit_skb(struct bpf_raw_tracepoint_args *ctx) {
     }
 
     se->flags = k_stat_type_tcp_retransmit;
+    se->role = tcp_retransmit_role(sk);
     se->conn = conn;
 
     bpf_ringbuf_submit(se, stats_events_flags());

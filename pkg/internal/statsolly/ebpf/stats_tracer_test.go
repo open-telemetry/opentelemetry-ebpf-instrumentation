@@ -325,15 +325,15 @@ func TestAttachDoTCPSendPages(t *testing.T) {
 	}
 }
 
-func TestConnRoleUsed(t *testing.T) {
-	selectRole := func(metrics ...attributes.Name) attributes.Selection {
-		sel := attributes.Selection{}
-		for _, m := range metrics {
-			sel[m.Section] = attributes.InclusionLists{Include: []string{string(attr.NetworkTCPHandshakeRole)}}
-		}
-		return sel
+func selectRole(metrics ...attributes.Name) attributes.Selection {
+	sel := attributes.Selection{}
+	for _, m := range metrics {
+		sel[m.Section] = attributes.InclusionLists{Include: []string{string(attr.NetworkTCPHandshakeRole)}}
 	}
+	return sel
+}
 
+func TestConnRoleUsed(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		features export.Features
@@ -344,6 +344,8 @@ func TestConnRoleUsed(t *testing.T) {
 		{name: "rtt", features: export.FeatureStatsTCPRtt, sel: selectRole(attributes.StatTCPRtt), want: true},
 		{name: "failed connections", features: export.FeatureStatsTCPFailedConnections, sel: selectRole(attributes.StatTCPFailedConnections), want: true},
 		{name: "io", features: export.FeatureStatsTCPIo, sel: selectRole(attributes.StatTCPIo), want: true},
+		{name: "retransmits", features: export.FeatureStatsTCPRetransmits, sel: selectRole(attributes.StatTCPRetransmits), want: true},
+		{name: "retransmits selected, retransmits disabled", features: export.FeatureStatsTCPRtt, sel: selectRole(attributes.StatTCPRetransmits), want: false},
 		{name: "io selected, io disabled", features: export.FeatureStatsTCPRtt, sel: selectRole(attributes.StatTCPIo), want: false},
 		{name: "rtt selected, rtt disabled", features: export.FeatureStatsTCPIo, sel: selectRole(attributes.StatTCPRtt), want: false},
 		{name: "successful connections only", features: export.FeatureStatsTCPSuccessfulConnections, sel: selectRole(attributes.StatTCPSuccessfulConnections), want: false},
@@ -355,6 +357,30 @@ func TestConnRoleUsed(t *testing.T) {
 			}
 			if got := connRoleUsed(&tc.features, attrSel); got != tc.want {
 				t.Errorf("connRoleUsed: got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestTCPRetransmitRoleUsed(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		features export.Features
+		sel      attributes.Selection
+		want     bool
+	}{
+		{name: "default selection", features: export.FeatureStatsTCPRetransmits, sel: attributes.Selection{}, want: false},
+		{name: "retransmits", features: export.FeatureStatsTCPRetransmits, sel: selectRole(attributes.StatTCPRetransmits), want: true},
+		{name: "retransmits selected, retransmits disabled", features: export.FeatureStatsTCPRtt, sel: selectRole(attributes.StatTCPRetransmits), want: false},
+		{name: "rtt selected only", features: export.FeatureStatsTCPRtt | export.FeatureStatsTCPRetransmits, sel: selectRole(attributes.StatTCPRtt), want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			attrSel, err := attributes.NewAttrSelector(attributes.UndefinedGroup, &attributes.SelectorConfig{SelectionCfg: tc.sel})
+			if err != nil {
+				t.Fatalf("creating attr selector: %v", err)
+			}
+			if got := tcpRetransmitRoleUsed(&tc.features, attrSel); got != tc.want {
+				t.Errorf("tcpRetransmitRoleUsed: got %v, want %v", got, tc.want)
 			}
 		})
 	}

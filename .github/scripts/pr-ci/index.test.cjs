@@ -16,6 +16,9 @@ function fixture(selected = ['unit'], results = {}) {
     compatibility: { result: 'skipped' },
     unit: { result: 'success' },
     integration: { result: 'skipped' },
+    k8s: { result: 'skipped' },
+    oats: { result: 'skipped' },
+    'weaver-coverage': { result: 'skipped' },
     ...Object.fromEntries(Object.entries(results).map(([name, result]) => [name, { result }])),
   };
 }
@@ -24,9 +27,23 @@ test('passing selected workflows and intentional skips satisfy the gate', () => 
   assert.deepEqual(requiredChecks(fixture()), []);
 });
 
-test('documentation can skip Compatibility, unit and integration tests', () => {
+test('documentation can skip Compatibility, test suites, and Weaver coverage', () => {
   assert.deepEqual(requiredChecks(fixture([], { unit: 'skipped' })), []);
 });
+
+for (const name of ['integration', 'k8s', 'oats']) {
+  test(`Weaver coverage is required when ${name} is selected`, () => {
+    const results = { [name]: 'success', 'weaver-coverage': 'success' };
+    assert.deepEqual(requiredChecks(fixture([name], results)), []);
+    for (const result of ['failure', 'cancelled', 'skipped', 'in_progress', undefined]) {
+      assert.deepEqual(requiredChecks(fixture([name], { ...results, 'weaver-coverage': result })),
+        [`weaver-coverage: ${result}`]);
+    }
+    const needs = fixture([name], results);
+    delete needs['weaver-coverage'];
+    assert.deepEqual(requiredChecks(needs), ['Missing required dependency: weaver-coverage']);
+  });
+}
 
 for (const result of ['failure', 'cancelled', 'skipped', 'in_progress', undefined]) {
   test(`a selected workflow cannot report ${result}`, () => {
@@ -70,8 +87,15 @@ test('missing or malformed selection outputs cannot silently skip tests', () => 
 });
 
 test('gate changes require every dependency to succeed', () => {
-  assert.deepEqual(requiredChecks(fixture(['all'])), ['compatibility: skipped', 'integration: skipped']);
-  assert.deepEqual(requiredChecks(fixture(['all'], { integration: 'success', compatibility: 'success' })), []);
+  assert.deepEqual(requiredChecks(fixture(['all'])), [
+    'compatibility: skipped', 'integration: skipped', 'k8s: skipped', 'oats: skipped', 'weaver-coverage: skipped',
+  ]);
+  const needs = fixture(['all'], {
+    compatibility: 'success', integration: 'success', k8s: 'success', oats: 'success', 'weaver-coverage': 'success',
+  });
+  assert.deepEqual(requiredChecks(needs), []);
+  delete needs['weaver-coverage'];
+  assert.deepEqual(requiredChecks(needs), ['Missing required dependency: weaver-coverage']);
 });
 
 test('any observed dependency failure blocks the gate', () => {
@@ -83,6 +107,13 @@ test('a successful retry clears the dependency failure', () => {
   assert.deepEqual(requiredChecks(fixture(['unit'], { unit: 'success' })), []);
 });
 
+test('a successful Weaver retry clears the coverage failure', () => {
+  const results = { integration: 'success', 'weaver-coverage': 'failure' };
+  assert.deepEqual(requiredChecks(fixture(['integration'], results)), ['weaver-coverage: failure']);
+  results['weaver-coverage'] = 'success';
+  assert.deepEqual(requiredChecks(fixture(['integration'], results)), []);
+});
+
 test('the gate explicitly needs every validation job in the workflow', () => {
   const directory = path.resolve(__dirname, '../..');
   const workflow = fs.readFileSync(path.join(directory, 'workflows/pull_request_ci.yml'), 'utf8');
@@ -92,7 +123,7 @@ test('the gate explicitly needs every validation job in the workflow', () => {
   const dependencies = gate.match(/    needs:\n((?:      - [\w-]+\n)+)/)[1]
     .trim().split('\n').map(line => line.trim().slice(2));
   assert.deepEqual(new Set(dependencies),
-    new Set(jobs.filter(name => !['required-checks', 'weaver-coverage'].includes(name))));
+    new Set(jobs.filter(name => name !== 'required-checks')));
   assert.match(gate, /if: always\(\)/);
 
   const filters = fs.readFileSync(path.join(directory, 'pr-ci-paths.yml'), 'utf8');
