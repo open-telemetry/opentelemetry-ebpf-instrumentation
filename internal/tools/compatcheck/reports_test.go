@@ -142,8 +142,7 @@ func TestAPIReportDoesNotWaiveCompatibility(t *testing.T) {
 			writeFile(t, filepath.Join(root, "pkg/public/api.go"), tc.candidate)
 			dir := filepath.Join(root, "docs/apidiffs")
 			path := filepath.Join(dir, "current_vs_latest/linux-amd64.txt")
-			reportPath := filepath.Join(t.TempDir(), "result.json")
-			args := []string{"--repo", root, "--target", base, "--arch", "amd64", "--api-report-dir", dir, "--report", reportPath, "--cache-dir", t.TempDir()}
+			args := []string{"--repo", root, "--target", base, "--arch", "amd64", "--api-report-dir", dir, "--cache-dir", t.TempDir()}
 			var first []byte
 			for _, committed := range []bool{false, true} {
 				if committed {
@@ -153,8 +152,9 @@ func TestAPIReportDoesNotWaiveCompatibility(t *testing.T) {
 						}
 					}
 				}
+				reportPath := filepath.Join(t.TempDir(), "result.json")
 				var output bytes.Buffer
-				if code := run(t.Context(), args, &output, &output); code != tc.code {
+				if code := run(t.Context(), append(args, "--report", reportPath), &output, &output); code != tc.code {
 					t.Fatalf("committed=%v: exit=%d, want %d\n%s", committed, code, tc.code, &output)
 				}
 				data, err := os.ReadFile(reportPath)
@@ -185,7 +185,9 @@ func TestAPIReportDoesNotWaiveCompatibility(t *testing.T) {
 				}
 			}
 			var output bytes.Buffer
-			if code := run(t.Context(), append(args, "--release-version", "v1.1.0"), &output, &output); code != tc.releaseCode {
+			releaseReportPath := filepath.Join(t.TempDir(), "result.json")
+			releaseArgs := append(args, "--release-version", "v1.1.0", "--report", releaseReportPath)
+			if code := run(t.Context(), releaseArgs, &output, &output); code != tc.releaseCode {
 				t.Fatalf("committing reports changed release enforcement: exit=%d, want %d\n%s", code, tc.releaseCode, &output)
 			}
 		})
