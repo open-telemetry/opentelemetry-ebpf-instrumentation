@@ -18,7 +18,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: compatibility-${{ github.head_ref || inputs.ref || github.ref }}-${{ github.event_name == 'pull_request' && github.run_id || 'standalone' }}
+  # Each push compares against its own pre-push tip, so newer pushes must not cancel it.
+  group: compatibility-${{ github.run_id }}
   cancel-in-progress: true
 
 env:
@@ -152,6 +153,7 @@ jobs:
           make check-compat
 
       - name: Check API reports are up to date
+        if: ${{ !cancelled() && (steps.compare.outcome == 'success' || steps.compare.outcome == 'failure') }}
         run: |
           if ! jq -e '.api_reports_generated == true' testoutput/compatibility.json >/dev/null; then
             echo "::error::API report generation did not complete. See the comparison logs."

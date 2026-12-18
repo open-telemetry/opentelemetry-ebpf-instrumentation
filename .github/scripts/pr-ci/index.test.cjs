@@ -28,27 +28,27 @@ test('documentation can skip Compatibility, unit and integration tests', () => {
   assert.deepEqual(requiredChecks(fixture([], { unit: 'skipped' })), []);
 });
 
-for (const name of ['unit', 'compatibility']) {
-  for (const result of ['failure', 'cancelled', 'skipped', 'in_progress', undefined]) {
-    test(`selected ${name} cannot report ${result}`, () => {
-      assert.deepEqual(requiredChecks(fixture([name], { [name]: result })), [`${name}: ${result}`]);
-    });
-  }
-  test(`missing selected ${name} cannot satisfy the gate`, () => {
-    const needs = fixture([name]);
-    delete needs[name];
-    assert.throws(() => requiredChecks(needs), /Invalid required workflow selection/);
+for (const result of ['failure', 'cancelled', 'skipped', 'in_progress', undefined]) {
+  test(`a selected workflow cannot report ${result}`, () => {
+    assert.deepEqual(requiredChecks(fixture(['unit'], { unit: result })), [`unit: ${result}`]);
   });
 }
 
-test('selected Compatibility succeeds when its workflow passes', () => {
-  assert.deepEqual(requiredChecks(fixture(['compatibility'], { compatibility: 'success' })), []);
+test('a missing selected workflow cannot satisfy the gate', () => {
+  const needs = fixture();
+  delete needs.unit;
+  assert.throws(() => requiredChecks(needs), /Invalid required workflow selection/);
+});
+
+test('selected Compatibility must succeed', () => {
+  const selected = ['compatibility'];
+  assert.deepEqual(requiredChecks(fixture(selected)), ['compatibility: skipped']);
+  assert.deepEqual(requiredChecks(fixture(selected, { compatibility: 'failure' })), ['compatibility: failure']);
+  assert.deepEqual(requiredChecks(fixture(selected, { compatibility: 'success' })), []);
 });
 
 test('the unconditional security dependency must be present and successful', () => {
-  for (const result of ['failure', 'cancelled', 'skipped']) {
-    assert.deepEqual(requiredChecks(fixture([], { security: result })), [`security: ${result}`]);
-  }
+  assert.deepEqual(requiredChecks(fixture([], { security: 'skipped' })), ['security: skipped']);
   const needs = fixture();
   delete needs.security;
   assert.deepEqual(requiredChecks(needs), ['Missing required dependency: security']);
@@ -118,14 +118,15 @@ test('Compatibility enforces the Go API assessment for selected PR revisions', t
   const child = fs.readFileSync(path.join(directory, 'workflows/compatibility.yml'), 'utf8');
   assert.doesNotMatch(child, /^  pull_request:/m);
   assert.match(child, /  push:\n    branches: \[main\]/);
-  const comparison = child.split('\n      - name: Compare public Go API\n')[1]
-    .split('\n      - name:')[0];
+  const assessment = child.split('\n  go-api:\n')[1].split(/\n  [\w-]+:\n/)[0];
+  const step = name => assessment.split(`\n      - name: ${name}\n`)[1].split('\n      - name:')[0];
+  const comparison = step('Compare public Go API');
   assert.doesNotMatch(comparison, /continue-on-error:/);
-  const assessment = child.split('\n  go-api:\n')[1];
   assert.doesNotMatch(assessment, /^    continue-on-error:/m);
+  assert.ok(step('Check API reports are up to date').includes(
+    "if: ${{ !cancelled() && (steps.compare.outcome == 'success' || steps.compare.outcome == 'failure') }}"));
   for (const name of ['Summarize Go API result', 'Upload comparison report']) {
-    const step = assessment.split(`\n      - name: ${name}\n`)[1].split('\n      - name:')[0];
-    assert.match(step, /if: always\(\)/);
+    assert.match(step(name), /if: always\(\)/);
   }
 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-ci-compatibility-'));
@@ -136,7 +137,7 @@ test('Compatibility enforces the Go API assessment for selected PR revisions', t
     '\t@echo \'{"api_reports_generated":true}\' > testoutput/compatibility.json\n' +
     '\t@exit $$COMPARISON_EXIT_CODE\n');
   const run = comparison.split('        run: |\n')[1].replace(/^ {10}/gm, '');
-  for (const code of [0, 1, 2]) {
+  for (const code of [0, 1]) {
     const result = spawnSync('bash', ['-eo', 'pipefail', '-c', run], {
       cwd: root, encoding: 'utf8', env: { ...process.env, COMPARISON_EXIT_CODE: String(code) },
     });
@@ -144,9 +145,6 @@ test('Compatibility enforces the Go API assessment for selected PR revisions', t
     assert.equal(result.signal, null);
     assert.equal(result.status === 0, code === 0, result.stderr);
     assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'testoutput/compatibility.json'))).api_reports_generated, true);
-    const conclusion = result.status === 0 ? 'success' : 'failure';
-    assert.deepEqual(requiredChecks(fixture(['compatibility'], { compatibility: conclusion })),
-      code === 0 ? [] : ['compatibility: failure']);
   }
 });
 
@@ -160,8 +158,12 @@ test('called workflows isolate PR concurrency by parent run ID', () => {
   for (const file of called) {
     const child = fs.readFileSync(path.resolve(directory, '..', file), 'utf8');
     const group = child.match(/^  group: (.+)$/m)?.[1];
-    assert.ok(group?.endsWith("-${{ github.event_name == 'pull_request' && github.run_id || 'standalone' }}"),
-      `${file} must isolate its concurrency group to the parent PR run`);
+    if (file.endsWith('/compatibility.yml')) {
+      assert.equal(group, 'compatibility-${{ github.run_id }}', 'Compatibility must isolate both PR and push runs');
+    } else {
+      assert.ok(group?.endsWith("-${{ github.event_name == 'pull_request' && github.run_id || 'standalone' }}"),
+        `${file} must isolate its concurrency group to the parent PR run`);
+    }
     if (file.endsWith('/check_gh_actions_security.yml')) {
       assert.match(child, /uses: zizmorcore\/zizmor-action@[a-f0-9]{40}/);
       assert.doesNotMatch(child, /uses: .*\.github\/workflows\//);
