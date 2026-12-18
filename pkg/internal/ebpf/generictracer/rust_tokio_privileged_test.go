@@ -98,7 +98,7 @@ func TestRustTokioTaskInheritance(t *testing.T) {
 			defer executable.Close()
 			if shape.function != "" {
 				require.True(t, rustFixtureHasHook(t, executable, shape.hook, shape.function),
-					"the fixture build inlined the function of the child's creation hook")
+					"the fixture has no symbol for the function of the child's creation hook")
 				// Where the compiler keeps the allocation out of line, its probe gives the child the
 				// same context and hides a hook that is not attached or that reads no address.
 				analysis := analyzeRustExecutable(tracer.rustRuntime.executables, executable)

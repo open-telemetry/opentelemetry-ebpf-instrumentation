@@ -284,10 +284,12 @@ CI job, including the latest stable (command in that job). It makes one child
 task per run, with `tokio::spawn`, `spawn_local` or `spawn_blocking`, and checks
 that the poll probe finds the child under the address its creation probes
 stored. For the last two it switches the allocation probe off, so the child's
-context can only come from the creation hook under test, and it first looks for
-the function that hook attaches to for the child: a compiler that inlines it
-fails the test with a message of its own. It does not check concurrent load or
-how a new compiler inlines the servers' code.
+context can only come from the creation hook under test, and it first looks in
+the fixture's symbol table for the function that hook attaches to for the
+child: a build without that symbol fails the test with a message of its own. A
+build that keeps the symbol and still inlines the child's call fails on the
+context check. It does not check concurrent load or how a new compiler inlines
+the servers' code.
 
 Run the suites with:
 
