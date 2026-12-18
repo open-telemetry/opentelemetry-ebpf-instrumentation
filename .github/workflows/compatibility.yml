@@ -1,20 +1,6 @@
 name: Compatibility
 
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - ".github/workflows/compatibility.yml"
-      - ".github/actions/generate-bpf/**"
-      - "**.go"
-      - "go.mod"
-      - "go.sum"
-      - "bpf/**"
-      - "docs/apidiffs/**"
-      - "internal/tools/go.mod"
-      - "internal/tools/go.sum"
-      - "scripts/compatibility*"
-      - "Makefile"
   push:
     branches: [main]
   workflow_call:
@@ -32,7 +18,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: compatibility-${{ github.head_ref || inputs.ref || github.ref }}
+  # Each push compares against its own pre-push tip, so newer pushes must not cancel it.
+  group: compatibility-${{ github.run_id }}
   cancel-in-progress: true
 
 env:
@@ -107,7 +94,7 @@ jobs:
           artifact-name: bpf-base-${{ github.run_id }}
 
   go-api:
-    name: Go API (${{ matrix.arch }}, advisory)
+    name: Go API (${{ matrix.arch }})
     needs: [generate-bpf, generate-target-bpf, release-metadata]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
@@ -155,7 +142,6 @@ jobs:
 
       - name: Compare public Go API
         id: compare
-        continue-on-error: true
         env:
           COMPAT_RELEASE_METADATA: ${{ github.workspace }}/testoutput/compatibility-metadata/release-metadata.json
           COMPAT_TARGET: ${{ needs.generate-bpf.outputs.target_sha }}
@@ -167,6 +153,7 @@ jobs:
           make check-compat
 
       - name: Check API reports are up to date
+        if: ${{ !cancelled() && (steps.compare.outcome == 'success' || steps.compare.outcome == 'failure') }}
         run: |
           if ! jq -e '.api_reports_generated == true' testoutput/compatibility.json >/dev/null; then
             echo "::error::API report generation did not complete. See the comparison logs."
@@ -179,7 +166,7 @@ jobs:
             exit 1
           fi
 
-      - name: Summarize advisory result
+      - name: Summarize Go API result
         id: summary
         if: always()
         env:
