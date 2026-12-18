@@ -1,8 +1,9 @@
 # In-band peer metadata
 
 Status: in progress. Plain HTTP messages are implemented in
-`pkg/metadata/peer/inband.go` and `pkg/metadata/peer/inband_sender.go`. HTTPS
-is pending.
+`pkg/metadata/peer/inband.go` and `pkg/metadata/peer/inband_sender.go`. The
+next step is to [answer messages in eBPF](#planned-redesign-answer-messages-in-ebpf),
+which also covers HTTPS.
 
 [Peer metadata](peer-metadata.md) needs the client agent to reach the server
 agent on the metadata port (`8998`), or both agents to reach the central
@@ -183,6 +184,53 @@ twice, but on edges with different clients.
   spans must carry the request path.
 - Name-based virtual hosts may route the message to a different application,
   since `Host` and SNI use the destination address.
+
+## Planned redesign: answer messages in eBPF
+
+Status: agreed as the next step, not started. It replaces the HTTPS milestone.
+
+Agent B intercepts the message in eBPF before the application reads it, passes
+the message to user space, and answers the sender itself. The message never
+reaches the application.
+
+- **No noise.** The application never sees the message, so there are no `404`
+  responses, access log entries, or spans from other instrumentation.
+- **Any port and protocol.** Agent B answers before the application parses
+  anything, so agent A can always send plain HTTP: to HTTP, HTTPS, or gRPC
+  ports alike. Agent A needs no client for each protocol and no TLS or client
+  certificates. It only needs the port to be reachable.
+- **Reply channel.** Agent B's answer carries its own metadata, so agent A can
+  name the server too. That fixes the client-side edge, which currently shows
+  `outgoing` as a `virtual_node`.
+- **Message format.**
+  - A clearly recognizable marker in the URL, so eBPF can match it cheaply.
+  - `OPTIONS` (or `HEAD`) instead of `GET`, because most servers don't log
+    those methods.
+  - A self-explanatory body for whoever finds the message, for example: "If you
+    intercepted this, this is OBI on `<host>` trying to exchange metadata with
+    your local OBI. Disable it with `peer_metadata.in_band.enabled: false`. Read
+    more at `<link>`."
+- **No agent B.** The message reaches the application. A plain HTTP request
+  should get a clean rejection: an HTTP error, or a closed TLS handshake.
+  Avoid malformed payloads that could crash a server. When no answer comes back,
+  agent A must back off so it doesn't keep sending to that destination.
+- **Fallback order.** Messages are a last resort:
+  1. The peer exchange on `8998`.
+  2. Identity in headers that OBI adds to the client's real requests.
+  3. In-band messages.
+
+Questions to investigate:
+
+- Which hook can drop a TCP payload before the application reads it and answer
+  on the same connection, within the minimum supported kernel. A Linux Plumbers
+  talk shows a server answered entirely from eBPF; it is linked in the
+  discussion.
+- How agent B writes the answer: from eBPF or from user space on the
+  application's connection.
+- How the sender detects that no agent answered, and the backoff policy.
+
+Several open issues below change if this works: noise, client certificates, the
+reply channel, and more protocols.
 
 ## Open issues
 
