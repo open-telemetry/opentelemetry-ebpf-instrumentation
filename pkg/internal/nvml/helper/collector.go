@@ -5,11 +5,11 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"math"
 	"slices"
 	"strconv"
-	"time"
 	"unsafe"
 
 	"go.opentelemetry.io/obi/pkg/internal/nvml/sample"
@@ -39,8 +39,11 @@ const (
 const (
 	valueTypeDouble           = 0
 	valueTypeUnsignedInt      = 1
+	valueTypeUnsignedLong     = 2
 	valueTypeUnsignedLongLong = 3
+	valueTypeSignedLongLong   = 4
 	valueTypeSignedInt        = 5
+	valueTypeUnsignedShort    = 6
 
 	temperatureSensorGPU         = 0
 	temperatureThresholdShutdown = 0
@@ -51,7 +54,21 @@ const (
 	memoryErrorCorrected         = 0
 	memoryErrorUncorrected       = 1
 	eccCounterAggregate          = 1
+
+	samplingGPUUtilization     = 1
+	samplingMemoryUtilization  = 2
+	samplingEncoderUtilization = 3
+	samplingDecoderUtilization = 4
 )
+
+// sampledUtilizations are the utilizations that the driver samples periodically,
+// so the helper reports their average since the previous sample.
+var sampledUtilizations = []int32{
+	samplingGPUUtilization,
+	samplingMemoryUtilization,
+	samplingEncoderUtilization,
+	samplingDecoderUtilization,
+}
 
 // Factors that convert NVML values to the units of the metrics.
 const (
@@ -90,10 +107,73 @@ type processKey struct {
 	pid    uint32
 }
 
-// usage is the utilization of a process as fractions, or these fractions
-// added up over time, in seconds.
+// usage is the utilization of a process as fractions, added up over the samples of the driver.
 type usage struct {
 	general, encoder, decoder float64
+}
+
+type timedValue struct {
+	timeStamp uint64
+	value     float64
+}
+
+// window adds up the samples that the driver took of a GPU since the previous sample.
+type window struct {
+	// since holds the NVML timestamp where the next read of each of
+	// sampledUtilizations starts, after the samples added or left out.
+	since map[int32]uint64
+	// processesSince is where the next read of the utilization of the
+	// processes starts. It stays behind the GPU samples when a read fails.
+	processesSince uint64
+	// sums and counts add up the samples of each of sampledUtilizations, in percent.
+	sums   map[int32]float64
+	counts map[int32]uint64
+	// processSamples counts the samples that the utilization of the processes was read for.
+	processSamples uint64
+}
+
+func newWindow() *window {
+	return &window{since: map[int32]uint64{}, sums: map[int32]float64{}, counts: map[int32]uint64{}}
+}
+
+// add adds up the samples that are newer than the ones added before, up to
+// newest. A newer one is read again by the next poll.
+func (w *window) add(samplingType int32, samples []timedValue, newest uint64) {
+	since := w.since[samplingType]
+	for _, s := range samples {
+		if s.timeStamp > since && s.timeStamp <= newest {
+			w.sums[samplingType] += s.value
+			w.counts[samplingType]++
+			w.since[samplingType] = max(w.since[samplingType], s.timeStamp)
+		}
+	}
+}
+
+// average returns the average of the samples as a fraction, or nil without samples.
+func (w *window) average(samplingType int32) *float64 {
+	count := w.counts[samplingType]
+	if count == 0 {
+		return nil
+	}
+
+	return new(w.sums[samplingType] / float64(count) * fromPercent)
+}
+
+// reset starts the next sample after the GPU samples added so far. The samples
+// that a failed read left behind are left out rather than added to the next
+// sample: an entry of a process averages over every sample after where its
+// read starts, so it cannot be split between two samples, and all the
+// averages of a sample start at the same GPU sample.
+func (w *window) reset() {
+	clear(w.sums)
+	clear(w.counts)
+	w.processSamples = 0
+
+	start := w.since[samplingGPUUtilization]
+	for _, samplingType := range sampledUtilizations {
+		w.since[samplingType] = start
+	}
+	w.processesSince = start
 }
 
 type collector struct {
@@ -108,14 +188,11 @@ type collector struct {
 	// NVML reports Xid errors as events, so the helper counts them.
 	xidErrors map[xidKey]uint64
 
-	// NVML only keeps the utilization of the processes for a few seconds, about
-	// 16 on a Tesla T4, so the helper reads it more often than it samples, and
-	// adds it up over the time between usageStart and usageEnd.
-	usage                map[processKey]usage
-	usageStart, usageEnd time.Time
-	// reportsUtilization is false for the GPUs that do not report the utilization of their processes.
-	reportsUtilization map[uintptr]bool
-	now                func() time.Time
+	// NVML only keeps the samples of the driver for a few seconds, about 14 on
+	// a Tesla T4, so the helper reads them more often than it samples, and
+	// adds them up until the next sample.
+	windows map[uintptr]*window
+	usage   map[processKey]usage
 }
 
 func newCollector(lib *library) (*collector, error) {
@@ -124,16 +201,12 @@ func newCollector(lib *library) (*collector, error) {
 		return nil, err
 	}
 
-	start := time.Now()
 	c := &collector{
-		lib:                lib,
-		driverVersion:      readString(driverVersionBufferSize, lib.DriverVersion),
-		xidErrors:          map[xidKey]uint64{},
-		usage:              map[processKey]usage{},
-		usageStart:         start,
-		usageEnd:           start,
-		reportsUtilization: map[uintptr]bool{},
-		now:                time.Now,
+		lib:           lib,
+		driverVersion: readString(driverVersionBufferSize, lib.DriverVersion),
+		xidErrors:     map[xidKey]uint64{},
+		windows:       map[uintptr]*window{},
+		usage:         map[processKey]usage{},
 	}
 	for index := range count {
 		c.missing = append(c.missing, index)
@@ -164,6 +237,8 @@ func (c *collector) openMissing() {
 		if c.eventSet != 0 {
 			c.lib.RegisterEvents(dev.handle, eventTypeXidCriticalError, c.eventSet)
 		}
+		// Its first window holds the samples that the driver kept before it was opened.
+		c.windows[dev.handle] = newWindow()
 		c.devices = append(c.devices, dev)
 	}
 	c.missing = missing
@@ -199,7 +274,9 @@ func (c *collector) sample() sample.Sample {
 	}
 
 	clear(c.usage)
-	c.usageStart = c.usageEnd
+	for _, w := range c.windows {
+		w.reset()
+	}
 
 	// After the sample, so that the first one of a GPU covers a whole interval of utilization polls.
 	if len(c.missing) > 0 {
@@ -223,11 +300,14 @@ func (c *collector) sampleDevice(dev device) sample.Device {
 		graphicsClock, smClock, memoryClock uint32
 		energy, reasons, corrected, uncorr  uint64
 	)
+	// The average of the samples since the previous sample, or the current
+	// value when NVML returned none.
+	w := c.windows[h]
 	rates := lib.UtilizationRates(h, &utilization)
-	add("hw.gpu.utilization", "general", scaled(rates, &utilization.gpu, fromPercent))
-	add("hw.gpu.memory.controller.utilization", "", scaled(rates, &utilization.memory, fromPercent))
-	add("hw.gpu.utilization", "encoder", scaled(lib.EncoderUtilization(h, &encoder, &period), &encoder, fromPercent))
-	add("hw.gpu.utilization", "decoder", scaled(lib.DecoderUtilization(h, &decoder, &period), &decoder, fromPercent))
+	add("hw.gpu.utilization", "general", cmp.Or(w.average(samplingGPUUtilization), scaled(rates, &utilization.gpu, fromPercent)))
+	add("hw.gpu.memory.controller.utilization", "", cmp.Or(w.average(samplingMemoryUtilization), scaled(rates, &utilization.memory, fromPercent)))
+	add("hw.gpu.utilization", "encoder", cmp.Or(w.average(samplingEncoderUtilization), scaled(lib.EncoderUtilization(h, &encoder, &period), &encoder, fromPercent)))
+	add("hw.gpu.utilization", "decoder", cmp.Or(w.average(samplingDecoderUtilization), scaled(lib.DecoderUtilization(h, &decoder, &period), &decoder, fromPercent)))
 
 	used, reserved, total := c.memory(h)
 	add("hw.gpu.memory.usage", "", used)
@@ -312,45 +392,77 @@ func (c *collector) memoryTemperature(h uintptr) *float64 {
 		return nil
 	}
 
-	// nvmlValue_t is a union whose member the value type selects.
-	switch field.valueType {
+	return decodeValue(field.valueType, field.value)
+}
+
+// decodeValue reads an nvmlValue_t, a union whose member the value type selects.
+func decodeValue(valueType uint32, value uint64) *float64 {
+	switch valueType {
+	case valueTypeUnsignedShort:
+		return new(float64(uint16(value)))
 	case valueTypeUnsignedInt:
-		return new(float64(uint32(field.value)))
+		return new(float64(uint32(value)))
 	case valueTypeSignedInt:
-		return new(float64(int32(uint32(field.value))))
-	case valueTypeUnsignedLongLong:
-		return new(float64(field.value))
+		return new(float64(int32(uint32(value))))
+	// The helper only runs on 64-bit Linux, where an unsigned long has 64 bits.
+	case valueTypeUnsignedLong, valueTypeUnsignedLongLong:
+		return new(float64(value))
+	case valueTypeSignedLongLong:
+		return new(float64(int64(value)))
 	case valueTypeDouble:
-		return new(math.Float64frombits(field.value))
+		return new(math.Float64frombits(value))
 	default:
 		return nil
 	}
 }
 
 func (c *collector) processes(h uintptr) []sample.Process {
-	elapsed := c.usageEnd.Sub(c.usageStart).Seconds()
+	samples := float64(c.windows[h].processSamples)
+	infos := c.processInfos(h)
+	memory := make(map[uint32]uint64, len(infos))
+	pids := make([]uint32, 0, len(infos))
+	for _, info := range infos {
+		memory[info.pid] = info.usedGPUMemory
+		pids = append(pids, info.pid)
+	}
+	pids = append(pids, c.releasedProcesses(h, memory)...)
 
 	var out []sample.Process
-	for _, info := range c.processInfos(h) {
-		process := sample.Process{PID: info.pid}
+	for _, pid := range pids {
+		process := sample.Process{PID: pid}
 		add := appender(&process.Values)
 
-		if info.usedGPUMemory != valueNotAvailable {
-			add("process.gpu.memory.usage", "", new(float64(info.usedGPUMemory)))
+		if used, listed := memory[pid]; listed && used != valueNotAvailable {
+			add("process.gpu.memory.usage", "", new(float64(used)))
 		}
 
-		// A process without usage did not use the GPU since the previous sample.
-		if c.reportsUtilization[h] && elapsed > 0 {
-			u := c.usage[processKey{device: h, pid: info.pid}]
-			add("process.gpu.utilization", "general", new(u.general/elapsed))
-			add("process.gpu.utilization", "encoder", new(u.encoder/elapsed))
-			add("process.gpu.utilization", "decoder", new(u.decoder/elapsed))
+		// A process without usage did not use the GPU since the previous
+		// sample. Without samples, nothing was measured.
+		if samples > 0 {
+			u := c.usage[processKey{device: h, pid: pid}]
+			add("process.gpu.utilization", "general", new(u.general/samples))
+			add("process.gpu.utilization", "encoder", new(u.encoder/samples))
+			add("process.gpu.utilization", "decoder", new(u.decoder/samples))
 		}
 
 		out = append(out, process)
 	}
 
 	return out
+}
+
+// releasedProcesses returns the processes that used the GPU since the previous
+// sample, but released their context since then, so NVML no longer lists them.
+func (c *collector) releasedProcesses(h uintptr, listed map[uint32]uint64) []uint32 {
+	var pids []uint32
+	for key := range c.usage {
+		if _, ok := listed[key.pid]; key.device == h && !ok {
+			pids = append(pids, key.pid)
+		}
+	}
+	slices.Sort(pids)
+
+	return pids
 }
 
 // processInfos lists the processes that compute or render on the GPU. NVML
@@ -373,85 +485,121 @@ func (c *collector) processInfos(h uintptr) []nvmlProcessInfo {
 }
 
 func runningProcesses(h uintptr, list func(device uintptr, count *uint32, infos *nvmlProcessInfo) int32) []nvmlProcessInfo {
-	var count uint32
-	// NVML reports the number of processes as the size that is missing, and
-	// that the call succeeded when the GPU has none.
-	if list(h, &count, nil) != nvmlInsufficientSize || count == 0 {
-		return nil
-	}
-
-	// Leaves room for the processes that start between the two calls. The
-	// wider type keeps a count that NVML reports close to its maximum from
-	// wrapping around to an empty slice.
-	infos := make([]nvmlProcessInfo, 2*uint64(count))
-	count = uint32(len(infos))
-	if list(h, &count, &infos[0]) != nvmlSuccess {
-		return nil
-	}
-
-	return infos[:min(count, uint32(len(infos)))]
+	// NVML reports that the call succeeded when the GPU has no process.
+	infos, _ := readList(func(count *uint32, infos *nvmlProcessInfo) int32 { return list(h, count, infos) })
+	return infos
 }
 
-// pollUtilization adds up the utilization that the processes had since the previous poll.
-func (c *collector) pollUtilization() {
-	now := c.now()
-	since := uint64(c.usageEnd.UnixMicro())
-	elapsed := now.Sub(c.usageEnd).Seconds()
-	c.usageEnd = now
+// readList reads the entries of an NVML call that reports their number when it
+// is given no buffer, as the size that is missing or as a success.
+func readList[T any](call func(count *uint32, entries *T) int32) ([]T, int32) {
+	var count uint32
+	if code := call(&count, nil); (code != nvmlInsufficientSize && code != nvmlSuccess) || count == 0 {
+		return nil, code
+	}
 
+	// Leaves room for the entries added between the two calls. The wider type
+	// keeps a count that NVML reports close to its maximum from wrapping
+	// around to an empty slice.
+	entries := make([]T, 2*uint64(count))
+	count = uint32(len(entries))
+	if code := call(&count, &entries[0]); code != nvmlSuccess {
+		return nil, code
+	}
+
+	return entries[:min(count, uint32(len(entries)))], nvmlSuccess
+}
+
+// pollUtilization adds up the samples that the driver took since the previous poll.
+func (c *collector) pollUtilization() {
 	for _, dev := range c.devices {
-		for pid, recent := range c.recentUtilization(dev.handle, since) {
-			key := processKey{device: dev.handle, pid: pid}
-			total := c.usage[key]
-			total.general += recent.general * elapsed
-			total.encoder += recent.encoder * elapsed
-			total.decoder += recent.decoder * elapsed
-			c.usage[key] = total
+		c.pollDevice(dev.handle)
+	}
+}
+
+func (c *collector) pollDevice(h uintptr) {
+	w := c.windows[h]
+
+	// The driver samples the GPU periodically, also when it is idle. Without
+	// these samples the helper cannot tell what the utilization of the
+	// processes is averaged over. They are read from where the processes
+	// start, which is never after where the GPU starts.
+	gpu, code := c.deviceSamples(h, samplingGPUUtilization, w.processesSince)
+	if code != nvmlSuccess || len(gpu) == 0 {
+		return
+	}
+
+	newest := w.processesSince
+	for _, s := range gpu {
+		newest = max(newest, s.timeStamp)
+	}
+
+	c.addProcessUtilization(h, w, gpu, newest)
+
+	for _, samplingType := range sampledUtilizations {
+		samples := gpu
+		if samplingType != samplingGPUUtilization {
+			// A read that fails is tried again by the next poll.
+			if samples, code = c.deviceSamples(h, samplingType, w.since[samplingType]); code != nvmlSuccess {
+				continue
+			}
+		}
+		w.add(samplingType, samples, newest)
+	}
+}
+
+// addProcessUtilization adds up the utilization of the processes over the GPU
+// samples, which the driver took after w.processesSince. When it fails, the
+// next poll reads these samples again.
+func (c *collector) addProcessUtilization(h uintptr, w *window, gpu []timedValue, newest uint64) {
+	processes, code := readList(func(count *uint32, entries *nvmlProcessUtilization) int32 {
+		return c.lib.ProcessUtilization(h, entries, count, w.processesSince)
+	})
+	if code != nvmlSuccess && code != nvmlNotFound {
+		return
+	}
+
+	// Each entry averages over all the samples up to the read. A sample taken
+	// after the GPU samples were read makes the entries cover other samples
+	// than these, also when it pushes the oldest one out of a full buffer.
+	again, code := c.deviceSamples(h, samplingGPUUtilization, w.processesSince)
+	if code != nvmlSuccess || !slices.EqualFunc(again, gpu, sameTimeStamp) {
+		return
+	}
+
+	// The driver attributes each sample to one process.
+	read := float64(len(gpu))
+	for _, p := range processes {
+		key := processKey{device: h, pid: p.pid}
+		total := c.usage[key]
+		total.general += float64(p.smUtil) * fromPercent * read
+		total.encoder += float64(p.encUtil) * fromPercent * read
+		total.decoder += float64(p.decUtil) * fromPercent * read
+		c.usage[key] = total
+	}
+	w.processSamples += uint64(len(gpu))
+	w.processesSince = newest
+}
+
+func sameTimeStamp(a, b timedValue) bool {
+	return a.timeStamp == b.timeStamp
+}
+
+// deviceSamples returns the samples that the driver took of the GPU after since.
+func (c *collector) deviceSamples(h uintptr, samplingType int32, since uint64) ([]timedValue, int32) {
+	var valueType uint32
+	samples, code := readList(func(count *uint32, samples *nvmlSample) int32 {
+		return c.lib.DeviceSamples(h, samplingType, since, &valueType, count, samples)
+	})
+
+	values := make([]timedValue, 0, len(samples))
+	for _, s := range samples {
+		if v := decodeValue(valueType, s.value); v != nil {
+			values = append(values, timedValue{timeStamp: s.timeStamp, value: *v})
 		}
 	}
-}
 
-// recentUtilization returns the utilization that NVML reports for each
-// process after the since timestamp. A process that NVML reports more than
-// once gets the average of its entries.
-func (c *collector) recentUtilization(h uintptr, since uint64) map[uint32]usage {
-	var count uint32
-	code := c.lib.ProcessUtilization(h, nil, &count, since)
-
-	var samples []nvmlProcessUtilization
-	if code == nvmlInsufficientSize && count > 0 {
-		samples = make([]nvmlProcessUtilization, count)
-		code = c.lib.ProcessUtilization(h, &samples[0], &count, since)
-		samples = samples[:min(count, uint32(len(samples)))]
-	}
-
-	// No process used the GPU after the since timestamp.
-	if code == nvmlNotFound {
-		samples, code = nil, nvmlSuccess
-	}
-
-	c.reportsUtilization[h] = code == nvmlSuccess
-	if code != nvmlSuccess {
-		return nil
-	}
-
-	sums := make(map[uint32]usage, len(samples))
-	entries := make(map[uint32]float64, len(samples))
-	for _, s := range samples {
-		sum := sums[s.pid]
-		sum.general += float64(s.smUtil) * fromPercent
-		sum.encoder += float64(s.encUtil) * fromPercent
-		sum.decoder += float64(s.decUtil) * fromPercent
-		sums[s.pid] = sum
-		entries[s.pid]++
-	}
-
-	for pid, sum := range sums {
-		n := entries[pid]
-		sums[pid] = usage{general: sum.general / n, encoder: sum.encoder / n, decoder: sum.decoder / n}
-	}
-
-	return sums
+	return values, code
 }
 
 func (c *collector) countXidErrors() {

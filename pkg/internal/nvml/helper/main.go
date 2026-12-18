@@ -20,7 +20,9 @@ import (
 	"go.opentelemetry.io/obi/pkg/internal/nvml/sample"
 )
 
-// Time between two readings of the utilization of the processes, when samples are further apart.
+// Time between two reads of the samples that the driver keeps, when samples
+// are further apart. It must stay well below the few seconds that the driver
+// keeps them.
 const utilizationPollInterval = time.Second
 
 func main() {
