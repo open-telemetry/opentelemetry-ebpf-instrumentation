@@ -371,7 +371,12 @@ func TestMemoryTemperatureValueTypes(t *testing.T) {
 		{nvmlFieldValue{valueType: valueTypeSignedInt, value: uint64(uint32(0xFFFFFFFF))}, new(-1.0)},
 		{nvmlFieldValue{valueType: valueTypeUnsignedLongLong, value: 71}, new(71.0)},
 		{nvmlFieldValue{valueType: valueTypeDouble, value: math.Float64bits(72.5)}, new(72.5)},
+		{nvmlFieldValue{valueType: valueTypeUnsignedLong, value: 73}, new(73.0)},
+		{nvmlFieldValue{valueType: valueTypeSignedLongLong, value: math.MaxUint64 - 1}, new(-2.0)},
+		{nvmlFieldValue{valueType: valueTypeUnsignedShort, value: 0xFFFF004A}, new(74.0)},
 		{nvmlFieldValue{valueType: valueTypeUnsignedInt, nvmlReturn: nvmlNotSupported}, nil},
+		// A value type that NVML added later is not read.
+		{nvmlFieldValue{valueType: valueTypeUnsignedShort + 1, value: 75}, nil},
 	} {
 		lib := requiredOnly()
 		lib.FieldValues = func(_ uintptr, _ int32, field *nvmlFieldValue) int32 {
@@ -406,6 +411,8 @@ const (
 
 	// The samples that the driver keeps on a Tesla T4.
 	keptSamples = 72
+
+	unknownError = 999 // NVML_ERROR_UNKNOWN
 )
 
 // fakeDriver samples a GPU that only process 4242 uses, once per period, idle
@@ -416,8 +423,9 @@ type fakeDriver struct {
 	period, now uint64
 	// busy returns the utilization, in percent, of the nth sample.
 	busy func(n uint64) uint64
-	// processesError is returned instead of the utilization of the processes, unless it is nvmlSuccess.
-	processesError int32
+	// processesError and memoryError are returned instead of the utilization
+	// of the processes and of the memory samples, unless they are nvmlSuccess.
+	processesError, memoryError int32
 	// afterGPURead runs after each read of the GPU samples, unless it is nil.
 	afterGPURead func()
 }
@@ -437,6 +445,8 @@ func (d *fakeDriver) deviceSamples(_ uintptr, samplingType int32, since uint64, 
 	switch {
 	case divisor == 0:
 		return nvmlNotSupported
+	case samplingType == samplingMemoryUtilization && d.memoryError != nvmlSuccess:
+		return d.memoryError
 	case first > last:
 		return nvmlNotFound
 	}
@@ -572,12 +582,10 @@ func TestUtilizationWithoutNewDriverSamples(t *testing.T) {
 	assert.Equal(t, map[string]float64{"gpu": 1, "process": 1}, generalUtilization(c.sample()))
 }
 
-// The samples whose processes cannot be read are left out of the utilization
-// of the processes, which an interval without any omits, and the GPU still
-// averages them.
+// The samples whose processes cannot be read before the sample are left out of
+// the utilization of the processes, which a sample without any omits, and the
+// GPU still averages them.
 func TestUtilizationOfProcessesThatCannotBeRead(t *testing.T) {
-	const unknownError = 999 // NVML_ERROR_UNKNOWN
-
 	d := &fakeDriver{period: second, busy: func(n uint64) uint64 { return 10 * n }}
 	c := newDriverCollector(t, d)
 	c.sample()
@@ -596,9 +604,26 @@ func TestUtilizationOfProcessesThatCannotBeRead(t *testing.T) {
 	assert.Equal(t, map[string]float64{"gpu": 0.5}, generalUtilization(c.sample()))
 }
 
-// A sample that the driver takes after the GPU samples were read is left out
-// of the read of the processes, whose entries already include it, and of the
-// other utilizations, and the next poll reads it.
+// A read that fails is tried again by the next poll, which still counts the
+// samples that it missed.
+func TestUtilizationAfterAFailedRead(t *testing.T) {
+	d := &fakeDriver{period: second, busy: func(n uint64) uint64 { return 10 * n }}
+	c := newDriverCollector(t, d)
+	c.sample()
+
+	d.now, d.processesError, d.memoryError = second, unknownError, unknownError
+	c.pollUtilization()
+	d.now, d.processesError, d.memoryError = 2*second, nvmlSuccess, nvmlSuccess
+
+	s := c.sample()
+	assert.InDeltaMapValues(t, map[string]float64{"gpu": 0.15, "process": 0.15}, generalUtilization(s), 1e-9)
+	assert.InDelta(t, 0.075, valuesOf(s.Devices[0].Values)["hw.gpu.memory.controller.utilization/"], 1e-9)
+}
+
+// A sample that the driver takes after the GPU samples were read makes the
+// entries of the processes cover more samples than were read, so the next
+// poll reads the processes again. The other utilizations leave it to the next
+// poll too.
 func TestUtilizationOfASampleTakenDuringAPoll(t *testing.T) {
 	d := &fakeDriver{period: second, busy: func(n uint64) uint64 { return 10 * n }}
 	c := newDriverCollector(t, d)
@@ -611,8 +636,30 @@ func TestUtilizationOfASampleTakenDuringAPoll(t *testing.T) {
 	c.pollUtilization()
 
 	s := c.sample()
-	assert.InDeltaMapValues(t, map[string]float64{"gpu": 0.15, "process": 0.2}, generalUtilization(s), 1e-9)
+	assert.InDeltaMapValues(t, map[string]float64{"gpu": 0.15, "process": 0.15}, generalUtilization(s), 1e-9)
 	assert.InDelta(t, 0.075, valuesOf(s.Devices[0].Values)["hw.gpu.memory.controller.utilization/"], 1e-9)
+}
+
+// When the driver keeps as many samples as it can, a sample that it takes
+// during a poll pushes the oldest one out, so the number of samples stays the
+// same while the entries of the processes cover other samples. The new sample
+// is counted once, and only the GPU counts the one pushed out.
+func TestUtilizationOfASampleTakenDuringAPollWhenTheBufferIsFull(t *testing.T) {
+	d := &fakeDriver{period: second, busy: func(n uint64) uint64 {
+		if n == keptSamples+1 {
+			return keptSamples
+		}
+		return 0
+	}}
+	c := newDriverCollector(t, d)
+
+	d.now = keptSamples * second
+	d.afterGPURead = func() {
+		d.now, d.afterGPURead = d.now+second, nil
+	}
+	c.pollUtilization()
+
+	assert.InDeltaMapValues(t, map[string]float64{"gpu": 0.72 / 73, "process": 0.01}, generalUtilization(c.sample()), 1e-9)
 }
 
 // A process that starts to use the GPU between the two calls of a read does not make it fail.
