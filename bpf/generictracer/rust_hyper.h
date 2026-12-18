@@ -94,6 +94,9 @@ static __always_inline void rust_save_channel_context(u64 id, const rust_hyper_k
     // Clear first so a failed update cannot leave a reused channel snapshot.
     bpf_map_delete_elem(&rust_channel_context, key);
     const tp_info_pid_t *parent = rust_spawner_context(id);
+    if (!parent) {
+        parent = rust_ancestor_server_trace();
+    }
 
     if (parent) {
         const long err = bpf_map_update_elem(&rust_channel_context, key, parent, BPF_ANY);

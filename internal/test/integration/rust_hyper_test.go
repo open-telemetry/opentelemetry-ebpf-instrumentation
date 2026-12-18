@@ -105,12 +105,23 @@ func TestRustHyperPooledHandoff(t *testing.T) {
 		assert.Equal(t, checkout.expected, parent.TraceID().String(), "checkout %s inherited another request's context", checkout.order)
 	}
 
+	const traceD = "dddddddddddddddddddddddddddddddd"
+	blocking, err := hyperRequest(ctx, client, "/checkout-blocking", traceD)
+	require.NoError(t, err)
+	parent := trace.SpanContextFromContext(propagation.TraceContext{}.Extract(ctx, propagation.MapCarrier{"traceparent": blocking.Traceparent}))
+	require.True(t, parent.IsValid(), "blocking checkout: inventory received invalid traceparent %q", blocking.Traceparent)
+	assert.Equal(t, traceD, parent.TraceID().String(), "blocking checkout lost its request's context")
+
 	runWeaverValidation(t)
 }
 
 func hyperCheckout(ctx context.Context, client *http.Client, order, traceID string) (hyperInventory, error) {
+	return hyperRequest(ctx, client, "/checkout/"+order, traceID)
+}
+
+func hyperRequest(ctx context.Context, client *http.Client, route, traceID string) (hyperInventory, error) {
 	var inventory hyperInventory
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://localhost:8092/checkout/"+order, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://localhost:8092"+route, nil)
 	if err != nil {
 		return inventory, err
 	}
@@ -121,7 +132,7 @@ func hyperCheckout(ctx context.Context, client *http.Client, order, traceID stri
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return inventory, fmt.Errorf("checkout %s: %s", order, response.Status)
+		return inventory, fmt.Errorf("%s: %s", route, response.Status)
 	}
 	err = json.NewDecoder(response.Body).Decode(&inventory)
 	return inventory, err

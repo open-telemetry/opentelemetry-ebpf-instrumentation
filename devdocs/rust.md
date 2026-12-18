@@ -49,6 +49,14 @@ replace Hyper's receiver destruction hook. OBI attaches
 one complete path per request/response type and rolls back a failed attachment
 before trying the next path.
 
+A sending task with no context takes the request that an ancestor of its thread
+is serving. A `reqwest::blocking` client sends from a runtime thread of its own,
+which the first request that uses the client starts, often from a
+`spawn_blocking` closure. The sending thread's own request is not used: on a
+Tokio worker it can belong to another task. A blocking client that outlives its
+request takes whatever request that ancestor serves at the time of each send.
+A copy whose request has ended stays expired and gets no parent.
+
 This handoff applies only to HTTP/1's non-cloneable sender. HTTP/2's cloneable
 senders can reserve positions concurrently and are not handled by these probes.
 
