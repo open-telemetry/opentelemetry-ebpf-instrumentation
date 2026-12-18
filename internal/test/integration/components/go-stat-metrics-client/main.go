@@ -38,6 +38,10 @@ func main() {
 	// Generate TCP retransmits by sending data over a lossy connection (pumba-loss injects loss on this container)
 	retransmitAddress := os.Getenv("RETRANSMIT_TARGET_ADDRESS")
 	if retransmitAddress != "" {
+		interval, err := time.ParseDuration(os.Getenv("RETRANSMIT_INTERVAL"))
+		if err != nil {
+			interval = time.Second
+		}
 		go func() {
 			for {
 				conn, err := net.DialTimeout("tcp", retransmitAddress, 2*time.Second)
@@ -49,7 +53,7 @@ func main() {
 				conn.SetReadDeadline(time.Now().Add(3 * time.Second))
 				bufio.NewReader(conn).ReadString('\n')
 				conn.Close()
-				time.Sleep(1 * time.Second)
+				time.Sleep(interval)
 			}
 		}()
 	}
