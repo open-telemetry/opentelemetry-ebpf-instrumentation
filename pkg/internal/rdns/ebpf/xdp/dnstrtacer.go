@@ -109,7 +109,8 @@ func attachToInterfaces(prog *ebpf.Program, ifaces []net.Interface) []*link.Link
 			Interface: ifaces[i].Index,
 		})
 		if err != nil {
-			log.Warn("failed to attach XDP program to interface",
+			log.Warn("failed to attach XDP program to interface, DNS answers received on it are missed "+
+				"and some hostnames may be reported as IP addresses",
 				"interface", ifaces[i].Name, "mtu", ifaces[i].MTU, "error", err)
 			continue
 		}
