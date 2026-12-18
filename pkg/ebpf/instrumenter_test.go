@@ -956,12 +956,32 @@ func TestUprobesRecordsFallbackExecutableOnceForMultipleProbeMaps(t *testing.T) 
 			},
 		}},
 	}
-	i := instrumenter{modules: map[uint64]struct{}{}}
+	i := instrumenter{modules: map[tracerModule]struct{}{}}
 
 	require.NoError(t, i.uprobes(pid, &tracer, makeProcMaps("/irrelevant")))
 
 	require.Len(t, tracer.recordedLibs, 1)
-	assert.Contains(t, i.modules, tracer.recordedLibs[0])
+	assert.Contains(t, i.modules, tracerModule{tracer: &tracer, ino: tracer.recordedLibs[0]})
+}
+
+// a module that falls back to the executable can carry probes of several
+// tracers, and each of them must still attach its own
+func TestUprobesInstrumentsSharedModuleForEveryTracer(t *testing.T) {
+	pid := app.PID(os.Getpid())
+	missingLibraryProbes := map[string]map[string][]*ebpfcommon.ProbeDesc{
+		"missing-library": {
+			"missing_symbol": {{}},
+		},
+	}
+	first := recordingStubTracer{stubTracer: stubTracer{uprobes: missingLibraryProbes}}
+	second := recordingStubTracer{stubTracer: stubTracer{uprobes: missingLibraryProbes}}
+	i := instrumenter{modules: map[tracerModule]struct{}{}}
+
+	require.NoError(t, i.uprobes(pid, &first, makeProcMaps("/irrelevant")))
+	require.NoError(t, i.uprobes(pid, &second, makeProcMaps("/irrelevant")))
+
+	require.Len(t, first.recordedLibs, 1)
+	assert.Equal(t, first.recordedLibs, second.recordedLibs)
 }
 
 type recordingStubTracer struct {
@@ -1214,12 +1234,12 @@ func TestStaleExecutableUnlinkPreservesReplacement(t *testing.T) {
 	oldInstrumenter := &instrumenter{
 		key:       key,
 		closables: []io.Closer{oldCloser},
-		modules:   map[uint64]struct{}{},
+		modules:   map[tracerModule]struct{}{},
 	}
 	newInstrumenter := &instrumenter{
 		key:       key,
 		closables: []io.Closer{newCloser},
-		modules:   map[uint64]struct{}{},
+		modules:   map[tracerModule]struct{}{},
 	}
 	oldExecutable := &Instrumentable{FileInfo: fileInfo}
 	newExecutable := &Instrumentable{FileInfo: fileInfo}
@@ -1267,8 +1287,8 @@ func TestExecutableScopedStateFollowsReplacement(t *testing.T) {
 	oldExecutable := &Instrumentable{FileInfo: fileInfo}
 	newExecutable := &Instrumentable{FileInfo: fileInfo}
 
-	pt.commitInstrumenter(&instrumenter{key: key, modules: map[uint64]struct{}{}}, oldExecutable)
-	pt.commitInstrumenter(&instrumenter{key: key, modules: map[uint64]struct{}{}}, newExecutable)
+	pt.commitInstrumenter(&instrumenter{key: key, modules: map[tracerModule]struct{}{}}, oldExecutable)
+	pt.commitInstrumenter(&instrumenter{key: key, modules: map[tracerModule]struct{}{}}, newExecutable)
 	pt.UnlinkExecutable(fileInfo, oldExecutable.ExecutableGeneration)
 	assert.Equal(t, []string{"register", "unregister", "register"}, recorder.events)
 
@@ -1285,7 +1305,7 @@ func TestUprobeTargetSharesInstrumenterUntilLastExecutableUnlinks(t *testing.T) 
 		key:       firstKey,
 		uprobeKey: uprobeKey,
 		closables: []io.Closer{closer},
-		modules:   map[uint64]struct{}{},
+		modules:   map[tracerModule]struct{}{},
 	}
 	pt := &ProcessTracer{
 		log:             slog.Default(),

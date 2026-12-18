@@ -759,7 +759,7 @@ func (i *instrumenter) uprobes(pid app.PID, p Tracer, maps []*procfs.ProcMap) er
 		m.instrPath = fmt.Sprintf("/proc/self/fd/%d", target.Fd())
 
 		// We've already instrumented this module for the executable we have in hand, likely another earlier PID
-		if i.hasModule(instrumentedIno) {
+		if i.hasModule(p, instrumentedIno) {
 			log.Debug("already instrumented module for executable, ignoring...", "path", m.instrPath, "ino", instrumentedIno)
 			continue
 		}
@@ -767,7 +767,7 @@ func (i *instrumenter) uprobes(pid app.PID, p Tracer, maps []*procfs.ProcMap) er
 		// Check if this is a library used by multiple executables. For example, a shared libssl.so between multiple executables.
 		if p.AlreadyInstrumentedLib(instrumentedIno) {
 			log.Debug("module already instrumented by other processes, incrementing reference count", "lib", m.lib, "path", m.instrPath, "ino", instrumentedIno)
-			i.addModule(instrumentedIno)             // remember this mapping for linking/unlinking for this executable instance
+			i.addModule(p, instrumentedIno)          // remember this mapping for linking/unlinking for this executable instance
 			p.AddInstrumentedLibRef(instrumentedIno) // record one more use of this shared library
 			continue
 		}
@@ -798,7 +798,7 @@ func (i *instrumenter) uprobes(pid app.PID, p Tracer, maps []*procfs.ProcMap) er
 
 		// We bump the count of uses of the underlying shared library with a new executable
 		p.RecordInstrumentedLib(instrumentedIno, closers)
-		i.addModule(instrumentedIno)
+		i.addModule(p, instrumentedIno)
 	}
 
 	return nil
@@ -1338,15 +1338,15 @@ func (i *instrumenter) tracing(p Tracer) error {
 	return nil
 }
 
-func (i *instrumenter) hasModule(ino uint64) bool {
+func (i *instrumenter) hasModule(p Tracer, ino uint64) bool {
 	slog.Debug("looking up module", "instrumenter", i, "ino", ino)
-	_, ok := i.modules[ino]
+	_, ok := i.modules[tracerModule{tracer: p, ino: ino}]
 	return ok
 }
 
-func (i *instrumenter) addModule(ino uint64) {
+func (i *instrumenter) addModule(p Tracer, ino uint64) {
 	slog.Debug("remembering module for", "instrumenter", i, "ino", ino)
-	i.modules[ino] = struct{}{}
+	i.modules[tracerModule{tracer: p, ino: ino}] = struct{}{}
 }
 
 func isLittleEndian() bool {

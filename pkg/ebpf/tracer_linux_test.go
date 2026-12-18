@@ -96,14 +96,14 @@ func (t *libUnlinkingTracer) UnlinkInstrumentedLib(id uint64) {
 }
 
 func TestCloseInstrumentersReleasesEveryExecutableOnce(t *testing.T) {
+	tracer := &libUnlinkingTracer{}
 	shared := &instrumenter{
 		closables: []io.Closer{&countingCloser{}, &countingCloser{}},
-		modules:   map[uint64]struct{}{7: {}},
+		modules:   map[tracerModule]struct{}{{tracer: tracer, ino: 7}: {}},
 	}
 	single := &instrumenter{
 		closables: []io.Closer{&countingCloser{}},
 	}
-	tracer := &libUnlinkingTracer{}
 	pt := &ProcessTracer{
 		log:      slog.Default(),
 		Programs: []Tracer{tracer},
@@ -196,10 +196,11 @@ func TestUnlinkInstrumenterReleasesProbesAndModules(t *testing.T) {
 	baseline := &countingCloser{}
 	group := &reverseCloser{closers: []io.Closer{&countingCloser{}}}
 	tracer := &libUnlinkingTracer{}
-	pt := &ProcessTracer{log: slog.Default(), Programs: []Tracer{tracer}}
+	other := &libUnlinkingTracer{}
+	pt := &ProcessTracer{log: slog.Default(), Programs: []Tracer{tracer, other}}
 	i := &instrumenter{
 		closables: []io.Closer{baseline, group},
-		modules:   map[uint64]struct{}{11: {}},
+		modules:   map[tracerModule]struct{}{{tracer: tracer, ino: 11}: {}},
 	}
 
 	pt.unlinkInstrumenter(i)
@@ -207,6 +208,7 @@ func TestUnlinkInstrumenterReleasesProbesAndModules(t *testing.T) {
 	assert.Equal(t, int32(1), baseline.closes.Load())
 	assert.Equal(t, int32(1), group.closers[0].(*countingCloser).closes.Load())
 	assert.Equal(t, []uint64{11}, tracer.unlinked)
+	assert.Empty(t, other.unlinked)
 }
 
 // blocks every library unlink until all of them are running at once
@@ -224,8 +226,8 @@ func (t *gatedLibTracer) UnlinkInstrumentedLib(uint64) {
 // each released library waits for kernel grace periods, so an executable's libraries are
 // unlinked in parallel with each other and with its own probes
 func TestUnlinkInstrumenterReleasesModulesInParallel(t *testing.T) {
-	modules := map[uint64]struct{}{1: {}, 2: {}, 3: {}}
 	tracer := &gatedLibTracer{release: make(chan struct{})}
+	modules := map[tracerModule]struct{}{{tracer: tracer, ino: 1}: {}, {tracer: tracer, ino: 2}: {}, {tracer: tracer, ino: 3}: {}}
 	tracer.entered.Add(len(modules))
 	pt := &ProcessTracer{log: slog.Default(), Programs: []Tracer{tracer}}
 
@@ -274,7 +276,7 @@ func TestCloseInstrumentersWaitsForInFlightAttachment(t *testing.T) {
 		pt.commitInstrumenter(&instrumenter{
 			key:       ExecutableKey{Dev: 1, Ino: 1},
 			closables: []io.Closer{attached},
-			modules:   map[uint64]struct{}{},
+			modules:   map[tracerModule]struct{}{},
 		}, &Instrumentable{})
 	}()
 
@@ -329,7 +331,7 @@ func testExecutableAttachment(t *testing.T, pinned bool) {
 	require.Equal(t, &instrumenter{
 		key:         key,
 		offsets:     offsets,
-		modules:     map[uint64]struct{}{},
+		modules:     map[tracerModule]struct{}{},
 		metrics:     imetrics.NoopReporter{},
 		processName: "exe",
 	}, pt.Instrumentables[key])
@@ -397,7 +399,7 @@ func TestAttachExecutableRollsBackUncommittedOffsetsOnFailure(t *testing.T) {
 	assert.Equal(t, []bool{false}, recorder.rollbacks)
 
 	// When an existing instrumenter already owns the key, rollback must keep executable-scoped offsets.
-	pt.Instrumentables[key] = &instrumenter{key: key, modules: map[uint64]struct{}{}}
+	pt.Instrumentables[key] = &instrumenter{key: key, modules: map[tracerModule]struct{}{}}
 	require.Error(t, pt.NewExecutableFile(file, ie))
 	assert.Equal(t, []bool{false, true}, recorder.rollbacks)
 }

@@ -42,9 +42,16 @@ type instrumenter struct {
 	offsets               *goexec.Offsets
 	closables             []io.Closer
 	processScopedGoProbes []processScopedGoProbeRegistration
-	modules               map[uint64]struct{}
+	modules               map[tracerModule]struct{}
 	metrics               imetrics.Reporter
 	processName           string
+}
+
+// Modules are tracked per tracer because each tracer attaches its own probes to
+// a module and counts its own references to it.
+type tracerModule struct {
+	tracer Tracer
+	ino    uint64
 }
 
 type uprobeTargetResolver interface {
@@ -480,7 +487,7 @@ func (pt *ProcessTracer) attachExecutable(exe *link.Executable, exePath string, 
 	i := instrumenter{
 		key:         ExecutableKey{Dev: ie.FileInfo.Dev(), Ino: ie.FileInfo.Ino()},
 		offsets:     ie.Offsets, // this is needed for the function offsets, not fields
-		modules:     map[uint64]struct{}{},
+		modules:     map[tracerModule]struct{}{},
 		metrics:     pt.metrics,
 		processName: ie.FileInfo.ExecutableName(),
 	}
@@ -707,10 +714,8 @@ func (pt *ProcessTracer) unlinkInstrumenter(i *instrumenter) {
 			}
 		})
 	}
-	for ino := range i.modules {
-		for _, p := range pt.Programs {
-			wg.Go(func() { p.UnlinkInstrumentedLib(ino) })
-		}
+	for m := range i.modules {
+		wg.Go(func() { m.tracer.UnlinkInstrumentedLib(m.ino) })
 	}
 	wg.Wait()
 }
