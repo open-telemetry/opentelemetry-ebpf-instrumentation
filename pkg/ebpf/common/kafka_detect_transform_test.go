@@ -6,6 +6,7 @@ package ebpfcommon
 import (
 	"encoding/binary"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -456,6 +457,14 @@ func TestKafkaPipelinedFetchReplies(t *testing.T) {
 		name    string
 		records []record
 	}{
+		{
+			name: "Metadata reply after both Fetch replies without another write",
+			records: []record{
+				{request: slices.Concat(fetch56, fetch57, metadata58), reply: fetchReply(56), wantTopics: []string{"*", "*"}},
+				{reply: reply58, metadataID: 58},
+				{request: fetch59, reply: fetchReply(59), wantTopics: []string{"orders", "*"}},
+			},
+		},
 		{
 			// Fetch 57 and Metadata 58 share a write-side buffer. Fetch 59
 			// starts after reply 57 and before reply 58.

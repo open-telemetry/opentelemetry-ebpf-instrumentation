@@ -26,6 +26,7 @@ static bool pending;
 static unsigned char captured[512];
 static u32 captured_len;
 static u32 records;
+static tcp_req_t last_record;
 
 static void *lookup(void *map, const void *key) {
     static _Alignas(tcp_large_buffer_t) unsigned char scratch[k_large_buf_max_size];
@@ -52,6 +53,7 @@ static long delete_entry(void *map, const void *key) {
 
 static long output(void *map, void *data, unsigned long long size, unsigned long long flags) {
     if (*(u8 *)data == k_event_type_tcp_request) {
+        last_record = *(const tcp_req_t *)data;
         records++;
         return 0;
     }
@@ -222,6 +224,64 @@ static void test_unrelated_response(u32 cap) {
     assert(req.resp_len == sizeof(reply) && memcmp(req.rbuf, reply, sizeof(reply)) == 0);
 }
 
+static void test_matched_header_survives_eviction(u32 cap) {
+    reset(cap);
+    request_metadata(58);
+    tcp_req_t req = fetch();
+    const unsigned char reply[] = {0, 0, 0, 10, 0, 0, 0, 58, 1, 2, 3, 4, 5, 6};
+    const u32 header = sizeof(struct kafka_response_hdr);
+    receive(&req, reply, header);
+    assert(!records);
+    pending = false;
+    receive(&req, reply + header, sizeof(reply) - header);
+    assert(records == 1 && last_record.protocol_flag_1 == 58 && last_record.protocol_flag_2 == 13);
+    assert(memcmp(cap ? captured : last_record.rbuf, reply, sizeof(reply)) == 0);
+}
+
+static void test_pipelined_metadata(u32 cap) {
+    reset(cap);
+    tcp_req_t req = fetch();
+    call_protocol_args_t args = {.protocol_type = k_protocol_type_kafka, .direction = TCP_SEND};
+    unsigned char request[] = {0, 0, 0, 11, 0, 1, 0, 13, 0, 0, 0, 56, 0, 0, 0};
+    args.u_buf = (u64)request;
+    args.bytes_len = sizeof(request);
+    req.len = req.req_len = sizeof(request);
+    memcpy(req.buf, request, sizeof(request));
+    tcp_capture_first(&req, &args);
+
+    request[11] = 57;
+    tcp_capture_append(&req, &args);
+    request[5] = k_kafka_api_key_metadata;
+    request[11] = 58;
+    assert(is_kafka(&args.pid_conn.conn, request, sizeof(request), &args.protocol_type, TCP_SEND));
+    tcp_capture_append(&req, &args);
+
+    unsigned char reply[] = {0, 0, 0, 10, 0, 0, 0, 56, 1, 2, 3, 4, 5, 6};
+    receive(&req, reply, sizeof(reply));
+    assert(records == 1 && req.end_monotime_ns && !last_record.protocol_flag_2);
+    assert(last_record.req_len == 3 * sizeof(request) && last_record.buf[11] == 56);
+    reply[7] = 57;
+    receive(&req, reply, sizeof(reply));
+    assert(records == 1 && pending && !captured_len);
+
+    // No intervening write. The Metadata header and body arrive in separate reads.
+    reply[7] = 58;
+    const u32 header = sizeof(struct kafka_response_hdr);
+    receive(&req, reply, header);
+    assert(records == 1);
+    receive(&req, reply + header, sizeof(reply) - header);
+    assert(records == 2 && !pending && req.end_monotime_ns);
+    assert(last_record.protocol_type == k_protocol_type_kafka);
+    assert(last_record.protocol_flag_1 == 58 && last_record.protocol_flag_2 == 13);
+    assert(!last_record.len && !last_record.req_len && !last_record.lb_req_bytes);
+    assert(last_record.has_large_buffers == (cap != 0));
+    assert((cap ? captured_len : last_record.resp_len) == sizeof(reply));
+    assert(memcmp(cap ? captured : last_record.rbuf, reply, sizeof(reply)) == 0);
+
+    receive(&req, reply, sizeof(reply));
+    assert(records == 2 && captured_len == (cap ? sizeof(reply) : 0));
+}
+
 int main(void) {
     bpf_map_lookup_elem_hook = lookup;
     bpf_map_update_elem_hook = update;
@@ -242,5 +302,9 @@ int main(void) {
     }
     test_unrelated_response(0);
     test_unrelated_response(sizeof(captured));
+    test_matched_header_survives_eviction(0);
+    test_matched_header_survives_eviction(sizeof(captured));
+    test_pipelined_metadata(0);
+    test_pipelined_metadata(sizeof(captured));
     return 0;
 }
