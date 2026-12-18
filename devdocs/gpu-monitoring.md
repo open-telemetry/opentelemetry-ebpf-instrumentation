@@ -259,9 +259,12 @@ extensions:
 
 `interval` is the time between two readings of the GPUs. OBI exports the most
 recent reading, and the NVIDIA utilization metrics are averages since the
-previous one, so an `interval` equal to the export interval of the metrics,
-or to the scrape interval of Prometheus, covers all the time. `driver_root` is
-described in [Where OBI looks for NVML](#where-obi-looks-for-nvml). As for the
+previous one. With an `interval` shorter than the export interval of the
+metrics, or than the scrape interval of Prometheus, some readings are never
+exported, and with a longer one some are exported twice. The two are not
+synchronized, so even equal intervals can skip or repeat a reading.
+`driver_root` is described in
+[Where OBI looks for NVML](#where-obi-looks-for-nvml). As for the
 other metrics, an OpenTelemetry or Prometheus metrics exporter has to be
 enabled; the GPU device metrics are the only feature that can be enabled on
 its own, as they need no eBPF.
@@ -295,8 +298,9 @@ the OBI binary:
    keeps the samples of the last few seconds. The helper reads the new
    samples every second and sends their average over the `interval`, for the
    GPU and for each process, so the result does not depend on how the reads
-   line up with the samples. The samples whose processes cannot be read are
-   left out of the averages of the processes.
+   line up with the samples. A read that fails is tried again by the next one,
+   so a failure only leaves samples out of the averages when it lasts until
+   the helper prints a line, or longer than the driver keeps the samples.
 4. OBI keeps the values of the most recent sample and reports them each time
    the metrics are collected. The series of a GPU or a process that went away
    disappear at the next sample.
@@ -432,7 +436,7 @@ Notes on what the values mean:
   the clocks of the GPU and `0` for the others.
 - `process.gpu.utilization` is the average utilization of the process since
   the previous reading, also for a process that released its GPU context in
-  the meantime. For NVIDIA, `hw.gpu.utilization` and
+  the meantime and is still running. For NVIDIA, `hw.gpu.utilization` and
   `hw.gpu.memory.controller.utilization` are averages over the same samples.
   The first reading after the helper starts covers the samples that the
   driver kept from before. Without a new sample since the previous reading,
@@ -483,6 +487,9 @@ up-down counters, and keeps the highest value of gauges.
 - NVML does not report utilization per process, or the samples of the driver
   it is averaged over, on every GPU. Where it does not,
   `process.gpu.utilization` is omitted.
+- OBI stops reporting a process once it exits, so the GPU utilization of a
+  process that exits between two readings is not reported for the time since
+  the previous one.
 - The NVIDIA GPUs are listed when the helper starts. A GPU added later is
   reported after the helper restarts. A listed GPU that cannot be opened,
   such as one that fell off the bus, is logged and tried again at every

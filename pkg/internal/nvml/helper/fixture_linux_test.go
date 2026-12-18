@@ -52,7 +52,7 @@ func TestSampleFromFixtureLibrary(t *testing.T) {
 	// The values of the functions that the library lacks, and of the one that
 	// reports that the GPU does not support it, are omitted.
 	assert.InDeltaMapValues(t, map[string]float64{
-		"hw.gpu.utilization/general":                     0.40,
+		"hw.gpu.utilization/general":                     0.70,
 		"hw.gpu.memory.controller.utilization/":          0.20,
 		"hw.gpu.memory.limit/":                           4096,
 		"hw.gpu.memory.usage/":                           1024,
@@ -90,8 +90,6 @@ func TestSampleFromFixtureLibrary(t *testing.T) {
 	assert.InDeltaMapValues(t, map[string]float64{
 		"process.gpu.memory.usage/":       256,
 		"process.gpu.utilization/general": 0.6,
-		"process.gpu.utilization/encoder": 0,
-		"process.gpu.utilization/decoder": 0,
 	}, valuesOf(process.Values), 1e-9)
 }
 

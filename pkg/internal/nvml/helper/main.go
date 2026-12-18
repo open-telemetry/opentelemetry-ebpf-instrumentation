@@ -63,14 +63,22 @@ func run(interval time.Duration, driverRoot string) error {
 	encoder := json.NewEncoder(os.Stdout)
 	ticker := time.NewTicker(min(interval, utilizationPollInterval))
 	for nextSample := time.Now(); ; <-ticker.C {
-		if time.Now().Before(nextSample) {
+		now := time.Now()
+		if now.Before(nextSample) {
 			c.pollUtilization()
 			continue
 		}
 
-		nextSample = nextSample.Add(interval)
+		nextSample = nextSampleTime(nextSample, now, interval)
 		if err := encoder.Encode(c.sample()); err != nil {
 			return fmt.Errorf("writing sample: %w", err)
 		}
 	}
+}
+
+// nextSampleTime returns when to take the sample after the one that was due.
+// A helper that was stalled skips the samples that it missed, rather than
+// taking them one right after the other.
+func nextSampleTime(due, now time.Time, interval time.Duration) time.Time {
+	return due.Add(now.Sub(due).Truncate(interval) + interval)
 }

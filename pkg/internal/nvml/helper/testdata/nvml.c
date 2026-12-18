@@ -30,9 +30,10 @@ enum {
   k_value_type_unsigned_int = 1,
 };
 
-// The utilizations of the samples of the driver, unlike the current ones.
+// The utilizations of the samples of the driver, unlike the current ones. The
+// GPU is at least as busy as the one process that uses it.
 enum {
-  k_sampled_gpu_utilization = 40,
+  k_sampled_gpu_utilization = 70,
   k_sampled_memory_controller_utilization = 20,
 };
 
