@@ -181,6 +181,8 @@ metrics:
         requirement_level: opt_in
       - ref: service.peer.namespace
         requirement_level: opt_in
+      - ref: network.tcp.handshake.role
+        requirement_level: opt_in
 
   - name: obi.stat.tcp.io
     instrument: counter

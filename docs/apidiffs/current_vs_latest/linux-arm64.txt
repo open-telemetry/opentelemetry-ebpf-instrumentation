@@ -519,6 +519,8 @@ Compatible changes:
   candidate: field SrcStartNs uint64
 - go.opentelemetry.io/obi/pkg/internal/statsolly/ebpf: Stat.TCPReset: added
   candidate: field TCPReset *TCPReset
+- go.opentelemetry.io/obi/pkg/internal/statsolly/ebpf: Stat.TCPRetransmitRole: added
+  candidate: field TCPRetransmitRole uint8
 - go.opentelemetry.io/obi/pkg/internal/statsolly/ebpf: TCPIo.Role: added
   candidate: field Role uint8
 - go.opentelemetry.io/obi/pkg/kube: (*go.opentelemetry.io/obi/pkg/kube.Store).PodContainerByContainerID: added
