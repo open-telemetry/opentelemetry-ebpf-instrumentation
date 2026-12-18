@@ -65,10 +65,8 @@ static __always_inline bool parse_full_sock_info(struct sock *s, connection_info
         return false;
     }
 
-    if (!info->s_port) {
-        const struct inet_sock *inet = (const struct inet_sock *)s;
-        info->s_port = resolve_local_port(info->s_port, BPF_CORE_READ(inet, inet_sport));
-    }
+    const struct inet_sock *inet = (const struct inet_sock *)s;
+    info->s_port = resolve_local_port(info->s_port, BPF_CORE_READ(inet, inet_sport));
 
     return true;
 }
