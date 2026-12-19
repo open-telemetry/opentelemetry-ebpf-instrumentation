@@ -572,6 +572,7 @@ func (p *Tracer) RegisterOffsets(fileInfo *exec.FileInfo, offsets *goexec.Offset
 	p.recordGoChannelOffsetAvailability(fileInfo, offsets)
 
 	offTable := BpfOffTableT{}
+	initMissingGoOffsets(&offTable, []goexec.GoOffset{goexec.RedisMessageChannelPos, goexec.RedisMessagePayloadPos})
 	initMissingGoOffsets(&offTable, goChannelOffsetFields[:])
 	initMissingGoOffsets(&offTable, goHTTPClientRequestOffsetFields[:])
 	initMissingGoOffsets(&offTable, goAutoSDKSpanContextOffsetFields[:])
@@ -647,6 +648,8 @@ func (p *Tracer) RegisterOffsets(fileInfo *exec.FileInfo, offsets *goexec.Offset
 		goexec.GrpcTransportBufWriterConnPos,
 		// redis
 		goexec.RedisConnBwPos,
+		goexec.RedisMessageChannelPos,
+		goexec.RedisMessagePayloadPos,
 		// kafka go
 		goexec.KafkaGoWriterTopicPos,
 		goexec.KafkaGoProtocolConnPos,
@@ -2131,6 +2134,10 @@ func (p *Tracer) GoProbes() map[string][]*ebpfcommon.ProbeDesc {
 		// Redis
 		"github.com/redis/go-redis/v9/internal/pool.(*Conn).WithReader": {{
 			End: p.bpfObjects.ObiUprobeRedisWithReaderRet,
+		}},
+		"github.com/redis/go-redis/v9.(*PubSub).ReceiveMessage": {{
+			Start: p.bpfObjects.ObiUprobeRedisReceiveMessage,
+			End:   p.bpfObjects.ObiUprobeRedisReceiveMessageRet,
 		}},
 		"github.com/redis/go-redis/v9/internal/pool.(*Conn).WithWriter": {{
 			Start: p.bpfObjects.ObiUprobeRedisWithWriter,

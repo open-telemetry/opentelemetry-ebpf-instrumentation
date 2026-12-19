@@ -1084,3 +1084,12 @@ func TestEmbeddedSDKActivationEligibility(t *testing.T) {
 		})
 	}
 }
+
+func TestPrefetchedRedisMessageOffsets(t *testing.T) {
+	track, err := offsets.Read(bytes.NewBufferString(prefetchedOffsets))
+	require.NoError(t, err)
+	for _, version := range []string{"9.0.0", "9.6.0", "9.22.0", "9.24.1"} {
+		assertPrefetchedOffset(t, track, "github.com/redis/go-redis/v9.Message", "Channel", version, 0)
+		assertPrefetchedOffset(t, track, "github.com/redis/go-redis/v9.Message", "Payload", version, 32)
+	}
+}

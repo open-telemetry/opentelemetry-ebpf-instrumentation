@@ -148,6 +148,21 @@ typedef struct redis_client_req {
     tp_info_t tp;
 } redis_client_req_t;
 
+enum { k_redis_pubsub_channel_max_len = 256 };
+
+typedef struct redis_pubsub_req {
+    u8 type;
+    u8 _pad[5];
+    u16 channel_len;
+    u64 start_monotime_ns;
+    u64 end_monotime_ns;
+    u64 body_size;
+    pid_info_t pid;
+    u8 _pad1[4];
+    tp_info_t tp;
+    unsigned char channel[k_redis_pubsub_channel_max_len];
+} redis_pubsub_req_t;
+
 // Here we track unknown TCP requests that are not HTTP, HTTP2 or gRPC
 typedef struct tcp_req {
     u8 flags; // Must be first, we use it to tell what kind of packet we have on the ring buffer
