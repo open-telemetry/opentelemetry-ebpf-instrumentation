@@ -6,6 +6,7 @@ package ebpfcommon
 import (
 	"encoding/binary"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -349,8 +350,8 @@ func fetchV13TwoTopics(uuid1, uuid2 kafkaparser.UUID) []byte {
 	pkt[offset] = 0x00 // topic _tagged_fields
 	offset++
 
-	pkt = pkt[:offset]
-	binary.BigEndian.PutUint32(pkt[0:], uint32(offset-4)) // message_size
+	pkt = append(pkt[:offset], 1, 1, 0)                     // empty forgotten topics, rack ID and tagged fields
+	binary.BigEndian.PutUint32(pkt[0:], uint32(len(pkt)-4)) // message_size
 	return pkt
 }
 
@@ -364,6 +365,164 @@ var (
 		0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F, 0x30,
 	}
 )
+
+func ordersMetadataReply(id byte) []byte {
+	reply := []byte{
+		0, 0, 0, 0, 0, 0, 0, id, 0, // size, correlation ID, tagged fields
+		0, 0, 0, 0, 1, 0, 0, 0, 0, 1, // throttle, brokers, cluster, controller
+		2, 0, 0, 7, 'o', 'r', 'd', 'e', 'r', 's',
+	}
+	reply = append(reply, fetchUUID1[:]...)
+	reply = append(reply,
+		0, 1, 0, 0, 0, 0, 0, // non-internal, empty partitions, authorized operations, topic tags
+		0, 0, 0, // error code and response tags
+	)
+	binary.BigEndian.PutUint32(reply, uint32(len(reply)-4))
+	return reply
+}
+
+func TestKafkaPipelinedMetadata(t *testing.T) {
+	// The response to Metadata 58 shares a TCP record with Fetch 59.
+	fetch := fetchV13TwoTopics(fetchUUID1, fetchUUID2)
+	binary.BigEndian.PutUint32(fetch[8:], 59)
+	reply := ordersMetadataReply(58)
+
+	for _, tt := range []struct {
+		name     string
+		protocol BpfProtocolType
+		version  uint16
+		id       uint32
+		response []byte
+		want     string
+	}{
+		{"matched", ProtocolTypeKafka, 13, 58, reply, "orders"},
+		{"unmatched", ProtocolTypeKafka, 13, 57, reply, "*"},
+		{"matches only the Fetch ID", ProtocolTypeKafka, 13, 58, ordersMetadataReply(59), "*"},
+		{"unsupported version", ProtocolTypeKafka, 14, 58, reply, "*"},
+		{"header only", ProtocolTypeKafka, 13, 58, reply[:kafkaparser.MinKafkaResponseLen], "*"},
+		{"truncated", ProtocolTypeKafka, 13, 58, reply[:len(reply)/2], "*"},
+		{"no flags", ProtocolTypeKafka, 0, 0, reply, "*"},
+		{"other protocol flags", ProtocolTypeUnknown, 13, 58, reply, "*"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cache, err := simplelru.NewLRU[kafkaparser.UUID, string](2, nil)
+			require.NoError(t, err)
+			event := &TCPRequestInfo{ProtocolType: tt.protocol, ProtocolFlag1: tt.id, ProtocolFlag2: tt.version}
+			infos, ignore, err := ProcessPossibleKafkaEvent(event, largebuf.NewLargeBufferFrom(fetch), largebuf.NewLargeBufferFrom(tt.response), cache, nil)
+			require.NoError(t, err)
+			require.False(t, ignore)
+			require.Len(t, infos, 2)
+			assert.Equal(t, Fetch, infos[0].Operation)
+			assert.Equal(t, tt.want, infos[0].Topic)
+			assert.Equal(t, "*", infos[1].Topic)
+
+			later, _, err := ProcessKafkaEvent(largebuf.NewLargeBufferFrom(fetch), nil, cache, nil, KafkaProcess{}, BpfConnectionInfoT{})
+			require.NoError(t, err)
+			require.Len(t, later, 2)
+			assert.Equal(t, tt.want, later[0].Topic)
+		})
+	}
+}
+
+func TestKafkaPipelinedFetchReplies(t *testing.T) {
+	fetch := func(id uint32, first, second kafkaparser.UUID) []byte {
+		pkt := fetchV13TwoTopics(first, second)
+		binary.BigEndian.PutUint32(pkt[8:], id)
+		return pkt
+	}
+	fetch56 := fetch(56, fetchUUID1, fetchUUID2)
+	fetch57 := fetch(57, fetchUUID2, fetchUUID1)
+	metadata58 := []byte{
+		0, 0, 0, 16, 0, 3, 0, 13, 0, 0, 0, 58, 0, 1, 'c', 0,
+		0, 0, 0, 0, // all topics, no auto-creation, no authorized operations, no tags
+	}
+	fetch59 := fetch(59, fetchUUID1, fetchUUID2)
+	fetchReply := func(id byte) []byte {
+		return []byte{
+			0, 0, 0, 17, 0, 0, 0, id, 0, // size, correlation ID, tagged fields
+			0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, // throttle, error, session, empty topics, tags
+		}
+	}
+	reply58 := ordersMetadataReply(58)
+
+	// Each TCP record can pair a Fetch with a different request's reply.
+	// The kernel supplies the Metadata ID and version when the reply matches.
+	type record struct {
+		request, reply []byte
+		metadataID     uint32
+		wantTopics     []string
+		wantErr        bool
+	}
+	for _, tt := range []struct {
+		name    string
+		records []record
+	}{
+		{
+			name: "Metadata reply after both Fetch replies without another write",
+			records: []record{
+				{request: slices.Concat(fetch56, fetch57, metadata58), reply: fetchReply(56), wantTopics: []string{"*", "*"}},
+				{reply: reply58, metadataID: 58},
+				{request: fetch59, reply: fetchReply(59), wantTopics: []string{"orders", "*"}},
+			},
+		},
+		{
+			// Fetch 57 and Metadata 58 share a write-side buffer. Fetch 59
+			// starts after reply 57 and before reply 58.
+			name: "in-order replies with overlapping requests",
+			records: []record{
+				{request: append(fetch57, metadata58...), reply: fetchReply(57), wantTopics: []string{"*", "*"}},
+				{request: fetch59, reply: reply58, metadataID: 58, wantTopics: []string{"orders", "*"}},
+			},
+		},
+		{
+			// Kafka guarantees per-connection ordering. Reorder the completed
+			// records here to exercise userspace delivery independently.
+			name: "two Fetches then Metadata delivered in reverse order",
+			records: []record{
+				{request: metadata58, reply: reply58, metadataID: 58},
+				{request: fetch57, reply: fetchReply(57), wantTopics: []string{"*", "orders"}},
+				{request: fetch56, reply: fetchReply(56), wantTopics: []string{"orders", "*"}},
+			},
+		},
+		{
+			// Keep requests in send order and inject replies 57, 58, 56.
+			// The late Fetch reply must leave the cached mapping intact.
+			name: "two Fetches then Metadata with out-of-order replies",
+			records: []record{
+				{request: fetch56, reply: fetchReply(57), wantTopics: []string{"*", "*"}},
+				{request: fetch57, reply: reply58, metadataID: 58, wantTopics: []string{"*", "orders"}},
+				{request: metadata58, reply: fetchReply(56), wantErr: true},
+				{request: fetch59, reply: fetchReply(59), wantTopics: []string{"orders", "*"}},
+			},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cache := newTestLRU[kafkaparser.UUID, string]()
+			for i, rec := range tt.records {
+				event := kafkaEventFromPid(1, 42)
+				event.ProtocolType = ProtocolTypeKafka
+				event.ConnInfo = BpfConnectionInfoT{S_port: 43210, D_port: 9092}
+				if rec.metadataID != 0 {
+					event.ProtocolFlag1, event.ProtocolFlag2 = rec.metadataID, 13
+				}
+				req := largebuf.NewLargeBufferFrom(rec.request)
+				resp := largebuf.NewLargeBufferFrom(rec.reply)
+				infos, ignore, err := ProcessPossibleKafkaEvent(event, req, resp, cache, nil)
+				if rec.wantErr {
+					require.Error(t, err, "record %d", i)
+				} else {
+					require.NoError(t, err, "record %d", i)
+				}
+				require.Equal(t, rec.wantTopics == nil, ignore, "record %d", i)
+				require.Len(t, infos, len(rec.wantTopics), "record %d", i)
+				for j, info := range infos {
+					assert.Equal(t, Fetch, info.Operation)
+					assert.Equal(t, rec.wantTopics[j], info.Topic, "record %d topic %d", i, j)
+				}
+			}
+		})
+	}
+}
 
 func TestProcessKafkaRequestFetchMultiTopic(t *testing.T) {
 	pkt := fetchV13TwoTopics(fetchUUID1, fetchUUID2)

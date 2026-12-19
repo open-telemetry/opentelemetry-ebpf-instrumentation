@@ -56,6 +56,8 @@ struct {
 
 typedef struct kafka_correlation_data {
     s32 correlation_id;
+    s16 api_version;
+    u8 _pad[2];
     // A single Kafka response can span multiple recv() chunks, so we need to keep
     // the correlation entry alive and append every chunk until the whole response
     // (message_size + 4) has been captured, instead of finalizing on the first chunk.
@@ -326,6 +328,20 @@ static __always_inline s32 kafka_read_response_correlation_id(const kafka_state_
     return bpf_ntohl(correlation_id);
 }
 
+static __always_inline void kafka_set_metadata_request(tcp_req_t *req,
+                                                       const kafka_correlation_data_t *metadata) {
+    req->protocol_flag_1 = metadata->correlation_id;
+    req->protocol_flag_2 = metadata->api_version;
+}
+
+// TCP already emitted the Fetch. Report the matched reply without replaying the request.
+static __always_inline void kafka_emit_metadata_reply(tcp_req_t *req) {
+    req->flags = k_event_type_tcp_request;
+    req->protocol_type = k_protocol_type_kafka;
+    req->len = req->req_len = req->lb_req_bytes = 0;
+    events_ringbuf_output(req, sizeof(*req));
+}
+
 // Emit a large buffer event for Kafka protocol.
 // The return value is used to control the flow for this specific protocol.
 // -1: wait additional data; 0: continue, regardless of errors.
@@ -383,6 +399,7 @@ static __always_inline int kafka_send_large_buffer(tcp_req_t *req,
                            correlation_id);
             return 0;
         }
+        kafka_set_metadata_request(req, correlation_data);
     }
 
     // Total wire bytes to capture (message_size field + its value), read once on
@@ -484,7 +501,75 @@ static __always_inline int kafka_send_large_buffer(tcp_req_t *req,
     }
 
     bpf_dbg_printk("kafka response fully captured, res_bytes=%d", req->lb_res_bytes);
+    if (req->end_monotime_ns && correlation_data && req->protocol_flag_2) {
+        req->resp_len = 0;
+        kafka_emit_metadata_reply(req);
+        req->lb_res_bytes = 0;
+    }
     bpf_map_delete_elem(&kafka_ongoing_requests, &pid_conn->conn);
+    return 0;
+}
+
+static __always_inline int kafka_capture(tcp_req_t *req,
+                                         pid_connection_info_t *pid_conn,
+                                         const void *u_buf,
+                                         u32 bytes_len,
+                                         u8 direction,
+                                         enum large_buf_action action) {
+    if (kafka_max_captured_bytes) {
+        return kafka_send_large_buffer(req, pid_conn, u_buf, bytes_len, direction, action);
+    }
+
+    if (direction == req->direction || !bytes_len) {
+        return 0;
+    }
+
+    // kafka libraries can read response size, correlation ID and body separately.
+    const connection_info_t *conn = &pid_conn->conn;
+    const kafka_correlation_data_t *pending = bpf_map_lookup_elem(&kafka_ongoing_requests, conn);
+    if (!pending && (req->end_monotime_ns || !req->resp_len)) {
+        return 0;
+    }
+
+    // Discard the previous reply, but keep a partial header or a matched Metadata response.
+    if (req->end_monotime_ns && !req->protocol_flag_2 &&
+        req->resp_len >= sizeof(struct kafka_response_hdr)) {
+        req->resp_len = 0;
+    }
+
+    const u32 prefix = req->resp_len;
+    tcp_capture_response_start(req, u_buf, bytes_len);
+    req->resp_len = min(prefix + bytes_len, (u32)k_tcp_res_len);
+
+    struct kafka_response_hdr hdr;
+    if (req->resp_len < sizeof(hdr)) {
+        return -1;
+    }
+
+    __builtin_memcpy(&hdr, req->rbuf, sizeof(hdr));
+    const s32 message_size = bpf_ntohl(hdr.message_size);
+
+    if (prefix < sizeof(hdr)) {
+        if (!pending || message_size < k_kafka_min_response_message_size_value ||
+            (s32)bpf_ntohl(hdr.correlation_id) != pending->correlation_id) {
+            return 0;
+        }
+        kafka_set_metadata_request(req, pending);
+    }
+
+    if (req->resp_len < k_tcp_res_len &&
+        req->resp_len < (u32)message_size + k_kafka_hdr_message_size) {
+        return -1;
+    }
+
+    if (pending && req->protocol_flag_1 == pending->correlation_id) {
+        bpf_map_delete_elem(&kafka_ongoing_requests, conn);
+    }
+
+    if (req->end_monotime_ns) {
+        kafka_emit_metadata_reply(req);
+    }
+
     return 0;
 }
 
@@ -518,6 +603,7 @@ static __always_inline u8 is_kafka(connection_info_t *conn_info,
     if (kafka_parse_fixup_request_header(conn_info, &req_hdr, data, data_len, direction) == 0) {
         kafka_correlation_data_t correlation_data = {};
         correlation_data.correlation_id = req_hdr.correlation_id;
+        correlation_data.api_version = req_hdr.request_api_version;
         bpf_map_update_elem(&kafka_ongoing_requests, conn_info, &correlation_data, BPF_ANY);
         bpf_dbg_printk("kafka! request_api_key=%d, correlation_id=%d",
                        req_hdr.request_api_key,
