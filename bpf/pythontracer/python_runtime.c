@@ -16,8 +16,6 @@
 
 #include <pythontracer/maps/python_runtime_metrics.h>
 
-char __license[] SEC("license") = "Dual MIT/GPL";
-
 static __always_inline bool python_runtime_read(void *dst, u32 size, u64 address) {
     return address && bpf_probe_read_user(dst, size, (void *)address) == 0;
 }

@@ -282,10 +282,12 @@ func TestBPFVerifierWithConstants(t *testing.T) {
 	// pythontracer
 	forEachCombination(t, "pythontracer/Bpf", pythontracerbpf.LoadBpf, []constOption{
 		{"g_bpf_debug", []any{true, false}},
+		{"g_exceptions_enabled", []any{true, false}},
 		{"ringbuf_metrics_enabled", []any{true, false}},
 	})
 	forEachCombination(t, "pythontracer/BpfPidNamespace", pythontracerbpf.LoadBpf, []constOption{
 		{"g_bpf_debug", []any{true, false}},
+		{"g_exceptions_enabled", []any{true}},
 		{"pid_ns_mode", pidNamespaceModes},
 	})
 
