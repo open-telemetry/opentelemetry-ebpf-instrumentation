@@ -47,8 +47,9 @@ func (b *buckets[N]) bin(idx int, value N) {
 // histValues summarizes a set of measurements as an histValues with
 // explicitly defined buckets.
 type histValues[N int64 | float64] struct {
-	noSum  bool
-	bounds []float64
+	noSum       bool
+	recordStart bool
+	bounds      []float64
 
 	newRes   func() exemplar.FilteredReservoir[N]
 	limit    limiter[*buckets[N]]
@@ -56,7 +57,7 @@ type histValues[N int64 | float64] struct {
 	valuesMu sync.Mutex
 }
 
-func newHistValues[N int64 | float64](bounds []float64, noSum bool, limit int, r func() exemplar.FilteredReservoir[N]) *histValues[N] {
+func newHistValues[N int64 | float64](bounds []float64, noSum bool, limit int, recordStart bool, r func() exemplar.FilteredReservoir[N]) *histValues[N] {
 	// The responsibility of keeping all buckets correctly associated with the
 	// passed boundaries is ultimately this type's responsibility. Make a copy
 	// here so we can always guarantee this. Or, in the case of failure, have
@@ -64,11 +65,12 @@ func newHistValues[N int64 | float64](bounds []float64, noSum bool, limit int, r
 	b := slices.Clone(bounds)
 	slices.Sort(b)
 	return &histValues[N]{
-		noSum:  noSum,
-		bounds: b,
-		newRes: r,
-		limit:  newLimiter[*buckets[N]](limit),
-		values: make(map[attribute.Distinct]*buckets[N]),
+		noSum:       noSum,
+		recordStart: recordStart,
+		bounds:      b,
+		newRes:      r,
+		limit:       newLimiter[*buckets[N]](limit),
+		values:      make(map[attribute.Distinct]*buckets[N]),
 	}
 }
 
@@ -97,7 +99,9 @@ func (s *histValues[N]) measure(ctx context.Context, value N, fltrAttr attribute
 		//   buckets = (-∞, 0], (0, 5.0], (5.0, 10.0], (10.0, +∞)
 		b = newBuckets[N](attr, len(s.bounds)+1)
 		b.res = s.newRes()
-		b.start = now()
+		if s.recordStart {
+			b.start = now()
+		}
 
 		// Ensure min and max are recorded values (not zero), for new buckets.
 		b.min, b.max = value, value
@@ -121,9 +125,9 @@ func (s *histValues[N]) remove(_ context.Context, fltrAttr attribute.Set) {
 
 // newHistogram returns an Aggregator that summarizes a set of measurements as
 // an histogram.
-func newHistogram[N int64 | float64](boundaries []float64, noMinMax, noSum bool, limit int, r func() exemplar.FilteredReservoir[N]) *histogram[N] {
+func newHistogram[N int64 | float64](temporality sdkmetricdata.Temporality, boundaries []float64, noMinMax, noSum bool, limit int, r func() exemplar.FilteredReservoir[N]) *histogram[N] {
 	return &histogram[N]{
-		histValues: newHistValues[N](boundaries, noSum, limit, r),
+		histValues: newHistValues[N](boundaries, noSum, limit, temporality != sdkmetricdata.DeltaTemporality, r),
 		noMinMax:   noMinMax,
 		start:      now(),
 	}

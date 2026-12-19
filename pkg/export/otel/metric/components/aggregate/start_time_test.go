@@ -6,6 +6,7 @@ package aggregate
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -566,5 +567,205 @@ func TestPrecomputedLastValueChurnBoundsState(t *testing.T) {
 		if !ok || dpReobs.Value != 3 || !dpReobs.StartTime.Equal(omittedEnd) || !dpReobs.Time.Equal(reobsEnd) {
 			t.Fatalf("reobserved /churn-0 = (%+v, ok=%v), want value=3 start=%v time=%v", dpReobs, ok, omittedEnd, reobsEnd)
 		}
+	})
+}
+
+func TestMeasureSkipsClockWhenStartNotTracked(t *testing.T) {
+	t0 := time.Unix(1_700_000_000, 0).UTC()
+	ctx := context.Background()
+	attrs := makeAttrSets(5)
+
+	cases := []struct {
+		name      string
+		wantCalls int
+		build     func() (Measure[int64], ComputeAggregation)
+	}{
+		{
+			name:      "Sum/Cumulative",
+			wantCalls: len(attrs),
+			build: func() (Measure[int64], ComputeAggregation) {
+				m, _, c := Builder[int64]{Temporality: sdkmetricdata.CumulativeTemporality}.Sum(true)
+				return m, c
+			},
+		},
+		{
+			name:      "Sum/Delta",
+			wantCalls: 0,
+			build: func() (Measure[int64], ComputeAggregation) {
+				m, _, c := Builder[int64]{Temporality: sdkmetricdata.DeltaTemporality}.Sum(true)
+				return m, c
+			},
+		},
+		{
+			name:      "PrecomputedSum/Cumulative",
+			wantCalls: 0,
+			build: func() (Measure[int64], ComputeAggregation) {
+				m, _, c := Builder[int64]{Temporality: sdkmetricdata.CumulativeTemporality}.PrecomputedSum(true)
+				return m, c
+			},
+		},
+		{
+			name:      "PrecomputedSum/Delta",
+			wantCalls: 0,
+			build: func() (Measure[int64], ComputeAggregation) {
+				m, _, c := Builder[int64]{Temporality: sdkmetricdata.DeltaTemporality}.PrecomputedSum(true)
+				return m, c
+			},
+		},
+		{
+			name:      "LastValue/Cumulative",
+			wantCalls: len(attrs),
+			build: func() (Measure[int64], ComputeAggregation) {
+				m, _, c := Builder[int64]{Temporality: sdkmetricdata.CumulativeTemporality}.LastValue()
+				return m, c
+			},
+		},
+		{
+			name:      "LastValue/Delta",
+			wantCalls: 0,
+			build: func() (Measure[int64], ComputeAggregation) {
+				m, _, c := Builder[int64]{Temporality: sdkmetricdata.DeltaTemporality}.LastValue()
+				return m, c
+			},
+		},
+		{
+			name:      "PrecomputedLastValue/Cumulative",
+			wantCalls: 0,
+			build: func() (Measure[int64], ComputeAggregation) {
+				m, _, c := Builder[int64]{Temporality: sdkmetricdata.CumulativeTemporality}.PrecomputedLastValue()
+				return m, c
+			},
+		},
+		{
+			name:      "PrecomputedLastValue/Delta",
+			wantCalls: 0,
+			build: func() (Measure[int64], ComputeAggregation) {
+				m, _, c := Builder[int64]{Temporality: sdkmetricdata.DeltaTemporality}.PrecomputedLastValue()
+				return m, c
+			},
+		},
+		{
+			name:      "ExplicitBucketHistogram/Cumulative",
+			wantCalls: len(attrs),
+			build: func() (Measure[int64], ComputeAggregation) {
+				m, _, c := Builder[int64]{Temporality: sdkmetricdata.CumulativeTemporality}.ExplicitBucketHistogram([]float64{1, 5, 10}, false, false)
+				return m, c
+			},
+		},
+		{
+			name:      "ExplicitBucketHistogram/Delta",
+			wantCalls: 0,
+			build: func() (Measure[int64], ComputeAggregation) {
+				m, _, c := Builder[int64]{Temporality: sdkmetricdata.DeltaTemporality}.ExplicitBucketHistogram([]float64{1, 5, 10}, false, false)
+				return m, c
+			},
+		},
+		{
+			name:      "ExponentialBucketHistogram/Cumulative",
+			wantCalls: len(attrs),
+			build: func() (Measure[int64], ComputeAggregation) {
+				m, _, c := Builder[int64]{Temporality: sdkmetricdata.CumulativeTemporality}.ExponentialBucketHistogram(160, 20, false, false)
+				return m, c
+			},
+		},
+		{
+			name:      "ExponentialBucketHistogram/Delta",
+			wantCalls: 0,
+			build: func() (Measure[int64], ComputeAggregation) {
+				m, _, c := Builder[int64]{Temporality: sdkmetricdata.DeltaTemporality}.ExponentialBucketHistogram(160, 20, false, false)
+				return m, c
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			origNow := now
+			var calls int
+			now = func() time.Time {
+				calls++
+				return t0
+			}
+			t.Cleanup(func() { now = origNow })
+
+			measure, collect := tc.build()
+			calls = 0
+			for _, a := range attrs {
+				measure(ctx, 1, a)
+			}
+			if calls != tc.wantCalls {
+				t.Fatalf("measure called now() %d times, want %d", calls, tc.wantCalls)
+			}
+			var agg sdkmetricdata.Aggregation
+			collect(&agg)
+		})
+	}
+}
+
+func TestPrecomputedCumulativeReusesStartMaps(t *testing.T) {
+	ctx := context.Background()
+	attrs := makeAttrSets(10)
+
+	checkSwap := func(t *testing.T, name string, measure func(), collect ComputeAggregation, ptrs func() (uintptr, uintptr, int)) {
+		t.Helper()
+		var agg sdkmetricdata.Aggregation
+		p0, p1, nextLen := ptrs()
+		if p0 == 0 || p1 == 0 || p0 == p1 {
+			t.Fatalf("%s: expected two distinct start maps, got p0=%#x p1=%#x", name, p0, p1)
+		}
+		if nextLen != 0 {
+			t.Fatalf("%s: initial len(nextStarts) = %d, want 0", name, nextLen)
+		}
+
+		for cycle := range 4 {
+			measure()
+			collect(&agg)
+
+			cur, nxt, nextLen := ptrs()
+			if nextLen != 0 {
+				t.Fatalf("%s cycle %d: len(nextStarts) = %d, want 0", name, cycle, nextLen)
+			}
+			wantCur, wantNxt := p1, p0
+			if cycle%2 == 1 {
+				wantCur, wantNxt = p0, p1
+			}
+			if cur != wantCur || nxt != wantNxt {
+				t.Fatalf("%s cycle %d: maps = (%#x, %#x), want (%#x, %#x)", name, cycle, cur, nxt, wantCur, wantNxt)
+			}
+		}
+	}
+
+	t.Run("PrecomputedSum", func(t *testing.T) {
+		s := newPrecomputedSum[int64](sdkmetricdata.CumulativeTemporality, true, 0, Builder[int64]{}.resFunc())
+		checkSwap(
+			t,
+			"PrecomputedSum",
+			func() {
+				for _, a := range attrs {
+					s.measure(ctx, 1, a, nil)
+				}
+			},
+			s.cumulative,
+			func() (uintptr, uintptr, int) {
+				return reflect.ValueOf(s.starts).Pointer(), reflect.ValueOf(s.nextStarts).Pointer(), len(s.nextStarts)
+			},
+		)
+	})
+
+	t.Run("PrecomputedLastValue", func(t *testing.T) {
+		s := newPrecomputedLastValue[int64](sdkmetricdata.CumulativeTemporality, 0, Builder[int64]{}.resFunc())
+		checkSwap(
+			t,
+			"PrecomputedLastValue",
+			func() {
+				for _, a := range attrs {
+					s.measure(ctx, 1, a, nil)
+				}
+			},
+			s.cumulative,
+			func() (uintptr, uintptr, int) {
+				return reflect.ValueOf(s.starts).Pointer(), reflect.ValueOf(s.nextStarts).Pointer(), len(s.nextStarts)
+			},
+		)
 	})
 }

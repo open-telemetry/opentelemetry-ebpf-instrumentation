@@ -22,12 +22,13 @@ type datapoint[N int64 | float64] struct {
 	start time.Time
 }
 
-func newLastValue[N int64 | float64](limit int, r func() exemplar.FilteredReservoir[N]) *lastValue[N] {
+func newLastValue[N int64 | float64](recordStart bool, limit int, r func() exemplar.FilteredReservoir[N]) *lastValue[N] {
 	return &lastValue[N]{
-		newRes: r,
-		limit:  newLimiter[datapoint[N]](limit),
-		values: make(map[attribute.Distinct]datapoint[N]),
-		start:  now(),
+		recordStart: recordStart,
+		newRes:      r,
+		limit:       newLimiter[datapoint[N]](limit),
+		values:      make(map[attribute.Distinct]datapoint[N]),
+		start:       now(),
 	}
 }
 
@@ -35,10 +36,11 @@ func newLastValue[N int64 | float64](limit int, r func() exemplar.FilteredReserv
 type lastValue[N int64 | float64] struct {
 	sync.Mutex
 
-	newRes func() exemplar.FilteredReservoir[N]
-	limit  limiter[datapoint[N]]
-	values map[attribute.Distinct]datapoint[N]
-	start  time.Time
+	recordStart bool
+	newRes      func() exemplar.FilteredReservoir[N]
+	limit       limiter[datapoint[N]]
+	values      map[attribute.Distinct]datapoint[N]
+	start       time.Time
 }
 
 func (s *lastValue[N]) measure(ctx context.Context, value N, fltrAttr attribute.Set, droppedAttr []attribute.KeyValue) {
@@ -49,7 +51,9 @@ func (s *lastValue[N]) measure(ctx context.Context, value N, fltrAttr attribute.
 	d, ok := s.values[attr.Equivalent()]
 	if !ok {
 		d.res = s.newRes()
-		d.start = now()
+		if s.recordStart {
+			d.start = now()
+		}
 	}
 
 	d.attrs = attr
@@ -135,13 +139,15 @@ func (s *lastValue[N]) copyDpts(dest *[]sdkmetricdata.DataPoint[N], t time.Time,
 // newPrecomputedLastValue returns an aggregator that summarizes a set of
 // observations as the last one made.
 func newPrecomputedLastValue[N int64 | float64](temporality sdkmetricdata.Temporality, limit int, r func() exemplar.FilteredReservoir[N]) *precomputedLastValue[N] {
-	var starts map[attribute.Distinct]time.Time
+	var starts, nextStarts map[attribute.Distinct]time.Time
 	if temporality != sdkmetricdata.DeltaTemporality {
 		starts = make(map[attribute.Distinct]time.Time)
+		nextStarts = make(map[attribute.Distinct]time.Time)
 	}
 	return &precomputedLastValue[N]{
-		lastValue: newLastValue[N](limit, r),
-		starts:    starts,
+		lastValue:  newLastValue[N](false, limit, r),
+		starts:     starts,
+		nextStarts: nextStarts,
 	}
 }
 
@@ -149,7 +155,8 @@ func newPrecomputedLastValue[N int64 | float64](temporality sdkmetricdata.Tempor
 type precomputedLastValue[N int64 | float64] struct {
 	*lastValue[N]
 
-	starts map[attribute.Distinct]time.Time
+	starts     map[attribute.Distinct]time.Time
+	nextStarts map[attribute.Distinct]time.Time
 }
 
 func (s *precomputedLastValue[N]) remove(_ context.Context, fltrAttr attribute.Set) {
@@ -189,17 +196,17 @@ func (s *precomputedLastValue[N]) cumulative(dest *sdkmetricdata.Aggregation) in
 	defer s.Unlock()
 
 	t := now()
-	newStarts := make(map[attribute.Distinct]time.Time, len(s.values))
 	n := s.copyDpts(&gData.DataPoints, t, func(key attribute.Distinct, _ datapoint[N]) time.Time {
 		start, ok := s.starts[key]
 		if !ok {
 			start = s.start
 		}
-		newStarts[key] = start
+		s.nextStarts[key] = start
 		return start
 	})
 	clear(s.values)
-	s.starts = newStarts
+	s.starts, s.nextStarts = s.nextStarts, s.starts
+	clear(s.nextStarts)
 	s.start = t
 	*dest = gData
 

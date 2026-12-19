@@ -284,12 +284,13 @@ func (b *expoBuckets) downscale(delta int) {
 // newExponentialHistogram returns an Aggregator that summarizes a set of
 // measurements as an exponential histogram. Each histogram is scoped by attributes
 // and the aggregation cycle the measurements were made in.
-func newExponentialHistogram[N int64 | float64](maxSize, maxScale int32, noMinMax, noSum bool, limit int, r func() exemplar.FilteredReservoir[N]) *expoHistogram[N] {
+func newExponentialHistogram[N int64 | float64](temporality sdkmetricdata.Temporality, maxSize, maxScale int32, noMinMax, noSum bool, limit int, r func() exemplar.FilteredReservoir[N]) *expoHistogram[N] {
 	return &expoHistogram[N]{
-		noSum:    noSum,
-		noMinMax: noMinMax,
-		maxSize:  int(maxSize),
-		maxScale: int(maxScale),
+		noSum:       noSum,
+		noMinMax:    noMinMax,
+		recordStart: temporality != sdkmetricdata.DeltaTemporality,
+		maxSize:     int(maxSize),
+		maxScale:    int(maxScale),
 
 		newRes: r,
 		limit:  newLimiter[*expoHistogramDataPoint[N]](limit),
@@ -302,10 +303,11 @@ func newExponentialHistogram[N int64 | float64](maxSize, maxScale int32, noMinMa
 // expoHistogram summarizes a set of measurements as an histogram with exponentially
 // defined buckets.
 type expoHistogram[N int64 | float64] struct {
-	noSum    bool
-	noMinMax bool
-	maxSize  int
-	maxScale int
+	noSum       bool
+	noMinMax    bool
+	recordStart bool
+	maxSize     int
+	maxScale    int
 
 	newRes   func() exemplar.FilteredReservoir[N]
 	limit    limiter[*expoHistogramDataPoint[N]]
@@ -329,7 +331,9 @@ func (e *expoHistogram[N]) measure(ctx context.Context, value N, fltrAttr attrib
 	if !ok {
 		v = newExpoHistogramDataPoint[N](attr, e.maxSize, e.maxScale, e.noMinMax, e.noSum)
 		v.res = e.newRes()
-		v.start = now()
+		if e.recordStart {
+			v.start = now()
+		}
 
 		e.values[attr.Equivalent()] = v
 	}
