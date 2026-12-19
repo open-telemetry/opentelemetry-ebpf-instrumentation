@@ -692,7 +692,7 @@
         },
         "runtimes": {
           "$ref": "#/$defs/Runtimes",
-          "description": "Runtime injection mechanisms (Go, Node.js, Java, Rust).\nIf omitted, runtime injection defaults are used.\n"
+          "description": "Runtime injection mechanisms (Go, Node.js, Java, Rust) and .NET service metadata.\nIf omitted, runtime injection defaults are used.\n"
         },
         "network": {
           "$ref": "#/$defs/Network",
@@ -1935,6 +1935,18 @@
         }
       }
     },
+    "DotnetRuntime": {
+      "type": "object",
+      "description": ".NET service metadata controls. OBI has no .NET-specific injection to enable or disable.",
+      "additionalProperties": false,
+      "properties": {
+        "infer_service_namespace": {
+          "type": "boolean",
+          "default": false,
+          "description": "Infer a missing service namespace from OTEL_RESOURCE_ATTRIBUTES in appsettings.json or the entry assembly Product attribute."
+        }
+      }
+    },
     "RustRuntime": {
       "type": "object",
       "description": "Experimental Rust runtime controls: Tokio task tracking and Rustls plaintext capture.",
@@ -2048,6 +2060,13 @@
           "default": {
             "enabled": true,
             "filter": {}
+          }
+        },
+        "dotnet": {
+          "$ref": "#/$defs/DotnetRuntime",
+          "description": ".NET service metadata controls.\nIf omitted, namespace inference is disabled.\n",
+          "default": {
+            "infer_service_namespace": false
           }
         },
         "rust": {
