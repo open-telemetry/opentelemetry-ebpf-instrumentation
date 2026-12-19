@@ -15,7 +15,7 @@ Two related options live under `discovery:` in the OBI config:
 
 | Option | Env var | Default | Effect |
 |---|---|---|---|
-| `exclude_otel_instrumented_services` | `OTEL_EBPF_EXCLUDE_OTEL_INSTRUMENTED_SERVICES` | `true` | Suppress OBI-generated **traces** for a service once it is detected as exporting OTLP traces, and suppress OBI-generated **RED metrics** for a service once it is detected as exporting OTLP metrics. The two are tracked independently — exporting traces does not suppress metrics, and vice versa. Exporting traces also stops OBI from injecting HTTP context propagation headers for that process. TCP options are unaffected. |
+| `exclude_otel_instrumented_services` | `OTEL_EBPF_EXCLUDE_OTEL_INSTRUMENTED_SERVICES` | `true` | Suppress OBI-generated **traces** for a service once it is detected as exporting OTLP traces, and suppress OBI-generated **RED metrics** for a service once it is detected as exporting OTLP metrics, except DNS lookup metrics ([see below](#dns-lookup-metrics-are-kept)). The two are tracked independently — exporting traces does not suppress metrics, and vice versa. Exporting traces also stops OBI from injecting HTTP context propagation headers for that process. TCP options are unaffected. |
 | `exclude_otel_instrumented_services_span_metrics` | `OTEL_EBPF_EXCLUDE_OTEL_INSTRUMENTED_SERVICES_SPAN_METRICS` | `false` | Also suppress OBI-generated **span metrics** for a service detected as exporting OTLP traces. |
 | `default_otlp_grpc_port` | `OTEL_EBPF_DEFAULT_OTLP_GRPC_PORT` | `4317` | Fallback peer port used by the gRPC endpoint heuristic (see below) when the process has no `OTEL_EXPORTER_OTLP_*_ENDPOINT` env var set. |
 
@@ -96,7 +96,8 @@ if pf.ignoreOtelSpan {
 ```
 
 Once a service has its `ExportsOTelMetrics` / `ExportsOTelTraces` /
-`ExportsOTelMetricsSpan` flag set, the corresponding exporters drop its spans:
+`ExportsOTelMetricsSpan` flag set, the corresponding exporters drop its spans,
+except DNS lookup metrics ([see below](#dns-lookup-metrics-are-kept)):
 
 - OTLP metrics — `otelMetricsAccepted` (RED metrics) and `otelSpanMetricsAccepted` (span metrics) in [`pkg/export/otel/metrics.go`](../pkg/export/otel/metrics.go).
 - OTLP traces — [`pkg/export/otel/tracesgen/tracesgen.go`](../pkg/export/otel/tracesgen/tracesgen.go).
@@ -126,6 +127,20 @@ overflow attribute `otel.metric.overflow=true` (Prometheus label:
 emits `metrics`. It's emitted from `reportAvoidedService` in
 [`pkg/ebpf/common/pids.go`](../pkg/ebpf/common/pids.go) and is the
 authoritative signal for whether detection has fired for a given service.
+
+#### DNS lookup metrics are kept
+
+Both RED-metrics filters ask `Span.MetricsExportedByService` in
+[`pkg/appolly/app/request/span.go`](../pkg/appolly/app/request/span.go), which
+makes one exception: `dns.lookup.duration` is kept for a service exporting
+OTLP metrics. Of the OpenTelemetry SDKs, only .NET records that metric (from
+.NET 8, through the `System.Net.NameResolution` meter, which
+`AddHttpClientInstrumentation()` and the zero-code agent subscribe), so for any
+other runtime OBI is its only source. For processes detected as .NET, it is
+suppressed like the other RED metrics, whatever the .NET version; a .NET app
+that exports metrics without subscribing that meter gets no DNS lookup metric.
+Go programs on the Go tracer produce no DNS lookups, so the exception does not
+apply to them.
 
 ## Assumptions
 
@@ -188,6 +203,9 @@ Once a service is flagged, OBI suppresses **every** span / metric it would
 produce for that service, regardless of category. There is no way to say "the
 SDK already instruments HTTP and gRPC, so drop only those — but keep emitting
 SQL, Redis, Kafka, MongoDB, DNS, …".
+
+The one exception is DNS lookup metrics, kept because no SDK except .NET
+records them ([see above](#dns-lookup-metrics-are-kept)).
 
 Concretely: if a service's SDK only covers HTTP/gRPC (a common configuration
 — e.g. only the web framework instrumentation is enabled, or the SDK has no
