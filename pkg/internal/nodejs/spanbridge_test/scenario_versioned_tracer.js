@@ -17,7 +17,7 @@ fs.existsSync = (p, ...rest) => {
 };
 
 // Inject the bridge, then load the api (wired via the module-load hook).
-const src = fs.readFileSync(path.join(__dirname, '..', 'spanbridge.js'), 'utf8');
+const src = fs.readFileSync(path.join(__dirname, '..', 'spancontext.js'), 'utf8') + ';\n' + fs.readFileSync(path.join(__dirname, '..', 'spanbridge.js'), 'utf8');
 // eslint-disable-next-line no-eval
 eval(src);
 

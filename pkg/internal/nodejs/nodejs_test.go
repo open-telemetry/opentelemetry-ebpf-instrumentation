@@ -4,6 +4,7 @@
 package nodejs
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -37,4 +38,22 @@ func TestAcceptsSkipsDeno(t *testing.T) {
 	require.True(t, injector.Enabled())
 	require.False(t, injector.Accepts(&ebpf.Instrumentable{Type: svc.InstrumentableDeno}))
 	require.True(t, injector.Accepts(&ebpf.Instrumentable{Type: svc.InstrumentableNodejs}))
+}
+
+func TestRedisPubSubInjectionRequiresRedisTraces(t *testing.T) {
+	cfg := obi.DefaultConfig
+	cfg.TracePrinter = debug.TracePrinterText
+	cfg.NodeJS.ManualSpans = false
+	code := (&NodeInjector{cfg: &cfg}).agentCode()
+	require.Contains(t, code, _redisPubSubCode)
+	require.Contains(t, code, _spanContextCode)
+	require.Contains(t, code, "?.configure(true)")
+	require.NotContains(t, code, _spanBridgeCode)
+	require.Less(t, strings.Index(code, _spanContextCode), strings.Index(code, _redisPubSubCode))
+	cfg.Traces.Instrumentations = nil
+	code = (&NodeInjector{cfg: &cfg}).agentCode()
+	require.NotContains(t, code, _redisPubSubCode)
+	require.NotContains(t, code, _spanContextCode)
+	require.Contains(t, code, "?.configure(false)")
+	require.Contains(t, code, "?.disable()")
 }

@@ -40,7 +40,7 @@ fs.existsSync = (p, ...rest) => {
 
 // Inject the bridge: its require.cache scan finds no api copy, and the held
 // copy is never re-required, so it is never wired (the bundled case).
-const src = fs.readFileSync(path.join(__dirname, '..', 'spanbridge.js'), 'utf8');
+const src = fs.readFileSync(path.join(__dirname, '..', 'spancontext.js'), 'utf8') + ';\n' + fs.readFileSync(path.join(__dirname, '..', 'spanbridge.js'), 'utf8');
 // eslint-disable-next-line no-eval
 eval(src);
 

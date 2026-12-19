@@ -39,7 +39,7 @@ fs.existsSync = (p, ...rest) => {
 };
 
 // Inject the bridge. apiBundled is not in require.cache, so it is never wired.
-const src = fs.readFileSync(path.join(__dirname, '..', 'spanbridge.js'), 'utf8');
+const src = fs.readFileSync(path.join(__dirname, '..', 'spancontext.js'), 'utf8') + ';\n' + fs.readFileSync(path.join(__dirname, '..', 'spanbridge.js'), 'utf8');
 // eslint-disable-next-line no-eval
 eval(src);
 

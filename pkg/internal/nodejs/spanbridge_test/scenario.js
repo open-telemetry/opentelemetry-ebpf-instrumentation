@@ -9,6 +9,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const assert = require('node:assert/strict');
 
 const scenario = process.argv[2];
 
@@ -56,7 +57,7 @@ fs.existsSync = (p, ...rest) => {
 // Load and run the bridge the same way OBI's injector does: evaluate the file
 // (it is a self-executing IIFE), rather than require()-caching it.
 function injectBridge() {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'spanbridge.js'), 'utf8');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'spancontext.js'), 'utf8') + ';\n' + fs.readFileSync(path.join(__dirname, '..', 'spanbridge.js'), 'utf8');
   // eslint-disable-next-line no-eval
   eval(src);
 }
@@ -157,8 +158,14 @@ async function run() {
       // including for tracers the app acquired-and-used before injection.
       const tracer = trace.getTracer('app');
       injectBridge();
-      tracer.startSpan('before').end(); // -> bridge
-      makeAppSDK(appCaptured).register(); // step-aside
+      tracer.startActiveSpan('before', before => {
+        before.end();
+        tracer.startActiveSpan('yielding', inner => {
+          makeAppSDK(appCaptured).register();
+          inner.end();
+        });
+        assert.equal(mspanCaptured.at(-1), '-', 'SDK handoff must not restore a bridge span');
+      });
       trace.getTracer('app').startSpan('after-new').end(); // -> app (new tracer)
       tracer.startSpan('after-preacquired').end(); // -> app (pre-acquired tracer)
       break;
