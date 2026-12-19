@@ -271,6 +271,8 @@ Compatible changes:
   candidate: func RegisterExceptionPayloadDecoder(runtime BpfExceptionRuntime, decoder ExceptionPayloadDecoder)
 - go.opentelemetry.io/obi/pkg/ebpf/common: RegisterProcessEventHandlers: added
   candidate: func RegisterProcessEventHandlers(ctx *EBPFEventContext, filter ServiceFilter)
+- go.opentelemetry.io/obi/pkg/ebpf/common: ServiceForPID: added
+  candidate: func ServiceForPID(filter ServiceFilter, pid go.opentelemetry.io/obi/pkg/appolly/app.PID, ns uint32, t PIDType) (go.opentelemetry.io/obi/pkg/appolly/app/svc.Attrs, bool)
 - go.opentelemetry.io/obi/pkg/ebpf/common: SharedRingbufWithDrainContext: added
   candidate: func SharedRingbufWithDrainContext[T any](eventContext *EBPFEventContext, cfg *go.opentelemetry.io/obi/pkg/config.EBPFTracer, shutdownTimeout time.Duration, ringbuffer *github.com/cilium/ebpf.Map, parse ContextRecordParserFunc[T], filter BatchFilterFunc[T], logger *log/slog.Logger, metrics go.opentelemetry.io/obi/pkg/export/imetrics.Reporter) func(context.Context, []io.Closer, *go.opentelemetry.io/obi/pkg/pipe/msg.Queue[[]T])
 - go.opentelemetry.io/obi/pkg/ebpf/common: ShrinkPythonExceptionMaps: added

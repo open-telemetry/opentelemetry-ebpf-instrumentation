@@ -272,6 +272,32 @@ func (pf *PIDsFilter) CurrentPIDs(t PIDType) map[uint32]map[app.PID]svc.Attrs {
 	return cp
 }
 
+// ServiceForPID returns the service CurrentPIDs would list for the pid.
+func ServiceForPID(filter ServiceFilter, pid app.PID, ns uint32, t PIDType) (svc.Attrs, bool) {
+	// Only an exact *PIDsFilter skips copying the whole table: a type embedding
+	// it may override CurrentPIDs to hide pids, so it must go through its own
+	// CurrentPIDs. The lookup is not a ServiceFilter method because adding one
+	// would break external implementations, which VERSIONING.md does not allow
+	// before a major release.
+	if pf, ok := filter.(*PIDsFilter); ok {
+		return pf.serviceForPID(pid, ns, t)
+	}
+
+	service, ok := filter.CurrentPIDs(t)[ns][pid]
+	return service, ok
+}
+
+func (pf *PIDsFilter) serviceForPID(pid app.PID, ns uint32, t PIDType) (svc.Attrs, bool) {
+	pf.mux.RLock()
+	defer pf.mux.RUnlock()
+
+	info, ok := pf.current[ns][pid]
+	if !ok || info.pidTypes&t == 0 || info.removedAt != 0 {
+		return svc.Attrs{}, false
+	}
+	return info.fileInfo.UnsafeServiceAttrs(), true
+}
+
 // ProcPIDs returns one pid per live process of type t: the pid OBI's /proc
 // numbers it with, which is the one AllowPID received.
 func (pf *PIDsFilter) ProcPIDs(t PIDType) []app.PID {

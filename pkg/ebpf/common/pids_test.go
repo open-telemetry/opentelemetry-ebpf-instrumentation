@@ -615,6 +615,101 @@ func TestBlockPIDExcludedFromCurrentPIDs(t *testing.T) {
 	assert.False(t, ok, "pids marked as removed must not appear in the live view")
 }
 
+func TestServiceForPID(t *testing.T) {
+	readNamespacePIDs = func(pid app.PID) ([]app.PID, error) {
+		return []app.PID{pid, pid + 1000}, nil
+	}
+	pf := NewPIDsFilter(&services.DiscoveryConfig{}, slog.With("env", "testing"), &imetrics.NoopReporter{})
+	pf.AllowPID(123, 33, serviceNamed("kprobes-svc"), PIDTypeKProbes)
+	pf.AllowPID(456, 33, serviceNamed("go-svc"), PIDTypeGo)
+
+	for _, pidType := range []PIDType{PIDTypeKProbes, PIDTypeGo} {
+		for ns, pids := range pf.CurrentPIDs(pidType) {
+			for pid, want := range pids {
+				got, ok := ServiceForPID(pf, pid, ns, pidType)
+				require.True(t, ok)
+				assert.Equal(t, want, got, "must agree with CurrentPIDs")
+			}
+		}
+	}
+
+	service, ok := ServiceForPID(pf, 1123, 33, PIDTypeKProbes)
+	require.True(t, ok, "every namespaced pid of the process resolves")
+	assert.Equal(t, "kprobes-svc", service.UID.Name)
+
+	_, ok = ServiceForPID(pf, 123, 33, PIDTypeGo)
+	assert.False(t, ok, "the pid type must match")
+	_, ok = ServiceForPID(pf, 123, 44, PIDTypeKProbes)
+	assert.False(t, ok, "the namespace must match")
+	_, ok = ServiceForPID(pf, 789, 33, PIDTypeKProbes)
+	assert.False(t, ok)
+
+	pf.BlockPID(123, 33)
+	_, ok = ServiceForPID(pf, 123, 33, PIDTypeKProbes)
+	assert.False(t, ok, "removed pids must not resolve")
+}
+
+func TestServiceForPIDDoesNotCopyTheTable(t *testing.T) {
+	readNamespacePIDs = func(pid app.PID) ([]app.PID, error) {
+		return []app.PID{pid}, nil
+	}
+	pf := NewPIDsFilter(&services.DiscoveryConfig{}, slog.With("env", "testing"), &imetrics.NoopReporter{})
+	for pid := app.PID(1); pid <= 100; pid++ {
+		pf.AllowPID(pid, 33, serviceNamed("svc"), PIDTypeKProbes)
+	}
+
+	allocs := testing.AllocsPerRun(100, func() {
+		if _, ok := ServiceForPID(pf, 50, 33, PIDTypeKProbes); !ok {
+			t.Fatal("expected pid 50 to resolve")
+		}
+	})
+	assert.Zero(t, allocs)
+}
+
+type hidingPIDsFilter struct {
+	*PIDsFilter
+	hidden app.PID
+}
+
+func (f hidingPIDsFilter) CurrentPIDs(t PIDType) map[uint32]map[app.PID]svc.Attrs {
+	current := f.PIDsFilter.CurrentPIDs(t)
+	for _, pids := range current {
+		delete(pids, f.hidden)
+	}
+	return current
+}
+
+func TestServiceForPIDHonorsWrappedCurrentPIDs(t *testing.T) {
+	readNamespacePIDs = func(pid app.PID) ([]app.PID, error) {
+		return []app.PID{pid}, nil
+	}
+	pf := NewPIDsFilter(&services.DiscoveryConfig{}, slog.With("env", "testing"), &imetrics.NoopReporter{})
+	pf.AllowPID(123, 33, serviceNamed("hidden"), PIDTypeKProbes)
+	pf.AllowPID(456, 33, serviceNamed("visible"), PIDTypeKProbes)
+	filter := hidingPIDsFilter{PIDsFilter: pf, hidden: 123}
+
+	_, ok := ServiceForPID(filter, 123, 33, PIDTypeKProbes)
+	assert.False(t, ok, "a pid the wrapper's CurrentPIDs hides must not resolve")
+
+	service, ok := ServiceForPID(filter, 456, 33, PIDTypeKProbes)
+	require.True(t, ok)
+	assert.Equal(t, "visible", service.UID.Name)
+}
+
+func TestServiceForPIDFallsBackToCurrentPIDs(t *testing.T) {
+	service := svc.Attrs{UID: svc.UID{Name: "orders"}}
+	filter := fakeRuntimeServiceFilter{current: map[uint32]map[app.PID]svc.Attrs{33: {123: service}}}
+
+	got, ok := ServiceForPID(filter, 123, 33, PIDTypeKProbes)
+	require.True(t, ok)
+	assert.Equal(t, service, got)
+
+	_, ok = ServiceForPID(filter, 123, 44, PIDTypeKProbes)
+	assert.False(t, ok)
+	_, ok = ServiceForPID(&IdentityPidsFilter{}, 123, 33, PIDTypeKProbes)
+	assert.False(t, ok)
+}
+
 func TestBlockPIDPrunesExpiredEntries(t *testing.T) {
 	readNamespacePIDs = func(pid app.PID) ([]app.PID, error) {
 		return []app.PID{pid}, nil
