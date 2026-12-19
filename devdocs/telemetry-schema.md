@@ -311,6 +311,9 @@ section empty once drained.
   unchanged, and the other stat metrics and network flows still report the node. See "Kubernetes
   source of hostNetwork pods" in [metrics.md](metrics.md). With an external `k8s-cache`, it
   needs a `k8s-cache` of the same release.
+- Tool call responses in the opt-in `gen_ai.input.messages` attribute carry the tool output
+  under `response`, as the GenAI semantic conventions define, instead of `result`. Update
+  consumers that read `result` from `tool_call_response` parts.
 
 ## Hosting notes
 
