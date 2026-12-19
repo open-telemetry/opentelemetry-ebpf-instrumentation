@@ -24,16 +24,18 @@ type sumValue[N int64 | float64] struct {
 // valueMap is the storage for sums.
 type valueMap[N int64 | float64] struct {
 	sync.Mutex
-	newRes func() exemplar.FilteredReservoir[N]
-	limit  limiter[sumValue[N]]
-	values map[attribute.Distinct]sumValue[N]
+	recordStart bool
+	newRes      func() exemplar.FilteredReservoir[N]
+	limit       limiter[sumValue[N]]
+	values      map[attribute.Distinct]sumValue[N]
 }
 
-func newValueMap[N int64 | float64](limit int, r func() exemplar.FilteredReservoir[N]) *valueMap[N] {
+func newValueMap[N int64 | float64](limit int, recordStart bool, r func() exemplar.FilteredReservoir[N]) *valueMap[N] {
 	return &valueMap[N]{
-		newRes: r,
-		limit:  newLimiter[sumValue[N]](limit),
-		values: make(map[attribute.Distinct]sumValue[N]),
+		recordStart: recordStart,
+		newRes:      r,
+		limit:       newLimiter[sumValue[N]](limit),
+		values:      make(map[attribute.Distinct]sumValue[N]),
 	}
 }
 
@@ -46,7 +48,9 @@ func (s *valueMap[N]) measure(ctx context.Context, value N, fltrAttr attribute.S
 	v, ok := s.values[key]
 	if !ok {
 		v.res = s.newRes()
-		v.start = now()
+		if s.recordStart {
+			v.start = now()
+		}
 	}
 
 	v.attrs = attr
@@ -68,9 +72,9 @@ func (s *valueMap[N]) remove(_ context.Context, fltrAttr attribute.Set) {
 // newSum returns an aggregator that summarizes a set of measurements as their
 // arithmetic sum. Each sum is scoped by attributes and the aggregation cycle
 // the measurements were made in.
-func newSum[N int64 | float64](monotonic bool, limit int, r func() exemplar.FilteredReservoir[N]) *sum[N] {
+func newSum[N int64 | float64](temporality sdkmetricdata.Temporality, monotonic bool, limit int, r func() exemplar.FilteredReservoir[N]) *sum[N] {
 	return &sum[N]{
-		valueMap:  newValueMap[N](limit, r),
+		valueMap:  newValueMap[N](limit, temporality != sdkmetricdata.DeltaTemporality, r),
 		monotonic: monotonic,
 		start:     now(),
 	}
@@ -156,15 +160,17 @@ func (s *sum[N]) cumulative(dest *sdkmetricdata.Aggregation) int {
 // observatrions as their arithmetic sum. Each sum is scoped by attributes and
 // the aggregation cycle the measurements were made in.
 func newPrecomputedSum[N int64 | float64](temporality sdkmetricdata.Temporality, monotonic bool, limit int, r func() exemplar.FilteredReservoir[N]) *precomputedSum[N] {
-	var starts map[attribute.Distinct]time.Time
+	var starts, nextStarts map[attribute.Distinct]time.Time
 	if temporality != sdkmetricdata.DeltaTemporality {
 		starts = make(map[attribute.Distinct]time.Time)
+		nextStarts = make(map[attribute.Distinct]time.Time)
 	}
 	return &precomputedSum[N]{
-		valueMap:  newValueMap[N](limit, r),
-		monotonic: monotonic,
-		start:     now(),
-		starts:    starts,
+		valueMap:   newValueMap[N](limit, false, r),
+		monotonic:  monotonic,
+		start:      now(),
+		starts:     starts,
+		nextStarts: nextStarts,
 	}
 }
 
@@ -175,8 +181,9 @@ type precomputedSum[N int64 | float64] struct {
 	monotonic bool
 	start     time.Time
 
-	starts   map[attribute.Distinct]time.Time
-	reported map[attribute.Distinct]N
+	starts     map[attribute.Distinct]time.Time
+	nextStarts map[attribute.Distinct]time.Time
+	reported   map[attribute.Distinct]N
 }
 
 func (s *precomputedSum[N]) remove(_ context.Context, fltrAttr attribute.Set) {
@@ -243,7 +250,6 @@ func (s *precomputedSum[N]) cumulative(dest *sdkmetricdata.Aggregation) int {
 	t := now()
 	n := len(s.values)
 	dPts := reset(sData.DataPoints, n, n)
-	newStarts := make(map[attribute.Distinct]time.Time, n)
 
 	var i int
 	for key, val := range s.values {
@@ -257,13 +263,14 @@ func (s *precomputedSum[N]) cumulative(dest *sdkmetricdata.Aggregation) int {
 		dPts[i].Value = val.n
 		collectExemplars(&dPts[i].Exemplars, val.res.Collect)
 
-		newStarts[key] = start
+		s.nextStarts[key] = start
 		i++
 	}
 
 	// Unused attribute sets do not report.
 	clear(s.values)
-	s.starts = newStarts
+	s.starts, s.nextStarts = s.nextStarts, s.starts
+	clear(s.nextStarts)
 	s.start = t
 
 	sData.DataPoints = dPts
