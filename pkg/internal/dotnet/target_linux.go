@@ -25,6 +25,10 @@ type diagnosticTarget struct {
 // process. The caller owns the returned directory and closes it after the
 // EventPipe session's final control connection.
 func resolveDiagnosticTarget(ctx context.Context, process *procs.ProcessHandle, tempDir string) (diagnosticTarget, error) {
+	return resolveDiagnosticTargetVersions(ctx, process, tempDir, 8, 0)
+}
+
+func resolveDiagnosticTargetVersions(ctx context.Context, process *procs.ProcessHandle, tempDir string, minimum, maximum uint64) (diagnosticTarget, error) {
 	if err := ctx.Err(); err != nil {
 		return diagnosticTarget{}, err
 	}
@@ -41,7 +45,7 @@ func resolveDiagnosticTarget(ctx context.Context, process *procs.ProcessHandle, 
 		return diagnosticTarget{}, err
 	}
 	fdPath := fmt.Sprintf("/proc/self/fd/%d", directory.Fd())
-	socketPath, info, err := resolveDiagnosticSocket(ctx, fdPath, uint64(pids[len(pids)-1]), process.StartTime())
+	socketPath, info, err := resolveDiagnosticSocketVersions(ctx, fdPath, uint64(pids[len(pids)-1]), process.StartTime(), minimum, maximum)
 	if err != nil {
 		_ = directory.Close()
 		return diagnosticTarget{}, err
