@@ -35,6 +35,8 @@ type cacheSvcClient struct {
 	waitForSynchronization   chan struct{}
 	waitForSyncClosed        bool
 	reconnectInitialInterval time.Duration
+
+	podMetaFilter func(*informer.ObjectMeta)
 }
 
 func (sc *cacheSvcClient) ID() string {
@@ -128,6 +130,9 @@ func (sc *cacheSvcClient) connect(ctx context.Context) error {
 		if event.GetType() == informer.EventType_SYNC_FINISHED && !sc.waitForSyncClosed {
 			close(sc.waitForSynchronization)
 			sc.waitForSyncClosed = true
+		}
+		if sc.podMetaFilter != nil && event.Resource != nil {
+			sc.podMetaFilter(event.Resource)
 		}
 		sc.Notify(event)
 	}

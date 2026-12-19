@@ -313,6 +313,7 @@ func BuildCommonContextInfo(
 		ResourceLabels:           resourceLabels,
 		RestrictLocalNode:        config.Attributes.Kubernetes.MetaRestrictLocalNode,
 		ServiceNameTemplate:      templ,
+		TrimRemotePodAnnotations: true,
 	}, imetrics.NoopReporter{})
 
 	ctxInfo.NodeMeta = metadata.NewNodeMetaWithDetectors(

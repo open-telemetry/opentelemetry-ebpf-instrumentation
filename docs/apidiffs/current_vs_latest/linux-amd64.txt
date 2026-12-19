@@ -527,6 +527,8 @@ Compatible changes:
   candidate: func (*Store).PodContainerByContainerID(cid string) (*go.opentelemetry.io/obi/pkg/internal/kube.CachedObjMeta, string)
 - go.opentelemetry.io/obi/pkg/kube: MetadataConfig.MetaCacheTLS: added
   candidate: field MetaCacheTLS go.opentelemetry.io/obi/pkg/kube/kubecache.ClientTLSConfig
+- go.opentelemetry.io/obi/pkg/kube: MetadataConfig.TrimRemotePodAnnotations: added
+  candidate: field TrimRemotePodAnnotations bool
 - go.opentelemetry.io/obi/pkg/kube/kubecache: ClientTLSConfig: added
   candidate: type ClientTLSConfig struct{CAFile string; CertFile string; KeyFile string; ServerName string}
 - go.opentelemetry.io/obi/pkg/kube/kubecache: Config.TLS: added
@@ -545,6 +547,8 @@ Compatible changes:
   candidate: field Finished bool
 - go.opentelemetry.io/obi/pkg/kube/kubecache/informer: PodInfo.HostNetwork: added
   candidate: field HostNetwork bool
+- go.opentelemetry.io/obi/pkg/kube/kubecache/meta: WithPodMetaFilter: added
+  candidate: func WithPodMetaFilter(filter func(*go.opentelemetry.io/obi/pkg/kube/kubecache/informer.ObjectMeta)) InformerOption
 - go.opentelemetry.io/obi/pkg/metadata: CloudMetadataConfig: added
   candidate: type CloudMetadataConfig struct{ClusterName string "yaml:\"cluster_name\" env:\"OTEL_EBPF_CLUSTER_NAME\""; Region string "yaml:\"region\" env:\"OTEL_EBPF_CLOUD_REGION\""; RefreshInterval time.Duration "yaml:\"refresh_interval\" env:\"OTEL_EBPF_CLOUD_META_REFRESH_INTERVAL\" validate:\"gt=0\""; Route53 Route53MetadataConfig "yaml:\"route53\""}
 - go.opentelemetry.io/obi/pkg/metadata: NewNodeMetaWithDetectors: added
