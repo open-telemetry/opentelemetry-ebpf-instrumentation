@@ -6,7 +6,9 @@ package goexec
 import (
 	"debug/elf"
 	"errors"
+	"io"
 	"testing"
+	"unsafe"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -191,4 +193,20 @@ func TestFindGRPCInterfaceImplsFromGo127Moduledata(t *testing.T) {
 	assert.NotZero(t, implementations["*net.TCPConn"])
 	assert.NotZero(t, implementations["*google.golang.org/grpc/internal/credentials.syscallConn"])
 	assert.NotZero(t, implementations["*crypto/tls.Conn"])
+}
+
+func TestITabHashesMatchTheRuntimeItab(t *testing.T) {
+	// The eBPF side compares this hash with the one in the itab of a live error value. The test
+	// process is built by the same toolchain, so its io.EOF itab must carry the same hash.
+	err := io.EOF
+	itab := (*[2]unsafe.Pointer)(unsafe.Pointer(&err))[0]
+	runtimeHash := *(*uint32)(unsafe.Add(itab, itabHashOffset))
+
+	in := newInspection(smallGRPCElf)
+	itypes, findErr := in.findInterfaceImpls()
+	require.NoError(t, findErr)
+
+	hashes := in.itabHashes(itypes)
+	require.Contains(t, hashes, "*errors.errorString")
+	assert.Equal(t, runtimeHash, hashes["*errors.errorString"])
 }
