@@ -1,5 +1,5 @@
 # Renders the OBI telemetry reference from `weaver registry resolve --v2` output.
-# Selects the page with --arg page (readme|attributes|metrics|spans).
+# Selects the page with --arg page (readme|attributes|metrics|spans|events).
 #
 # Resolution merges the upstream semconv registry declared in
 # schemas/obi/manifest.yaml, so signals are restricted to the ones this
@@ -49,6 +49,12 @@ def deprecation:
 def attr_groups: [.registry.attribute_groups[] | select(is_obi)] | sort_by(.id);
 def metrics: [.registry.metrics[] | select(is_obi)] | sort_by(.name);
 def spans: [.registry.spans[] | select(is_obi)] | sort_by(.type);
+def events: [.registry.events[]? | select(is_obi)] | sort_by(.name);
+def ungrouped_attrs:
+  (attr_groups | [.[].attributes[]?.key]) as $grouped
+  | [.registry.attributes[]? | select(is_obi)
+     | select(.key as $key | ($grouped | index($key)) == null)]
+  | sort_by(.key);
 
 def description:
   ((deprecation | cell) as $dep
@@ -108,7 +114,11 @@ def attributes_page:
      "against. Attributes OBI emits that are defined upstream are documented there, not here.",
      "Which attributes appear on a given signal depends on the enabled features and on",
      "`attributes.select`; these lists are the full set OBI may attach, not a mandatory minimum."];
-    [attr_groups[] | ["", "## `\(.id)`", "", (.brief | cell), ""] + attr_table]);
+    [attr_groups[] | ["", "## `\(.id)`", "", (.brief | cell), ""] + attr_table]
+    + (ungrouped_attrs as $attrs
+       | if ($attrs | length) == 0 then []
+         else [["", "## Ungrouped attributes", ""] + ({attributes: $attrs} | attr_table)]
+         end));
 
 def metrics_page:
   page("OBI metrics";
@@ -138,6 +148,18 @@ def spans_page:
                 "| \(.kind | cell) | \(.stability | cell) |",
                 ""] + span_name + carrier_table]);
 
+def events_page:
+  page("OBI events";
+    ["Structured log events that OpenTelemetry eBPF Instrumentation emits.",
+     "Which events and attributes are captured depends on the enabled capture rules",
+     "and event-content options."];
+    [events[] | ["", "## `\(.name)`", ""]
+                + (if (deprecation | cell) == "" then [] else ["> \(deprecation | cell)", ""] end)
+                + [(.brief | cell), "",
+                   "| Stability | Requirement level |", "| --- | --- |",
+                   "| \(.stability | cell) | \(req_level) |", ""]
+                + carrier_table]);
+
 def readme_page:
   page("OBI telemetry reference";
     ["Generated from the OBI semantic-convention registry in `schemas/obi/`.",
@@ -145,6 +167,7 @@ def readme_page:
      "- [Attributes](attributes.md) — \(attr_groups | length) attribute groups",
      "- [Metrics](metrics.md) — \(metrics | length) metrics",
      "- [Spans](spans.md) — \(spans | length) spans",
+     "- [Events](events.md) — \(events | length) events",
      "",
      "Counts cover what OBI defines. Metrics OBI emits unchanged from upstream are imported",
      "rather than redeclared and are documented upstream.",
@@ -156,5 +179,6 @@ def readme_page:
 if $page == "attributes" then attributes_page
 elif $page == "metrics" then metrics_page
 elif $page == "spans" then spans_page
+elif $page == "events" then events_page
 else readme_page
 end

@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"go.opentelemetry.io/obi/pkg/appolly/discover/exec"
 	"go.opentelemetry.io/obi/pkg/cloud"
 	"go.opentelemetry.io/obi/pkg/docker"
 	"go.opentelemetry.io/obi/pkg/export/attributes"
@@ -27,7 +28,9 @@ import (
 	"go.opentelemetry.io/obi/pkg/internal/ebpf/tracefs"
 	"go.opentelemetry.io/obi/pkg/internal/gpuolly"
 	gpuagent "go.opentelemetry.io/obi/pkg/internal/gpuolly/agent"
+	msgh "go.opentelemetry.io/obi/pkg/internal/helpers/msg"
 	"go.opentelemetry.io/obi/pkg/internal/pipe/rdns"
+	processevents "go.opentelemetry.io/obi/pkg/internal/processevents"
 	"go.opentelemetry.io/obi/pkg/internal/shutdown"
 	"go.opentelemetry.io/obi/pkg/kube"
 	"go.opentelemetry.io/obi/pkg/metadata"
@@ -106,7 +109,11 @@ func runWithContextInfo(
 	// Enable App O11y when config enables it or when the caller passed a dynamic selector
 	// (which can select by PID and/or Kubernetes workload).
 	// (allows an "empty" instrumenter that only instruments PIDs added via the selector).
-	app := cfg.Enabled(obi.FeatureAppO11y) || ctxInfo.DynamicSelector != nil || ctxInfo.CriteriaUpdates != nil
+	app := applicationPipelineEnabled(cfg, ctxInfo)
+	if app && cfg.ProcessEvents.Enabled {
+		ctxInfo.ProcessEventTargets = msgh.QueueFromConfig[exec.ProcessEvent](cfg, ctxInfo.Metrics, "sharedProcessEventTargets")
+		ctxInfo.ProcessEventTargetsInput = ctxInfo.ProcessEventTargets.Subscribe()
+	}
 	net := cfg.Enabled(obi.FeatureNetO11y) || ctxInfo.DynamicSelector != nil
 	stats := cfg.Enabled(obi.FeatureStatsO11y) || ctxInfo.DynamicSelector != nil
 
@@ -133,6 +140,12 @@ func runWithContextInfo(
 				return fmt.Errorf("setupAppO11y: %w", err)
 			}
 			return nil
+		})
+	}
+
+	if cfg.ProcessEvents.Enabled {
+		g.Go(func() error {
+			return processevents.Run(ctx, ctxInfo, cfg)
 		})
 	}
 
@@ -170,6 +183,14 @@ func runWithContextInfo(
 	}
 	slog.Debug("OBI main node finished")
 	return nil
+}
+
+func applicationPipelineEnabled(cfg *obi.Config, info *global.ContextInfo) bool {
+	if cfg.ApplicationPipelineEnabled(info.ExternalSpanExport) || info.DynamicSelector != nil {
+		return true
+	}
+	// Preserve empty-rule startup for existing updaters without enabling process-only request capture.
+	return info.CriteriaUpdates != nil && !cfg.ProcessEvents.Enabled
 }
 
 func shutdownInternalMetrics(ctx context.Context, shutdownTimeout time.Duration, metrics imetrics.Reporter) {

@@ -24,12 +24,14 @@ import (
 	"go.opentelemetry.io/collector/pdata/ptrace"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app"
+	"go.opentelemetry.io/obi/pkg/appolly/discover/exec"
 	"go.opentelemetry.io/obi/pkg/appolly/services"
 	"go.opentelemetry.io/obi/pkg/export"
 	"go.opentelemetry.io/obi/pkg/internal/testutil"
 	"go.opentelemetry.io/obi/pkg/obi"
 	"go.opentelemetry.io/obi/pkg/pipe/global"
 	"go.opentelemetry.io/obi/pkg/pipe/msg"
+	"go.opentelemetry.io/obi/pkg/pipe/swarm"
 )
 
 func criteriaConfig(t *testing.T, definitions string) *obi.Config {
@@ -112,6 +114,64 @@ func TestCriteriaUpdaterRejectsIncompatibleConfig(t *testing.T) {
 			require.ErrorContains(t, err, "restart OBI")
 		})
 	}
+}
+
+func TestProcessEventsShareCriteriaRefreshWithApplication(t *testing.T) {
+	mockProcessEventNamespace(t)
+	previous := processInfo
+	processInfo = func(attrs ProcessAttrs) (*services.ProcessInfo, error) {
+		path := "/srv/first"
+		if attrs.pid == 20 {
+			path = "/srv/second"
+		}
+		return &services.ProcessInfo{Pid: attrs.pid, ExePath: path}, nil
+	}
+	t.Cleanup(func() { processInfo = previous })
+	initial := criteriaConfig(t, "    - name: workload\n      exe_path: /srv/first\n")
+	initial.ProcessEvents.Enabled = true
+	updater := NewCriteriaUpdater(initial)
+	input := msg.NewQueue[[]Event[ProcessAttrs]](msg.ChannelBufferLen(1))
+	matches := msg.NewQueue[[]Event[ProcessMatch]](msg.ChannelBufferLen(10))
+	application := matches.Subscribe()
+	targets := msg.NewQueue[exec.ProcessEvent](msg.ChannelBufferLen(10))
+	audit := targets.Subscribe()
+	graph := &swarm.Instancer{}
+	graph.Add(criteriaMatcherProvider(initial, input, matches, FindingCriteria(initial), nil, updater.Updates()))
+	graph.Add(processEventsTargetsProvider(initial, matches, targets))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	runner, err := graph.Instance(ctx)
+	require.NoError(t, err)
+	runner.Start(ctx)
+	input.Send([]Event[ProcessAttrs]{
+		{Type: EventCreated, Obj: ProcessAttrs{pid: 10, startTime: 10}},
+		{Type: EventCreated, Obj: ProcessAttrs{pid: 20, startTime: 20}},
+	})
+	batch := testutil.ReadChannel(t, application, time.Second)
+	require.Len(t, batch, 1)
+	require.EqualValues(t, 10, batch[0].Obj.Process.Pid)
+	require.EqualValues(t, 10, testutil.ReadChannel(t, audit, time.Second).File.Pid())
+	next := criteriaConfig(t, "    - name: workload\n      exe_path: /srv/second\n")
+	next.ProcessEvents.Enabled = true
+	updateCtx, stopUpdate := context.WithTimeout(ctx, time.Second)
+	defer stopUpdate()
+	require.NoError(t, updater.Update(updateCtx, next))
+	batch = testutil.ReadChannel(t, application, time.Second)
+	require.Len(t, batch, 2)
+	require.Equal(t, EventDeleted, batch[0].Type)
+	require.EqualValues(t, 10, batch[0].Obj.Process.Pid)
+	require.Equal(t, EventCreated, batch[1].Type)
+	require.EqualValues(t, 20, batch[1].Obj.Process.Pid)
+	retired := testutil.ReadChannel(t, audit, time.Second)
+	created := testutil.ReadChannel(t, audit, time.Second)
+	require.Equal(t, exec.ProcessEventTerminated, retired.Type)
+	require.EqualValues(t, 10, retired.File.Pid())
+	require.Equal(t, exec.ProcessEventCreated, created.Type)
+	require.EqualValues(t, 20, created.File.Pid())
+	rejected := criteriaConfig(t, "    - name: renamed\n      exe_path: /srv/second\n")
+	rejected.ProcessEvents.Enabled = true
+	require.ErrorContains(t, updater.Update(updateCtx, rejected), "restart OBI")
+	testutil.ChannelEmpty(t, audit, 100*time.Millisecond)
 }
 
 func TestCriteriaRefreshUpdatesSamplers(t *testing.T) {

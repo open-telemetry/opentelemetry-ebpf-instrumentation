@@ -1,0 +1,62 @@
+file_format: definition/2
+attributes:
+  - key: obi.process.executable.path
+    type: string
+    stability: development
+    brief: Captured execution path; may be relative or refer to a script rather than /proc/pid/exe.
+    examples: ["/bin/worker", "./script.sh"]
+  - key: obi.process.executable.truncated
+    type: boolean
+    stability: development
+    brief: Execution path is incomplete due to capture limits or a failed read.
+    examples: [true]
+  - key: obi.process.start_time
+    type: int
+    stability: development
+    brief: Process start-time clock ticks as reported by /proc/<pid>/stat, identifying the process together with its PID.
+    examples: [12345]
+  - key: obi.process.arguments.truncated
+    type: boolean
+    stability: development
+    brief: Command arguments are incomplete due to capture limits or a failed read.
+    examples: [true]
+  - key: obi.process.exit.signal
+    type: int
+    stability: development
+    brief: Signal number that caused process termination.
+    examples: [9, 15]
+events:
+  - name: obi.process.exec
+    stability: development
+    requirement_level: opt_in
+    brief: A selected workload or one of its descendants successfully executed a new program.
+    attributes:
+      - ref: process.pid
+        requirement_level: required
+      - ref: obi.process.start_time
+        requirement_level: required
+      - ref: process.parent_pid
+      - ref: process.command
+      - ref: process.user.id
+      - ref: obi.process.executable.path
+      - ref: obi.process.executable.truncated
+      - ref: process.command_args
+        requirement_level:
+          conditionally_required: Captured when include_arguments is explicitly enabled; may be truncated.
+      - ref: obi.process.arguments.truncated
+  - name: obi.process.exit
+    stability: development
+    requirement_level: opt_in
+    brief: The last thread of a selected process exited.
+    attributes:
+      - ref: process.pid
+        requirement_level: required
+      - ref: obi.process.start_time
+        requirement_level: required
+      - ref: process.parent_pid
+      - ref: process.command
+      - ref: process.user.id
+      - ref: obi.process.executable.path
+      - ref: obi.process.executable.truncated
+      - ref: process.exit.code
+      - ref: obi.process.exit.signal
