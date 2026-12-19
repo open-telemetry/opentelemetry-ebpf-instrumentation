@@ -3089,7 +3089,7 @@ func TestHandleProcessEventCreated_EdgeCases(t *testing.T) {
 }
 
 func attrsToTargetMetrics(mr *MetricsReporter, attrs *svc.Attrs) *TargetMetrics {
-	targetMetrics := &TargetMetrics{}
+	targetMetrics := &TargetMetrics{sdkLanguage: attrs.SDKLanguage}
 
 	targetMetrics.resourceAttributes = attribute.NewSet(mr.resourceAttrsForService(attrs)...)
 

@@ -311,6 +311,15 @@ section empty once drained.
   unchanged, and the other stat metrics and network flows still report the node. See "Kubernetes
   source of hostNetwork pods" in [metrics.md](metrics.md). With an external `k8s-cache`, it
   needs a `k8s-cache` of the same release.
+- When several processes share a service instance, such as a container whose shell
+  entrypoint launches Java, `telemetry.sdk.language` (`telemetry_sdk_language` in
+  Prometheus) on `target.info` and `traces.target.info` reports the detected runtime
+  instead of `generic`, whatever order the processes are discovered in. This holds when
+  the instance runs one detected runtime and that runtime exports metrics. A generic
+  process that joins an instance with a detected runtime does not change the instance's
+  attributes, and neither does a process that exports no metrics. Prometheus drops the
+  previous `target_info` and `traces_target_info` series when any other process moves
+  into an already reported service instance.
 
 ## Hosting notes
 
