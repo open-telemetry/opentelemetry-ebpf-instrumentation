@@ -6,7 +6,7 @@ package frameworks // import "go.opentelemetry.io/obi/pkg/internal/pythontools/f
 import "strings"
 
 func ParseCelery(args []string, env map[string]string) PythonLaunch {
-	target := env["CELERY_APP"]
+	target := env[envCeleryApp]
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {

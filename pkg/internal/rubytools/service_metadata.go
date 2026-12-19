@@ -21,6 +21,9 @@ const (
 	gemPath       = "GEM_PATH"
 )
 
+// EnvVarNames are the process environment variables this package reads.
+var EnvVarNames = []string{bundleGemfile, gemHome, gemPath}
+
 var (
 	rootDirForPID = ebpfcommon.RootDirectoryForPID
 	cmdlineForPID = ebpfcommon.CMDLineForPID

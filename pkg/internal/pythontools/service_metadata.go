@@ -22,7 +22,12 @@ import (
 const (
 	maxProjectFileBytes int64 = 2 * 1024 * 1024
 	serviceVersion            = attr.Name("service.version")
+	envPythonPath             = "PYTHONPATH"
+	envPythonSafePath         = "PYTHONSAFEPATH"
 )
+
+// EnvVarNames are the process environment variables this package reads.
+var EnvVarNames = slices.Concat(frameworks.EnvVarNames, []string{envPythonPath, envPythonSafePath})
 
 var (
 	rootDirForPID = ebpfcommon.RootDirectoryForPID
@@ -301,10 +306,10 @@ func processDirectory(root, path string) bool {
 func importSearchPaths(cwd string, launch frameworks.PythonLaunch, env map[string]string) []string {
 	pathConfig := launch.PathConfig
 
-	if !pathConfig.IgnorePythonEnvironment && env["PYTHONSAFEPATH"] != "" {
+	if !pathConfig.IgnorePythonEnvironment && env[envPythonSafePath] != "" {
 		pathConfig.SafePath = true
 	}
-	pythonPath := env["PYTHONPATH"]
+	pythonPath := env[envPythonPath]
 	if pathConfig.IgnorePythonEnvironment {
 		pythonPath = ""
 	}

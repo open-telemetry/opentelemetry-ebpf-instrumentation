@@ -131,6 +131,8 @@ type Attrs struct {
 	// by other metadata if available (e.g., Pod Name, Node Name, etc...)
 	HostName string
 
+	// EnvVars holds the OTEL_* variables of the process environment and the
+	// other variables OBI reads from it, not the whole environment.
 	EnvVars map[string]string
 
 	flags idFlags

@@ -23,6 +23,9 @@ const (
 	serviceVersion            = attr.Name("service.version")
 )
 
+// EnvVarNames are the process environment variables this package reads.
+var EnvVarNames = []string{npmPackageJSON}
+
 var nodeExtensionFallbacks = [...]string{".js", ".json", ".node"}
 
 var (

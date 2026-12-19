@@ -10,6 +10,25 @@ import (
 	"unicode"
 )
 
+const (
+	envCeleryApp            = "CELERY_APP"
+	envDjangoSettingsModule = "DJANGO_SETTINGS_MODULE"
+	envFlaskApp             = "FLASK_APP"
+	envGunicornCmdArgs      = "GUNICORN_CMD_ARGS"
+	envUvicornApp           = "UVICORN_APP"
+	envUvicornAppDir        = "UVICORN_APP_DIR"
+)
+
+// EnvVarNames are the process environment variables the framework parsers read.
+var EnvVarNames = []string{
+	envCeleryApp,
+	envDjangoSettingsModule,
+	envFlaskApp,
+	envGunicornCmdArgs,
+	envUvicornApp,
+	envUvicornAppDir,
+}
+
 type TargetKind uint8
 
 const (
