@@ -212,6 +212,9 @@ func (p *Tracer) LoadSpecs() ([]*ebpfcommon.SpecBundle, error) {
 	if !p.cfg.Rust.Enabled {
 		ebpfcommon.ShrinkRustMaps(spec)
 	}
+	if p.cfg.Dotnet.Enabled {
+		spec.Maps["dotnet_processes"].MaxEntries = 4096
+	}
 	if err := verifyH2MutationSupport(); err != nil {
 		p.log.Warn("HTTP/2 socket mutation disabled because the rollback helper is unavailable",
 			"error", err)
@@ -302,6 +305,7 @@ func (p *Tracer) constants() map[string]any {
 	}
 
 	m := map[string]any{
+		"g_bpf_dotnet_enabled":     p.cfg.Dotnet.Enabled,
 		"filter_pids":              filterPids,
 		"max_transaction_time":     uint64(p.cfg.EBPF.MaxTransactionTime.Nanoseconds()),
 		"inject_flags":             flags,

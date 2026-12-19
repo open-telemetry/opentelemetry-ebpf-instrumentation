@@ -121,6 +121,9 @@ const (
 // request and ResponseUnread from the response's own bytes, so both durations are
 // preserved.
 func markResponseObservation(span *request.Span, event *BPFHTTPInfo) {
+	if event.RuntimeTrace != 0 {
+		request.SetIgnoreTraces(span)
+	}
 	switch event.ResponseObservation {
 	case bpfResponseParsed:
 		return

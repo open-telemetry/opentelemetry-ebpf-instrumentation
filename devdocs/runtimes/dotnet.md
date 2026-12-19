@@ -1,4 +1,6 @@
-# .NET runtime metrics
+# .NET instrumentation
+
+## Runtime metrics
 
 With `application_runtime` enabled, OBI collects runtime metrics from
 .NET 8+ processes on Linux through their diagnostic Unix sockets.
@@ -170,3 +172,65 @@ to 4,096 heaps per collection. Malformed or ambiguous GC histories, event loss,
 or capacity limits end the session and trigger reconnection. The new session
 waits for fresh GC history. Native payload versions are checked; 32-bit layouts
 have unit coverage, while live coverage uses Linux amd64.
+
+## Async request tracing
+
+OBI preserves request context across `await` and `Task.Run` in ASP.NET Core/Kestrel
+on .NET 6–10, on Linux amd64 and arm64. This feature is experimental and off by
+default. Enable it in Config v2:
+
+```yaml
+extensions:
+  obi:
+    version: "2.0"
+    capture:
+      runtimes:
+        dotnet:
+          enabled: true
+```
+
+No application changes are required, and runtime metrics can remain disabled.
+OBI collects HTTP Activities through a separate diagnostic session and attaches
+native probes to `libcoreclr.so`.
+
+HTTP spans use the runtime's Activity IDs for HTTP/1.1, HTTP/2, TLS, and
+grpc-dotnet. Native probes track execution-context changes so BPF protocol spans
+use the current Activity as their parent, even for clients without diagnostic
+events.
+The same context updates populate `traces_ctx_v1` for log enrichment. Clearing
+the execution context clears the thread's shared entry as well.
+When the context is empty, a reused thread cannot supply a stale request parent.
+
+BPF HTTP observations still supply metrics. Their traces are excluded to avoid
+duplicates, and their payload enrichments are not copied to runtime HTTP spans.
+
+HttpClient controls outgoing W3C headers. OBI respects application settings that
+disable propagation. Local client spans retain their parents in that case, but
+the receiving service starts its own trace.
+
+### Sampling
+
+OBI preserves the runtime's sampling flags. The default parent-based sampler
+drops children of unsampled Activities. To export all observed spans, set:
+
+```yaml
+tracer_provider:
+  sampler:
+    always_on:
+```
+
+### Requirements and limits
+
+- The diagnostic port must be enabled and accessible. OBI must be able to open
+  the mapped CoreCLR library through `/proc`. If the diagnostic socket is
+  unavailable or the runtime layout is unsupported, OBI uses generic
+  instrumentation. After ten consecutive attempts with no diagnostic socket,
+  OBI stops retrying for that attachment. A missing socket during startup is
+  retried once per second.
+- Each process uses a 16 MiB EventPipe buffer. Event loss or more than 8,192
+  incomplete HTTP Activities ends the session and triggers reconnection.
+  Incomplete Activities and events during reconnection are not exported.
+  Shared BPF context maps also have fixed capacity.
+- Span links for `System.Threading.Channels` consumers running without the
+  producer's execution context are tracked in
+  [#4501](https://github.com/open-telemetry/opentelemetry-ebpf-instrumentation/issues/4501).
