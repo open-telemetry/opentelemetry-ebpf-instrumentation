@@ -82,8 +82,8 @@ func extractPythonProcessRoutes(ctx context.Context, root string, dirs pythontoo
 	if err != nil {
 		return nil, err
 	}
-	if len(e.routes) > 0 || !slices.ContainsFunc(dirs.ImportRoots, func(dir string) bool { return dir != dirs.App }) {
-		return sortedPythonRoutes(ctx, e.routes, kind)
+	if len(e.routes) > 0 || len(e.tornadoRoutes.rulesByTemplate) > 0 || !slices.ContainsFunc(dirs.ImportRoots, func(dir string) bool { return dir != dirs.App }) {
+		return e.sortedPythonRoutes(ctx, kind)
 	}
 	return e.scanImportRoots(ctx, root, dirs, walked, maxFiles-len(walked))
 }
@@ -174,19 +174,36 @@ func (e *pythonExtractor) scanImportRoots(ctx context.Context, root string, dirs
 	if slices.ContainsFunc(djangoRoots, func(file string) bool { return langtools.PathWithinBoundary(dirs.App, file) }) {
 		kind = CompleteRoutes
 	}
-	return sortedPythonRoutes(ctx, e.routes, kind)
+	return e.sortedPythonRoutes(ctx, kind)
 }
 
-func sortedPythonRoutes(ctx context.Context, routes map[string]struct{}, kind RouteHarvesterResultKind) (*RouteHarvesterResult, error) {
-	result := make([]string, 0, len(routes))
-	for route := range routes {
+func (e *pythonExtractor) sortedPythonRoutes(ctx context.Context, kind RouteHarvesterResultKind) (*RouteHarvesterResult, error) {
+	result := &RouteHarvesterResult{Kind: kind, Routes: make([]string, 0, len(e.routes))}
+	if len(e.tornadoRoutes.rulesByTemplate) > 0 {
+		result.tornadoRoutes = e.tornadoRoutes
+		if len(e.routes) == 0 || kind == CompleteRoutes {
+			result.Kind = CompleteRoutes
+			for template := range e.tornadoRoutes.rulesByTemplate {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				if _, exists := e.routes[template]; exists {
+					// A second framework declares this complete template without a regex.
+					result.tornadoRoutes.rulesByTemplate[template] = nil
+				} else {
+					result.Routes = append(result.Routes, template)
+				}
+			}
+		}
+	}
+	for path := range e.routes {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		result = append(result, route)
+		result.Routes = append(result.Routes, path)
 	}
-	sort.Strings(result)
-	return &RouteHarvesterResult{Routes: result, Kind: kind}, nil
+	sort.Strings(result.Routes)
+	return result, nil
 }
 
 // pythonScanRoots returns the directories to walk: the application
@@ -355,9 +372,10 @@ func skipPythonDir(name string) bool {
 }
 
 type pythonExtractor struct {
-	routes       map[string]struct{}
-	djangoRoutes map[string][]djangoRoute
-	aiohttp      bool
+	routes        map[string]struct{}
+	tornadoRoutes tornadoRoutes
+	djangoRoutes  map[string][]djangoRoute
+	aiohttp       bool
 }
 
 func (e *pythonExtractor) scanFile(ctx context.Context, path string) error {
@@ -374,8 +392,10 @@ func (e *pythonExtractor) scanFile(ctx context.Context, path string) error {
 	djangoLists := map[string]*djangoList{}
 	djangoAliases := map[string]string{}
 	hasDjangoPath := false
+	var tornado tornadoFile
 	aiohttp := aiohttpFile{enabled: e.aiohttp}
 	scanStmt := func(text string) {
+		tornado.scan(text, &e.tornadoRoutes)
 		if !aiohttp.scan(text, e.routes) {
 			scanPythonStmt(text, e.routes)
 		}
@@ -416,6 +436,7 @@ func (e *pythonExtractor) scanFile(ctx context.Context, path string) error {
 			aiohttp.startStatement(len(raw) - len(strings.TrimLeft(raw, " \t")))
 			depth = parenDelta(line)
 			startsStmt := startsFastAPI(line) || startsFlask(line) || aiohttp.starts(line) || startsPyramid(line) ||
+				depth > 0 && tornado.starts(line) ||
 				djangoImportStart.MatchString(line) ||
 				hasDjangoPath && (djangoPathStart.MatchString(line) || djangoI18nStart.MatchString(line) ||
 					djangoListAssignmentPattern.MatchString(line))
