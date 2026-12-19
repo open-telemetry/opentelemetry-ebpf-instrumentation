@@ -80,6 +80,9 @@ func TestLoadAllGoFunctionNamesIncludesConditionalGoTracerSymbols(t *testing.T) 
 	ty := typer{cfg: &obi.Config{Routes: &transform.RoutesConfig{}}}
 	ty.loadAllGoFunctionNames()
 
+	for _, symbol := range gotracer.GoRedisChannelProbeSymbols() {
+		assert.Contains(t, ty.allGoFunctions, symbol)
+	}
 	for _, symbol := range gotracer.GoChannelLinkProbeSymbols() {
 		assert.Contains(t, ty.allGoFunctions, symbol)
 	}
