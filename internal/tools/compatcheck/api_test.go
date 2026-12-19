@@ -19,13 +19,18 @@ import (
 
 func typedPackage(t *testing.T, source string) *types.Package {
 	t.Helper()
+	return typedPackageAt(t, coreModule+"/pkg/example", source)
+}
+
+func typedPackageAt(t *testing.T, path, source string) *types.Package {
+	t.Helper()
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, "api.go", source, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg := types.Config{}
-	pkg, err := cfg.Check(coreModule+"/pkg/example", fset, []*ast.File{file}, nil)
+	pkg, err := cfg.Check(path, fset, []*ast.File{file}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
