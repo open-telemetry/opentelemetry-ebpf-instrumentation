@@ -26,27 +26,27 @@ static void assert_true(bool condition, const char *message) {
 // sock_role keeps an entry until the socket is freed, so a socket reused with connect(AF_UNSPEC)
 // can still hold the role of its previous connection when the next handshake fails.
 static void test_handshake_states_ignore_a_stored_role(void) {
-    assert_true(handshake_role(TCP_SYN_SENT, role_server) == role_client,
+    assert_true(handshake_role(TCP_SYN_SENT, k_role_server) == k_role_client,
                 "a failed connect is a client, whatever the previous connection was");
-    assert_true(handshake_role(TCP_SYN_RECV, role_client) == role_server,
+    assert_true(handshake_role(TCP_SYN_RECV, k_role_client) == k_role_server,
                 "a failed accepted child is a server, whatever the previous connection was");
 }
 
 static void test_established_states_use_the_stored_role(void) {
-    assert_true(handshake_role(TCP_ESTABLISHED, role_client) == role_client,
+    assert_true(handshake_role(TCP_ESTABLISHED, k_role_client) == k_role_client,
                 "a reset client connection keeps its role");
-    assert_true(handshake_role(TCP_CLOSE_WAIT, role_server) == role_server,
+    assert_true(handshake_role(TCP_CLOSE_WAIT, k_role_server) == k_role_server,
                 "a reset server connection keeps its role");
-    assert_true(handshake_role(TCP_ESTABLISHED, role_unknown) == role_unknown,
+    assert_true(handshake_role(TCP_ESTABLISHED, k_role_unknown) == k_role_unknown,
                 "a connection established before OBI started has no role");
 }
 
 // tcp_retransmit_skb resends the SYN before the handshake stores a role, and resends data and FIN
 // after it, until tcp_destroy_sock deletes the entry.
 static void test_retransmit_states(void) {
-    assert_true(handshake_role(TCP_SYN_SENT, role_unknown) == role_client,
+    assert_true(handshake_role(TCP_SYN_SENT, k_role_unknown) == k_role_client,
                 "a SYN resend is a client before the role is stored");
-    assert_true(handshake_role(TCP_FIN_WAIT1, role_server) == role_server,
+    assert_true(handshake_role(TCP_FIN_WAIT1, k_role_server) == k_role_server,
                 "a FIN resend keeps the stored role");
 }
 
