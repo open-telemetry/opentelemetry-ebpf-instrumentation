@@ -17,6 +17,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/internal/ebpf/gotracer"
 	"go.opentelemetry.io/obi/pkg/internal/ebpf/gpuevent"
 	"go.opentelemetry.io/obi/pkg/internal/ebpf/logenricher"
+	"go.opentelemetry.io/obi/pkg/internal/ebpf/pythontracer"
 	"go.opentelemetry.io/obi/pkg/internal/ebpf/tpinjector"
 	msgh "go.opentelemetry.io/obi/pkg/internal/helpers/msg"
 	"go.opentelemetry.io/obi/pkg/obi"
@@ -237,5 +238,9 @@ func newGoTracersGroup(
 }
 
 func newGenericTracersGroup(pidFilter ebpfcommon.ServiceFilter, cfg *obi.Config, metrics imetrics.Reporter) []ebpf.Tracer {
-	return []ebpf.Tracer{generictracer.New(pidFilter, cfg, metrics)}
+	var tracers []ebpf.Tracer
+	if cfg.AppRuntimeMetricsEnabled() {
+		tracers = append(tracers, pythontracer.New(cfg, metrics))
+	}
+	return append(tracers, generictracer.New(pidFilter, cfg, metrics))
 }

@@ -9,14 +9,14 @@
 
 #include <common/preempt_guard.h>
 #include <common/ringbuf.h>
-#include <generictracer/maps/python_runtime_metrics.h>
+
 #include <logger/bpf_dbg.h>
 
 #include <pid/pid.h>
 
-enum {
-    k_python_gc_generations = 3,
-};
+#include <pythontracer/maps/python_runtime_metrics.h>
+
+char __license[] SEC("license") = "Dual MIT/GPL";
 
 static __always_inline bool python_runtime_read(void *dst, u32 size, u64 address) {
     return address && bpf_probe_read_user(dst, size, (void *)address) == 0;
