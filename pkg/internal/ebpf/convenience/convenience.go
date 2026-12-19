@@ -81,21 +81,32 @@ func ResolveMaps(spec *ebpf.CollectionSpec, sharedMaps map[string]*ebpf.Map, mu 
 // LoadSpec records the IDs of the programs it loads (see LoadedProgramIDs): the internal
 // BPF metrics report only programs loaded through it.
 func LoadSpec(spec *ebpf.CollectionSpec, objects any, constants map[string]any, sharedMaps map[string]*ebpf.Map, mu *sync.Mutex, pinPath string, cache *btf.Cache) error {
+	collOpts, err := LoadOptions(spec, constants, sharedMaps, mu, pinPath, cache)
+	if err != nil {
+		return err
+	}
+	return LoadAndAssign(spec, objects, collOpts)
+}
+
+func LoadOptions(spec *ebpf.CollectionSpec, constants map[string]any, sharedMaps map[string]*ebpf.Map, mu *sync.Mutex, pinPath string, cache *btf.Cache) (*ebpf.CollectionOptions, error) {
 	if constants != nil {
 		if err := RewriteConstants(spec, constants); err != nil {
-			return fmt.Errorf("rewriting BPF constants: %w", err)
+			return nil, fmt.Errorf("rewriting BPF constants: %w", err)
 		}
 	}
 
 	collOpts, err := ResolveMaps(spec, sharedMaps, mu)
 	if err != nil {
-		return fmt.Errorf("resolving maps: %w", err)
+		return nil, fmt.Errorf("resolving maps: %w", err)
 	}
 
 	collOpts.Programs = ebpf.ProgramOptions{LogSizeStart: 640 * 1024}
 	collOpts.Maps = ebpf.MapOptions{PinPath: pinPath}
 	collOpts.Cache = cache
+	return collOpts, nil
+}
 
+func LoadAndAssign(spec *ebpf.CollectionSpec, objects any, collOpts *ebpf.CollectionOptions) error {
 	if err := spec.LoadAndAssign(objects, collOpts); err != nil {
 		return fmt.Errorf("loading and assigning BPF objects: %w", err)
 	}

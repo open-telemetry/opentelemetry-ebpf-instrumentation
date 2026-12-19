@@ -27,6 +27,7 @@ import (
 	common "go.opentelemetry.io/obi/pkg/ebpf/common"
 	"go.opentelemetry.io/obi/pkg/export/imetrics"
 	ebpfconvenience "go.opentelemetry.io/obi/pkg/internal/ebpf/convenience"
+	"go.opentelemetry.io/obi/pkg/internal/ebpf/kprobe"
 	"go.opentelemetry.io/obi/pkg/internal/ebpf/tracefs"
 	"go.opentelemetry.io/obi/pkg/internal/ebpf/uprobe"
 	"go.opentelemetry.io/obi/pkg/internal/goexec"
@@ -55,20 +56,23 @@ const goUprobeTargetProbeSymbol = "runtime.newproc1"
 
 var errTracerStopped = errors.New("the process tracer is shutting down")
 
-func loadSpec(eventContext *common.EBPFEventContext, bundle *common.SpecBundle, otelBPFFSPath string, idx int, cache *btf.Cache) error {
+func loadSpec(eventContext *common.EBPFEventContext, bundle *common.SpecBundle, otelBPFFSPath string, idx int, cache *btf.Cache, trampolines *kprobe.Trampolines) error {
 	if !runtimeAllocatedHashMapsAllowed(common.KernelVersion()) {
 		preallocateHashMaps(bundle.Spec)
 	}
 
-	if err := ebpfconvenience.LoadSpec(
+	opts, err := ebpfconvenience.LoadOptions(
 		bundle.Spec,
-		bundle.Objects,
 		bundle.Constants,
 		eventContext.EBPFMaps,
 		&eventContext.MapsLock,
 		otelBPFFSPath,
 		cache,
-	); err != nil {
+	)
+	if err != nil {
+		return fmt.Errorf("preparing spec %d: %w", idx, err)
+	}
+	if err := trampolines.LoadAndAssign(bundle.Spec, bundle.Objects, opts); err != nil {
 		return fmt.Errorf("loading spec %d: %w", idx, err)
 	}
 
@@ -260,7 +264,7 @@ func preallocateHashMaps(spec *ebpf.CollectionSpec) {
 	}
 }
 
-func (pt *ProcessTracer) loadAndAssign(eventContext *common.EBPFEventContext, p Tracer, cfg *obi.Config, cache *btf.Cache) error {
+func (pt *ProcessTracer) loadAndAssign(eventContext *common.EBPFEventContext, p Tracer, cfg *obi.Config, cache *btf.Cache, trampolines *kprobe.Trampolines) error {
 	uprobe.ConfigureMulti(cfg.EBPF.DisableUprobeMulti)
 	p.SetEventContext(eventContext)
 
@@ -276,7 +280,7 @@ func (pt *ProcessTracer) loadAndAssign(eventContext *common.EBPFEventContext, p 
 		setupBPFMapSizes(bundle.Spec, cfg)
 		uprobe.PrepareSpecs(bundle.Spec)
 
-		if err := loadSpec(eventContext, bundle, otelBPFFSPath, i, cache); err != nil {
+		if err := loadSpec(eventContext, bundle, otelBPFFSPath, i, cache, trampolines); err != nil {
 			closeLoadedSpecs(bundles[:i])
 			return err
 		}
@@ -300,7 +304,9 @@ func (pt *ProcessTracer) loadTracer(eventContext *common.EBPFEventContext, p Tra
 		retErr = errors.Join(retErr, p.Close())
 	}()
 
-	err := pt.loadAndAssign(eventContext, p, cfg, cache)
+	var trampolines kprobe.Trampolines
+	defer trampolines.Close()
+	err := pt.loadAndAssign(eventContext, p, cfg, cache, &trampolines)
 
 	if err != nil && (strings.Contains(err.Error(), "unknown func bpf_probe_write_user") ||
 		strings.Contains(err.Error(), "cannot use helper bpf_probe_write_user")) {
@@ -311,7 +317,7 @@ func (pt *ProcessTracer) loadTracer(eventContext *common.EBPFEventContext, p Tra
 			"For more details set OTEL_EBPF_LOG_LEVEL=DEBUG.")
 
 		common.IntegrityModeOverride = true
-		err = pt.loadAndAssign(eventContext, p, cfg, cache)
+		err = pt.loadAndAssign(eventContext, p, cfg, cache, &trampolines)
 	}
 
 	if err != nil {
@@ -320,7 +326,7 @@ func (pt *ProcessTracer) loadTracer(eventContext *common.EBPFEventContext, p Tra
 	}
 
 	// Kprobes to be used for native instrumentation points
-	if err := i.kprobes(p); err != nil {
+	if err := i.kprobes(p, &trampolines); err != nil {
 		printVerifierErrorInfo(err)
 		return err
 	}
@@ -767,19 +773,21 @@ func RunUtilityTracer(ctx context.Context, eventContext *common.EBPFEventContext
 		return fmt.Errorf("loading eBPF program specs: %w", err)
 	}
 
+	var trampolines kprobe.Trampolines
+	defer trampolines.Close()
 	for idx, bundle := range bundles {
 		// Utility tracers don't pin maps (empty pin path), so no pinned
 		// map conflicts are possible — the empty path is intentional.
 		setupBPFMapSizes(bundle.Spec, cfg)
 		uprobe.PrepareSpecs(bundle.Spec)
-		if err := loadSpec(eventContext, bundle, "", idx, nil); err != nil {
+		if err := loadSpec(eventContext, bundle, "", idx, nil, &trampolines); err != nil {
 			closeLoadedSpecs(bundles[:idx])
 			printVerifierErrorInfo(err)
 			return err
 		}
 	}
 
-	if err := i.kprobes(p); err != nil {
+	if err := i.kprobes(p, &trampolines); err != nil {
 		printVerifierErrorInfo(err)
 		return err
 	}

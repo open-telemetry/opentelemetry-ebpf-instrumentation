@@ -455,7 +455,7 @@ static __always_inline int http_send_large_buffer(void *ctx,
 
     large_buf_emit_state_t *state = (large_buf_emit_state_t *)large_buf_emit_state_mem();
     if (!state) {
-        return -1;
+        return 0;
     }
 
     state->u_buf = (u64)u_buf;
