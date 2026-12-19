@@ -96,7 +96,12 @@ func pubSub(req *http.Request) error {
 	client := redis.NewClient(&redis.Options{Addr: "redis:6379", Protocol: protocol, DisableIdentity: true})
 	defer client.Close()
 
+	api := req.URL.Query().Get("api")
 	channel := fmt.Sprintf("obi-pubsub-%d-%s", protocol, req.URL.Query().Get("pattern"))
+	if api != "" {
+		channel += "-" + api
+	}
+
 	var subscription *redis.PubSub
 	if req.URL.Query().Get("pattern") == "true" {
 		subscription = client.PSubscribe(ctx, channel+"*")
@@ -108,6 +113,18 @@ func pubSub(req *http.Request) error {
 		return err
 	}
 
+	if api != "" {
+		if err := subscription.Ping(ctx); err != nil {
+			return err
+		}
+		reply, err := subscription.ReceiveTimeout(ctx, time.Second)
+		if err != nil {
+			return err
+		}
+		if _, ok := reply.(*redis.Pong); !ok {
+			return fmt.Errorf("expected pong, got %T", reply)
+		}
+	}
 	for i := range 3 {
 		payload := fmt.Sprintf("message-%d", i)
 		count, err := client.Publish(ctx, channel, payload).Result()
@@ -117,12 +134,38 @@ func pubSub(req *http.Request) error {
 		if count != 1 {
 			return fmt.Errorf("expected one subscriber, got %d", count)
 		}
-		message, err := subscription.ReceiveMessage(ctx)
+
+		var message *redis.Message
+		switch api {
+		case "receive", "timeout":
+			var reply any
+			if api == "receive" {
+				reply, err = subscription.Receive(ctx)
+			} else {
+				reply, err = subscription.ReceiveTimeout(ctx, time.Second)
+			}
+			if err == nil {
+				var ok bool
+				message, ok = reply.(*redis.Message)
+				if !ok {
+					return fmt.Errorf("expected message, got %T", reply)
+				}
+			}
+		default:
+			message, err = subscription.ReceiveMessage(ctx)
+		}
 		if err != nil {
 			return err
 		}
+
 		if message.Channel != channel || message.Payload != payload {
 			return fmt.Errorf("unexpected message: %v", message)
+		}
+
+	}
+	if api == "timeout" {
+		if _, err := subscription.ReceiveTimeout(ctx, 20*time.Millisecond); err == nil {
+			return errors.New("expected receive timeout")
 		}
 	}
 	return nil

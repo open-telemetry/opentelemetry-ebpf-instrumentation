@@ -205,24 +205,63 @@ int GUARDED_PROG(obi_uprobe_redis_with_reader_ret, struct pt_regs *, ctx) {
     return 0;
 }
 
-SCRATCH_MEM_TYPED(redis_receive, redis_pubsub_req_t);
+SCRATCH_MEM_TYPED(redis_receive, redis_receive_t);
 
-// ReceiveMessage returns only application messages. The Channel prefetch worker
-// calls Receive instead, so it must not produce a span at this boundary.
-SEC("uprobe/redis_receive_message")
-int GUARDED_PROG(obi_uprobe_redis_receive_message, struct pt_regs *, ctx) {
-    redis_pubsub_req_t *req = redis_receive_mem();
-    if (!req) {
-        return 0;
-    }
-    bpf_memset(req, 0, sizeof(*req));
-    req->type = k_event_type_go_redis_pubsub;
-    req->start_monotime_ns = bpf_ktime_get_ns();
-    client_trace_parent(GOROUTINE_PTR(ctx), &req->tp);
-
+static __always_inline int redis_receive_start(struct pt_regs *ctx, bool timeout) {
     go_addr_key_t key = {};
     go_addr_key_from_id(&key, GOROUTINE_PTR(ctx));
-    bpf_map_update_elem(&ongoing_redis_receives, &key, req, BPF_ANY);
+    redis_receive_t *existing = bpf_map_lookup_elem(&ongoing_redis_receives, &key);
+    if (existing) {
+        u32 depth = existing->depth;
+        bpf_clamp_umax(depth, 2);
+        const u32 stack_off = go_obi_ctx__stack_off(ctx);
+        // Go restarts entry after growing the stack. Keep one frame per call.
+        if (stack_off > existing->stack_offs[depth] && depth < 2) {
+            depth++;
+            existing->depth = depth;
+            bpf_clamp_umax(depth, 2);
+            existing->stack_offs[depth] = stack_off;
+        }
+        if (timeout) {
+            const u64 delta =
+                go_offset_of(get_offsets_table(), (go_offset){.v = _redis_message_type_delta});
+            if (delta != (u64)-1) {
+                existing->message_type = PT_REGS_IP(ctx) + delta;
+            }
+        }
+        return 0;
+    }
+
+    off_table_t *ot = get_offsets_table();
+    const u64 msg_ch_pos = go_offset_of(ot, (go_offset){.v = _redis_pubsub_msg_ch_pos});
+    const u64 all_ch_pos = go_offset_of(ot, (go_offset){.v = _redis_pubsub_all_ch_pos});
+    if (msg_ch_pos == (u64)-1 || all_ch_pos == (u64)-1) {
+        return 0;
+    }
+    void *msg_ch = NULL;
+    void *all_ch = NULL;
+    const unsigned char *pubsub = GO_PARAM1(ctx);
+    if (bpf_probe_read_user(&msg_ch, sizeof(msg_ch), pubsub + msg_ch_pos) ||
+        bpf_probe_read_user(&all_ch, sizeof(all_ch), pubsub + all_ch_pos) || msg_ch || all_ch) {
+        return 0;
+    }
+
+    redis_receive_t *receive = redis_receive_mem();
+    if (!receive) {
+        return 0;
+    }
+    bpf_memset(receive, 0, sizeof(*receive));
+    receive->stack_offs[0] = go_obi_ctx__stack_off(ctx);
+    receive->event.type = k_event_type_go_redis_pubsub;
+    receive->event.start_monotime_ns = bpf_ktime_get_ns();
+    client_trace_parent(GOROUTINE_PTR(ctx), &receive->event.tp);
+    if (timeout) {
+        const u64 delta = go_offset_of(ot, (go_offset){.v = _redis_message_type_delta});
+        if (delta != (u64)-1) {
+            receive->message_type = PT_REGS_IP(ctx) + delta;
+        }
+    }
+    bpf_map_update_elem(&ongoing_redis_receives, &key, receive, BPF_ANY);
     return 0;
 }
 
@@ -256,18 +295,50 @@ static __always_inline void redis_receive_output(redis_pubsub_req_t *req, const 
     events_ringbuf_output(req, sizeof(*req));
 }
 
-SEC("uprobe/redis_receive_message_return")
-int GUARDED_PROG(obi_uprobe_redis_receive_message_ret, struct pt_regs *, ctx) {
+static __always_inline int redis_receive_end(struct pt_regs *ctx, bool typed_message) {
     go_addr_key_t key = {};
     go_addr_key_from_id(&key, GOROUTINE_PTR(ctx));
-    redis_pubsub_req_t *req = bpf_map_lookup_elem(&ongoing_redis_receives, &key);
-    if (!req) {
+    redis_receive_t *receive = bpf_map_lookup_elem(&ongoing_redis_receives, &key);
+    if (!receive) {
         return 0;
     }
-
-    if (!GO_PARAM2(ctx)) {
-        redis_receive_output(req, GO_PARAM1(ctx));
+    if (receive->depth) {
+        receive->depth--;
+        return 0;
+    }
+    if (typed_message) {
+        if (!GO_PARAM2(ctx)) {
+            redis_receive_output(&receive->event, GO_PARAM1(ctx));
+        }
+    } else if (!GO_PARAM3(ctx) && receive->message_type &&
+               (u64)GO_PARAM1(ctx) == receive->message_type) {
+        redis_receive_output(&receive->event, GO_PARAM2(ctx));
     }
     bpf_map_delete_elem(&ongoing_redis_receives, &key);
     return 0;
+}
+
+SEC("uprobe/redis_receive_message")
+int GUARDED_PROG(obi_uprobe_redis_receive_message, struct pt_regs *, ctx) {
+    return redis_receive_start(ctx, false);
+}
+
+SEC("uprobe/redis_receive_message_return")
+int GUARDED_PROG(obi_uprobe_redis_receive_message_ret, struct pt_regs *, ctx) {
+    return redis_receive_end(ctx, true);
+}
+
+SEC("uprobe/redis_receive")
+int GUARDED_PROG(obi_uprobe_redis_receive, struct pt_regs *, ctx) {
+    return redis_receive_start(ctx, false);
+}
+
+SEC("uprobe/redis_receive_timeout")
+int GUARDED_PROG(obi_uprobe_redis_receive_timeout, struct pt_regs *, ctx) {
+    return redis_receive_start(ctx, true);
+}
+
+SEC("uprobe/redis_receive_return")
+int GUARDED_PROG(obi_uprobe_redis_receive_ret, struct pt_regs *, ctx) {
+    return redis_receive_end(ctx, false);
 }
