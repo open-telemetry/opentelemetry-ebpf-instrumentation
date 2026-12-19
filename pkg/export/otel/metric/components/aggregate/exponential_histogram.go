@@ -31,6 +31,7 @@ const (
 type expoHistogramDataPoint[N int64 | float64] struct {
 	attrs attribute.Set
 	res   exemplar.FilteredReservoir[N]
+	start time.Time
 
 	count uint64
 	min   N
@@ -283,12 +284,13 @@ func (b *expoBuckets) downscale(delta int) {
 // newExponentialHistogram returns an Aggregator that summarizes a set of
 // measurements as an exponential histogram. Each histogram is scoped by attributes
 // and the aggregation cycle the measurements were made in.
-func newExponentialHistogram[N int64 | float64](maxSize, maxScale int32, noMinMax, noSum bool, limit int, r func() exemplar.FilteredReservoir[N]) *expoHistogram[N] {
+func newExponentialHistogram[N int64 | float64](temporality sdkmetricdata.Temporality, maxSize, maxScale int32, noMinMax, noSum bool, limit int, r func() exemplar.FilteredReservoir[N]) *expoHistogram[N] {
 	return &expoHistogram[N]{
-		noSum:    noSum,
-		noMinMax: noMinMax,
-		maxSize:  int(maxSize),
-		maxScale: int(maxScale),
+		noSum:       noSum,
+		noMinMax:    noMinMax,
+		recordStart: temporality != sdkmetricdata.DeltaTemporality,
+		maxSize:     int(maxSize),
+		maxScale:    int(maxScale),
 
 		newRes: r,
 		limit:  newLimiter[*expoHistogramDataPoint[N]](limit),
@@ -301,10 +303,11 @@ func newExponentialHistogram[N int64 | float64](maxSize, maxScale int32, noMinMa
 // expoHistogram summarizes a set of measurements as an histogram with exponentially
 // defined buckets.
 type expoHistogram[N int64 | float64] struct {
-	noSum    bool
-	noMinMax bool
-	maxSize  int
-	maxScale int
+	noSum       bool
+	noMinMax    bool
+	recordStart bool
+	maxSize     int
+	maxScale    int
 
 	newRes   func() exemplar.FilteredReservoir[N]
 	limit    limiter[*expoHistogramDataPoint[N]]
@@ -328,6 +331,9 @@ func (e *expoHistogram[N]) measure(ctx context.Context, value N, fltrAttr attrib
 	if !ok {
 		v = newExpoHistogramDataPoint[N](attr, e.maxSize, e.maxScale, e.noMinMax, e.noSum)
 		v.res = e.newRes()
+		if e.recordStart {
+			v.start = now()
+		}
 
 		e.values[attr.Equivalent()] = v
 	}
@@ -398,8 +404,6 @@ func (e *expoHistogram[N]) delta(dest *sdkmetricdata.Aggregation) int {
 }
 
 func (e *expoHistogram[N]) cumulative(dest *sdkmetricdata.Aggregation) int {
-	t := now()
-
 	// If *dest is not a metricdata.ExponentialHistogram, memory reuse is missed.
 	// In that case, use the zero-value h and hope for better alignment next cycle.
 	h, _ := (*dest).(sdkmetricdata.ExponentialHistogram[N])
@@ -408,13 +412,14 @@ func (e *expoHistogram[N]) cumulative(dest *sdkmetricdata.Aggregation) int {
 	e.valuesMu.Lock()
 	defer e.valuesMu.Unlock()
 
+	t := now()
 	n := len(e.values)
 	hDPts := reset(h.DataPoints, n, n)
 
 	var i int
 	for _, val := range e.values {
 		hDPts[i].Attributes = val.attrs
-		hDPts[i].StartTime = e.start
+		hDPts[i].StartTime = val.start
 		hDPts[i].Time = t
 		hDPts[i].Count = val.count
 		hDPts[i].Scale = int32(val.scale)
