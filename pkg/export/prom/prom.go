@@ -2018,6 +2018,17 @@ func (r *metricsReporter) handleProcessEvent(pe exec.ProcessEvent, log *slog.Log
 	uid := snap.UID
 
 	if pe.Type == exec.ProcessEventCreated {
+		currentAttrs, hasCurrent := r.serviceMap[uid]
+		// A generic process, such as a shell entrypoint, that joins a service instance with a
+		// detected runtime, or a process that exports no metrics, leaves the instance's
+		// attributes as they are. Discovery order then does not decide the language, the
+		// instance keeps its target info, and cleanup still finds the instance's series.
+		genericJoinsRuntime := snap.SDKLanguage == svc.InstrumentableGeneric &&
+			currentAttrs.SDKLanguage != svc.InstrumentableGeneric &&
+			currentAttrs.SDKLanguage != svc.InstrumentableUnknown
+		keepCurrent := hasCurrent && currentAttrs.ExportModes.CanExportMetrics() &&
+			(genericJoinsRuntime || !snap.ExportModes.CanExportMetrics())
+
 		trackedUID, pidTracked := r.pidsTracker.TracksPID(pid)
 		// Handle the case when the PID changed its feathers, e.g. got new metadata impacting the service name.
 		// There's no new PID, just an update to the metadata.
@@ -2028,6 +2039,14 @@ func (r *metricsReporter) handleProcessEvent(pe exec.ProcessEvent, log *slog.Log
 				log.Debug("updating service attributes for", "service", uid)
 				r.deleteMetricsForAttributeUpdate(&origAttrs, &snap)
 				delete(r.serviceMap, trackedUID)
+				if keepCurrent {
+					return
+				}
+				// Another PID may already report the new UID. That PID still reports its own
+				// runtime series, so only its target info is replaced.
+				if hasCurrent {
+					r.deleteTargetInfoMetrics(&currentAttrs)
+				}
 				r.serviceMap[uid] = snap
 				r.createEventMetrics(&snap)
 				// we don't setup the pid again, we just replaced the metrics it's associated with
@@ -2035,12 +2054,17 @@ func (r *metricsReporter) handleProcessEvent(pe exec.ProcessEvent, log *slog.Log
 			return
 		}
 
+		if keepCurrent {
+			r.pidsTracker.AddPIDWithGeneration(pid, uid, pe.File.RuntimeMetricGeneration(pid))
+			return
+		}
+
 		// Handle the case when we have new labels for same service
 		// It could be a brand new PID with this information, so we fall through after deleting
 		// the old target info
-		if origAttrs, ok := r.serviceMap[uid]; ok {
+		if hasCurrent {
 			log.Debug("updating stale attributes for", "service", uid)
-			r.deleteMetricsForAttributeUpdate(&origAttrs, &snap)
+			r.deleteMetricsForAttributeUpdate(&currentAttrs, &snap)
 		}
 
 		r.createEventMetrics(&snap)
