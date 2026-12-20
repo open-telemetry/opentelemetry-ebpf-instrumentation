@@ -18,7 +18,7 @@ stats look up endpoint IPs in that cache.
 
 OBI logs a warning for each interface that refuses the program, with the interface MTU (for veth,
 the limit depends on the peer's MTU) and the error (DNS answers received on that interface are
-missed), and one info line with the interfaces that accepted it. If no interface accepts it, OBI
+missed), and one debug line with the interfaces that accepted it. If no interface accepts it, OBI
 exits with an error, which also stops the features that do not use reverse DNS.
 
 ## Known limits
