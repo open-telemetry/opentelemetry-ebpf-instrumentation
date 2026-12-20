@@ -93,15 +93,20 @@ func TestRustTokioTaskInheritance(t *testing.T) {
 			require.NoError(t, process.Init(events, &cfg))
 			pid := app.PID(cmd.Process.Pid)
 			fi := rustProcessFileInfo(t, pid)
-			process.AllowPID(pid, fi.Ns(), fi)
 			executable, err := fi.OpenExecutable()
 			require.NoError(t, err)
 			defer executable.Close()
 			if shape.function != "" {
-				// Where the allocation probe also sees the child, it could pass the checks below alone.
 				require.True(t, rustFixtureHasHook(t, executable, shape.hook, shape.function),
-					"the fixture build inlined the function of the child's creation hook")
+					"the fixture has no symbol for the function of the child's creation hook")
+				// Where the compiler keeps the allocation out of line, its probe gives the child the
+				// same context and hides a hook that is not attached or that reads no address.
+				analysis := analyzeRustExecutable(tracer.rustRuntime.executables, executable)
+				require.NoError(t, analysis.err)
+				analysis.probes.addresses[rustTaskNew] = nil
+				analysis.probes.addresses[rustTaskRawNew] = nil
 			}
+			process.AllowPID(pid, fi.Ns(), fi)
 			require.NoError(t, process.NewExecutableFile(executable, &ebpftracer.Instrumentable{Type: svc.InstrumentableRust, FileInfo: fi}))
 			var capabilities BpfRustCapabilitiesT
 			require.NoError(t, tracer.bpfObjects.RustCapabilities.Lookup(uint32(pid), &capabilities))
