@@ -12,14 +12,17 @@ import (
 	expirable2 "github.com/hashicorp/golang-lru/v2/expirable"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
+	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 	trace2 "go.opentelemetry.io/otel/trace"
+	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app/request"
 	"go.opentelemetry.io/obi/pkg/appolly/app/svc"
@@ -1072,6 +1075,48 @@ func generateTraceSpan(t *testing.T, spanWithAttributes TraceSpanAndAttributes) 
 	spans := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans()
 	require.Equal(t, 1, spans.Len())
 	return spans.At(0)
+}
+
+// a single invalid UTF-8 string makes an OTLP receiver reject the whole export
+func TestGenerateTracesSanitizesInvalidUTF8(t *testing.T) {
+	span := &request.Span{
+		Type:              request.EventTypeHTTP,
+		SubType:           request.HTTPSubtypeJSONRPC,
+		OverrideTraceName: "GET /orders\xff",
+		JSONRPC:           &request.JSONRPC{ErrorMessage: "bad \xc3\x28request"},
+		Service:           svc.Attrs{UID: svc.UID{Name: "checkout\xfe"}},
+	}
+	cache := expirable2.NewLRU[svc.UID, []attribute.KeyValue](10, nil, 0)
+	traces := GenerateTracesWithAttributes(
+		cache,
+		&span.Service,
+		nil,
+		&metadata.NodeMeta{},
+		[]TraceSpanAndAttributes{{
+			Span: span,
+			Attributes: []attribute.KeyValue{
+				attribute.String("url.path", "/orders/\xff1"),
+				attribute.StringSlice("http.request.header.x-id\xff", []string{"a\xffb"}),
+			},
+		}},
+		"obi",
+	)
+
+	data, err := ptraceotlp.NewExportRequestFromTraces(traces).MarshalProto()
+	require.NoError(t, err)
+	require.NoError(t, proto.Unmarshal(data, &coltracepb.ExportTraceServiceRequest{}))
+
+	serviceName, ok := traces.ResourceSpans().At(0).Resource().Attributes().Get(string(semconv.ServiceNameKey))
+	require.True(t, ok)
+	assert.Equal(t, "checkout", serviceName.Str())
+
+	generated := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0)
+	assert.Equal(t, "GET /orders", generated.Name())
+	assert.Equal(t, "bad (request", generated.Status().Message())
+	assertSpanStringAttribute(t, generated, "url.path", "/orders/1")
+	header, ok := generated.Attributes().Get("http.request.header.x-id")
+	require.True(t, ok)
+	assert.Equal(t, "ab", header.Slice().At(0).Str())
 }
 
 func assertAttributeKeyAbsent(t *testing.T, attrs []attribute.KeyValue, key string) {
