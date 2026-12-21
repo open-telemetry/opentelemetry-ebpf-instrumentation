@@ -46,5 +46,6 @@ follow the [Config v1 to v2 migration guide](config/version-2.0/migration.md).
 - [Trace-Log Correlation](trace-log-correlation.md): how OBI enriches application log lines with the trace and span that produced them.
 - [Excluding OpenTelemetry-Instrumented Services](exclude-otel-instrumented-services.md): how OBI detects services that already export OTLP and skips exporting their telemetry twice.
 - [Route53 Name Resolution](route53-name-resolution.md): how OBI resolves endpoint IPs to DNS names from AWS Route53 hosted zones.
+- [eBPF Reverse DNS](reverse-dns.md): how the `ebpf` reverse DNS mode names flow and stat endpoints from captured DNS answers, and its known limits.
 - [Deleting `tracefs` Probes](deleting-tracefs-uprobes.md): how to find and remove stale OBI `tracefs` probes left behind after a crash.
 - [eBPF C Code in VS Code](vscode.md): how to set up clangd and handle C headers when editing the eBPF sources.
