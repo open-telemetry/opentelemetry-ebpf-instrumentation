@@ -69,6 +69,7 @@ func TestNormalizeOpenAIMessages_ToolCallID(t *testing.T) {
 	assert.Equal(t, "tool_call_response", msgs[0].Parts[0].Type)
 	assert.Equal(t, "call_1", msgs[0].Parts[0].ID)
 	assert.Equal(t, "sunny", msgs[0].Parts[0].Response)
+	assert.Contains(t, result, `"response":"sunny"`)
 }
 
 func TestNormalizeOpenAIMessages_NullContent(t *testing.T) {
@@ -416,6 +417,7 @@ func TestGetInput_ResponsesAPI_InputItems(t *testing.T) {
 	assert.Equal(t, "tool_call_response", msgs[2].Parts[0].Type)
 	assert.Equal(t, "call_1", msgs[2].Parts[0].ID)
 	assert.Equal(t, "sunny, 72F", msgs[2].Parts[0].Response)
+	assert.Contains(t, result, `"response":"sunny, 72F"`)
 }
 
 func TestGetInput_ResponsesAPI_StructuredContent(t *testing.T) {
