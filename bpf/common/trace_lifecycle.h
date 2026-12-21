@@ -88,9 +88,11 @@ static __always_inline void delete_client_trace_info(pid_connection_info_t *pid_
     bpf_map_delete_elem(&cp_support_connect_info, pid_conn);
 }
 
-static __always_inline u8 find_trace_for_server_request(connection_info_t *conn,
+static __always_inline u8 find_trace_for_server_request(pid_connection_info_t *pid_conn,
                                                         tp_info_t *tp,
-                                                        const u8 type) {
+                                                        const u8 type,
+                                                        const bool self_ref) {
+    connection_info_t *conn = &pid_conn->conn;
     u8 found_tp = 0;
     connection_info_t sorted_conn = *conn;
     sort_connection_info(&sorted_conn);
@@ -110,7 +112,8 @@ static __always_inline u8 find_trace_for_server_request(connection_info_t *conn,
 
         bpf_dbg_printk("existing_tp=%llx", existing_tp);
 
-        if (!disable_black_box_cp && correlated_requests(tp, existing_tp)) {
+        if (!disable_black_box_cp &&
+            correlated_requests(tp, pid_conn->pid, self_ref, existing_tp)) {
             if (existing_tp->valid) {
                 bpf_dbg_printk("Found existing correlated tp for server request");
                 // Mark the client info as invalid (used), in case the client

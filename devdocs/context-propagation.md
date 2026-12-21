@@ -25,6 +25,7 @@ This document explains how OpenTelemetry context propagation works in the eBPF i
   - [tp_info_pid_t::written (u8)](#tp_info_pid_twritten-u8)
 - [The server_traces Map](#the-server_traces-map)
 - [The incoming_trace_map](#the-incoming_trace_map)
+- [Black-box correlation](#black-box-correlation)
 - [The sock_dir sockmap](#the-sock_dir-sockmap)
   - [How a connection gets in](#how-a-connection-gets-in)
   - [Who counts as instrumented](#who-counts-as-instrumented)
@@ -342,6 +343,17 @@ entries can be replaced immediately.
 `incoming_trace_map` is a BPF map (type: `BPF_MAP_TYPE_HASH`) that stores parsed trace context from incoming packets. It stores `tp_info_pid_t` structs keyed by connection info.
 
 Unlike `outgoing_trace_map`, there is no coordination between layers - each layer independently parses and overwrites the map entry if context is found, implementing the "last one wins" strategy.
+
+## Black-box correlation
+
+When OBI instruments both ends of a connection on one host, a server request can continue the client's trace without any context on the wire. The client request stores its trace in `trace_map` under its connection, and the server request looks it up when `incoming_trace_map` has nothing (`find_trace_for_server_request` in `bpf/common/trace_lifecycle.h`). The key keeps only the client `ip:port`: the destination is zeroed because NAT, such as a Service's DNAT, changes it between the two ends. On TLS a match is final, and the request's `traceparent` header is not read.
+
+Because the key has no destination, two connections on the same IP that use the same local port at the same time share it:
+
+- A client request of the server's own process is used only on the same connection, when an HTTP/1 request of a process reaches its own listener (`self_referencing_request` in `bpf/generictracer/protocol_http.h`). Any other client request of that process is another of its connections that got the same local port, and is ignored. The exception covers HTTP/1 only: for generic TCP and HTTP/2 server requests, a client request of the server's own process is always ignored.
+- Between two different processes on the same IP (loopback, the same pod, `hostNetwork`), a server request that starts while another process's client request on the same local port is in flight continues that unrelated trace.
+
+`ebpf.disable_black_box_cp` (Config v2: `extensions.obi.capture.engine.propagation.disable_black_box_cp`) turns black-box correlation off.
 
 ## The sock_dir sockmap
 

@@ -86,15 +86,21 @@ static __always_inline u64 current_immediate_epoch(u64 ts) {
 }
 
 static __always_inline u8 correlated_requests(const tp_info_t *tp,
+                                              const u32 pid,
+                                              const bool self_ref,
                                               const tp_info_pid_t *existing_tp) {
     if (!existing_tp) {
         return 0;
     }
 
-    // We check for correlated requests which are in order, but from different PIDs
-    // Same PID means that we had client port reuse (*unless one was client and the other
-    // was a server request, i.e. the type check), which might falsely match prior
-    // transaction if it happened within NANOSECONDS_PER_EPOCH.
+    // The key keeps only the client ip:port: a client call of the server's own process
+    // is its caller only on this very connection (self_ref). Otherwise it is another of
+    // its connections that got the same local port.
+    if (existing_tp->pid == pid && !self_ref) {
+        return 0;
+    }
+
+    // Only a client request that started before this one, within NANOSECONDS_PER_EPOCH.
     if (tp->ts >= existing_tp->tp.ts) {
         return tp->ts - existing_tp->tp.ts < NANOSECONDS_PER_EPOCH;
     }
