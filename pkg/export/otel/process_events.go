@@ -83,10 +83,13 @@ func (e *exceptionLogEmitter) emitProcess(ctx context.Context, info *global.Cont
 		record.AddAttributes(attribute.Int64("process.parent_pid", int64(event.ParentPID)))
 	}
 	if event.Executable != "" {
-		record.AddAttributes(attribute.String("obi.process.executable.path", event.Executable))
+		record.AddAttributes(semconv.ProcessExecutablePath(event.Executable))
 	}
 	if event.ExecutableTruncated {
 		record.AddAttributes(attribute.Bool("obi.process.executable.truncated", true))
+	}
+	if event.Flags != "" {
+		record.AddAttributes(attribute.String("obi.process.flags", event.Flags))
 	}
 	if len(event.Arguments) > 0 {
 		record.AddAttributes(attribute.StringSlice("process.command_args", event.Arguments))

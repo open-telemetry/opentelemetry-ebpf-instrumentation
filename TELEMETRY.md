@@ -70,9 +70,11 @@ timestamps, PID, start-time clock ticks, parent PID, effective UID, and command
 name. Exec events optionally include a bounded argument list; exit events
 include an exit code or termination signal. PID and `obi.process.start_time`
 together identify a process, using the same time units as `/proc/<pid>/stat`.
-`obi.process.executable.path` is the captured execution path, which may be
+`process.executable.path` is the captured execution path, which may be
 relative or refer to a script rather than `/proc/pid/exe`. Failed or truncated
-path reads set `obi.process.executable.truncated`. See
+path reads set `obi.process.executable.truncated`. `obi.process.flags` records
+where the image came from: `clone` when forked, `execve` when the process
+replaced its own image, `procFS` when it was already running when selected. See
 [Config v2](devdocs/config/version-2.0/config-v2.md) for enablement. These events are
 outside the stable v1 telemetry guarantees.
 

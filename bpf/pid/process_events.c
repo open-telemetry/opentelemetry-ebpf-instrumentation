@@ -9,6 +9,7 @@
 #include <bpfcore/bpf_tracing.h>
 
 #include <common/pin_internal.h>
+#include <common/scratch_mem.h>
 #include <pid/pid.h>
 
 enum audit_kind {
@@ -19,6 +20,12 @@ enum audit_kind {
 enum audit_truncation {
     audit_arguments_truncated = 1,
     audit_executable_truncated = 2,
+};
+
+enum audit_flags {
+    audit_clone = 1,
+    audit_execve = 2,
+    audit_procfs = 4,
 };
 
 enum {
@@ -42,6 +49,14 @@ typedef struct audit_identity {
     u64 start_time;
 } audit_identity_t;
 
+typedef struct audit_process_state {
+    audit_identity_t root;
+    audit_identity_t parent;
+    enum audit_truncation truncated;
+    enum audit_flags flags;
+    unsigned char executable[audit_path_size];
+} audit_process_state_t;
+
 typedef struct audit_event {
     audit_identity_t process;
     audit_identity_t root;
@@ -55,17 +70,31 @@ typedef struct audit_event {
     unsigned char comm[16];
     unsigned char executable[audit_path_size];
     unsigned char args[audit_max_args][audit_arg_size];
+    enum audit_flags flags;
+    u32 pad;
 } audit_event_t;
 
 const audit_event_t *unused_audit_event __attribute__((unused));
 _Static_assert(sizeof(audit_event_t) % sizeof(u64) == 0, "audit event must be word aligned");
+const audit_process_state_t *unused_audit_process_state __attribute__((unused));
+_Static_assert(sizeof(audit_process_state_t) % sizeof(u64) == 0,
+               "audit process state must be word aligned");
+
+SCRATCH_MEM_TYPED(audit_child_state, audit_process_state_t);
+
+static __always_inline void audit_copy_executable(unsigned char *dst, const unsigned char *src) {
+#pragma unroll
+    for (u32 i = 0; i < audit_path_size / sizeof(u64); i++) {
+        ((u64 *)dst)[i] = ((const u64 *)src)[i];
+    }
+}
 
 struct {
     __uint(type, BPF_MAP_TYPE_HASH);
     __uint(max_entries, audit_max_processes);
     __uint(pinning, OBI_PIN_INTERNAL);
     __type(key, audit_identity_t);
-    __type(value, audit_identity_t);
+    __type(value, audit_process_state_t);
 } audit_processes SEC(".maps");
 
 struct {
@@ -143,12 +172,12 @@ static __always_inline audit_event_t *audit_reserve(u32 kind, audit_identity_t *
     }
     key->pad = 0;
     key->start_time = audit_start_time(task);
-    const audit_identity_t *root = bpf_map_lookup_elem(&audit_processes, key);
-    if (!root) {
+    const audit_process_state_t *state = bpf_map_lookup_elem(&audit_processes, key);
+    if (!state) {
         return NULL;
     }
 
-    u64 *pending = bpf_map_lookup_elem(&audit_root_events, root);
+    u64 *pending = bpf_map_lookup_elem(&audit_root_events, &state->root);
     if (!pending) {
         return NULL;
     }
@@ -157,7 +186,8 @@ static __always_inline audit_event_t *audit_reserve(u32 kind, audit_identity_t *
 
     // The Linux 5.8 verifier cannot restore ring buffer pointer types spilled to the stack.
     const u64 timestamp = bpf_ktime_get_ns();
-    const u32 parent_pid = obi_parent_pid();
+    // The parent recorded at fork survives the parent exiting and the child being reparented.
+    const u32 parent_pid = state->parent.pid ? state->parent.pid : obi_parent_pid();
     const u32 uid = BPF_CORE_READ(task, cred, euid.val);
     const struct task_struct *leader =
         kind == audit_exit ? BPF_CORE_READ(task, group_leader) : NULL;
@@ -174,13 +204,17 @@ static __always_inline audit_event_t *audit_reserve(u32 kind, audit_identity_t *
         ((volatile u64 *)event)[i] = 0;
     }
     event->process = *key;
-    event->root = *root;
+    event->root = state->root;
     event->timestamp = timestamp;
     event->parent_pid = parent_pid;
     event->uid = uid;
     event->kind = kind;
+    event->flags = state->flags;
     if (kind == audit_exit) {
         BPF_CORE_READ_STR_INTO(&event->comm, leader, comm);
+        // A process that never exec'd reports the image it inherited at fork.
+        audit_copy_executable(event->executable, state->executable);
+        event->truncated |= state->truncated;
     } else {
         bpf_get_current_comm(event->comm, sizeof(event->comm));
     }
@@ -198,18 +232,19 @@ int BPF_KPROBE(obi_audit_fork, struct task_struct *child) {
         .pid = obi_pid(bpf_get_current_pid_tgid()),
         .start_time = audit_start_time(parent),
     };
-    const audit_identity_t *root = bpf_map_lookup_elem(&audit_processes, &parent_key);
-    if (!root) {
+    const audit_process_state_t *parent_state = bpf_map_lookup_elem(&audit_processes, &parent_key);
+    if (!parent_state) {
         return 0;
     }
-    const audit_identity_t selected_root = *root;
+    const audit_identity_t selected_root = parent_state->root;
     u64 *pending = bpf_map_lookup_elem(&audit_root_events, &selected_root);
     if (!pending) {
         return 0;
     }
     __sync_fetch_and_add(pending, 1);
-    root = bpf_map_lookup_elem(&audit_processes, &parent_key);
-    if (!root || root->pid != selected_root.pid || root->start_time != selected_root.start_time) {
+    parent_state = bpf_map_lookup_elem(&audit_processes, &parent_key);
+    if (!parent_state || parent_state->root.pid != selected_root.pid ||
+        parent_state->root.start_time != selected_root.start_time) {
         __sync_fetch_and_sub(pending, 1);
         return 0;
     }
@@ -222,8 +257,18 @@ int BPF_KPROBE(obi_audit_fork, struct task_struct *child) {
     if (pid_ns_mode == k_pid_ns_mode_init) {
         key.pid = BPF_CORE_READ(child, tgid);
     }
-    if (key.pid && bpf_map_update_elem(&audit_processes, &key, &selected_root, BPF_ANY)) {
+    audit_process_state_t *child_state = audit_child_state_mem();
+    if (!child_state) {
         audit_drop();
+    } else if (key.pid) {
+        child_state->root = selected_root;
+        child_state->parent = parent_key;
+        child_state->truncated = parent_state->truncated;
+        child_state->flags = audit_clone;
+        audit_copy_executable(child_state->executable, parent_state->executable);
+        if (bpf_map_update_elem(&audit_processes, &key, child_state, BPF_ANY)) {
+            audit_drop();
+        }
     }
     __sync_fetch_and_sub(pending, 1);
     return 0;
@@ -267,6 +312,14 @@ int obi_audit_exec(struct trace_event_raw_sched_process_exec *ctx) {
         if (arg < end) {
             event->truncated |= audit_arguments_truncated;
         }
+    }
+    // Keep the entry current so an exit event reports the image this process runs.
+    event->flags |= audit_execve;
+    audit_process_state_t *state = bpf_map_lookup_elem(&audit_processes, &key);
+    if (state) {
+        audit_copy_executable(state->executable, event->executable);
+        state->truncated = event->truncated & audit_executable_truncated;
+        state->flags = event->flags;
     }
     bpf_ringbuf_submit(event, 0);
     return 0;

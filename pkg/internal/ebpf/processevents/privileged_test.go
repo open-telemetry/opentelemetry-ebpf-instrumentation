@@ -209,8 +209,8 @@ func TestProcessEventsForgetClearsExitCode(t *testing.T) {
 	key := identity(file)
 	require.NoError(t, tracer.objects.AuditExitCodes.Update(key, int32(0), ebpf.UpdateAny))
 	require.NoError(t, tracer.Forget(file))
-	var root BpfAuditIdentityT
-	require.ErrorIs(t, tracer.objects.AuditProcesses.Lookup(key, &root), ebpf.ErrKeyNotExist)
+	var entry BpfAuditProcessStateT
+	require.ErrorIs(t, tracer.objects.AuditProcesses.Lookup(key, &entry), ebpf.ErrKeyNotExist)
 	var code int32
 	require.ErrorIs(t, tracer.objects.AuditExitCodes.Lookup(key, &code), ebpf.ErrKeyNotExist)
 	require.NoError(t, tracer.Forget(file))
@@ -219,7 +219,8 @@ func TestProcessEventsForgetClearsExitCode(t *testing.T) {
 func TestProcessEventsSelectionFailurePreservesRoot(t *testing.T) {
 	require.NoError(t, rlimit.RemoveMemlock())
 	identitySize := uint32(unsafe.Sizeof(BpfAuditIdentityT{}))
-	processes, err := ebpf.NewMap(&ebpf.MapSpec{Type: ebpf.Hash, KeySize: identitySize, ValueSize: identitySize, MaxEntries: processCapacity})
+	stateSize := uint32(unsafe.Sizeof(BpfAuditProcessStateT{}))
+	processes, err := ebpf.NewMap(&ebpf.MapSpec{Type: ebpf.Hash, KeySize: identitySize, ValueSize: stateSize, MaxEntries: processCapacity})
 	require.NoError(t, err)
 	t.Cleanup(func() { processes.Close() })
 	cfg := obi.DefaultConfig
@@ -260,7 +261,7 @@ func TestProcessEventsReclaimWaitsForDescendantsAndPendingEvents(t *testing.T) {
 	child := BpfAuditIdentityT{Pid: root.Pid + 1, StartTime: 456}
 	tracer.roots.Add(root, processfile.New(processfile.Init{}))
 	require.NoError(t, tracer.objects.AuditRootEvents.Update(root, uint64(2), ebpf.UpdateAny))
-	require.NoError(t, tracer.objects.AuditProcesses.Update(child, root, ebpf.UpdateAny))
+	require.NoError(t, tracer.objects.AuditProcesses.Update(child, BpfAuditProcessStateT{Root: root}, ebpf.UpdateAny))
 	_, ignored, err := tracer.Parse(t.Context(), rawRecord(BpfAuditEventT{Process: root, Root: root, Kind: BpfAuditKindAuditExit}))
 	require.NoError(t, err)
 	require.False(t, ignored)

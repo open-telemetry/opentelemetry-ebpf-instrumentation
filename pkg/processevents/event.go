@@ -27,8 +27,12 @@ type Event struct {
 	Command             string
 	Executable          string
 	ExecutableTruncated bool
-	Arguments           []string
-	ArgumentsTruncated  bool
-	RawExitStatus       int32
-	Service             svc.Attrs
+	// Flags records where the process image came from:
+	// "clone" when it was forked, "execve" when it replaced its image,
+	// "procFS" when it was already running and selected from /proc.
+	Flags              string
+	Arguments          []string
+	ArgumentsTruncated bool
+	RawExitStatus      int32
+	Service            svc.Attrs
 }

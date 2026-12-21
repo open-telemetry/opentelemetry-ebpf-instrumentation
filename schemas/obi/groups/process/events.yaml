@@ -1,10 +1,5 @@
 file_format: definition/2
 attributes:
-  - key: obi.process.executable.path
-    type: string
-    stability: development
-    brief: Captured execution path; may be relative or refer to a script rather than /proc/pid/exe.
-    examples: ["/bin/worker", "./script.sh"]
   - key: obi.process.executable.truncated
     type: boolean
     stability: development
@@ -25,6 +20,11 @@ attributes:
     stability: development
     brief: Signal number that caused process termination.
     examples: [9, 15]
+  - key: obi.process.flags
+    type: string
+    stability: development
+    brief: Space-separated origin markers for the process image; clone when forked, execve when it replaced its own image, procFS when it was already running when selected.
+    examples: ["clone", "clone execve", "procFS"]
 events:
   - name: obi.process.exec
     stability: development
@@ -38,8 +38,9 @@ events:
       - ref: process.parent_pid
       - ref: process.command
       - ref: process.user.id
-      - ref: obi.process.executable.path
+      - ref: process.executable.path
       - ref: obi.process.executable.truncated
+      - ref: obi.process.flags
       - ref: process.command_args
         requirement_level:
           conditionally_required: Captured when include_arguments is explicitly enabled; may be truncated.
@@ -56,7 +57,8 @@ events:
       - ref: process.parent_pid
       - ref: process.command
       - ref: process.user.id
-      - ref: obi.process.executable.path
+      - ref: process.executable.path
       - ref: obi.process.executable.truncated
+      - ref: obi.process.flags
       - ref: process.exit.code
       - ref: obi.process.exit.signal

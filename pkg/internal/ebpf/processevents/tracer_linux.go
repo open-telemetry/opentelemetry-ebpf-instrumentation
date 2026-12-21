@@ -34,7 +34,7 @@ import (
 	process "go.opentelemetry.io/obi/pkg/processevents"
 )
 
-//go:generate $BPF2GO -cc $BPF_CLANG -cflags $BPF_CFLAGS -type audit_event_t -type audit_identity_t -type audit_kind -type audit_truncation -target $BPF_TARGETS Bpf ../../../../bpf/pid/process_events.c -- -I../../../../bpf
+//go:generate $BPF2GO -cc $BPF_CLANG -cflags $BPF_CFLAGS -type audit_event_t -type audit_identity_t -type audit_process_state_t -type audit_kind -type audit_truncation -type audit_flags -target $BPF_TARGETS Bpf ../../../../bpf/pid/process_events.c -- -I../../../../bpf
 
 const processCapacity = 16384
 
@@ -137,6 +137,49 @@ func identity(file *exec.FileInfo) BpfAuditIdentityT {
 	return BpfAuditIdentityT{Pid: uint32(file.Pid()), StartTime: file.StartTime()}
 }
 
+// state builds the map entry for a selected process: its own identity as the root
+// of the family, the parent read from /proc, and the image its descendants
+// inherit until they exec.
+func state(file *exec.FileInfo, key BpfAuditIdentityT) BpfAuditProcessStateT {
+	entry := BpfAuditProcessStateT{Root: key, Flags: BpfAuditFlagsAuditProcfs}
+	if ppid := file.Ppid(); ppid != 0 {
+		if start, err := procs.StartTime(ppid); err == nil {
+			entry.Parent = BpfAuditIdentityT{Pid: uint32(ppid), StartTime: start}
+		}
+	}
+	entry.Truncated = fillExecutable(entry.Executable[:], file.CmdExePath())
+	return entry
+}
+
+func flagsString(flags BpfAuditFlags) string {
+	var names []string
+	for _, flag := range []struct {
+		bit  BpfAuditFlags
+		name string
+	}{
+		{BpfAuditFlagsAuditClone, "clone"},
+		{BpfAuditFlagsAuditExecve, "execve"},
+		{BpfAuditFlagsAuditProcfs, "procFS"},
+	} {
+		if flags&flag.bit != 0 {
+			names = append(names, flag.name)
+		}
+	}
+	return strings.Join(names, " ")
+}
+
+func fillExecutable(buf []uint8, path string) BpfAuditTruncation {
+	if path == "" {
+		return 0
+	}
+	if len(path) >= len(buf) {
+		copy(buf, path[:len(buf)-1])
+		return BpfAuditTruncationAuditExecutableTruncated
+	}
+	copy(buf, path)
+	return 0
+}
+
 func (p *Tracer) Select(file *exec.FileInfo) error {
 	key := identity(file)
 	if key.StartTime == 0 && key.Pid != 1 {
@@ -168,7 +211,7 @@ func (p *Tracer) Select(file *exec.FileInfo) error {
 		}
 		created = err == nil
 	}
-	if err := p.objects.AuditProcesses.Update(key, key, ebpf.UpdateAny); err != nil {
+	if err := p.objects.AuditProcesses.Update(key, state(file, key), ebpf.UpdateAny); err != nil {
 		if created {
 			_ = p.objects.AuditRootEvents.Delete(key)
 		}
@@ -205,10 +248,11 @@ func (p *Tracer) reclaimRootsLocked() error {
 		return nil
 	}
 	active := map[BpfAuditIdentityT]bool{}
-	var process, root BpfAuditIdentityT
+	var process BpfAuditIdentityT
+	var entry BpfAuditProcessStateT
 	iter := p.objects.AuditProcesses.Iterate()
-	for iter.Next(&process, &root) {
-		active[root] = true
+	for iter.Next(&process, &entry) {
+		active[entry.Root] = true
 	}
 	if err := iter.Err(); err != nil {
 		return err
@@ -272,6 +316,7 @@ func (p *Tracer) Parse(_ context.Context, record *ringbuf.Record) (process.Event
 		OwnerID: raw.Uid, Command: cstring(raw.Comm[:]), Executable: cstring(raw.Executable[:]),
 		RawExitStatus: raw.ExitStatus, Service: file.ServiceAttrs(),
 		ExecutableTruncated: raw.Truncated&BpfAuditTruncationAuditExecutableTruncated != 0,
+		Flags:               flagsString(raw.Flags),
 	}
 	if raw.Kind == BpfAuditKindAuditExit {
 		event.Name = process.Exit

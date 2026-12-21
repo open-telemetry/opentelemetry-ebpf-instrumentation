@@ -18,11 +18,12 @@ A selected workload or one of its descendants successfully executed a new progra
 | Attribute | Type | Requirement level | Stability | Description | Examples |
 | --- | --- | --- | --- | --- | --- |
 | `obi.process.arguments.truncated` | boolean | `recommended` | development | Command arguments are incomplete due to capture limits or a failed read. | true |
-| `obi.process.executable.path` | string | `recommended` | development | Captured execution path; may be relative or refer to a script rather than /proc/pid/exe. | /bin/worker; ./script.sh |
 | `obi.process.executable.truncated` | boolean | `recommended` | development | Execution path is incomplete due to capture limits or a failed read. | true |
+| `obi.process.flags` | string | `recommended` | development | Space-separated origin markers for the process image; clone when forked, execve when it replaced its own image, procFS when it was already running when selected. | clone; clone execve; procFS |
 | `obi.process.start_time` | int | `required` | development | Process start-time clock ticks as reported by /proc/<pid>/stat, identifying the process together with its PID. | 12345 |
 | `process.command_args` | string[] | `conditionally_required`: Captured when include_arguments is explicitly enabled; may be truncated. | development | All the command arguments (including the command/executable itself) as received by the process. On Linux-based systems (and some other Unixoid systems supporting procfs), can be set according to the list of null-delimited strings extracted from `proc/[pid]/cmdline`. For libc-based executables, this would be the full argv vector passed to `main`. SHOULD NOT be collected by default unless there is sanitization that excludes sensitive data. | ["cmd/otecol","--config=config.yaml"] |
 | `process.command` | string | `recommended` | development | The command used to launch the process (i.e. the command name). On Linux based systems, can be set to the zeroth string in `proc/[pid]/cmdline`. On Windows, can be set to the first parameter extracted from `GetCommandLineW`. | cmd/otelcol |
+| `process.executable.path` | string | `recommended` | development | The full path to the process executable. On Linux based systems, can be set to the target of `proc/[pid]/exe`. On Windows, can be set to the result of `GetProcessImageFileNameW`. | /usr/bin/cmd/otelcol |
 | `process.parent_pid` | int | `recommended` | development | Parent Process identifier (PPID). | 111 |
 | `process.pid` | int | `required` | development | Process identifier (PID). | 1234 |
 | `process.user.id` | int | `recommended` | development | The effective user ID (EUID) of the process. | 1001 |
@@ -37,11 +38,12 @@ The last thread of a selected process exited.
 
 | Attribute | Type | Requirement level | Stability | Description | Examples |
 | --- | --- | --- | --- | --- | --- |
-| `obi.process.executable.path` | string | `recommended` | development | Captured execution path; may be relative or refer to a script rather than /proc/pid/exe. | /bin/worker; ./script.sh |
 | `obi.process.executable.truncated` | boolean | `recommended` | development | Execution path is incomplete due to capture limits or a failed read. | true |
 | `obi.process.exit.signal` | int | `recommended` | development | Signal number that caused process termination. | 9; 15 |
+| `obi.process.flags` | string | `recommended` | development | Space-separated origin markers for the process image; clone when forked, execve when it replaced its own image, procFS when it was already running when selected. | clone; clone execve; procFS |
 | `obi.process.start_time` | int | `required` | development | Process start-time clock ticks as reported by /proc/<pid>/stat, identifying the process together with its PID. | 12345 |
 | `process.command` | string | `recommended` | development | The command used to launch the process (i.e. the command name). On Linux based systems, can be set to the zeroth string in `proc/[pid]/cmdline`. On Windows, can be set to the first parameter extracted from `GetCommandLineW`. | cmd/otelcol |
+| `process.executable.path` | string | `recommended` | development | The full path to the process executable. On Linux based systems, can be set to the target of `proc/[pid]/exe`. On Windows, can be set to the result of `GetProcessImageFileNameW`. | /usr/bin/cmd/otelcol |
 | `process.exit.code` | int | `recommended` | development | The exit code of the process. | 127 |
 | `process.parent_pid` | int | `recommended` | development | Parent Process identifier (PPID). | 111 |
 | `process.pid` | int | `required` | development | Process identifier (PID). | 1234 |

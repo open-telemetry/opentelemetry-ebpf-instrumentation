@@ -282,7 +282,7 @@ OBI override of `telemetry.sdk.language` extending the upstream enum with the `g
 | Attribute | Type | Stability | Description | Examples |
 | --- | --- | --- | --- | --- |
 | `obi.process.arguments.truncated` | boolean | development | Command arguments are incomplete due to capture limits or a failed read. | true |
-| `obi.process.executable.path` | string | development | Captured execution path; may be relative or refer to a script rather than /proc/pid/exe. | /bin/worker; ./script.sh |
 | `obi.process.executable.truncated` | boolean | development | Execution path is incomplete due to capture limits or a failed read. | true |
 | `obi.process.exit.signal` | int | development | Signal number that caused process termination. | 9; 15 |
+| `obi.process.flags` | string | development | Space-separated origin markers for the process image; clone when forked, execve when it replaced its own image, procFS when it was already running when selected. | clone; clone execve; procFS |
 | `obi.process.start_time` | int | development | Process start-time clock ticks as reported by /proc/<pid>/stat, identifying the process together with its PID. | 12345 |
