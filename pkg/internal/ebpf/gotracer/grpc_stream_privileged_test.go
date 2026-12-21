@@ -106,9 +106,10 @@ func startGRPCStreamClientTarget(
 	waitForClientLine(t, stdoutLines, "READY", 30*time.Second)
 
 	stopTracer, spanQueue := attachGoTracer(t, app.PID(cmd.Process.Pid), config.ContextPropagationDisabled)
+	spanBatches := spanQueue.Subscribe()
 	clientSpans := make(chan request.Span, 100)
 	go func() {
-		for batch := range spanQueue.Subscribe() {
+		for batch := range spanBatches {
 			for i := range batch {
 				if batch[i].Type == request.EventTypeGRPCClient && batch[i].Path == grpcStreamMethod {
 					clientSpans <- batch[i]

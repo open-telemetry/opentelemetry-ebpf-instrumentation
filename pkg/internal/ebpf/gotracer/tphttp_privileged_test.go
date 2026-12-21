@@ -485,6 +485,8 @@ func attachGoTracer(
 	cfg.LogLevel = obi.LogLevelDebug
 	cfg.EBPF.BpfDebug = true
 	cfg.EBPF.ContextPropagation = mode
+	// tests wait for each span: without a wakeup per event, it can sit in the ringbuf for seconds
+	cfg.EBPF.WakeupLen = 0
 
 	pidsFilter := ebpfcommon.NewPIDsFilter(&cfg.Discovery, slog.With("component", "tphttp-pids"), imetrics.NoopReporter{})
 	goTracer := New(pidsFilter, &cfg, imetrics.NoopReporter{}, false)
