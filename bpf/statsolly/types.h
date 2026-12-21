@@ -18,28 +18,28 @@ enum stat_type : u8 {
 };
 
 enum tcp_handshake_role : u8 {
-    role_unknown = 0,
-    role_client = 1,
-    role_server = 2,
+    k_role_unknown = 0,
+    k_role_client = 1,
+    k_role_server = 2,
 };
 
 enum tcp_fail_reason : u8 {
-    reason_unknown = 0,
-    reason_connection_refused = 1,
-    reason_connection_reset = 2,
-    reason_timed_out = 3,
-    reason_host_unreachable = 4,
-    reason_net_unreachable = 5,
-    reason_other = 255,
+    k_reason_unknown = 0,
+    k_reason_connection_refused = 1,
+    k_reason_connection_reset = 2,
+    k_reason_timed_out = 3,
+    k_reason_host_unreachable = 4,
+    k_reason_net_unreachable = 5,
+    k_reason_other = 255,
 };
 
 enum network_io_direction : u8 {
-    direction_receive = 1,
-    direction_transmit = 2,
+    k_direction_receive = 1,
+    k_direction_transmit = 2,
 };
 
 enum tcp_reset_cause : u8 {
-    reset_cause_unknown = 0,
-    reset_cause_application = 1,
-    reset_cause_timeout = 2,
+    k_reset_cause_unknown = 0,
+    k_reset_cause_application = 1,
+    k_reset_cause_timeout = 2,
 };

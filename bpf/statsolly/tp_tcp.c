@@ -42,19 +42,19 @@ volatile const bool stats_tcp_retransmit_role_enabled = false;
 static __always_inline enum tcp_fail_reason sk_err_to_reason(const int err) {
     switch (err) {
     case ECONNREFUSED:
-        return reason_connection_refused;
+        return k_reason_connection_refused;
     case ECONNRESET:
-        return reason_connection_reset;
+        return k_reason_connection_reset;
     case ETIMEDOUT:
-        return reason_timed_out;
+        return k_reason_timed_out;
     case EHOSTUNREACH:
-        return reason_host_unreachable;
+        return k_reason_host_unreachable;
     case ENETUNREACH:
-        return reason_net_unreachable;
+        return k_reason_net_unreachable;
     case 0:
-        return reason_unknown;
+        return k_reason_unknown;
     default:
-        return reason_other;
+        return k_reason_other;
     }
 }
 
@@ -106,7 +106,7 @@ int obi_stats_tp_inet_sock_set_state_conn_role(struct trace_event_raw_inet_sock_
 
     if (args->oldstate == TCP_SYN_SENT || args->oldstate == TCP_SYN_RECV) {
         if (args->newstate == TCP_ESTABLISHED) {
-            const u8 role = (args->oldstate == TCP_SYN_SENT) ? role_client : role_server;
+            const u8 role = (args->oldstate == TCP_SYN_SENT) ? k_role_client : k_role_server;
             bpf_map_update_elem(&sock_role, &sk, &role, BPF_ANY);
 
             // Fast Open reads data before the socket is established, so its io entry has no role yet
@@ -174,7 +174,7 @@ int obi_stats_tp_inet_sock_set_state_tcp_failed_connection(
     se->conn = conn;
 
     const u8 *role_ptr = bpf_map_lookup_elem(&sock_role, &sk);
-    se->role = handshake_role(args->oldstate, role_ptr ? *role_ptr : role_unknown);
+    se->role = handshake_role(args->oldstate, role_ptr ? *role_ptr : k_role_unknown);
 
     bpf_ringbuf_submit(se, stats_events_flags());
 
@@ -208,9 +208,9 @@ int obi_stats_tp_inet_sock_set_state_tcp_successful_connection(
         se->flags = k_stat_type_tcp_successful_connection;
         se->conn = conn;
         if (oldstate == TCP_SYN_SENT) {
-            se->role = role_client;
+            se->role = k_role_client;
         } else {
-            se->role = role_server;
+            se->role = k_role_server;
         }
 
         bpf_ringbuf_submit(se, stats_events_flags());
@@ -220,18 +220,18 @@ int obi_stats_tp_inet_sock_set_state_tcp_successful_connection(
 
 static __always_inline enum tcp_handshake_role tcp_retransmit_role(struct sock *sk) {
     if (!stats_tcp_retransmit_role_enabled) {
-        return role_unknown;
+        return k_role_unknown;
     }
 
     // a SYN resend runs before the handshake stores the role
     const u8 state = BPF_CORE_READ(sk, __sk_common.skc_state);
-    const enum tcp_handshake_role state_role = handshake_role(state, role_unknown);
-    if (state_role != role_unknown) {
+    const enum tcp_handshake_role state_role = handshake_role(state, k_role_unknown);
+    if (state_role != k_role_unknown) {
         return state_role;
     }
 
     const u8 *role_ptr = bpf_map_lookup_elem(&sock_role, &sk);
-    return role_ptr ? *role_ptr : role_unknown;
+    return role_ptr ? *role_ptr : k_role_unknown;
 }
 
 SEC("raw_tracepoint/tcp_retransmit_skb")
@@ -275,14 +275,14 @@ static __always_inline bool tcp_reset_during_handshake(const u8 state) {
 static __always_inline enum tcp_reset_cause sent_reset_cause(const u8 state,
                                                              const bool answers_segment) {
     if (answers_segment) {
-        return reset_cause_unknown;
+        return k_reset_cause_unknown;
     }
     // close() with unread data, SO_LINGER{0} or TCP_LINGER2 < 0 move to TCP_CLOSE first
     if (state == TCP_CLOSE) {
-        return reset_cause_application;
+        return k_reset_cause_application;
     }
     // keepalive, user timeout, orphan timers and tcp_abort() leave the state unchanged
-    return reset_cause_timeout;
+    return k_reset_cause_timeout;
 }
 
 static __always_inline void submit_tcp_reset(struct sock *sk,
@@ -326,7 +326,7 @@ int obi_stats_raw_tp_tcp_send_reset(struct bpf_raw_tracepoint_args *ctx) {
     }
 
     const bool answers_segment = ctx->args[1] != 0; // skb being answered, NULL for active resets
-    submit_tcp_reset(sk, state, direction_transmit, sent_reset_cause(state, answers_segment));
+    submit_tcp_reset(sk, state, k_direction_transmit, sent_reset_cause(state, answers_segment));
 
     return 0;
 }
@@ -347,7 +347,7 @@ int obi_stats_raw_tp_tcp_receive_reset(struct bpf_raw_tracepoint_args *ctx) {
         return 0;
     }
 
-    submit_tcp_reset(sk, state, direction_receive, reset_cause_unknown);
+    submit_tcp_reset(sk, state, k_direction_receive, k_reset_cause_unknown);
 
     return 0;
 }
