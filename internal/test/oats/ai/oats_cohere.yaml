@@ -53,7 +53,7 @@ expected:
       - key: gen_ai.usage.output_tokens
         value: 12
       - key: gen_ai.input.messages
-        value: '[{"role":"system","parts":[{"type":"text","content":"You are a sales assistant."}]},{"role":"user","parts":[{"type":"text","content":"What were the sales on 2023-09-29?"}]},{"role":"assistant","parts":[{"type":"tool_call","id":"query_daily_sales_report_0","name":"query_daily_sales_report","arguments":"{\"day\":\"2023-09-29\"}"}]},{"role":"tool","parts":[{"type":"tool_call_response","result":"{\"total_sales_amount\":10000}","id":"query_daily_sales_report_0"}]}]'
+        value: '[{"role":"system","parts":[{"type":"text","content":"You are a sales assistant."}]},{"role":"user","parts":[{"type":"text","content":"What were the sales on 2023-09-29?"}]},{"role":"assistant","parts":[{"type":"tool_call","id":"query_daily_sales_report_0","name":"query_daily_sales_report","arguments":"{\"day\":\"2023-09-29\"}"}]},{"role":"tool","parts":[{"type":"tool_call_response","response":"{\"total_sales_amount\":10000}","id":"query_daily_sales_report_0"}]}]'
       - key: gen_ai.output.messages
         value: '[{"role":"assistant","parts":[{"type":"text","content":"Total sales on 2023-09-29 were $10,000."}],"finish_reason":"COMPLETE"}]'
   # Streaming (SSE) chat

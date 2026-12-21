@@ -265,7 +265,7 @@ static __always_inline void handle_unknown_tcp_connection(void *ctx, call_protoc
     } else if (existing->direction == direction) {
         tcp_capture_append(existing, args);
     } else {
-        tcp_capture_response(existing, args);
+        preempt_guarded_tail_call_static(ctx, &jump_table, k_tail_tcp_capture_response);
     }
 }
 
@@ -298,8 +298,6 @@ int GUARDED_PROG(obi_protocol_tcp, void *, ctx) {
 // k_tail_continue_protocol_tcp
 SEC("kprobe/tcp")
 int GUARDED_PROG(obi_continue_protocol_tcp, void *, ctx) {
-    (void)ctx;
-
     call_protocol_args_t *args = protocol_args();
     if (!args) {
         return 0;
@@ -315,8 +313,41 @@ int GUARDED_PROG(obi_continue_protocol_tcp, void *, ctx) {
 
     tcp_get_or_set_trace_info(req, &args->pid_conn, args->lw_thread, args->ssl, args->orig_dport);
 
+    preempt_guarded_tail_call_static(ctx, &jump_table, k_tail_tcp_capture_first);
+    return 0;
+}
+
+// k_tail_tcp_capture_first
+SEC("kprobe/tcp")
+int GUARDED_PROG(obi_tcp_capture_first, void *, ctx) {
+    (void)ctx;
+
+    call_protocol_args_t *args = protocol_args();
+    tcp_req_t *req = tcp_req_mem();
+    if (!args || !req) {
+        return 0;
+    }
+
     tcp_capture_first(req, args);
     bpf_map_update_elem(&ongoing_tcp_req, &args->pid_conn, req, BPF_ANY);
+
+    return 0;
+}
+
+// k_tail_tcp_capture_response
+SEC("kprobe/tcp")
+int GUARDED_PROG(obi_tcp_capture_response, void *, ctx) {
+    (void)ctx;
+
+    call_protocol_args_t *args = protocol_args();
+    if (!args) {
+        return 0;
+    }
+
+    tcp_req_t *req = bpf_map_lookup_elem(&ongoing_tcp_req, &args->pid_conn);
+    if (req) {
+        tcp_capture_response(req, args);
+    }
 
     return 0;
 }

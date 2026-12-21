@@ -87,7 +87,7 @@ static __always_inline int tcp_send_large_buffer(tcp_req_t *req,
     case k_protocol_type_postgres:
         return postgres_send_large_buffer(req, u_buf, bytes_len, packet_type, direction, action);
     case k_protocol_type_kafka:
-        return kafka_send_large_buffer(req, pid_conn, u_buf, bytes_len, direction, action);
+        return kafka_capture(req, pid_conn, u_buf, bytes_len, direction, action);
     case k_protocol_type_mssql:
         mssql_send_large_buffer(req, u_buf, bytes_len, packet_type, direction, action);
         if (packet_type == PACKET_TYPE_RESPONSE) {
@@ -223,11 +223,10 @@ static __always_inline void tcp_capture_response(tcp_req_t *req, call_protocol_a
         return;
     }
 
-    // mssql_response_eom retains the start of a response split across socket reads.
-    const bool is_mssql = args->protocol_type == k_protocol_type_mssql;
+    // A protocol can assemble the start of a response across multiple reads.
     const u8 packet_type = infer_packet_type(args->direction, req->is_server);
     const bool is_response = packet_type == PACKET_TYPE_RESPONSE;
-    const bool response_already_captured = is_mssql && is_response;
+    const bool response_already_captured = req->resp_len && is_response;
 
     u32 response_len = args->bytes_len;
     u32 inline_len = response_len;

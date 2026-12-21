@@ -72,6 +72,7 @@ func TestNormalizeGeminiInput_FunctionResponse(t *testing.T) {
 	require.Len(t, msgs[0].Parts, 1)
 	assert.Equal(t, "tool_call_response", msgs[0].Parts[0].Type)
 	assert.Equal(t, "get_weather", msgs[0].Parts[0].Name)
+	assert.Contains(t, result, `"response":{"temp":20}`)
 }
 
 func TestNormalizeGeminiInput_Empty(t *testing.T) {

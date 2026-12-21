@@ -1243,6 +1243,7 @@ static __always_inline int return_recvmsg(void *ctx, struct sock *in_sock, u64 i
     }
 
     if (parse_sock_info((struct sock *)sock_ptr, &info.conn)) {
+        const u16 local_port = info.conn.s_port;
         const u16 orig_dport = info.conn.d_port;
         d_print_http_connection_info(&info.conn);
         sort_connection_info(&info.conn);
@@ -1286,6 +1287,14 @@ static __always_inline int return_recvmsg(void *ctx, struct sock *in_sock, u64 i
         }
 
         u64 *ssl = is_ssl_connection(&info);
+        if (!ssl && !local_port) {
+            // TLS lookup may use an already the released port. Try harder.
+            pid_connection_info_t tls_conn = {.pid = info.pid};
+            if (parse_full_sock_info(sock_ptr, &tls_conn.conn)) {
+                sort_connection_info(&tls_conn.conn);
+                ssl = is_ssl_connection(&tls_conn);
+            }
+        }
 
         if (!ssl) {
             bpf_dbg_printk("buf=[%llx], copied_len=%d", buf, copied_len);
