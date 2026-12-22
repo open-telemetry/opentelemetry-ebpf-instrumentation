@@ -19,8 +19,8 @@ class ApacheHttpClientInstTest {
     assertTrue(ApacheHttpClientInst.compatible(getClass().getClassLoader()));
     try (CloseableHttpClient client = HttpClients.createDefault()) {
       Class<?> implementation = client.getClass();
-      assertTrue(ApacheHttpClientInst.matches(implementation));
       TypeDescription type = new TypeDescription.ForLoadedType(implementation);
+      assertTrue(ApacheHttpClientInst.type().matches(type));
       assertEquals(1, type.getDeclaredMethods().filter(ApacheHttpClientInst.execution()).size());
       for (Class<?> target : new Class<?>[] {implementation, HttpRequestExecutor.class}) {
         net.bytebuddy.dynamic.DynamicType.Builder<?> builder = new ByteBuddy().redefine(target);
@@ -45,7 +45,8 @@ class ApacheHttpClientInstTest {
 
   @Test
   void rejectsOtherClientsAndMissingLayouts() {
-    assertFalse(ApacheHttpClientInst.matches(Object.class));
+    assertFalse(
+        ApacheHttpClientInst.type().matches(new TypeDescription.ForLoadedType(Object.class)));
     assertFalse(ApacheHttpClientInst.compatible(new ClassLoader(null) {}));
     for (String name :
         new String[] {

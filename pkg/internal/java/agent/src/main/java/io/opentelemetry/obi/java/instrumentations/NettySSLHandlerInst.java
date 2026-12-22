@@ -19,10 +19,6 @@ public class NettySSLHandlerInst {
     return ElementMatchers.named(instClassName);
   }
 
-  public static boolean matches(Class<?> clazz) {
-    return clazz.getName().equals(instClassName);
-  }
-
   public static AgentBuilder.Transformer transformer() {
     return (builder, type, classLoader, module, protectionDomain) ->
         builder

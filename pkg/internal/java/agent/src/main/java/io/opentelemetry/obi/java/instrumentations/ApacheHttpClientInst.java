@@ -24,15 +24,6 @@ public class ApacheHttpClientInst {
         .or(ElementMatchers.named(EXECUTOR));
   }
 
-  public static boolean matches(Class<?> clazz) {
-    for (Class<?> type = clazz; type != null; type = type.getSuperclass()) {
-      if (CLIENT.equals(type.getName()) || EXECUTOR.equals(type.getName())) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   static ElementMatcher.Junction<MethodDescription> execution() {
     return ElementMatchers.named("doExecute")
         .and(ElementMatchers.not(ElementMatchers.isAbstract()))

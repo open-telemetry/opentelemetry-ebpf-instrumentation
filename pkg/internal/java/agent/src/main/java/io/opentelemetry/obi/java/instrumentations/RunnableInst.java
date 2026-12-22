@@ -18,10 +18,6 @@ public class RunnableInst {
     return ElementMatchers.isSubTypeOf(Runnable.class);
   }
 
-  public static boolean matches(Class<?> clazz) {
-    return Runnable.class.isAssignableFrom(clazz);
-  }
-
   public static AgentBuilder.Transformer transformer() {
     return (builder, type, classLoader, module, protectionDomain) ->
         builder.visit(

@@ -24,10 +24,6 @@ public class JavaExecutorInst {
     return ElementMatchers.isSubTypeOf(Executor.class);
   }
 
-  public static boolean matches(Class<?> clazz) {
-    return Executor.class.isAssignableFrom(clazz);
-  }
-
   public static AgentBuilder.Transformer transformer() {
     return (builder, type, classLoader, module, protectionDomain) ->
         builder

@@ -40,22 +40,6 @@ public class JdkHttpClientInst {
         .or(ElementMatchers.hasSuperType(ElementMatchers.named(ASYNC_EVENT_CLASS)));
   }
 
-  public static boolean matches(Class<?> clazz) {
-    if (SELECTOR_MANAGER_CLASS.equals(clazz.getName())
-        || HTTP_REQUEST_CLASS.equals(clazz.getName())
-        || HTTP1_REQUEST_CLASS.equals(clazz.getName())
-        || MULTI_EXCHANGE_CLASS.equals(clazz.getName())) {
-      return true;
-    }
-    for (Class<?> current = clazz; current != null; current = current.getSuperclass()) {
-      if (HTTP_CLIENT_CLASS.equals(current.getName())
-          || ASYNC_EVENT_CLASS.equals(current.getName())) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   public static AgentBuilder.Transformer transformer(boolean propagation) {
     final boolean enabled = propagation && propagationCompatible();
     final boolean asyncEnabled = enabled && asyncCompatible();

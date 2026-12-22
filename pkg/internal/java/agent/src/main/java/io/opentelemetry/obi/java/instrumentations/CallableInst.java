@@ -19,10 +19,6 @@ public class CallableInst {
     return ElementMatchers.isSubTypeOf(Callable.class);
   }
 
-  public static boolean matches(Class<?> clazz) {
-    return Callable.class.isAssignableFrom(clazz);
-  }
-
   public static AgentBuilder.Transformer transformer() {
     return (builder, type, classLoader, module, protectionDomain) ->
         builder.visit(

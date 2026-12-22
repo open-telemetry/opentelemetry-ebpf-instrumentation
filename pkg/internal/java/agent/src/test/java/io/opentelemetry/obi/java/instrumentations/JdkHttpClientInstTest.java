@@ -93,15 +93,18 @@ class JdkHttpClientInstTest {
     Class<?> httpClient = loadClass("java.net.http.HttpClient");
     assumeTrue(httpClient != null);
 
-    assertTrue(JdkHttpClientInst.matches(httpClient));
-    assertTrue(
-        JdkHttpClientInst.matches(
-            Class.forName("jdk.internal.net.http.HttpClientImpl$SelectorManager")));
-    assertTrue(JdkHttpClientInst.matches(Class.forName("jdk.internal.net.http.AsyncEvent")));
-    assertTrue(JdkHttpClientInst.matches(Class.forName("jdk.internal.net.http.HttpRequestImpl")));
-    assertTrue(JdkHttpClientInst.matches(Class.forName("jdk.internal.net.http.Http1Request")));
-    assertTrue(JdkHttpClientInst.matches(Class.forName("jdk.internal.net.http.MultiExchange")));
-    assertFalse(JdkHttpClientInst.matches(Object.class));
+    for (Class<?> target :
+        new Class<?>[] {
+          httpClient,
+          Class.forName("jdk.internal.net.http.HttpClientImpl$SelectorManager"),
+          Class.forName("jdk.internal.net.http.AsyncEvent"),
+          Class.forName("jdk.internal.net.http.HttpRequestImpl"),
+          Class.forName("jdk.internal.net.http.Http1Request"),
+          Class.forName("jdk.internal.net.http.MultiExchange")
+        }) {
+      assertTrue(JdkHttpClientInst.type().matches(new TypeDescription.ForLoadedType(target)));
+    }
+    assertFalse(JdkHttpClientInst.type().matches(new TypeDescription.ForLoadedType(Object.class)));
   }
 
   private static Class<?> loadClass(String className) {

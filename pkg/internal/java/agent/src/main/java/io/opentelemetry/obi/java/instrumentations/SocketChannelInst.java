@@ -33,10 +33,6 @@ public class SocketChannelInst {
         .and(ElementMatchers.declaresField(ElementMatchers.named("remoteAddress")));
   }
 
-  public static boolean matches(Class<?> clazz) {
-    return SocketChannel.class.isAssignableFrom(clazz);
-  }
-
   public static AgentBuilder.Transformer transformer() {
     return (builder, type, classLoader, module, protectionDomain) ->
         builder

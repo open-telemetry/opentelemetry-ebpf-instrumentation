@@ -24,10 +24,6 @@ public class ClassLoaderInst {
     return isSubTypeOf(ClassLoader.class);
   }
 
-  public static boolean matches(Class<?> clazz) {
-    return ClassLoader.class.isAssignableFrom(clazz);
-  }
-
   public static AgentBuilder.Transformer transformer() {
     return (builder, typeDescription, classLoader, module, protectionDomain) ->
         builder.visit(
