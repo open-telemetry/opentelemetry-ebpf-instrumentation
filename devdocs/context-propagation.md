@@ -351,6 +351,7 @@ When OBI instruments both ends of a connection on one host, a server request can
 Because the key has no destination, two connections on the same IP that use the same local port at the same time share it:
 
 - A client request of the server's own process is used only on the same connection, when an HTTP/1 request of a process reaches its own listener (`self_referencing_request` in `bpf/generictracer/protocol_http.h`). Any other client request of that process is another of its connections that got the same local port, and is ignored. The exception covers HTTP/1 only: for generic TCP and HTTP/2 server requests, a client request of the server's own process is always ignored.
+- A process that calls itself through a destination NAT that keeps the source, such as an iptables `REDIRECT` on loopback, has different connections on the two ends, so it is not recognized as a self-call and its server request starts a new trace. NAT that also rewrites the source, such as kube-proxy's masquerade of traffic that loops back to the same pod, never matches black-box correlation.
 - Between two different processes on the same IP (loopback, the same pod, `hostNetwork`), a server request that starts while another process's client request on the same local port is in flight continues that unrelated trace.
 
 `ebpf.disable_black_box_cp` (Config v2: `extensions.obi.capture.engine.propagation.disable_black_box_cp`) turns black-box correlation off.
