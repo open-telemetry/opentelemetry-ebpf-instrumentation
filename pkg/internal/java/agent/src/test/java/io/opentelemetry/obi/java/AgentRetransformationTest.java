@@ -7,7 +7,10 @@ package io.opentelemetry.obi.java;
 
 import static java.util.Arrays.asList;
 import static java.util.Collections.singletonList;
+import static net.bytebuddy.matcher.ElementMatchers.any;
+import static net.bytebuddy.matcher.ElementMatchers.is;
 import static net.bytebuddy.matcher.ElementMatchers.named;
+import static net.bytebuddy.matcher.ElementMatchers.not;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.lang.instrument.Instrumentation;
@@ -19,6 +22,7 @@ import java.util.*;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.ThreadPoolExecutor;
+import java.util.function.Supplier;
 import net.bytebuddy.ByteBuddy;
 import net.bytebuddy.agent.ByteBuddyAgent;
 import net.bytebuddy.agent.builder.AgentBuilder;
@@ -33,6 +37,7 @@ import net.bytebuddy.utility.JavaModule;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import testutil.AttachTasks.BaseResult;
 import testutil.AttachTasks.Deferred;
 import testutil.AttachTasks.Loaded;
 import testutil.AttachTasks.Pool;
@@ -48,7 +53,8 @@ class AgentRetransformationTest extends AgentBuilder.Listener.Adapter {
   private final Map<ClassLoader, List<String>> transformed = new IdentityHashMap<>();
   private final Map<String, Throwable> errors = new HashMap<>();
   private ResettableClassFileTransformer transformer;
-  private Class<?>[] snapshot;
+  private Supplier<Class<?>[]> snapshot;
+  private int discoveries;
   private Class<?> unmodifiable;
   private Class<?> rejected;
 
@@ -58,7 +64,7 @@ class AgentRetransformationTest extends AgentBuilder.Listener.Adapter {
       transformer.reset(
           jvm,
           RedefinitionStrategy.RETRANSFORMATION,
-          new RedefinitionStrategy.DiscoveryStrategy.Explicit(snapshot));
+          new RedefinitionStrategy.DiscoveryStrategy.Explicit(snapshot.get()));
     }
   }
 
@@ -102,13 +108,40 @@ class AgentRetransformationTest extends AgentBuilder.Listener.Adapter {
   }
 
   @Test
-  void matchesExecutorWithLoaderPrivateFuture() throws Exception {
+  void transformsPreloadedFutureHierarchyOnlyOnce() throws Exception {
     ClassLoader loader = taskLoader();
-    loader.loadClass(Result.class.getName());
+    Class<?> result = loader.loadClass(Result.class.getName());
+    Class<?> base = loader.loadClass(BaseResult.class.getName());
     Class<?> executor = loader.loadClass(Pool.class.getName());
-    install(Agent.builder(Collections.emptyMap()), executor);
+
+    install(forLoader(loader), executor, result, base);
+
     assertTrue(errors.isEmpty(), errors::toString);
-    assertEquals(singletonList(executor.getName()), transformed.get(loader));
+    assertEquals(singletonList(asList(executor, result, base)), batches);
+    assertEquals(
+        asList(executor.getName(), result.getName(), base.getName()), transformed.get(loader));
+  }
+
+  @Test
+  void transformsLoaderPrivateFutureLoadedDuringExecutorRetransformation() throws Exception {
+    ClassLoader loader = taskLoader();
+    Class<?> executor = loader.loadClass(Pool.class.getName());
+    Supplier<Class<?>[]> fixtures =
+        () ->
+            Arrays.stream(jvm.getInitiatedClasses(loader))
+                .filter(type -> type.getClassLoader() == loader)
+                .toArray(Class<?>[]::new);
+    assertArrayEquals(new Class<?>[] {executor}, fixtures.get());
+
+    install(forLoader(loader), fixtures);
+
+    assertTrue(errors.isEmpty(), errors::toString);
+    assertEquals(
+        asList(executor.getName(), Result.class.getName(), BaseResult.class.getName()),
+        transformed.get(loader));
+    Class<?> result = loader.loadClass(Result.class.getName());
+    assertEquals(asList(singletonList(executor), asList(result, result.getSuperclass())), batches);
+    assertEquals(1, discoveries);
   }
 
   @Test
@@ -181,7 +214,12 @@ class AgentRetransformationTest extends AgentBuilder.Listener.Adapter {
     return new ByteArrayClassLoader.ChildFirst(
         getClass().getClassLoader(),
         ClassFileLocator.ForClassLoader.readToNames(
-            Task.class, Loaded.class, Deferred.class, Pool.class, Result.class));
+            Task.class, Loaded.class, Deferred.class, Pool.class, Result.class, BaseResult.class));
+  }
+
+  // Keep bootstrap supertypes outside the fixture snapshot and its recovery batches.
+  private AgentBuilder forLoader(ClassLoader loader) {
+    return Agent.builder(Collections.emptyMap()).ignore(any(), not(is(loader)));
   }
 
   private Class<?>[] tasks(int count) throws ClassNotFoundException {
@@ -210,6 +248,10 @@ class AgentRetransformationTest extends AgentBuilder.Listener.Adapter {
 
   // Bound discovery to the fixture snapshot but let the JVM apply the real transformer.
   private void install(AgentBuilder builder, Class<?>... snapshot) {
+    install(builder, () -> snapshot);
+  }
+
+  private void install(AgentBuilder builder, Supplier<Class<?>[]> snapshot) {
     this.snapshot = snapshot;
     Instrumentation recording =
         (Instrumentation)
@@ -221,7 +263,8 @@ class AgentRetransformationTest extends AgentBuilder.Listener.Adapter {
   private Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
     switch (method.getName()) {
       case "getAllLoadedClasses":
-        return snapshot;
+        discoveries++;
+        return snapshot.get();
       case "isModifiableClass":
         if (args[0] == unmodifiable) {
           return false;

@@ -7,7 +7,7 @@ package testutil;
 
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executor;
-import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 
 public final class AttachTasks {
   private AttachTasks() {}
@@ -24,7 +24,22 @@ public final class AttachTasks {
     }
   }
 
-  public interface Result extends Future<Object> {}
+  public static class BaseResult extends FutureTask<Object> {
+    public BaseResult(Runnable task) {
+      super(task, null);
+    }
+
+    @Override
+    public void run() {
+      super.run();
+    }
+  }
+
+  public static class Result extends BaseResult {
+    public Result(Runnable task) {
+      super(task);
+    }
+  }
 
   public static class Pool implements Executor {
     @Override

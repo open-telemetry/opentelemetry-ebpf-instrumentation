@@ -54,6 +54,7 @@ public class Agent {
   }
 
   static AgentBuilder builder(Map<String, String> opts) {
+    Retransformation retransformation = new Retransformation();
     AgentBuilder builder =
         new AgentBuilder.Default()
             .with(
@@ -73,8 +74,9 @@ public class Agent {
             .with(
                 RedefinitionStrategy.BatchAllocator.ForFixedSize.ofSize(
                     RETRANSFORMATION_BATCH_SIZE))
+            .with(retransformation::discover)
             .with(RedefinitionStrategy.Listener.BatchReallocator.splitting())
-            .with(new RetransformationListener())
+            .with(retransformation)
             .with(AgentBuilder.InitializationStrategy.NoOp.INSTANCE)
             .with(
                 (type, byteBuddy, locator, methodNameTransformer, loader, module, domain) -> {
@@ -86,7 +88,8 @@ public class Agent {
                   // the original class modifiers, including those of anonymous classes.
                   return byteBuddy
                       .with(MethodGraph.Compiler.ForDeclaredMethods.INSTANCE)
-                      .decorate(retransformationType(type, locator, loader), locator);
+                      .decorate(
+                          retransformationType(type, locator, loader, retransformation), locator);
                 });
     if (optEnabled(opts, "debugBB")) {
       builder = builder.with(AgentBuilder.Listener.StreamWriting.toSystemOut());
@@ -127,7 +130,10 @@ public class Agent {
   // advice. Read the JVM's bytes lazily, reusing the already loaded hierarchy since custom
   // loaders need not expose class files for their supertypes.
   private static TypeDescription retransformationType(
-      TypeDescription type, ClassFileLocator locator, ClassLoader loader) {
+      TypeDescription type,
+      ClassFileLocator locator,
+      ClassLoader loader,
+      Retransformation retransformation) {
     TypePool.CacheProvider cache =
         new TypePool.CacheProvider.Simple() {
           @Override
@@ -135,7 +141,7 @@ public class Agent {
             // Fall back only when advice needs a loader-private signature type, e.g. a
             // custom Future. A cached miss would also break subsequent advice lookups.
             if (!result.isResolved()) {
-              result = TypePool.ClassLoading.of(loader).describe(name);
+              result = retransformation.resolveSignature(name, loader);
             }
             return super.register(name, result);
           }
@@ -154,30 +160,80 @@ public class Agent {
         .resolve();
   }
 
-  private static final class RetransformationListener
-      extends RedefinitionStrategy.Listener.Adapter {
+  private static final class Retransformation extends RedefinitionStrategy.Listener.Adapter {
     private final long start = System.nanoTime();
+    private Thread installingThread;
+    private Set<Class<?>> pending;
+    private int selected;
+    private int rejectedBatches;
+    private int skipped;
+
+    // A class loaded recursively by the signature fallback bypasses the transformer. Let
+    // Byte Buddy consider just those classes after the original batches, without rescanning.
+    Iterable<Iterable<Class<?>>> discover(Instrumentation instrumentation) {
+      installingThread = Thread.currentThread();
+      pending = new LinkedHashSet<>();
+      return Arrays.asList(Arrays.asList(instrumentation.getAllLoadedClasses()), pending);
+    }
+
+    TypePool.Resolution resolveSignature(String name, ClassLoader loader) {
+      try {
+        Class<?> type = Class.forName(name, false, loader);
+        if (Thread.currentThread() == installingThread) {
+          collectHierarchy(type);
+        }
+        return new TypePool.Resolution.Simple(TypeDescription.ForLoadedType.of(type));
+      } catch (ClassNotFoundException ignored) {
+        return new TypePool.Resolution.Illegal(name);
+      }
+    }
+
+    // The fallback can also load the class or interface that declares an inherited run().
+    private void collectHierarchy(Class<?> type) {
+      if (type == null || !pending.add(type)) {
+        return;
+      }
+      collectHierarchy(type.getSuperclass());
+      for (Class<?> iface : type.getInterfaces()) {
+        collectHierarchy(iface);
+      }
+    }
 
     @Override
     public void onComplete(
         int batches, List<Class<?>> types, Map<List<Class<?>>, Throwable> failures) {
+      // Byte Buddy completes each discovery group separately. Exclude every class already
+      // attempted, including failed singletons, and stop collecting before the follow-up.
+      boolean initial = pending != null;
+      if (initial) {
+        if (!pending.isEmpty()) {
+          types.forEach(pending::remove);
+        }
+        pending = null;
+        installingThread = null;
+      }
+
       if (!debugOn) {
         return;
       }
 
-      int skipped = 0;
+      selected += types.size();
+      rejectedBatches += failures.size();
       for (List<Class<?>> batch : failures.keySet()) {
         if (batch.size() == 1) {
           skipped++;
         }
       }
+      if (initial) {
+        return;
+      }
       System.err.println(
           "Retransformation: selected="
-              + types.size()
+              + selected
               + ", batches="
               + batches
               + ", rejectedBatches="
-              + failures.size()
+              + rejectedBatches
               + ", rejectedClasses="
               + skipped
               + ", elapsedMs="
