@@ -4,6 +4,8 @@
 package ebpfcommon
 
 import (
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -179,6 +181,44 @@ func TestParseCGITable(t *testing.T) {
 			res := parseCGITable(tt.input[0:ilen])
 			assert.Equal(t, tt.expected, res)
 		})
+	}
+}
+
+func TestParseCGITableLongParameters(t *testing.T) {
+	longValue := strings.Repeat("v", 128)
+	longKey := strings.Repeat("k", 128)
+
+	input := appendFastCGINameValue(nil, "QUERY_STRING", longValue)
+	input = appendFastCGINameValue(input, "REQUEST_METHOD", "GET")
+
+	parsed := parseCGITable(input)
+	assert.Equal(t, longValue, parsed["QUERY_STRING"])
+	assert.Equal(t, "GET", parsed["REQUEST_METHOD"])
+
+	input = appendFastCGINameValue(nil, longKey, "value")
+	parsed = parseCGITable(input)
+	assert.Equal(t, "value", parsed[longKey])
+}
+
+func TestParseCGITableExtendedLengthBoundaries(t *testing.T) {
+	for _, length := range []int{127, 128, 255, 256} {
+		t.Run(strconv.Itoa(length), func(t *testing.T) {
+			value := strings.Repeat("x", length)
+			input := appendFastCGINameValue(nil, "QUERY_STRING", value)
+			assert.Equal(t, value, parseCGITable(input)["QUERY_STRING"])
+		})
+	}
+}
+
+func TestParseCGITableTruncatedExtendedLength(t *testing.T) {
+	for _, input := range [][]byte{
+		{0x80},
+		{0x80, 0x00},
+		{0x80, 0x00, 0x00},
+		{0x00, 0x80},
+		{0x00, 0x80, 0x00, 0x00},
+	} {
+		assert.NotPanics(t, func() { parseCGITable(input) })
 	}
 }
 
@@ -541,8 +581,21 @@ func TestTCPToFastCGIToSpanCarriesSchemeAndBackend(t *testing.T) {
 	assert.Empty(t, request.HTTPScheme(&bare))
 }
 
+func appendFastCGILength(dst []byte, length int) []byte {
+	if length < 128 {
+		return append(dst, byte(length))
+	}
+	return append(dst,
+		byte(length>>24)|0x80,
+		byte(length>>16),
+		byte(length>>8),
+		byte(length),
+	)
+}
+
 func appendFastCGINameValue(dst []byte, name, value string) []byte {
-	dst = append(dst, byte(len(name)), byte(len(value)))
+	dst = appendFastCGILength(dst, len(name))
+	dst = appendFastCGILength(dst, len(value))
 	dst = append(dst, name...)
 	dst = append(dst, value...)
 	return dst
