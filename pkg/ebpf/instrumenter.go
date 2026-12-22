@@ -1339,13 +1339,13 @@ func (i *instrumenter) tracing(p Tracer) error {
 }
 
 func (i *instrumenter) hasModule(p Tracer, ino uint64) bool {
-	slog.Debug("looking up module", "instrumenter", i, "ino", ino)
+	slog.Debug("looking up module", "instrumenter", i, "ino", ino, "tracer", fmt.Sprintf("%T", p))
 	_, ok := i.modules[tracerModule{tracer: p, ino: ino}]
 	return ok
 }
 
 func (i *instrumenter) addModule(p Tracer, ino uint64) {
-	slog.Debug("remembering module for", "instrumenter", i, "ino", ino)
+	slog.Debug("remembering module for", "instrumenter", i, "ino", ino, "tracer", fmt.Sprintf("%T", p))
 	i.modules[tracerModule{tracer: p, ino: ino}] = struct{}{}
 }
 
