@@ -109,6 +109,11 @@ func (s *parentSettler) run(in <-chan []request.Span) swarm.RunFunc {
 }
 
 func (s *parentSettler) process(ctx context.Context, spans []request.Span) {
+	if !s.needsSettling(spans) {
+		s.forward(ctx, spans)
+		return
+	}
+
 	out := make([]request.Span, 0, len(spans))
 
 	for i := range spans {
@@ -135,6 +140,33 @@ func (s *parentSettler) process(ctx context.Context, spans []request.Span) {
 
 	if len(out) > 0 {
 		s.output.SendCtx(ctx, out)
+	}
+}
+
+// needsSettling reports whether any span is waiting for its parent or is the
+// parent that a held child waits for.
+func (s *parentSettler) needsSettling(spans []request.Span) bool {
+	for i := range spans {
+		span := &spans[i]
+		if span.ParentConditional && span.ParentSpanID.IsValid() {
+			return true
+		}
+		if _, ok := s.held[spanKey{traceID: span.TraceID, spanID: span.SpanID}]; ok {
+			return true
+		}
+	}
+
+	return false
+}
+
+func (s *parentSettler) forward(ctx context.Context, spans []request.Span) {
+	for i := range spans {
+		span := &spans[i]
+		s.ends.Add(spanKey{traceID: span.TraceID, spanID: span.SpanID}, span.End)
+	}
+
+	if len(spans) > 0 {
+		s.output.SendCtx(ctx, spans)
 	}
 }
 

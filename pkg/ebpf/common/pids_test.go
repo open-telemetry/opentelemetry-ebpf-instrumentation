@@ -466,6 +466,46 @@ func TestFilter_PreservesMultiplePIDTypes(t *testing.T) {
 	assert.False(t, pf.ValidPID(1123, 33, PIDTypeKProbes))
 }
 
+func TestFilter_CopiesOnlyWhenDropping(t *testing.T) {
+	readNamespacePIDs = func(pid app.PID) ([]app.PID, error) {
+		return []app.PID{pid}, nil
+	}
+	pf := NewPIDsFilter(&services.DiscoveryConfig{}, slog.With("env", "testing"), &imetrics.NoopReporter{})
+	pf.AllowPID(123, 33, exec.New(exec.Init{}), PIDTypeGo)
+
+	allowed := request.Span{Pid: request.PidInfo{UserPID: 123, Namespace: 33}}
+	unknown := request.Span{Pid: request.PidInfo{UserPID: 456, Namespace: 33}}
+
+	input := []request.Span{allowed, allowed}
+	output := pf.Filter(input)
+	require.Len(t, output, 2)
+	assert.Same(t, &input[0], &output[0])
+
+	input = []request.Span{allowed, unknown, allowed}
+	output = pf.Filter(input)
+	require.Len(t, output, 2)
+	assert.NotSame(t, &input[0], &output[0])
+	assert.Equal(t, app.PID(456), input[1].Pid.UserPID)
+	assert.Equal(t, []request.Span{input[0], input[2]}, output)
+}
+
+func BenchmarkPIDsFilter(b *testing.B) {
+	readNamespacePIDs = func(pid app.PID) ([]app.PID, error) {
+		return []app.PID{pid}, nil
+	}
+	pf := NewPIDsFilter(&services.DiscoveryConfig{}, slog.With("env", "testing"), &imetrics.NoopReporter{})
+	pf.AllowPID(123, 33, exec.New(exec.Init{}), PIDTypeGo)
+	spans := make([]request.Span, 100)
+	for i := range spans {
+		spans[i].Pid = request.PidInfo{UserPID: 123, Namespace: 33}
+	}
+
+	b.ReportAllocs()
+	for b.Loop() {
+		pf.Filter(spans)
+	}
+}
+
 func resetTraceContext(spans []request.Span) []request.Span {
 	for i := range spans {
 		spans[i].TraceID = trace.TraceID{0}

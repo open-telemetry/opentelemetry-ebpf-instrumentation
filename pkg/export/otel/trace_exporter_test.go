@@ -612,23 +612,26 @@ func TestTraceQueueSplitsAtBatchLimit(t *testing.T) {
 	}, nil)
 	require.NoError(t, exp.Start(context.Background()))
 
-	traces := ptrace.NewTraces()
-	resource := traces.ResourceSpans().AppendEmpty()
-	resource.SetSchemaUrl("resource-schema")
-	resource.Resource().Attributes().PutStr("service.name", "test")
-	scope := resource.ScopeSpans().AppendEmpty()
-	scope.SetSchemaUrl("scope-schema")
-	scope.Scope().SetName("instrument")
-	spans := scope.Spans()
-	for range 3 {
-		spans.AppendEmpty()
+	tracesWithSpans := func(names ...string) ptrace.Traces {
+		traces := ptrace.NewTraces()
+		resource := traces.ResourceSpans().AppendEmpty()
+		resource.SetSchemaUrl("resource-schema")
+		resource.Resource().Attributes().PutStr("service.name", "test")
+		scope := resource.ScopeSpans().AppendEmpty()
+		scope.SetSchemaUrl("scope-schema")
+		scope.Scope().SetName("instrument")
+		for _, name := range names {
+			scope.Spans().AppendEmpty().SetName(name)
+		}
+		return traces
 	}
-	require.NoError(t, exp.ConsumeTraces(context.Background(), traces))
-	require.NoError(t, exp.ConsumeTraces(context.Background(), traces))
+	require.NoError(t, exp.ConsumeTraces(context.Background(), tracesWithSpans("a", "b", "c")))
+	require.NoError(t, exp.ConsumeTraces(context.Background(), tracesWithSpans("d", "e", "f")))
 	require.NoError(t, exp.Shutdown(context.Background()))
 	require.Len(t, batches, 2)
 	counts := []int{batches[0].SpanCount(), batches[1].SpanCount()}
 	require.ElementsMatch(t, []int{4, 2}, counts)
+	var names []string
 	for _, batch := range batches {
 		for _, gotResource := range batch.ResourceSpans().All() {
 			require.Equal(t, "resource-schema", gotResource.SchemaUrl())
@@ -638,9 +641,13 @@ func TestTraceQueueSplitsAtBatchLimit(t *testing.T) {
 			for _, gotScope := range gotResource.ScopeSpans().All() {
 				require.Equal(t, "scope-schema", gotScope.SchemaUrl())
 				require.Equal(t, "instrument", gotScope.Scope().Name())
+				for _, span := range gotScope.Spans().All() {
+					names = append(names, span.Name())
+				}
 			}
 		}
 	}
+	require.ElementsMatch(t, []string{"a", "b", "c", "d", "e", "f"}, names)
 }
 
 func TestTraceQueueExportsBatchesConcurrently(t *testing.T) {

@@ -298,17 +298,22 @@ func (pf *PIDsFilter) normalizeTraceContext(span *request.Span) {
 	}
 }
 
+// Filter decorates the allowed spans in place. It returns inputSpans itself when
+// every span is allowed, which is the common case as eBPF already filters by PID.
 func (pf *PIDsFilter) Filter(inputSpans []request.Span) []request.Span {
 	pf.mux.RLock()
 	defer pf.mux.RUnlock()
-	// todo: adaptive presizing as a function of the historical percentage
-	// of filtered spans
-	outputSpans := make([]request.Span, 0, len(inputSpans))
+	outputSpans := inputSpans
+	filtered := false
 	for i := range inputSpans {
 		span := &inputSpans[i]
 
 		fileInfo := pf.fileInfoFor(span)
 		if fileInfo == nil {
+			if !filtered {
+				filtered = true
+				outputSpans = append(make([]request.Span, 0, len(inputSpans)-1), inputSpans[:i]...)
+			}
 			continue
 		}
 		if pf.ignoreOtel || pf.ignoreOtelSpan {
@@ -321,12 +326,14 @@ func (pf *PIDsFilter) Filter(inputSpans []request.Span) []request.Span {
 			pf.checkIfExportsOTelSpanMetrics(fileInfo, span, pf.defaultOtlpGRPCPort)
 		}
 		// Must use the unsafe version to avoid massive memory pressure here.
-		inputSpans[i].Service = fileInfo.UnsafeServiceAttrs()
-		pf.normalizeTraceContext(&inputSpans[i])
-		outputSpans = append(outputSpans, inputSpans[i])
+		span.Service = fileInfo.UnsafeServiceAttrs()
+		pf.normalizeTraceContext(span)
+		if filtered {
+			outputSpans = append(outputSpans, *span)
+		}
 	}
 
-	if len(outputSpans) != len(inputSpans) {
+	if filtered {
 		pf.log.Debug("filtered spans from processes that did not match discovery",
 			"function", "PIDsFilter.Filter", "inLen", len(inputSpans), "outLen", len(outputSpans),
 			"pids", pf.current,

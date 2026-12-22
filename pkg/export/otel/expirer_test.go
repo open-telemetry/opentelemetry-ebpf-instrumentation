@@ -587,3 +587,28 @@ func TestExpirer_ForRecordKeepsOmittedAttributesApart(t *testing.T) {
 	assert.True(t, namespace.HasValue("db.namespace"))
 	assert.False(t, namespace.HasValue("db.collection.name"))
 }
+
+func BenchmarkExpirerForRecordCached(b *testing.B) {
+	field := func(key, value string) attributes.Field[struct{}, attribute.KeyValue] {
+		return attributes.Field[struct{}, attribute.KeyValue]{
+			ExposedName: key,
+			Get:         func(struct{}) attribute.KeyValue { return attribute.String(key, value) },
+		}
+	}
+	exp := NewExpirer[struct{}, noopRemovable, float64](
+		b.Context(), noopRemovable{},
+		[]attributes.Field[struct{}, attribute.KeyValue]{
+			field("http.request.method", "GET"),
+			field("http.response.status_code", "200"),
+			field("http.route", "/products/{id}"),
+			field("server.address", "catalog"),
+			field("server.port", "8080"),
+			field("url.scheme", "http"),
+		},
+		time.Now, time.Minute)
+
+	b.ReportAllocs()
+	for b.Loop() {
+		exp.ForRecord(struct{}{})
+	}
+}

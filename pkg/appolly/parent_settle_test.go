@@ -23,11 +23,11 @@ var (
 	childSpan  = [8]byte{0xbb, 1, 2, 3, 4, 5, 6, 7}
 )
 
-func testSettler(t *testing.T, maxTx time.Duration) (*parentSettler, <-chan []request.Span) {
-	t.Helper()
+func testSettler(tb testing.TB, maxTx time.Duration) (*parentSettler, <-chan []request.Span) {
+	tb.Helper()
 
 	ends, err := lru.New[spanKey, int64](128)
-	require.NoError(t, err)
+	require.NoError(tb, err)
 
 	output := msg.NewQueue[[]request.Span](msg.ChannelBufferLen(16))
 	out := output.Subscribe()
@@ -88,6 +88,37 @@ func TestSettleUnconditionalPassThrough(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Equal(t, testTrace, [16]byte(got[0].TraceID))
 	assert.Equal(t, parentSpan, [8]byte(got[0].ParentSpanID))
+}
+
+func TestSettleForwardsBatchWithoutCopy(t *testing.T) {
+	s, out := testSettler(t, time.Minute)
+
+	// a child held for another parent must not force a copy
+	held := conditionalChild(100)
+	held.ParentSpanID = [8]byte{0xcc}
+	s.process(context.Background(), []request.Span{held})
+
+	batch := []request.Span{serverSpan(200), serverSpan(300)}
+	s.process(context.Background(), batch)
+
+	got := <-out
+	require.Len(t, got, 2)
+	assert.Same(t, &batch[0], &got[0])
+}
+
+func BenchmarkSettleUnconditional(b *testing.B) {
+	s, out := testSettler(b, time.Minute)
+	batch := make([]request.Span, 100)
+	for i := range batch {
+		batch[i] = serverSpan(200)
+		batch[i].SpanID[0] = byte(i)
+	}
+
+	b.ReportAllocs()
+	for b.Loop() {
+		s.process(context.Background(), batch)
+		<-out
+	}
 }
 
 func TestSettleChildInsideParentKeepsLink(t *testing.T) {
