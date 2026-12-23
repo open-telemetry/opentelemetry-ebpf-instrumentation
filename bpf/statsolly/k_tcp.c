@@ -91,7 +91,7 @@ static __always_inline tcp_io_accum_t *create_tcp_io_accum(struct sock *sk) {
     if (new_accum.conn.d_port == 0) {
         return NULL;
     }
-    new_accum.role = stats_tcp_io_role_enabled ? stored_handshake_role(sk) : k_role_unknown;
+    new_accum.role = stored_handshake_role(sk, k_stat_type_tcp_io);
 
     // fails if another CPU created the entry first: the lookup then returns that one
     bpf_map_update_elem(&tcp_io_accum, &sk, &new_accum, BPF_NOEXIST);
@@ -178,7 +178,7 @@ int BPF_KPROBE(obi_stats_kprobe_tcp_close_srtt, struct sock *sk) {
     se->flags = k_stat_type_tcp_rtt;
     se->srtt_us = srtt_us;
     se->conn = conn;
-    se->role = stats_tcp_rtt_role_enabled ? stored_handshake_role(sk) : k_role_unknown;
+    se->role = stored_handshake_role(sk, k_stat_type_tcp_rtt);
 
     bpf_d_printk(
         "tcp rtt: s_port=%d, d_port=%d, srtt_us=%u", se->conn.s_port, se->conn.d_port, se->srtt_us);

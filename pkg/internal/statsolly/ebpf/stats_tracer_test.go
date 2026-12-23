@@ -9,7 +9,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -363,17 +362,22 @@ func TestConnRoleUsed(t *testing.T) {
 	}
 }
 
-func TestRoleConstants(t *testing.T) {
+func TestRoleFlags(t *testing.T) {
 	const (
-		rtt               = "stats_tcp_rtt_role_enabled"
-		failedConnections = "stats_tcp_failed_connection_role_enabled"
-		io                = "stats_tcp_io_role_enabled"
-		retransmits       = "stats_tcp_retransmit_role_enabled"
+		rtt               = StatTypeTCPRtt
+		failedConnections = StatTypeTCPFailedConnection
+		io                = StatTypeTCPIo
+		retransmits       = StatTypeTCPRetransmit
 	)
-	onlyEnabled := func(names ...string) map[string]bool {
-		want := map[string]bool{rtt: false, failedConnections: false, io: false, retransmits: false}
-		for _, n := range names {
-			want[n] = true
+	// stats_role_flags is a u8: a stat type of 8 or more would silently lose its bit
+	const maskBits = 8
+	onlyEnabled := func(types ...StatType) uint8 {
+		var want uint8
+		for _, st := range types {
+			if st >= maskBits {
+				t.Fatalf("stat type %d does not fit in stats_role_flags", st)
+			}
+			want |= 1 << st
 		}
 		return want
 	}
@@ -383,7 +387,7 @@ func TestRoleConstants(t *testing.T) {
 		features export.Features
 		sel      attributes.Selection
 		filtered bool
-		want     map[string]bool
+		want     uint8
 	}{
 		{name: "default selection", features: export.FeatureStats, sel: attributes.Selection{}, want: onlyEnabled()},
 		{name: "filtered, default selection", features: export.FeatureStats, sel: attributes.Selection{}, filtered: true, want: onlyEnabled(rtt, failedConnections, io, retransmits)},
@@ -401,8 +405,8 @@ func TestRoleConstants(t *testing.T) {
 			if err != nil {
 				t.Fatalf("creating attr selector: %v", err)
 			}
-			if got := roleConstants(&tc.features, attrSel, tc.filtered); !maps.Equal(got, tc.want) {
-				t.Errorf("roleConstants: got %v, want %v", got, tc.want)
+			if got := roleFlags(&tc.features, attrSel, tc.filtered); got != tc.want {
+				t.Errorf("roleFlags: got %#b, want %#b", got, tc.want)
 			}
 		})
 	}

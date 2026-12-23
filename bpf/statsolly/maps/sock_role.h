@@ -15,13 +15,20 @@ struct {
     __uint(max_entries, 1 << 16);
 } sock_role SEC(".maps");
 
-// true only when the metric selects network.tcp.handshake.role or filter.stats filters on it
-volatile const bool stats_tcp_rtt_role_enabled = false;
-volatile const bool stats_tcp_failed_connection_role_enabled = false;
-volatile const bool stats_tcp_io_role_enabled = false;
-volatile const bool stats_tcp_retransmit_role_enabled = false;
+// bit 1 << stat_type is set when that metric selects network.tcp.handshake.role or
+// filter.stats filters on it
+volatile const u8 stats_role_flags = 0;
 
-static __always_inline enum tcp_handshake_role stored_handshake_role(struct sock *sk) {
+static __always_inline bool stats_role_enabled(const enum stat_type type) {
+    return stats_role_flags & (1 << type);
+}
+
+static __always_inline enum tcp_handshake_role stored_handshake_role(struct sock *sk,
+                                                                     const enum stat_type type) {
+    if (!stats_role_enabled(type)) {
+        return k_role_unknown;
+    }
+
     const u8 *role_ptr = bpf_map_lookup_elem(&sock_role, &sk);
     return role_ptr ? *role_ptr : k_role_unknown;
 }

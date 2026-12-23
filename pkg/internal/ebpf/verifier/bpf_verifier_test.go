@@ -404,9 +404,27 @@ func TestBPFVerifierWithConstants(t *testing.T) {
 	})
 	forEachCombination(t, "statsolly/StatsRoles", statsolly.LoadStats, []constOption{
 		{"g_bpf_debug", []any{true, false}},
-		{"stats_tcp_rtt_role_enabled", []any{true, false}},
-		{"stats_tcp_failed_connection_role_enabled", []any{true, false}},
-		{"stats_tcp_io_role_enabled", []any{true, false}},
-		{"stats_tcp_retransmit_role_enabled", []any{true, false}},
+		{"stats_role_flags", statsRoleFlagCombinations()},
 	})
+}
+
+// statsRoleFlagCombinations returns every combination of the role bits (1 << stat type).
+func statsRoleFlagCombinations() []any {
+	roleTypes := []statsolly.StatType{
+		statsolly.StatTypeTCPRtt,
+		statsolly.StatTypeTCPFailedConnection,
+		statsolly.StatTypeTCPIo,
+		statsolly.StatTypeTCPRetransmit,
+	}
+	combinations := make([]any, 0, 1<<len(roleTypes))
+	for combination := range 1 << len(roleTypes) {
+		var flags uint8
+		for i, st := range roleTypes {
+			if combination&(1<<i) != 0 {
+				flags |= 1 << st
+			}
+		}
+		combinations = append(combinations, flags)
+	}
+	return combinations
 }
