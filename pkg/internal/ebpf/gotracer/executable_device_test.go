@@ -29,7 +29,7 @@ func TestMountSuperblockDevice(t *testing.T) {
 	// the major number is shifted as in the kernel's dev_t, not as in the stat encoding
 	dev, err = mountSuperblockDevice(strings.NewReader(testMountinfo), 28)
 	require.NoError(t, err)
-	assert.Equal(t, uint64(252<<linuxMinorDeviceBits|1), dev)
+	assert.Equal(t, uint64(252<<20|1), dev)
 
 	_, err = mountSuperblockDevice(strings.NewReader(testMountinfo), 5)
 	require.ErrorIs(t, err, errMountNotFound)

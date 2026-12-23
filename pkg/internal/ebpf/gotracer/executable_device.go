@@ -44,7 +44,9 @@ func mountSuperblockDevice(mountinfo io.Reader, mountID uint64) (uint64, error) 
 		if err != nil {
 			return 0, fmt.Errorf("malformed minor device number for mount ID %d: %w", mountID, err)
 		}
-		return major<<linuxMinorDeviceBits | minor, nil
+		// Linux's internal dev_t keeps the minor number in the low 20 bits (MINORBITS).
+		const kernelMinorDeviceBits = 20
+		return major<<kernelMinorDeviceBits | minor, nil
 	}
 	if err := scanner.Err(); err != nil {
 		return 0, err
