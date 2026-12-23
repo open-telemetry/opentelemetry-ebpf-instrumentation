@@ -106,7 +106,7 @@ func newTestTraceFSLink(t *testing.T, event *traceFSEvent) *traceFSLink {
 	t.Helper()
 	fd, err := unix.Eventfd(0, unix.EFD_CLOEXEC)
 	require.NoError(t, err)
-	return &traceFSLink{fd: fd, event: event}
+	return &traceFSLink{fd: fd, linkFD: -1, event: event}
 }
 
 func splitTraceFSCommands(commands string) []string {
