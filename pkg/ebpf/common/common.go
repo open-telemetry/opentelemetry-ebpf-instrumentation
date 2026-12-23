@@ -166,6 +166,9 @@ type ProbeDesc struct {
 	// Optional list of the offsets of every RET instruction in the symbol
 	ReturnOffsets []uint64
 
+	// Cookie is only set for grouped Go probes, their tracer attaches the process-scoped ones
+	Cookie uint64
+
 	// UsePadStart attaches Start after WriteHeaders has spilled PadLength to
 	// its stack slot and before the value is first consumed.
 	UsePadStart bool

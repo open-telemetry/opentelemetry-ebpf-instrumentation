@@ -29,8 +29,8 @@ static inline long bpf_loop(u32 nr_loops, void *cb, void *ctx, u64 flags) {
 }
 
 // Go uprobes read arguments out of pt_regs, and get_offsets_table walks the
-// running task to its executable inode. The tests need only enough of each for
-// the gotracer headers to compile.
+// running task to the inode its uprobe is attached to. The tests need only
+// enough of each for the gotracer headers to compile.
 struct pt_regs {
     u64 bx;
 };
@@ -46,6 +46,18 @@ struct inode {
 
 struct mm_struct {
     struct file *exe_file;
+};
+
+struct uprobe_task {
+    unsigned long vaddr;
+};
+
+struct trace_uprobe {
+    struct inode *inode;
+};
+
+struct uprobe_dispatch_data {
+    struct trace_uprobe *tu;
 };
 
 #define GO_PARAM2(x) ((void *)(x)->bx)

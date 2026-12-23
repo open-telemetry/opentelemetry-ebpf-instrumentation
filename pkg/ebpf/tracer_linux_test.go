@@ -304,7 +304,10 @@ func testExecutableAttachment(t *testing.T, pinned bool) {
 	var stat unix.Stat_t
 	require.NoError(t, unix.Fstat(int(file.Fd()), &stat))
 	key := ExecutableKey{Dev: stat.Dev, Ino: stat.Ino}
-	offsets := &goexec.Offsets{}
+	offsets := &goexec.Offsets{Funcs: map[string][]goexec.FuncOffsets{
+		goUprobeTargetProbeSymbol: {{Start: 123}},
+	}}
+	resolver := &stubUprobeTargetResolver{target: 11, targets: map[uint64]*goexec.Offsets{}}
 	ie := &Instrumentable{
 		FileInfo: exec.New(exec.Init{
 			Pid:            app.PID(os.Getpid()),
@@ -315,7 +318,7 @@ func testExecutableAttachment(t *testing.T, pinned bool) {
 		}),
 		Offsets: offsets,
 	}
-	pt := NewProcessTracer(Go, []Tracer{&stubTracer{}}, &obi.Config{}, imetrics.NoopReporter{})
+	pt := NewProcessTracer(Go, []Tracer{resolver}, &obi.Config{}, imetrics.NoopReporter{})
 	t.Cleanup(func() { require.NoError(t, pt.Close()) })
 
 	if pinned {

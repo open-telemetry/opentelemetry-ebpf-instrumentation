@@ -285,6 +285,7 @@ func TestBPFVerifierWithConstants(t *testing.T) {
 		{"g_bpf_header_propagation", []any{true, false}},
 		{"g_bpf_probe_write_user_enabled", []any{true}},
 		{"g_bpf_loop_enabled", []any{ebpfcommon.SupportsEBPFLoops(slog.Default(), false)}},
+		{"g_attach_cookies_enabled", []any{uprobe.KernelSupportsCookies()}},
 		{"capture_header_buffer", []any{int32(0), int32(1)}},
 		{"high_request_volume", []any{uint32(0), uint32(1)}},
 		{"max_transaction_time", []any{uint64(0), uint64(60_000_000_000)}},

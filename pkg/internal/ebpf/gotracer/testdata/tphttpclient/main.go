@@ -13,6 +13,7 @@
 //     receiver sees exactly 1.
 //   - "NO_TP": the client sets no Traceparent. OBI injects its own -> the
 //     receiver sees exactly 1 (proving injection still happens when absent).
+//   - "EXEC <path>": the process replaces its executable.
 package main
 
 import (
@@ -25,6 +26,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"syscall"
 )
 
 // A valid W3C traceparent used by the WITH_TP mode.
@@ -68,6 +70,10 @@ func main() {
 
 	scanner := bufio.NewScanner(os.Stdin)
 	for scanner.Scan() {
+		if path, ok := strings.CutPrefix(scanner.Text(), "EXEC "); ok {
+			fmt.Printf("ERROR %v\n", syscall.Exec(path, []string{path}, os.Environ()))
+			continue
+		}
 		switch scanner.Text() {
 		case "WITH_TP":
 			report(doRequest(url, true))

@@ -88,6 +88,9 @@ static inline unsigned long long bpf_ktime_get_ns(void) {
 static inline void *bpf_get_current_task(void) {
     return NULL;
 }
+static inline unsigned long long bpf_get_attach_cookie(void *ctx) {
+    return 0;
+}
 // Tests that care which process is running set this.
 static unsigned long long bpf_current_pid_tgid_value;
 static inline unsigned long long bpf_get_current_pid_tgid(void) {
