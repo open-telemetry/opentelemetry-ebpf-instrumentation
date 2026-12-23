@@ -2857,7 +2857,7 @@ func (p *Tracer) Run(ctx context.Context, ebpfEventContext *ebpfcommon.EBPFEvent
 			}
 			return s, ignore, err
 		},
-		p.pidsFilter.Filter,
+		ebpfcommon.FilterInPlace(p.pidsFilter),
 		slog.With("component", "ringbuf.Tracer"),
 		p.metrics,
 	)(ctx, append(p.closers, &p.bpfObjects), eventsChan)

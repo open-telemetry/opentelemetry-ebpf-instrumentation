@@ -200,6 +200,33 @@ func TestForwardRingbuf_FiltersBeforeBatching(t *testing.T) {
 	}
 }
 
+func TestRingBufForwarderPartialBatchDoesNotRetainFullArray(t *testing.T) {
+	const batchLength = 100
+	out := msg.NewQueue[[]request.Span](msg.ChannelBufferLen(3))
+	batches := out.Subscribe()
+	rbf := ringBufForwarder[request.Span]{
+		cfg:    &config.EBPFTracer{BatchLength: batchLength},
+		logger: slog.With("test", t.Name()),
+		items:  make([]request.Span, batchLength),
+	}
+	flush := func(paths ...string) {
+		for _, path := range paths {
+			rbf.items[rbf.itemsLen].Path = path
+			rbf.itemsLen++
+		}
+		rbf.flushPendingItems(t.Context(), out)
+	}
+
+	flush("/a", "/b")
+	flush("/c")
+
+	first, second := <-batches, <-batches
+	assert.Equal(t, []request.Span{{Path: "/a"}, {Path: "/b"}}, first)
+	assert.Equal(t, []request.Span{{Path: "/c"}}, second)
+	assert.Less(t, cap(first), batchLength)
+	assert.Equal(t, make([]request.Span, batchLength), rbf.items, "flushed spans must not stay in the buffer")
+}
+
 func TestForwardRingbuf_Close(t *testing.T) {
 	// GIVEN a ring buffer forwarder
 	ringBuf := replaceTestRingBuf()

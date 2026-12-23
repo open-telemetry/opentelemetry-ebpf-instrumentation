@@ -243,6 +243,8 @@ Compatible changes:
   candidate: const EventTypeTCPMultiplexCont uint8 = 35
 - go.opentelemetry.io/obi/pkg/ebpf/common: ExceptionPayloadDecoder: added
   candidate: type ExceptionPayloadDecoder func(payload []byte, event *go.opentelemetry.io/obi/pkg/exceptions.Event) error
+- go.opentelemetry.io/obi/pkg/ebpf/common: FilterInPlace: added
+  candidate: func FilterInPlace(filter ServiceFilter) BatchFilterFunc[go.opentelemetry.io/obi/pkg/appolly/app/request.Span]
 - go.opentelemetry.io/obi/pkg/ebpf/common: ForkedProcessTracker: added
   candidate: type ForkedProcessTracker interface{AllowForkedChild(child go.opentelemetry.io/obi/pkg/appolly/app/request.PidInfo, parent go.opentelemetry.io/obi/pkg/appolly/app/request.PidInfo, at time.Duration); EndForkedChild(child go.opentelemetry.io/obi/pkg/appolly/app/request.PidInfo, at time.Duration)}
 - go.opentelemetry.io/obi/pkg/ebpf/common: ForwardRingbufWithDrainContext: added

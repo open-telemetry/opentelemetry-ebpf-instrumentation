@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app/request"
+	"go.opentelemetry.io/obi/pkg/internal/testutil"
 	"go.opentelemetry.io/obi/pkg/pipe/msg"
 )
 
@@ -90,20 +91,66 @@ func TestSettleUnconditionalPassThrough(t *testing.T) {
 	assert.Equal(t, parentSpan, [8]byte(got[0].ParentSpanID))
 }
 
-func TestSettleForwardsBatchWithoutCopy(t *testing.T) {
+func TestSettleCompactsBatchInPlace(t *testing.T) {
 	s, out := testSettler(t, time.Minute)
 
-	// a child held for another parent must not force a copy
 	held := conditionalChild(100)
 	held.ParentSpanID = [8]byte{0xcc}
-	s.process(context.Background(), []request.Span{held})
-
-	batch := []request.Span{serverSpan(200), serverSpan(300)}
+	batch := []request.Span{spanWithID(1), held, spanWithID(2), spanWithID(3)}
 	s.process(context.Background(), batch)
 
 	got := <-out
-	require.Len(t, got, 2)
 	assert.Same(t, &batch[0], &got[0])
+	assert.Equal(t, [][8]byte{{1}, {2}, {3}}, spanIDs(got))
+}
+
+func TestSettleConditionalParentsKeepsInputBatch(t *testing.T) {
+	input := msg.NewQueue[[]request.Span](msg.ChannelBufferLen(1))
+	output := msg.NewQueue[[]request.Span](msg.ChannelBufferLen(1))
+	out := output.Subscribe()
+	run, err := SettleConditionalParents(time.Minute, input, output)(t.Context())
+	require.NoError(t, err)
+	go run(t.Context())
+
+	// the late child is detached from its parent, and the held one leaves the batch
+	held := conditionalChild(100)
+	held.ParentSpanID = [8]byte{0xcc}
+	newBatch := func() []request.Span {
+		return []request.Span{serverSpan(50), held, conditionalChild(100), spanWithID(1)}
+	}
+	batch := newBatch()
+	input.SendCtx(t.Context(), batch)
+
+	got := testutil.ReadChannel(t, out, time.Second)
+	assert.Equal(t, [][8]byte{parentSpan, childSpan, {1}}, spanIDs(got))
+	assert.False(t, got[1].ParentSpanID.IsValid())
+	assert.Equal(t, newBatch(), batch)
+	assert.NotSame(t, &batch[0], &got[0])
+}
+
+func TestSettleKeepsArrivalOrder(t *testing.T) {
+	s, out := testSettler(t, time.Minute)
+
+	for _, id := range []byte{1, 2} {
+		child := conditionalChild(100)
+		child.SpanID = [8]byte{id}
+		s.process(context.Background(), []request.Span{child})
+	}
+	s.process(context.Background(), []request.Span{serverSpan(200), spanWithID(3)})
+
+	assert.Equal(t, [][8]byte{{1}, {2}, parentSpan, {3}}, spanIDs(collect(t, out)))
+}
+
+func spanWithID(id byte) request.Span {
+	return request.Span{TraceID: testTrace, SpanID: [8]byte{id}}
+}
+
+func spanIDs(spans []request.Span) [][8]byte {
+	ids := make([][8]byte, 0, len(spans))
+	for i := range spans {
+		ids = append(ids, spans[i].SpanID)
+	}
+	return ids
 }
 
 func BenchmarkSettleUnconditional(b *testing.B) {
