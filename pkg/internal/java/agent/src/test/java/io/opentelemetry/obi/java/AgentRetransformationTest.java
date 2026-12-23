@@ -14,6 +14,9 @@ import static net.bytebuddy.matcher.ElementMatchers.named;
 import static net.bytebuddy.matcher.ElementMatchers.not;
 import static org.junit.jupiter.api.Assertions.*;
 
+import io.opentelemetry.obi.java.ebpf.ThreadInfo;
+import io.opentelemetry.obi.java.instrumentations.data.SSLStorage;
+import java.io.InputStream;
 import java.lang.instrument.Instrumentation;
 import java.lang.instrument.UnmodifiableClassException;
 import java.lang.reflect.InvocationTargetException;
@@ -23,18 +26,26 @@ import java.net.SocketAddress;
 import java.nio.channels.SocketChannel;
 import java.util.*;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ForkJoinTask;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 import net.bytebuddy.ByteBuddy;
 import net.bytebuddy.agent.ByteBuddyAgent;
 import net.bytebuddy.agent.builder.AgentBuilder;
 import net.bytebuddy.agent.builder.AgentBuilder.RedefinitionStrategy;
 import net.bytebuddy.agent.builder.ResettableClassFileTransformer;
+import net.bytebuddy.asm.ModifierAdjustment;
+import net.bytebuddy.description.modifier.MethodManifestation;
+import net.bytebuddy.description.modifier.SyntheticState;
 import net.bytebuddy.description.type.TypeDescription;
 import net.bytebuddy.dynamic.ClassFileLocator;
 import net.bytebuddy.dynamic.DynamicType;
 import net.bytebuddy.dynamic.loading.ByteArrayClassLoader;
+import net.bytebuddy.implementation.FixedValue;
 import net.bytebuddy.implementation.StubMethod;
 import net.bytebuddy.utility.JavaModule;
 import org.junit.jupiter.api.AfterEach;
@@ -51,6 +62,7 @@ import testutil.LambdaFactory;
 
 class AgentRetransformationTest extends AgentBuilder.Listener.Adapter {
   private static final int EXPECTED_BATCH_SIZE = 128;
+  private static final int TEST_TID = 42;
 
   private final Instrumentation jvm = ByteBuddyAgent.install();
   private final List<List<Class<?>>> batches = new ArrayList<>();
@@ -112,6 +124,149 @@ class AgentRetransformationTest extends AgentBuilder.Listener.Adapter {
   }
 
   @Test
+  void recoversClassWhoseDefinitionStartedBeforeRegistration() throws Exception {
+    CountDownLatch resolving = new CountDownLatch(1);
+    CountDownLatch resume = new CountDownLatch(1);
+    Map<String, byte[]> definitions = ClassFileLocator.ForClassLoader.readToNames(Loaded.class);
+    ClassLoader racing =
+        new ByteArrayClassLoader.ChildFirst(getClass().getClassLoader(), definitions) {
+          @Override
+          protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            if (name.equals(Task.class.getName())) {
+              // Loaded has passed the load hook but cannot finish definition until its interface
+              // resolves.
+              resolving.countDown();
+              assertTrue(assertDoesNotThrow(() -> resume.await(10, TimeUnit.SECONDS)));
+            }
+            return super.loadClass(name, resolve);
+          }
+        };
+    ClassLoader normal =
+        new ByteArrayClassLoader.ChildFirst(getClass().getClassLoader(), definitions);
+    String task = Loaded.class.getName();
+    FutureTask<Class<?>> loading =
+        new FutureTask<>(
+            () -> {
+              Class<?> late = racing.loadClass(task);
+              normal.loadClass(task);
+              return late;
+            });
+    new Thread(loading).start();
+    try {
+      assertTrue(resolving.await(10, TimeUnit.SECONDS));
+      install(
+          Agent.builder(Collections.emptyMap()),
+          () -> {
+            Class<?>[] snapshot =
+                Arrays.stream(jvm.getAllLoadedClasses())
+                    .filter(
+                        type -> type.getClassLoader() == racing || type.getClassLoader() == normal)
+                    .toArray(Class<?>[]::new);
+            resume.countDown();
+            assertDoesNotThrow(() -> loading.get(10, TimeUnit.SECONDS));
+            return snapshot;
+          });
+
+      assertTrue(errors.isEmpty(), errors::toString);
+      assertEquals(2, discoveries);
+      assertEquals(singletonList(singletonList(loading.get())), batches);
+      assertEquals(singletonList(task), transformed.get(racing));
+      assertEquals(singletonList(task), transformed.get(normal));
+    } finally {
+      resume.countDown();
+    }
+  }
+
+  @Test
+  void syntheticRunConsumesParentContext() throws Exception {
+    checkGeneratedRun(MethodManifestation.PLAIN);
+  }
+
+  @Test
+  void bridgeRunConsumesParentContext() throws Exception {
+    checkGeneratedRun(MethodManifestation.BRIDGE);
+  }
+
+  private void checkGeneratedRun(MethodManifestation manifestation) throws Exception {
+    Map<String, byte[]> definitions = testDefinitions();
+    String name = Loaded.class.getName();
+    definitions.put(
+        name,
+        new ByteBuddy()
+            .redefine(Loaded.class)
+            .visit(
+                new ModifierAdjustment()
+                    .withMethodModifiers(named("run"), SyntheticState.SYNTHETIC, manifestation))
+            .make()
+            .getBytes());
+    ClassLoader loader =
+        new ByteArrayClassLoader.ChildFirst(getClass().getClassLoader(), definitions);
+    Class<?> type = loader.loadClass(name);
+    Method run = type.getDeclaredMethod("run");
+    assertTrue(run.isSynthetic());
+    assertEquals(manifestation == MethodManifestation.BRIDGE, run.isBridge());
+    Runnable task = (Runnable) type.getConstructor().newInstance();
+
+    install(forLoader(loader), type);
+    assertTrue(errors.isEmpty(), errors::toString);
+    SSLStorage.trackTask(TEST_TID, task);
+    try {
+      task.run();
+      assertNull(SSLStorage.parentThreadId(task));
+    } finally {
+      SSLStorage.untrackTask(task);
+    }
+  }
+
+  @Test
+  void instrumentsExecuteWhenLoaderCannotSeeFutureSuperclass() throws Exception {
+    Map<String, byte[]> definitions = testDefinitions();
+    definitions.put(Pool.class.getName(), ClassFileLocator.ForClassLoader.read(Pool.class));
+    ClassLoader loader =
+        new ByteArrayClassLoader.ChildFirst(getClass().getClassLoader(), definitions) {
+          @Override
+          public InputStream getResourceAsStream(String name) {
+            return name.equals(BaseResult.class.getName().replace('.', '/') + ".class")
+                ? null
+                : super.getResourceAsStream(name);
+          }
+
+          @Override
+          public Class<?> loadClass(String name) throws ClassNotFoundException {
+            if (name.equals(BaseResult.class.getName())) {
+              throw new ClassNotFoundException(name);
+            }
+            return super.loadClass(name);
+          }
+        };
+    Class<?> type = loader.loadClass(Pool.class.getName());
+    Executor pool = (Executor) type.getConstructor().newInstance();
+    install(forLoader(loader), type);
+    assertTrue(errors.isEmpty(), errors::toString);
+    Runnable task = () -> {};
+    try {
+      pool.execute(task);
+      assertEquals(TEST_TID, SSLStorage.parentThreadId(task));
+    } finally {
+      SSLStorage.untrackTask(task);
+    }
+  }
+
+  // Supply a stable thread ID without requiring JNI in the test JVM.
+  private Map<String, byte[]> testDefinitions() {
+    Map<String, byte[]> definitions = new HashMap<>();
+    definitions.put(
+        ThreadInfo.class.getName(),
+        new ByteBuddy()
+            .redefine(ThreadInfo.class)
+            .method(named("currentTid"))
+            .intercept(FixedValue.value(TEST_TID))
+            .make()
+            .getBytes());
+    return definitions;
+  }
+
+  @Test
   void matchingSocketChannelDoesNotLoadTaskFields() throws Exception {
     String name = "testutil.TaskChannel";
     Map<String, byte[]> definitions = ClassFileLocator.ForClassLoader.readToNames(Loaded.class);
@@ -169,7 +324,7 @@ class AgentRetransformationTest extends AgentBuilder.Listener.Adapter {
         transformed.get(loader));
     Class<?> result = loader.loadClass(Result.class.getName());
     assertEquals(asList(singletonList(executor), asList(result, result.getSuperclass())), batches);
-    assertEquals(1, discoveries);
+    assertEquals(2, discoveries);
   }
 
   @Test
@@ -190,7 +345,7 @@ class AgentRetransformationTest extends AgentBuilder.Listener.Adapter {
             singletonList(loader.loadClass(Pool.class.getName())),
             singletonList(loader.loadClass(Result.class.getName()))),
         batches);
-    assertEquals(1, discoveries);
+    assertEquals(2, discoveries);
   }
 
   @Test

@@ -6,6 +6,8 @@
 package io.opentelemetry.obi.java;
 
 import static net.bytebuddy.dynamic.loading.ClassInjector.UsingInstrumentation.Target.BOOTSTRAP;
+import static net.bytebuddy.matcher.ElementMatchers.isDefaultFinalizer;
+import static net.bytebuddy.matcher.ElementMatchers.isVirtual;
 import static net.bytebuddy.matcher.ElementMatchers.nameStartsWith;
 
 import io.opentelemetry.obi.java.ebpf.*;
@@ -28,6 +30,7 @@ import java.util.concurrent.TimeUnit;
 import net.bytebuddy.agent.ByteBuddyAgent;
 import net.bytebuddy.agent.builder.AgentBuilder;
 import net.bytebuddy.agent.builder.AgentBuilder.RedefinitionStrategy;
+import net.bytebuddy.description.type.TypeDefinition;
 import net.bytebuddy.description.type.TypeDescription;
 import net.bytebuddy.dynamic.ClassFileLocator;
 import net.bytebuddy.dynamic.loading.ClassInjector;
@@ -55,6 +58,7 @@ public class Agent {
 
   static AgentBuilder builder(Map<String, String> opts) {
     Retransformation retransformation = new Retransformation();
+    MethodGraph.Compiler declaredMethods = new DeclaredMethods();
     AgentBuilder builder =
         new AgentBuilder.Default()
             .with(
@@ -81,13 +85,15 @@ public class Agent {
             .with(
                 (type, byteBuddy, locator, methodNameTransformer, loader, module, domain) -> {
                   if (!(type instanceof TypeDescription.ForLoadedType)) {
+                    retransformation.recordLoad(loader, type.getName());
                     return byteBuddy.redefine(type, locator);
                   }
 
                   // Advice only changes declared method bodies. Decoration also preserves
                   // the original class modifiers, including those of anonymous classes.
                   return byteBuddy
-                      .with(MethodGraph.Compiler.ForDeclaredMethods.INSTANCE)
+                      .with(declaredMethods)
+                      .ignore(isDefaultFinalizer())
                       .decorate(
                           retransformationType(type, locator, loader, retransformation), locator);
                 });
@@ -126,6 +132,18 @@ public class Agent {
         .transform(VirtualThreadInst.transformer());
   }
 
+  // Decoration ignores synthetic methods by default and ForDeclaredMethods omits bridges.
+  // Either can be the only implementation of a task's run() or call().
+  private static final class DeclaredMethods extends MethodGraph.Compiler.AbstractBase {
+    @Override
+    public MethodGraph.Linked compile(TypeDefinition type, TypeDescription viewPoint) {
+      return new MethodGraph.Linked.Delegation(
+          MethodGraph.Simple.of(type.getDeclaredMethods().filter(isVirtual())),
+          MethodGraph.Empty.INSTANCE,
+          Collections.emptyMap());
+    }
+  }
+
   // Reflecting on signatures during transformation recursively loads other targets without
   // advice. Read the JVM's bytes lazily, reusing the already loaded hierarchy since custom
   // loaders need not expose class files for their supertypes.
@@ -160,61 +178,68 @@ public class Agent {
         .resolve();
   }
 
-  private static final class Retransformation extends RedefinitionStrategy.Listener.Adapter {
-    private final long start = System.nanoTime();
-    private Thread installingThread;
-    private Set<Class<?>> pending;
-    private Set<Class<?>> attempted;
-    private int selected;
-    private int rejectedBatches;
-    private int skipped;
+  // Only the installing thread drives discovery. Application threads can report types
+  // that the new transformer has already matched while a snapshot is being processed.
+  private static final class Discovery implements Iterator<Iterable<Class<?>>> {
+    // A definition can pass the load hook before registration and finish after the first
+    // snapshot. Check once more without waiting for all application class loading to stop.
+    private static final int SNAPSHOT_COUNT = 2;
 
-    // A class loaded recursively by the signature fallback bypasses the transformer. Let
-    // Byte Buddy consider just those classes after the original batches, without rescanning.
-    Iterable<Iterable<Class<?>>> discover(Instrumentation instrumentation) {
-      installingThread = Thread.currentThread();
-      pending = new LinkedHashSet<>();
-      attempted = new HashSet<>();
-      return () ->
-          new Iterator<Iterable<Class<?>>>() {
-            private boolean initial = true;
+    private final Thread owner = Thread.currentThread();
+    private final Instrumentation instrumentation;
+    private final Map<ClassLoader, Set<String>> loadTimeMatches = new IdentityHashMap<>();
+    private final Set<Class<?>> seen = new HashSet<>();
+    private List<Class<?>> pending = new ArrayList<>();
+    private int remainingSnapshots = SNAPSHOT_COUNT;
 
-            @Override
-            public boolean hasNext() {
-              return initial || !pending.isEmpty();
-            }
-
-            @Override
-            public Iterable<Class<?>> next() {
-              if (initial) {
-                initial = false;
-                return Arrays.asList(instrumentation.getAllLoadedClasses());
-              }
-              if (pending.isEmpty()) {
-                throw new NoSuchElementException();
-              }
-              Set<Class<?>> group = pending;
-              pending = new LinkedHashSet<>();
-              return group;
-            }
-          };
+    Discovery(Instrumentation instrumentation) {
+      this.instrumentation = instrumentation;
     }
 
-    TypePool.Resolution resolveSignature(String name, ClassLoader loader) {
-      try {
-        Class<?> type = Class.forName(name, false, loader);
-        if (Thread.currentThread() == installingThread) {
-          collectHierarchy(type);
-        }
-        return new TypePool.Resolution.Simple(TypeDescription.ForLoadedType.of(type));
-      } catch (ClassNotFoundException ignored) {
-        return new TypePool.Resolution.Illegal(name);
+    synchronized void recordLoad(ClassLoader loader, String name) {
+      loadTimeMatches.computeIfAbsent(loader, ignored -> new HashSet<>()).add(name);
+    }
+
+    private synchronized boolean alreadyMatched(Class<?> type) {
+      if (loadTimeMatches.isEmpty()) {
+        return false;
       }
+      Set<String> names = loadTimeMatches.get(type.getClassLoader());
+      return names != null && names.contains(type.getName());
+    }
+
+    @Override
+    public boolean hasNext() {
+      return remainingSnapshots > 0 || !pending.isEmpty();
+    }
+
+    @Override
+    public Iterable<Class<?>> next() {
+      if (!hasNext()) {
+        throw new NoSuchElementException();
+      }
+      if (pending.isEmpty()) {
+        remainingSnapshots--;
+        for (Class<?> type : instrumentation.getAllLoadedClasses()) {
+          enqueue(type);
+        }
+      }
+      List<Class<?>> group = pending;
+      pending = new ArrayList<>();
+      return group;
+    }
+
+    private boolean enqueue(Class<?> type) {
+      if (type == null || !seen.add(type) || alreadyMatched(type)) {
+        return false;
+      }
+      pending.add(type);
+      return true;
     }
 
     // The fallback can also load the class or interface that declares an inherited run().
-    private void collectHierarchy(Class<?> type) {
-      if (type == null || !pending.add(type)) {
+    void collectHierarchy(Class<?> type) {
+      if (!enqueue(type)) {
         return;
       }
       collectHierarchy(type.getSuperclass());
@@ -222,21 +247,47 @@ public class Agent {
         collectHierarchy(iface);
       }
     }
+  }
+
+  private static final class Retransformation extends RedefinitionStrategy.Listener.Adapter {
+    private final long start = System.nanoTime();
+    private volatile Discovery discovery;
+    private int selected;
+    private int rejectedBatches;
+    private int skipped;
+
+    Iterable<Iterable<Class<?>>> discover(Instrumentation instrumentation) {
+      Discovery groups = new Discovery(instrumentation);
+      discovery = groups;
+      return () -> groups;
+    }
+
+    void recordLoad(ClassLoader loader, String name) {
+      Discovery active = discovery;
+      if (active != null) {
+        active.recordLoad(loader, name);
+      }
+    }
+
+    TypePool.Resolution resolveSignature(String name, ClassLoader loader) {
+      try {
+        Class<?> type = Class.forName(name, false, loader);
+        Discovery active = discovery;
+        if (active != null && Thread.currentThread() == active.owner) {
+          active.collectHierarchy(type);
+        }
+        return new TypePool.Resolution.Simple(TypeDescription.ForLoadedType.of(type));
+      } catch (ClassNotFoundException | LinkageError ignored) {
+        return new TypePool.Resolution.Illegal(name);
+      }
+    }
 
     @Override
     public void onComplete(
         int batches, List<Class<?>> types, Map<List<Class<?>>, Throwable> failures) {
-      // A recovered executor can expose more signatures. Remember attempts across groups,
-      // including rejected classes, only when there is more work to do.
-      if (!pending.isEmpty()) {
-        attempted.addAll(types);
-        pending.removeIf(attempted::contains);
-      }
-      boolean complete = pending.isEmpty();
+      boolean complete = !discovery.hasNext();
       if (complete) {
-        pending = Collections.emptySet();
-        attempted = null;
-        installingThread = null;
+        discovery = null;
       }
 
       if (!debugOn) {
