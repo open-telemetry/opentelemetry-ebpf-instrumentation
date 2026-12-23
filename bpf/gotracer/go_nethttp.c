@@ -85,6 +85,11 @@ int GUARDED_PROG(obi_uprobe_ServeHTTP, struct pt_regs *, ctx) {
     go_addr_key_from_id(&g_key, goroutine_addr);
 
     off_table_t *ot = get_offsets_table();
+    if (!ot) {
+        // without the offsets every field would be read from a bogus address
+        bpf_dbg_printk("no Go offsets table for this executable, ignoring request");
+        goto done;
+    }
 
     // Lookup any header information setup for us by readContinuedLineSlice
     server_http_func_invocation_t *header_inv =
@@ -946,6 +951,11 @@ static __always_inline void roundTripStartHelper(struct pt_regs *ctx) {
 
     void *req = GO_PARAM2(ctx);
     off_table_t *ot = get_offsets_table();
+    if (!ot) {
+        // without the offsets every field would be read from a bogus address
+        bpf_dbg_printk("no Go offsets table for this executable, ignoring request");
+        return;
+    }
 
     http_func_invocation_t invocation = {.start_monotime_ns = bpf_ktime_get_ns(), .tp = {0}};
 

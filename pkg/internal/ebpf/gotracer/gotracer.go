@@ -326,6 +326,8 @@ type Tracer struct {
 	embeddedSDKActivationByExecutable map[executableIdentity]bool
 	goOffsetsMu                       sync.Mutex
 	staleGoOffsets                    map[executableIdentity]struct{}
+	goOffsetsAliases                  map[executableIdentity]executableIdentity
+	executableSuperblockDevice        func(*exec.FileInfo) (uint64, error)
 	goOffsetsMap                      mapKeyPutDeleter
 	goRuntimeMetricTargetMap          mapKeyPutDeleter
 	goAutoSDKTargetsMu                sync.Mutex
@@ -377,6 +379,7 @@ func New(
 		goAutoSDKActivationLinks:          map[goAutoSDKActivationLinkKey]goAutoSDKActivationLink{},
 		attachGoAutoSDKProbe:              attachGoAutoSDKActivationProbe,
 		goAutoSDKProcessStartTime:         readGoAutoSDKProcessStartTime,
+		executableSuperblockDevice:        readExecutableSuperblockDevice,
 		exceptionsEnabled:                 cfg.ExceptionsEnabled() && cfg.Logs.Enabled(),
 		rustEnabled:                       cfg.Rust.Enabled,
 		exceptionProbes:                   map[executableIdentity][]ebpfcommon.GoProbe{},
@@ -785,6 +788,7 @@ func (p *Tracer) RegisterOffsets(fileInfo *exec.FileInfo, offsets *goexec.Offset
 		p.deleteRuntimeMetricTarget(fileInfo.Pid(), fileInfo.Ns())
 		return
 	}
+	p.putGoOffsetsAlias(fileInfo, identity, offTable)
 	p.recordGoAutoSDKActivationSupport(fileInfo, offsets)
 	p.recordGoRuntimeMetricAvailability(fileInfo, offsets)
 	if hasBaseGoRuntimeMetrics(p.goRuntimeMetricMaskByExecutable[identity]) {
@@ -841,6 +845,7 @@ func (p *Tracer) drainStaleGoOffsetsLocked(offsetsMap mapKeyPutDeleter) {
 		err := offsetsMap.Delete(stale)
 		if err == nil || errors.Is(err, ebpf.ErrKeyNotExist) {
 			delete(p.staleGoOffsets, stale)
+			p.deleteGoOffsetsAliasLocked(offsetsMap, stale)
 		}
 	}
 }
@@ -868,7 +873,76 @@ func (p *Tracer) deleteGoOffsets(identity executableIdentity) {
 	delete(p.staleGoOffsets, identity)
 	if offsetsMap := p.goOffsetsTargetMap(); offsetsMap != nil {
 		_ = offsetsMap.Delete(identity)
+		p.deleteGoOffsetsAliasLocked(offsetsMap, identity)
 	}
+}
+
+// goOffsetsKernelKey returns the go_offsets_map key that BPF derives from mm->exe_file for
+// the executable, when it differs from the stat-derived identity. Both share the inode
+// number, but stat does not always report the device of the superblock that BPF reads: on
+// overlayfs with layers on different filesystems (e.g. lazily pulled container images) and
+// on btrfs subvolumes, st_dev is a per-layer or per-subvolume device.
+func (p *Tracer) goOffsetsKernelKey(fileInfo *exec.FileInfo, identity executableIdentity) (executableIdentity, bool) {
+	if p.executableSuperblockDevice == nil {
+		return executableIdentity{}, false
+	}
+	dev, err := p.executableSuperblockDevice(fileInfo)
+	if err != nil {
+		if p.log != nil {
+			p.log.Debug("can't read the superblock device of the Go executable, using its stat device",
+				"pid", fileInfo.Pid(), "error", err)
+		}
+		return executableIdentity{}, false
+	}
+	kernelKey := executableIdentity{Dev: dev, Ino: identity.Ino}
+	return kernelKey, kernelKey != identity
+}
+
+// putGoOffsetsAlias stores the offsets table also under the key that BPF looks up, if it is
+// not the stat-derived identity. The alias follows the lifecycle of the identity entry.
+func (p *Tracer) putGoOffsetsAlias(fileInfo *exec.FileInfo, identity executableIdentity, offTable BpfOffTableT) {
+	offsetsMap := p.goOffsetsTargetMap()
+	if offsetsMap == nil {
+		return
+	}
+	alias, hasAlias := p.goOffsetsKernelKey(fileInfo, identity)
+
+	p.goOffsetsMu.Lock()
+	defer p.goOffsetsMu.Unlock()
+
+	if previous, ok := p.goOffsetsAliases[identity]; ok && (!hasAlias || previous != alias) {
+		p.deleteGoOffsetsAliasLocked(offsetsMap, identity)
+	}
+	if !hasAlias {
+		return
+	}
+	if err := offsetsMap.Put(alias, offTable); err != nil {
+		if p.log != nil {
+			p.log.Error("setting Go offsets map failed for the kernel executable identity",
+				"pid", fileInfo.Pid(),
+				"ino", alias.Ino,
+				"error", err)
+		}
+		return
+	}
+	if p.goOffsetsAliases == nil {
+		p.goOffsetsAliases = map[executableIdentity]executableIdentity{}
+	}
+	p.goOffsetsAliases[identity] = alias
+	if p.log != nil {
+		p.log.Debug("Go executable has a different device in the kernel than in stat, registered both",
+			"pid", fileInfo.Pid(), "ino", alias.Ino, "statDev", identity.Dev, "kernelDev", alias.Dev)
+	}
+}
+
+// deleteGoOffsetsAliasLocked must be called with goOffsetsMu held.
+func (p *Tracer) deleteGoOffsetsAliasLocked(offsetsMap mapKeyPutDeleter, identity executableIdentity) {
+	alias, ok := p.goOffsetsAliases[identity]
+	if !ok {
+		return
+	}
+	_ = offsetsMap.Delete(alias)
+	delete(p.goOffsetsAliases, identity)
 }
 
 func (p *Tracer) clearExecutableState(identity executableIdentity) {

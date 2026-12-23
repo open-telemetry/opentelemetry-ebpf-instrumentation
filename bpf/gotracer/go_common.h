@@ -337,6 +337,11 @@ static __always_inline u8 get_conn_info_from_fd(void *fd_ptr,
         void *laddr_ptr = 0;
         void *raddr_ptr = 0;
         off_table_t *ot = get_offsets_table();
+        if (!ot) {
+            // without the offsets the addresses would be read from a bogus location
+            bpf_dbg_printk("no Go offsets table for this executable");
+            return 0;
+        }
         const u64 fd_laddr_pos = go_offset_of(ot, (go_offset){.v = _fd_laddr_pos});
 
         bpf_probe_read_user(
