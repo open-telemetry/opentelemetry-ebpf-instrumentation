@@ -6,6 +6,7 @@
 package testutil;
 
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.FutureTask;
 
@@ -41,7 +42,18 @@ public final class AttachTasks {
     }
   }
 
-  public static class Pool implements Executor {
+  public static class ChainedPool implements Executor {
+    @Override
+    public void execute(Runnable task) {
+      task.run();
+    }
+
+    public Pool submit(Runnable task) {
+      return null;
+    }
+  }
+
+  public static class Pool extends CompletableFuture<Object> implements Executor {
     @Override
     public void execute(Runnable task) {
       task.run();

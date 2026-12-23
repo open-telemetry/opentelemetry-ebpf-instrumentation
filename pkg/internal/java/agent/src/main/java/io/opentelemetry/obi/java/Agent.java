@@ -164,6 +164,7 @@ public class Agent {
     private final long start = System.nanoTime();
     private Thread installingThread;
     private Set<Class<?>> pending;
+    private Set<Class<?>> attempted;
     private int selected;
     private int rejectedBatches;
     private int skipped;
@@ -173,7 +174,30 @@ public class Agent {
     Iterable<Iterable<Class<?>>> discover(Instrumentation instrumentation) {
       installingThread = Thread.currentThread();
       pending = new LinkedHashSet<>();
-      return Arrays.asList(Arrays.asList(instrumentation.getAllLoadedClasses()), pending);
+      attempted = new HashSet<>();
+      return () ->
+          new Iterator<Iterable<Class<?>>>() {
+            private boolean initial = true;
+
+            @Override
+            public boolean hasNext() {
+              return initial || !pending.isEmpty();
+            }
+
+            @Override
+            public Iterable<Class<?>> next() {
+              if (initial) {
+                initial = false;
+                return Arrays.asList(instrumentation.getAllLoadedClasses());
+              }
+              if (pending.isEmpty()) {
+                throw new NoSuchElementException();
+              }
+              Set<Class<?>> group = pending;
+              pending = new LinkedHashSet<>();
+              return group;
+            }
+          };
     }
 
     TypePool.Resolution resolveSignature(String name, ClassLoader loader) {
@@ -202,14 +226,16 @@ public class Agent {
     @Override
     public void onComplete(
         int batches, List<Class<?>> types, Map<List<Class<?>>, Throwable> failures) {
-      // Byte Buddy completes each discovery group separately. Exclude every class already
-      // attempted, including failed singletons, and stop collecting before the follow-up.
-      boolean initial = pending != null;
-      if (initial) {
-        if (!pending.isEmpty()) {
-          types.forEach(pending::remove);
-        }
-        pending = null;
+      // A recovered executor can expose more signatures. Remember attempts across groups,
+      // including rejected classes, only when there is more work to do.
+      if (!pending.isEmpty()) {
+        attempted.addAll(types);
+        pending.removeIf(attempted::contains);
+      }
+      boolean complete = pending.isEmpty();
+      if (complete) {
+        pending = Collections.emptySet();
+        attempted = null;
         installingThread = null;
       }
 
@@ -224,7 +250,7 @@ public class Agent {
           skipped++;
         }
       }
-      if (initial) {
+      if (!complete) {
         return;
       }
       System.err.println(
