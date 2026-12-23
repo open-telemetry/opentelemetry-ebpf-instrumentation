@@ -11,8 +11,6 @@ Compatible changes:
   candidate: func (*OpenAIInput).GetQuestions() string
 - go.opentelemetry.io/obi/pkg/appolly/app/request: (*go.opentelemetry.io/obi/pkg/appolly/app/request.Span).ISO8583DurationSource: added
   candidate: func (*Span).ISO8583DurationSource() string
-- go.opentelemetry.io/obi/pkg/appolly/app/request: (*go.opentelemetry.io/obi/pkg/appolly/app/request.Span).MetricsExportedByService: added
-  candidate: func (*Span).MetricsExportedByService() bool
 - go.opentelemetry.io/obi/pkg/appolly/app/request: DecisionOperationName: added
   candidate: const DecisionOperationName untyped string = "decision"
 - go.opentelemetry.io/obi/pkg/appolly/app/request: EventTypeISO8583Client: added
@@ -41,6 +39,8 @@ Compatible changes:
   candidate: const ISO8583TechnicalError ISO8583AuthOutcome = 4
 - go.opentelemetry.io/obi/pkg/appolly/app/request: ISO8583Unknown: added
   candidate: const ISO8583Unknown ISO8583AuthOutcome = 0
+- go.opentelemetry.io/obi/pkg/appolly/app/request: IgnoreAppRED: added
+  candidate: func IgnoreAppRED(s *Span) bool
 - go.opentelemetry.io/obi/pkg/appolly/app/request: IgnoreMetricsFor: added
   candidate: func IgnoreMetricsFor(s *Span, selection go.opentelemetry.io/obi/pkg/export/instrumentations.InstrumentationSelection) bool
 - go.opentelemetry.io/obi/pkg/appolly/app/request: IgnoreServiceGraphClientCount: added
@@ -67,6 +67,8 @@ Compatible changes:
   candidate: func (*Attrs).GetPodUID() string
 - go.opentelemetry.io/obi/pkg/appolly/app/svc: (*go.opentelemetry.io/obi/pkg/appolly/app/svc.Attrs).SetExplicitNamespace: added
   candidate: func (*Attrs).SetExplicitNamespace(namespace string)
+- go.opentelemetry.io/obi/pkg/appolly/app/svc: (*go.opentelemetry.io/obi/pkg/appolly/app/svc.Attrs).SuppressedREDMetrics: added
+  candidate: func (*Attrs).SuppressedREDMetrics() go.opentelemetry.io/obi/pkg/export/instrumentations.InstrumentationSelection
 - go.opentelemetry.io/obi/pkg/appolly/app/svc: Attrs.Exceptions: added
   candidate: field Exceptions go.opentelemetry.io/obi/pkg/appolly/services.ExceptionsConfig
 - go.opentelemetry.io/obi/pkg/appolly/app/svc: Attrs.JobTraces: added

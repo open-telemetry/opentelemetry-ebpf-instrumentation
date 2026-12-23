@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	"go.opentelemetry.io/obi/pkg/appolly/app/svc"
 	"go.opentelemetry.io/obi/pkg/export/instrumentations"
 )
 
@@ -61,4 +62,16 @@ func TestISO8583MetricSelection(t *testing.T) {
 		assert.True(t, IgnoreMetricsFor(span, iso))
 	}
 	assert.False(t, IgnoreMetricsFor(&Span{Type: EventTypeHTTP}, iso))
+}
+
+func TestIgnoreAppRED(t *testing.T) {
+	exporting := svc.Attrs{}
+	exporting.SetExportsOTelMetrics()
+
+	assert.True(t, IgnoreAppRED(&Span{Service: exporting, Type: EventTypeHTTP}))
+	assert.False(t, IgnoreAppRED(&Span{Service: exporting, Type: EventTypeDNS}))
+	assert.True(t, IgnoreAppRED(&Span{Service: exporting, Type: EventTypeManualSpan}))
+
+	assert.False(t, IgnoreAppRED(&Span{Service: svc.Attrs{}, Type: EventTypeHTTP}))
+	assert.False(t, IgnoreAppRED(&Span{Service: svc.Attrs{}, Type: EventTypeManualSpan}))
 }

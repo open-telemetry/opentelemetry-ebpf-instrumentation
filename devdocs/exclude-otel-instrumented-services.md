@@ -130,10 +130,11 @@ authoritative signal for whether detection has fired for a given service.
 
 #### DNS lookup metrics are kept
 
-Both RED-metrics filters ask `Span.MetricsExportedByService` in
-[`pkg/appolly/app/request/span.go`](../pkg/appolly/app/request/span.go), which
-makes one exception: `dns.lookup.duration` is kept for a service exporting
-OTLP metrics. Of the OpenTelemetry SDKs, only .NET records that metric (from
+Both RED-metrics filters ask `request.IgnoreAppRED`, which looks up the span's
+instrumentation in the service's `svc.Attrs.SuppressedREDMetrics` selection
+([`pkg/appolly/app/svc/svc.go`](../pkg/appolly/app/svc/svc.go)). That
+selection makes one exception: `dns.lookup.duration` is kept for a service
+exporting OTLP metrics. Of the OpenTelemetry SDKs, only .NET records that metric (from
 .NET 8, through the `System.Net.NameResolution` meter, which
 `AddHttpClientInstrumentation()` and the zero-code agent subscribe), so for any
 other runtime OBI is its only source. For processes detected as .NET, it is

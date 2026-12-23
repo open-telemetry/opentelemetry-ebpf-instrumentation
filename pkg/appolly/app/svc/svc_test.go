@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	"go.opentelemetry.io/obi/pkg/export/instrumentations"
 )
 
 func TestToString(t *testing.T) {
@@ -69,4 +71,20 @@ func TestAutoName_SetAndClear(t *testing.T) {
 
 	a.ClearAutoName()
 	assert.False(t, a.AutoName())
+}
+
+func TestSuppressedREDMetrics(t *testing.T) {
+	notExporting := Attrs{}
+	assert.False(t, notExporting.SuppressedREDMetrics().Enabled(instrumentations.InstrumentationHTTP))
+	assert.False(t, notExporting.SuppressedREDMetrics().Enabled(instrumentations.InstrumentationDNS))
+
+	exporting := Attrs{SDKLanguage: InstrumentableJava}
+	exporting.SetExportsOTelMetrics()
+	assert.True(t, exporting.SuppressedREDMetrics().Enabled(instrumentations.InstrumentationHTTP))
+	assert.True(t, exporting.SuppressedREDMetrics().Enabled(instrumentations.InstrumentationSQL))
+	assert.False(t, exporting.SuppressedREDMetrics().Enabled(instrumentations.InstrumentationDNS))
+
+	exportingDotnet := Attrs{SDKLanguage: InstrumentableDotnet}
+	exportingDotnet.SetExportsOTelMetrics()
+	assert.True(t, exportingDotnet.SuppressedREDMetrics().Enabled(instrumentations.InstrumentationALL))
 }
