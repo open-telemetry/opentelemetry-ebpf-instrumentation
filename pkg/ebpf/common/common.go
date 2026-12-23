@@ -344,6 +344,7 @@ type EBPFParseContext struct {
 	redisDBCache                *simplelru.LRU[BpfConnectionInfoT, int]
 	couchbaseBucketCache        *simplelru.LRU[BpfConnectionInfoT, CouchbaseBucketInfo]
 	largeBuffers                *expirable.LRU[largeBufferKey, *largebuf.LargeBuffer]
+	goHTTPMaxCapturedBytes      int
 	mongoRequestCache           PendingMongoDBRequests
 	mysqlPreparedStatements     *simplelru.LRU[mysqlPreparedStatementsKey, string]
 	mysqlConns                  *simplelru.LRU[BpfConnectionInfoT, mysqlConnInfo]
@@ -452,6 +453,7 @@ func NewEBPFParseContext(cfg *config.EBPFTracer, spansChan *msg.Queue[[]request.
 		protocolDebug              bool
 		redisDBCache               *simplelru.LRU[BpfConnectionInfoT, int]
 		couchbaseBucketCache       *simplelru.LRU[BpfConnectionInfoT, CouchbaseBucketInfo]
+		goHTTPMaxCapturedBytes     int
 		mysqlPreparedStatements    *simplelru.LRU[mysqlPreparedStatementsKey, string]
 		postgresPreparedStatements *simplelru.LRU[postgresPreparedStatementsKey, postgresPreparedStatement]
 		postgresPortals            *simplelru.LRU[postgresPortalsKey, string]
@@ -484,6 +486,7 @@ func NewEBPFParseContext(cfg *config.EBPFTracer, spansChan *msg.Queue[[]request.
 
 	if cfg != nil {
 		protocolDebug = cfg.ProtocolDebug
+		goHTTPMaxCapturedBytes = int(cfg.BufferSizes.HTTP)
 
 		if cfg.RedisDBCache.Enabled {
 			redisDBCache, err = simplelru.NewLRU[BpfConnectionInfoT, int](cfg.RedisDBCache.MaxSize, nil)
@@ -552,6 +555,7 @@ func NewEBPFParseContext(cfg *config.EBPFTracer, spansChan *msg.Queue[[]request.
 		redisDBCache:               redisDBCache,
 		couchbaseBucketCache:       couchbaseBucketCache,
 		largeBuffers:               largeBuffers,
+		goHTTPMaxCapturedBytes:     goHTTPMaxCapturedBytes,
 		mongoRequestCache:          mongoRequestCache,
 		mysqlPreparedStatements:    mysqlPreparedStatements,
 		mysqlConns:                 mysqlConns,

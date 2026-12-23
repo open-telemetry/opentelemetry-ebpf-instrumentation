@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app/request"
+	"go.opentelemetry.io/obi/pkg/config"
 	"go.opentelemetry.io/obi/pkg/ebpf/ringbuf"
 )
 
@@ -184,6 +185,52 @@ func TestTCPLargeBufferRekey(t *testing.T) {
 	rekey.Len = uint32(len(previousTraceID))
 	_, _, err := appendTCPLargeBuffer(pctx, toRingbufRecord(t, rekey, string(previousTraceID[:])))
 	require.Error(t, err)
+}
+
+// a Go message streamed in small appends stops growing at the HTTP capture size
+func TestGoLargeBufferCappedAtHTTPSize(t *testing.T) {
+	pctx := NewEBPFParseContext(&config.EBPFTracer{
+		BufferSizes: config.EBPFBufferSizes{HTTP: 24},
+	}, nil, nil)
+
+	event := TCPLargeBufferHeader{
+		Type:       EventTypeTCPLargeBuffer,
+		PacketType: packetTypeResponse,
+		Direction:  directionSend,
+		Kind:       uint8(KindLayerApp),
+		Source:     largeBufferSourceGo,
+	}
+	ship := func(action uint8, payload string) {
+		event.Action = action
+		event.Len = uint32(len(payload))
+		_, _, err := appendTCPLargeBuffer(pctx, toRingbufRecord(t, event, payload))
+		require.NoError(t, err)
+	}
+	extract := func() string {
+		buf, ok := extractTCPLargeBuffer(pctx, event.Tp.TraceId, event.Tp.SpanId, event.PacketType, event.Direction, event.ConnInfo, ProtocolTypeHTTP)
+		require.True(t, ok)
+		return string(buf.UnsafeView())
+	}
+
+	ship(largeBufferActionInit, "HTTP/1.1 200 OK\r\n")
+	for range 100 {
+		ship(largeBufferActionAppend, "chunk")
+	}
+	require.Equal(t, "HTTP/1.1 200 OK\r\nchunkch", extract())
+
+	// a key nothing extracts keeps receiving appends: it is bounded too
+	for range 100 {
+		ship(largeBufferActionAppend, "chunk")
+	}
+	require.Len(t, extract(), 24)
+
+	// the kprobe producers cap each message in BPF, at their own protocol's size
+	event.Source = largeBufferSourceKProbes
+	ship(largeBufferActionInit, "HTTP/1.1 200 OK\r\n")
+	for range 3 {
+		ship(largeBufferActionAppend, "chunk")
+	}
+	require.Len(t, extract(), len("HTTP/1.1 200 OK\r\n")+3*len("chunk"))
 }
 
 func toRingbufRecord(t *testing.T, event TCPLargeBufferHeader, buf string) *ringbuf.Record {
