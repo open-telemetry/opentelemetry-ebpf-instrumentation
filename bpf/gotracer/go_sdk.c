@@ -158,8 +158,8 @@ read_span_name(unsigned char *buf, const u64 span_name_len, void *span_name_ptr)
     bpf_probe_read_user(buf, span_name_size, span_name_ptr);
 }
 
-static __always_inline u8 span_context_offsets_available(u8 sdk) {
-    off_table_t *ot = get_offsets_table();
+static __always_inline u8 span_context_offsets_available(void *ctx, u8 sdk) {
+    off_table_t *ot = get_offsets_table(ctx);
     if (!ot) {
         return 0;
     }
@@ -228,12 +228,12 @@ static __always_inline u8 reserve_go_auto_activation_attempt(
     return 0;
 }
 
-static __always_inline long write_go_span_context(void *go_sc, const tp_info_t *tp) {
+static __always_inline long write_go_span_context(void *ctx, void *go_sc, const tp_info_t *tp) {
     if (!go_sc || !tp) {
         return -1;
     }
 
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
     if (!ot) {
         return -1;
     }
@@ -333,18 +333,18 @@ static __always_inline u8 reclaim_go_auto_span_state(const go_addr_key_t *s_key)
     return 1;
 }
 
-static __always_inline long write_go_auto_parent_span_context(void *go_sc,
-                                                              const go_auto_span_state_t *state) {
+static __always_inline long
+write_go_auto_parent_span_context(void *ctx, void *go_sc, const go_auto_span_state_t *state) {
     if (empty_span_context(&state->prev_tp)) {
         return 0;
     }
 
-    return write_go_span_context(go_sc, &state->prev_tp);
+    return write_go_span_context(ctx, go_sc, &state->prev_tp);
 }
 
-static __always_inline long write_go_auto_embedded_span_context(void *span_ptr,
-                                                                const go_auto_span_state_t *state) {
-    off_table_t *ot = get_offsets_table();
+static __always_inline long
+write_go_auto_embedded_span_context(void *ctx, void *span_ptr, const go_auto_span_state_t *state) {
+    off_table_t *ot = get_offsets_table(ctx);
     if (!ot) {
         return -1;
     }
@@ -358,7 +358,7 @@ static __always_inline long write_go_auto_embedded_span_context(void *span_ptr,
     }
 
     unsigned char *span = span_ptr;
-    return write_go_span_context(span + span_context_pos, &state->child_tp);
+    return write_go_span_context(ctx, span + span_context_pos, &state->child_tp);
 }
 
 static __always_inline void commit_go_auto_span_state(const go_addr_key_t *s_key,
@@ -398,7 +398,7 @@ static __always_inline int tracer_start(struct pt_regs *ctx, u8 check_delegate) 
     bpf_dbg_printk("goroutine_addr=%lx", goroutine_addr);
     void *tracer_ptr = GO_PARAM1(ctx);
     if (check_delegate) {
-        off_table_t *ot = get_offsets_table();
+        off_table_t *ot = get_offsets_table(ctx);
 
         void *delegate_ptr = NULL;
         bpf_probe_read_user(
@@ -439,10 +439,10 @@ int GUARDED_PROG(obi_uprobe_tracer_Start_global, struct pt_regs *, ctx) {
     return tracer_start(ctx, 1);
 }
 
-static __always_inline int activate_go_sdk(u8 sdk, bool *auto_span_ptr) {
+static __always_inline int activate_go_sdk(void *ctx, u8 sdk, bool *auto_span_ptr) {
     u64 generation = 0;
     if (!go_auto_target_generation(&generation) || !g_bpf_probe_write_user_enabled ||
-        !span_context_offsets_available(sdk)) {
+        !span_context_offsets_available(ctx, sdk)) {
         return 0;
     }
 
@@ -480,19 +480,20 @@ static __always_inline int activate_go_sdk(u8 sdk, bool *auto_span_ptr) {
 
 SEC("uprobe/tracer_new_span")
 int GUARDED_PROG(obi_uprobe_tracer_NewSpan, struct pt_regs *, ctx) {
-    return activate_go_sdk(k_external_sdk, GO_PARAM4(ctx));
+    return activate_go_sdk(ctx, k_external_sdk, GO_PARAM4(ctx));
 }
 
 SEC("uprobe/embedded_tracer_provider")
 int GUARDED_PROG(obi_uprobe_embedded_tracer_provider, struct pt_regs *, ctx) {
     // noopSpan's value receiver contains the two-word embedded.Span interface.
-    return activate_go_sdk(k_embedded_sdk, GO_PARAM3(ctx));
+    return activate_go_sdk(ctx, k_embedded_sdk, GO_PARAM3(ctx));
 }
 
-static __always_inline void read_attrs_from_opts(otel_span_t *span, void *opts_ptr, u64 len) {
+static __always_inline void
+read_attrs_from_opts(void *ctx, otel_span_t *span, void *opts_ptr, u64 len) {
     u64 count = len;
     bpf_clamp_umax(count, 5);
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
     const u64 sym_addr = go_offset_of(ot, (go_offset){.v = _tracer_attribute_opt_off});
     bpf_dbg_printk("lookup type off sym_addr: %llx", sym_addr);
 
@@ -590,7 +591,7 @@ int GUARDED_PROG(obi_uprobe_tracer_Start_Returns, struct pt_regs *, ctx) {
     span->tp.ts = bpf_ktime_get_ns();
 
     if (span_info->opts_ptr && span_info->opts_len) {
-        read_attrs_from_opts(span, (void *)span_info->opts_ptr, span_info->opts_len);
+        read_attrs_from_opts(ctx, span, (void *)span_info->opts_ptr, span_info->opts_len);
     }
 
     unsigned char tp_buf[TP_MAX_VAL_LENGTH];
@@ -618,7 +619,7 @@ int GUARDED_PROG(obi_uprobe_tracer_Start_Returns, struct pt_regs *, ctx) {
 static __always_inline int auto_sdk_tracer_start(struct pt_regs *ctx, u8 sdk) {
     u64 generation = 0;
     if (!go_auto_target_generation(&generation) || !g_bpf_probe_write_user_enabled ||
-        !span_context_offsets_available(sdk)) {
+        !span_context_offsets_available(ctx, sdk)) {
         return 0;
     }
 
@@ -650,13 +651,13 @@ static __always_inline int auto_sdk_tracer_start(struct pt_regs *ctx, u8 sdk) {
         return 0;
     }
 
-    long ret = write_go_auto_parent_span_context(parent_span_context, &state);
+    long ret = write_go_auto_parent_span_context(ctx, parent_span_context, &state);
     if (ret != 0) {
         bpf_map_delete_elem(&active_go_auto_spans, &s_key);
         return 0;
     }
 
-    ret = write_go_span_context(span_context, &state.child_tp);
+    ret = write_go_span_context(ctx, span_context, &state.child_tp);
     if (ret != 0) {
         if (ret != -k_efault) {
             bpf_map_delete_elem(&active_go_auto_spans, &s_key);
@@ -700,7 +701,7 @@ int GUARDED_PROG(obi_uprobe_auto_sdk_context_WithValue, struct pt_regs *, ctx) {
     go_auto_span_state_t state = {};
     __builtin_memcpy(&state, state_ptr, sizeof(state));
     if (!go_auto_target_matches(state.generation) ||
-        write_go_auto_embedded_span_context(span_ptr, &state) != 0) {
+        write_go_auto_embedded_span_context(ctx, span_ptr, &state) != 0) {
         bpf_map_delete_elem(&active_go_auto_spans, &s_key);
         return 0;
     }
@@ -904,7 +905,7 @@ int GUARDED_PROG(obi_uprobe_RecordError, struct pt_regs *, ctx) {
     const u64 opts_len = (u64)GO_PARAM5(ctx);
 
     if (opts_ptr && opts_len) {
-        read_attrs_from_opts(span, opts_ptr, opts_len);
+        read_attrs_from_opts(ctx, span, opts_ptr, opts_len);
     }
 
     void *err_type = (void *)GO_PARAM2(ctx);
@@ -917,7 +918,7 @@ int GUARDED_PROG(obi_uprobe_RecordError, struct pt_regs *, ctx) {
         return 0;
     }
 
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
     const u64 sym_addr = go_offset_of(ot, (go_offset){.v = _error_string_off});
     bpf_dbg_printk("err lookup off, sym_addr=%llx", sym_addr);
 

@@ -148,12 +148,12 @@ replace_grpc_h2_owned_stream(const grpc_h2_header_observation_t *observation) {
     }
 }
 
-static __always_inline void grpc_server_conn_info(void *tr, connection_info_t *conn) {
+static __always_inline void grpc_server_conn_info(void *ctx, void *tr, connection_info_t *conn) {
     if (!tr || !conn) {
         return;
     }
 
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
     void *conn_type = NULL;
     void *conn_ptr = NULL;
     void *conn_iface = (void *)(tr + go_offset_of(ot, (go_offset){.v = _grpc_st_conn_pos}));
@@ -180,7 +180,7 @@ static __always_inline void grpc_server_conn_info(void *tr, connection_info_t *c
     }
 
     if (conn_ptr) {
-        get_conn_info(conn_ptr, conn);
+        get_conn_info(ctx, conn_ptr, conn);
     }
 }
 
@@ -194,7 +194,7 @@ int GUARDED_PROG(obi_uprobe_server_handleStream, struct pt_regs *, ctx) {
 
     void *stream_ptr = GO_PARAM4(ctx);
     void *stream_stream_ptr = stream_ptr;
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
 
     u64 st_offset = go_offset_of(ot, (go_offset){.v = _grpc_stream_st_ptr_pos});
 
@@ -276,7 +276,7 @@ int GUARDED_PROG(obi_uprobe_http2Server_operateHeaders, struct pt_regs *, ctx) {
     void *goroutine_addr = GOROUTINE_PTR(ctx);
     void *tr = GO_PARAM1(ctx);
     void *frame = GO_PARAM2(ctx);
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
 
     const u64 new_offset_version = go_offset_of(ot, (go_offset){.v = _grpc_one_six_zero});
 
@@ -297,8 +297,8 @@ int GUARDED_PROG(obi_uprobe_http2Server_operateHeaders, struct pt_regs *, ctx) {
         .tp = {0},
     };
 
-    grpc_server_conn_info(tr, &t.conn);
-    process_meta_frame_headers(frame, &t.tp);
+    grpc_server_conn_info(ctx, tr, &t.conn);
+    process_meta_frame_headers(ctx, frame, &t.tp);
 
     bpf_map_update_elem(&ongoing_grpc_operate_headers, &g_key, &tr, BPF_ANY);
     bpf_map_update_elem(&ongoing_grpc_transports, &tr, &t, BPF_ANY);
@@ -358,7 +358,7 @@ int GUARDED_PROG(obi_uprobe_server_handleStream_return, struct pt_regs *, ctx) {
     bpf_dbg_printk("=== uprobe/server_handleStream ===");
 
     void *goroutine_addr = GOROUTINE_PTR(ctx);
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
 
     bpf_dbg_printk("goroutine_addr=%lx", goroutine_addr);
     go_addr_key_t g_key = {};
@@ -458,7 +458,7 @@ int GUARDED_PROG(obi_uprobe_transport_writeStatus, struct pt_regs *, ctx) {
     bpf_dbg_printk("=== uprobe/transport_writeStatus ===");
 
     void *goroutine_addr = GOROUTINE_PTR(ctx);
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
 
     bpf_dbg_printk("goroutine_addr=%lx", goroutine_addr);
     go_addr_key_t g_key = {};
@@ -491,7 +491,8 @@ int GUARDED_PROG(obi_uprobe_transport_writeStatus, struct pt_regs *, ctx) {
 }
 
 /* GRPC client */
-static __always_inline void clientConnStart(void *goroutine_addr,
+static __always_inline void clientConnStart(void *ctx,
+                                            void *goroutine_addr,
                                             void *cc_ptr,
                                             void *ctx_ptr,
                                             void *method_ptr,
@@ -508,7 +509,7 @@ static __always_inline void clientConnStart(void *goroutine_addr,
         .flags = 0,
         .stream_opened_ns = is_stream ? now : 0,
     };
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
     go_addr_key_t g_key = {};
     go_addr_key_from_id(&g_key, goroutine_addr);
 
@@ -547,8 +548,14 @@ int GUARDED_PROG(obi_uprobe_ClientConn_Invoke, struct pt_regs *, ctx) {
     void *method_ptr = GO_PARAM4(ctx);
     void *method_len = GO_PARAM5(ctx);
 
-    clientConnStart(
-        goroutine_addr, cc_ptr, ctx_ptr, method_ptr, method_len, go_obi_ctx__stack_off(ctx), 0);
+    clientConnStart(ctx,
+                    goroutine_addr,
+                    cc_ptr,
+                    ctx_ptr,
+                    method_ptr,
+                    method_len,
+                    go_obi_ctx__stack_off(ctx),
+                    0);
 
     return 0;
 }
@@ -566,8 +573,14 @@ int GUARDED_PROG(obi_uprobe_ClientConn_NewStream, struct pt_regs *, ctx) {
     void *method_ptr = GO_PARAM5(ctx);
     void *method_len = GO_PARAM6(ctx);
 
-    clientConnStart(
-        goroutine_addr, cc_ptr, ctx_ptr, method_ptr, method_len, go_obi_ctx__stack_off(ctx), 1);
+    clientConnStart(ctx,
+                    goroutine_addr,
+                    cc_ptr,
+                    ctx_ptr,
+                    method_ptr,
+                    method_len,
+                    go_obi_ctx__stack_off(ctx),
+                    1);
 
     return 0;
 }
@@ -779,10 +792,10 @@ int GUARDED_PROG(obi_uprobe_newClientStreamWithParams_return, struct pt_regs *, 
 
 // io.EOF has no symbol in stripped binaries and PIE moves its itab, so it is matched by the
 // itab's type hash and the error text
-static __always_inline bool go_error_is_eof(const void *err_itab, const void *err_data) {
+static __always_inline bool go_error_is_eof(void *ctx, const void *err_itab, const void *err_data) {
     static const char k_eof[] = "EOF";
 
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
     const u64 error_string_hash = go_offset_of(ot, (go_offset){.v = _error_string_hash});
     if (!error_string_hash || error_string_hash == (u64)-1 || !err_itab || !err_data) {
         return false;
@@ -818,7 +831,7 @@ int GUARDED_PROG(obi_uprobe_clientStream_finish, struct pt_regs *, ctx) {
     go_addr_key_from_id(&cs_key, GO_PARAM1(ctx));
 
     void *err = GO_PARAM2(ctx);
-    if (go_error_is_eof(err, GO_PARAM3(ctx))) {
+    if (go_error_is_eof(ctx, err, GO_PARAM3(ctx))) {
         err = NULL;
     }
 
@@ -847,7 +860,7 @@ int GUARDED_PROG(obi_uprobe_transport_http2Client_NewStream, struct pt_regs *, c
 
     void *goroutine_addr = GOROUTINE_PTR(ctx);
     void *t_ptr = GO_PARAM1(ctx);
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
     go_addr_key_t g_key = {};
     go_addr_key_from_id(&g_key, goroutine_addr);
 
@@ -909,10 +922,10 @@ int GUARDED_PROG(obi_uprobe_transport_http2Client_NewStream, struct pt_regs *, c
                     grpc_connection_t grpc_conn = {
                         .pid = pid_from_pid_tgid(bpf_get_current_pid_tgid()),
                     };
-                    const u8 ok = get_conn_info(conn_conn_ptr, &grpc_conn.conn);
+                    const u8 ok = get_conn_info(ctx, conn_conn_ptr, &grpc_conn.conn);
                     if (ok) {
-                        socket_cookie_from_go_fd(fd_ptr_from_conn(conn_conn_ptr),
-                                                 &grpc_conn.socket_cookie);
+                        socket_cookie_from_go_fd(
+                            ctx, fd_ptr_from_conn(ctx, conn_conn_ptr), &grpc_conn.socket_cookie);
                         bpf_map_update_elem(
                             &ongoing_client_connections, &g_key, &grpc_conn.conn, BPF_ANY);
                         bpf_map_update_elem(
@@ -979,7 +992,7 @@ int GUARDED_PROG(obi_uprobe_transport_http2Client_NewStream_Returns, struct pt_r
         return 0;
     }
 
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
     go_addr_key_t g_key = {};
     go_addr_key_from_id(&g_key, goroutine_addr);
 
@@ -1034,7 +1047,7 @@ int GUARDED_PROG(obi_uprobe_grpcFramerWriteHeaders, struct pt_regs *, ctx) {
     bpf_dbg_printk("=== uprobe/grpcFramerWriteHeaders ===");
 
     void *framer = GO_PARAM1(ctx);
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
 
     const u64 stream_id = golang_stream_id(ctx, ot);
 
@@ -1197,7 +1210,7 @@ static __always_inline int on_grpcFramerWriteHeadersReturns(struct pt_regs *ctx)
     bpf_dbg_printk("=== uprobe/grpcFramerWriteHeaders_returns ===");
 
     void *goroutine_addr = GOROUTINE_PTR(ctx);
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
     go_addr_key_t g_key = {};
     go_addr_key_from_id(&g_key, goroutine_addr);
 

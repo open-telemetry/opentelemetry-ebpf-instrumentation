@@ -36,7 +36,7 @@ int GUARDED_PROG(obi_uprobe_sarama_sendInternal, struct pt_regs *, ctx) {
     void *b_ptr = GO_PARAM1(ctx);
     void *promise = GO_PARAM4(ctx);
 
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
 
     bpf_dbg_printk("goroutine_addr=%lx", goroutine_addr);
     go_addr_key_t g_key = {};
@@ -74,7 +74,7 @@ int GUARDED_PROG(obi_uprobe_sarama_broker_write, struct pt_regs *, ctx) {
     send_event_t *invocation = bpf_map_lookup_elem(&ongoing_kafka_requests, &g_key);
     void *b_ptr = GO_PARAM1(ctx);
     void *buf_ptr = GO_PARAM2(ctx);
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
 
     if (invocation) {
         unsigned char small_buf[8];
@@ -112,7 +112,7 @@ int GUARDED_PROG(obi_uprobe_sarama_broker_write, struct pt_regs *, ctx) {
                         &conn_ptr, sizeof(conn_ptr), (void *)(tcp_conn_ptr + 8)); // find conn
                     bpf_dbg_printk("conn_ptr=%llx", conn_ptr);
                     if (conn_ptr) {
-                        const u8 ok = get_conn_info(conn_ptr, &req.conn);
+                        const u8 ok = get_conn_info(ctx, conn_ptr, &req.conn);
                         if (!ok) {
                             __builtin_memset(&req.conn, 0, sizeof(connection_info_t));
                         }
@@ -154,7 +154,7 @@ int GUARDED_PROG(obi_uprobe_sarama_response_promise_handle, struct pt_regs *, ct
     bpf_dbg_printk("=== uprobe/sarama_response_promise_handle ===");
 
     void *p = GO_PARAM1(ctx);
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
 
     if (p) {
         u32 correlation_id = 0;

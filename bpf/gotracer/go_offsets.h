@@ -227,7 +227,7 @@ struct {
     __uint(pinning, OBI_PIN_INTERNAL);
 } go_offsets_map SEC(".maps");
 
-static __always_inline off_table_t *get_offsets_table() {
+static __always_inline off_table_t *get_offsets_table(void *ctx) {
     executable_key_t key = {};
 
     if (!current_executable_key(&key)) {

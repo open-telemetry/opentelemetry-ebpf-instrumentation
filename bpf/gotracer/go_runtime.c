@@ -643,7 +643,7 @@ int GUARDED_PROG(obi_uprobe_go_runtime_metrics, struct pt_regs *, ctx) {
     // Collectors set valid_mask bits for metric groups populated in this snapshot.
     __builtin_memset(&event->snapshot, 0, sizeof(event->snapshot));
 
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
     go_runtime_collect_gc(target, ot, &event->snapshot);
     go_runtime_collect_memory_config(target, ot, &event->snapshot);
     go_runtime_collect_scheduler_config(target, &event->snapshot);
@@ -886,12 +886,12 @@ static __always_inline void emit_channel_handoff(chan_handoff_t *sender, chan_ha
 }
 
 static __always_inline bool
-read_channel_u64(const void *chan_ptr, go_offset_const field, u64 *value) {
+read_channel_u64(void *ctx, const void *chan_ptr, go_offset_const field, u64 *value) {
     if (!chan_ptr || !value) {
         return false;
     }
 
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
     const u64 offset = go_offset_of(ot, (go_offset){.v = field});
     if (offset == (u64)-1) {
         return false;
@@ -900,20 +900,20 @@ read_channel_u64(const void *chan_ptr, go_offset_const field, u64 *value) {
     return bpf_probe_read_user(value, sizeof(*value), chan_ptr + offset) == 0;
 }
 
-static __always_inline bool read_channel_qcount(const void *chan_ptr, u64 *qcount) {
-    return read_channel_u64(chan_ptr, _hchan_qcount_pos, qcount);
+static __always_inline bool read_channel_qcount(void *ctx, const void *chan_ptr, u64 *qcount) {
+    return read_channel_u64(ctx, chan_ptr, _hchan_qcount_pos, qcount);
 }
 
-static __always_inline bool read_channel_dataqsiz(const void *chan_ptr, u64 *dataqsiz) {
-    return read_channel_u64(chan_ptr, _hchan_dataqsiz_pos, dataqsiz);
+static __always_inline bool read_channel_dataqsiz(void *ctx, const void *chan_ptr, u64 *dataqsiz) {
+    return read_channel_u64(ctx, chan_ptr, _hchan_dataqsiz_pos, dataqsiz);
 }
 
-static __always_inline bool read_channel_sendx(const void *chan_ptr, u64 *sendx) {
-    return read_channel_u64(chan_ptr, _hchan_sendx_pos, sendx);
+static __always_inline bool read_channel_sendx(void *ctx, const void *chan_ptr, u64 *sendx) {
+    return read_channel_u64(ctx, chan_ptr, _hchan_sendx_pos, sendx);
 }
 
-static __always_inline bool read_channel_recvx(const void *chan_ptr, u64 *recvx) {
-    return read_channel_u64(chan_ptr, _hchan_recvx_pos, recvx);
+static __always_inline bool read_channel_recvx(void *ctx, const void *chan_ptr, u64 *recvx) {
+    return read_channel_u64(ctx, chan_ptr, _hchan_recvx_pos, recvx);
 }
 
 static __always_inline u64 previous_channel_slot(u64 index, u64 dataqsiz) {
@@ -1021,7 +1021,7 @@ static __always_inline int channel_send_start(struct pt_regs *ctx) {
     }
 
     u64 dataqsiz = 0;
-    if (!read_channel_dataqsiz((void *)chan_ptr, &dataqsiz) || dataqsiz != 0) {
+    if (!read_channel_dataqsiz(ctx, (void *)chan_ptr, &dataqsiz) || dataqsiz != 0) {
         return 0;
     }
 
@@ -1051,7 +1051,7 @@ static __always_inline int channel_send_return(struct pt_regs *ctx) {
     go_addr_key_t chan_key = {};
     go_addr_key_from_id(&chan_key, (void *)invocation->chan_ptr);
 
-    if (!read_channel_dataqsiz((void *)invocation->chan_ptr, &dataqsiz)) {
+    if (!read_channel_dataqsiz(ctx, (void *)invocation->chan_ptr, &dataqsiz)) {
         goto done;
     }
 
@@ -1062,7 +1062,7 @@ static __always_inline int channel_send_return(struct pt_regs *ctx) {
 
     u64 qcount = 0;
     u64 sendx = 0;
-    if (!read_channel_qcount((void *)invocation->chan_ptr, &qcount)) {
+    if (!read_channel_qcount(ctx, (void *)invocation->chan_ptr, &qcount)) {
         goto done;
     }
 
@@ -1076,7 +1076,7 @@ static __always_inline int channel_send_return(struct pt_regs *ctx) {
         goto done;
     }
 
-    if (invocation->has_handoff && read_channel_sendx((void *)invocation->chan_ptr, &sendx)) {
+    if (invocation->has_handoff && read_channel_sendx(ctx, (void *)invocation->chan_ptr, &sendx)) {
         record_buffered_channel_sender(&chan_key, sendx, dataqsiz, &invocation->handoff);
     }
 
@@ -1093,7 +1093,7 @@ static __always_inline int channel_recv_start(struct pt_regs *ctx) {
     }
 
     u64 dataqsiz = 0;
-    if (!read_channel_dataqsiz((void *)chan_ptr, &dataqsiz)) {
+    if (!read_channel_dataqsiz(ctx, (void *)chan_ptr, &dataqsiz)) {
         return 0;
     }
 
@@ -1103,12 +1103,13 @@ static __always_inline int channel_recv_start(struct pt_regs *ctx) {
     }
 
     if (dataqsiz != 0) {
-        if (!read_channel_recvx((void *)chan_ptr, &invocation.recvx)) {
+        if (!read_channel_recvx(ctx, (void *)chan_ptr, &invocation.recvx)) {
             return 0;
         }
 
         u64 qcount = 0;
-        invocation.direct_handoff = read_channel_qcount((void *)chan_ptr, &qcount) && qcount == 0;
+        invocation.direct_handoff =
+            read_channel_qcount(ctx, (void *)chan_ptr, &qcount) && qcount == 0;
     } else {
         invocation.direct_handoff = true;
     }
@@ -1148,7 +1149,7 @@ static __always_inline int channel_recv_return(struct pt_regs *ctx) {
     go_addr_key_t chan_key = {};
     go_addr_key_from_id(&chan_key, (void *)invocation->chan_ptr);
 
-    if (!read_channel_dataqsiz((void *)invocation->chan_ptr, &dataqsiz)) {
+    if (!read_channel_dataqsiz(ctx, (void *)invocation->chan_ptr, &dataqsiz)) {
         goto done;
     }
 
@@ -1159,7 +1160,7 @@ static __always_inline int channel_recv_return(struct pt_regs *ctx) {
 
     u64 recvx = 0;
     bool consumed_buffered_sender = false;
-    const bool recvx_read = read_channel_recvx((void *)invocation->chan_ptr, &recvx);
+    const bool recvx_read = read_channel_recvx(ctx, (void *)invocation->chan_ptr, &recvx);
     const bool recvx_changed = recvx_read && recvx != invocation->recvx;
     const bool single_slot_buffered_receive = dataqsiz == 1 && !invocation->direct_handoff;
     if (recvx_changed || single_slot_buffered_receive) {
@@ -1174,7 +1175,7 @@ static __always_inline int channel_recv_return(struct pt_regs *ctx) {
 
     if (recvx_read && !consumed_buffered_sender && !recvx_changed && dataqsiz != 1) {
         u64 qcount = 0;
-        if (read_channel_qcount((void *)invocation->chan_ptr, &qcount) && qcount == 0) {
+        if (read_channel_qcount(ctx, (void *)invocation->chan_ptr, &qcount) && qcount == 0) {
             if (!invocation->direct_handoff) {
                 if (invocation->has_handoff) {
                     record_direct_channel_receiver(&chan_key, &invocation->handoff);

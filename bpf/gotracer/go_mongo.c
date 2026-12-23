@@ -54,7 +54,7 @@ obi_uprobe_mongo_coll_op(struct pt_regs *ctx, const char *op, const u32 op_len) 
     bpf_dbg_printk("goroutine_addr=%lx", goroutine_addr);
 
     void *coll_ptr = (void *)GO_PARAM1(ctx);
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
 
     mongo_go_client_req_t *req = mongo_req_mem();
     if (!req) {
@@ -91,12 +91,12 @@ obi_uprobe_mongo_coll_op(struct pt_regs *ctx, const char *op, const u32 op_len) 
 }
 
 static __always_inline bool
-read_mongo_hostname_from_connection(void *conn_ptr, char *hostname, u64 max_len) {
+read_mongo_hostname_from_connection(void *ctx, void *conn_ptr, char *hostname, u64 max_len) {
     if (!conn_ptr) {
         return 0;
     }
 
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
 
     if (!read_go_str("mongo hostname",
                      conn_ptr,
@@ -110,13 +110,15 @@ read_mongo_hostname_from_connection(void *conn_ptr, char *hostname, u64 max_len)
     return 1;
 }
 
-static __always_inline bool
-read_mongo_hostname_from_topology_connection(void *topology_conn_ptr, char *hostname, u64 max_len) {
+static __always_inline bool read_mongo_hostname_from_topology_connection(void *ctx,
+                                                                         void *topology_conn_ptr,
+                                                                         char *hostname,
+                                                                         u64 max_len) {
     if (!topology_conn_ptr) {
         return 0;
     }
 
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
 
     void *conn_ptr = 0;
     int res = bpf_probe_read_user(
@@ -130,15 +132,15 @@ read_mongo_hostname_from_topology_connection(void *topology_conn_ptr, char *host
         return 0;
     }
 
-    return read_mongo_hostname_from_connection(conn_ptr, hostname, max_len);
+    return read_mongo_hostname_from_connection(ctx, conn_ptr, hostname, max_len);
 }
 
-static __always_inline void *read_mongo_topology_connection_from_mnet(void *mnet_ptr) {
+static __always_inline void *read_mongo_topology_connection_from_mnet(void *ctx, void *mnet_ptr) {
     if (!mnet_ptr) {
         return 0;
     }
 
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
 
     unsigned char *iface =
         (unsigned char *)mnet_ptr + go_offset_of(ot, (go_offset){.v = _mongo_mnet_describer_pos});
@@ -172,14 +174,14 @@ static __always_inline void *read_mongo_topology_connection_from_mnet(void *mnet
 }
 
 static __always_inline bool
-read_mongo_hostname_from_mnet(void *mnet_ptr, char *hostname, u64 max_len) {
-    void *topology_conn_ptr = read_mongo_topology_connection_from_mnet(mnet_ptr);
+read_mongo_hostname_from_mnet(void *ctx, void *mnet_ptr, char *hostname, u64 max_len) {
+    void *topology_conn_ptr = read_mongo_topology_connection_from_mnet(ctx, mnet_ptr);
 
     if (!topology_conn_ptr) {
         return 0;
     }
 
-    return read_mongo_hostname_from_topology_connection(topology_conn_ptr, hostname, max_len);
+    return read_mongo_hostname_from_topology_connection(ctx, topology_conn_ptr, hostname, max_len);
 }
 
 SEC("uprobe/op_coll_insert")
@@ -241,7 +243,7 @@ int GUARDED_PROG(obi_uprobe_mongo_op_execute, struct pt_regs *, ctx) {
     bpf_dbg_printk("goroutine_addr=%lx", goroutine_addr);
 
     void *op_ptr = (void *)PT_REGS_SP(ctx) + 8;
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
 
     go_addr_key_t g_key = {};
     go_addr_key_from_id(&g_key, goroutine_addr);
@@ -353,7 +355,7 @@ int GUARDED_PROG(obi_uretprobe_mongo_v1_get_server_and_connection, struct pt_reg
         return 0;
     }
 
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
 
     const u64 expected_type =
         go_offset_of(ot, (go_offset){.v = _mongo_v1_topology_connection_type_addr});
@@ -363,7 +365,7 @@ int GUARDED_PROG(obi_uretprobe_mongo_v1_get_server_and_connection, struct pt_reg
     }
 
     read_mongo_hostname_from_topology_connection(
-        topology_conn_ptr, (char *)req->hostname, sizeof(req->hostname));
+        ctx, topology_conn_ptr, (char *)req->hostname, sizeof(req->hostname));
     return 0;
 }
 SEC("uprobe/mongo_v2_get_server_and_connection_ret")
@@ -387,6 +389,6 @@ int GUARDED_PROG(obi_uretprobe_mongo_v2_get_server_and_connection, struct pt_reg
         return 0;
     }
 
-    read_mongo_hostname_from_mnet(mnet_ptr, (char *)req->hostname, sizeof(req->hostname));
+    read_mongo_hostname_from_mnet(ctx, mnet_ptr, (char *)req->hostname, sizeof(req->hostname));
     return 0;
 }

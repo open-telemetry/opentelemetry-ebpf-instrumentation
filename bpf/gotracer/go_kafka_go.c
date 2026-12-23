@@ -88,7 +88,7 @@ int GUARDED_PROG(obi_uprobe_writer_produce, struct pt_regs *, ctx) {
     void *w_ptr = (void *)GO_PARAM1(ctx);
     void *topic_ptr = (void *)GO_PARAM2(ctx);
     u64 topic_len = (u64)GO_PARAM3(ctx);
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
 
     if (w_ptr) {
 
@@ -159,7 +159,7 @@ int GUARDED_PROG(obi_uprobe_protocol_roundtrip, struct pt_regs *, ctx) {
     void *goroutine_addr = (void *)GOROUTINE_PTR(ctx);
     void *rw_ptr = (void *)GO_PARAM2(ctx);
     void *msg_ptr = (void *)GO_PARAM8(ctx);
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
 
     bpf_dbg_printk(
         "goroutine_addr=%lx, rw_ptr=%llx, msg_ptr=%llx", goroutine_addr, rw_ptr, msg_ptr);
@@ -222,7 +222,7 @@ int GUARDED_PROG(obi_uprobe_protocol_roundtrip_ret, struct pt_regs *, ctx) {
                                (void *)(p_ptr->conn_ptr + k_go_iface_data_offset)); // find conn
                 bpf_dbg_printk("conn_ptr=%llx", conn_ptr);
                 if (conn_ptr) {
-                    const u8 ok = get_conn_info(conn_ptr, &trace->conn);
+                    const u8 ok = get_conn_info(ctx, conn_ptr, &trace->conn);
                     if (!ok) {
                         __builtin_memset(&trace->conn, 0, sizeof(connection_info_t));
                     }
@@ -248,7 +248,7 @@ int GUARDED_PROG(obi_uprobe_reader_read, struct pt_regs *, ctx) {
     void *goroutine_addr = (void *)GOROUTINE_PTR(ctx);
     void *r_ptr = (void *)GO_PARAM1(ctx);
     void *conn = (void *)GO_PARAM5(ctx);
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
 
     bpf_dbg_printk("=== uprobe/reader_read ===");
     bpf_dbg_printk("goroutine_addr=%llx, r_ptr=%llx", goroutine_addr, r_ptr);
@@ -279,7 +279,7 @@ int GUARDED_PROG(obi_uprobe_reader_read, struct pt_regs *, ctx) {
                 &conn_ptr, sizeof(conn_ptr), (void *)(conn + k_go_iface_data_offset)); // find conn
             bpf_dbg_printk("conn_ptr=%llx", conn_ptr);
             if (conn_ptr) {
-                const u8 ok = get_conn_info(conn_ptr, &r.conn);
+                const u8 ok = get_conn_info(ctx, conn_ptr, &r.conn);
                 if (!ok) {
                     __builtin_memset(&r.conn, 0, sizeof(connection_info_t));
                 }

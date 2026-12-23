@@ -106,7 +106,7 @@ int GUARDED_PROG(obi_uprobe_redis_with_writer, struct pt_regs *, ctx) {
     void *goroutine_addr = GOROUTINE_PTR(ctx);
     void *cn_ptr = GO_PARAM1(ctx);
 
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
 
     bpf_dbg_printk("goroutine_addr=%lx", goroutine_addr);
     go_addr_key_t g_key = {};
@@ -136,7 +136,7 @@ int GUARDED_PROG(obi_uprobe_redis_with_writer, struct pt_regs *, ctx) {
                 sizeof(conn_ptr),
                 (void *)(bw_ptr + go_offset_of(ot, (go_offset){.v = _io_writer_wr_pos}) + 8));
             bpf_dbg_printk("conn_ptr=%llx", conn_ptr);
-            if (conn_ptr && !get_conn_info(conn_ptr, &req->conn)) {
+            if (conn_ptr && !get_conn_info(ctx, conn_ptr, &req->conn)) {
                 __builtin_memset(&req->conn, 0, sizeof(connection_info_t));
             }
         }
@@ -149,7 +149,7 @@ SEC("uprobe/redis_with_writer")
 int GUARDED_PROG(obi_uprobe_redis_with_writer_ret, struct pt_regs *, ctx) {
     bpf_dbg_printk("=== uprobe/redis_with_writer ===");
     void *goroutine_addr = GOROUTINE_PTR(ctx);
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
     bpf_dbg_printk("goroutine_addr=%lx", goroutine_addr);
     go_addr_key_t g_key = {};
     go_addr_key_from_id(&g_key, goroutine_addr);

@@ -30,12 +30,13 @@ struct {
 
 SCRATCH_MEM_TYPED(go_http1_header_scan, go_http1_header_scan_t);
 
-static __always_inline void scan_go_http1_buffer(go_http1_header_scan_t *headers, s64 start) {
+static __always_inline void
+scan_go_http1_buffer(void *ctx, go_http1_header_scan_t *headers, s64 start) {
     if (headers->scan.phase == k_http1_headers_done) {
         return;
     }
 
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
     const unsigned char *reader = (const unsigned char *)headers->reader;
     go_slice_t buffer = {};
     s64 end = 0;
@@ -63,10 +64,10 @@ static __always_inline void scan_go_http1_buffer(go_http1_header_scan_t *headers
 // The reader buffer keeps the bytes of the last fill until the next fill
 // slides them away, so they can be scanned from the next fill or the
 // readMIMEHeader return instead of a return probe on every fill.
-static __always_inline void scan_go_http1_refill(go_http1_header_scan_t *headers) {
+static __always_inline void scan_go_http1_refill(void *ctx, go_http1_header_scan_t *headers) {
     if (headers->refill_start == k_go_http1_no_refill) {
         return;
     }
-    scan_go_http1_buffer(headers, headers->refill_start);
+    scan_go_http1_buffer(ctx, headers, headers->refill_start);
     headers->refill_start = k_go_http1_no_refill;
 }

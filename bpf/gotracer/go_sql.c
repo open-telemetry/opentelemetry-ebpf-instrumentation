@@ -43,13 +43,13 @@ enum db_sub_type { k_db_generic = 0, k_db_postgres = 1, k_db_mysql = 2, k_db_mss
 
 // Validates that driverConn.ci points to the expected database/sql driver
 // connection type and returns the concrete connection pointer.
-static __always_inline void *get_database_sql_conn_ptr(u64 driver_conn_ptr,
-                                                       go_offset conn_type_off) {
+static __always_inline void *
+get_database_sql_conn_ptr(void *ctx, u64 driver_conn_ptr, go_offset conn_type_off) {
     if (driver_conn_ptr == 0) {
         return NULL;
     }
 
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
 
     // Get driverConn.ci offset
     const u64 ci_offset = go_offset_of(ot, (go_offset){.v = _driverconn_ci_pos});
@@ -119,24 +119,24 @@ static __always_inline void *get_database_sql_conn_ptr(u64 driver_conn_ptr,
 }
 
 // Validates that driverConn.ci points to a MySQL connection and returns the mysqlConn pointer.
-static __always_inline void *get_mysql_conn_ptr(u64 driver_conn_ptr) {
-    return get_database_sql_conn_ptr(driver_conn_ptr, (go_offset){.v = _mysql_conn_type_off});
+static __always_inline void *get_mysql_conn_ptr(void *ctx, u64 driver_conn_ptr) {
+    return get_database_sql_conn_ptr(ctx, driver_conn_ptr, (go_offset){.v = _mysql_conn_type_off});
 }
 
 // Validates that driverConn.ci points to a lib/pq connection and returns the pq conn pointer.
-static __always_inline void *get_pq_conn_ptr(u64 driver_conn_ptr) {
-    return get_database_sql_conn_ptr(driver_conn_ptr, (go_offset){.v = _pq_conn_type_off});
+static __always_inline void *get_pq_conn_ptr(void *ctx, u64 driver_conn_ptr) {
+    return get_database_sql_conn_ptr(ctx, driver_conn_ptr, (go_offset){.v = _pq_conn_type_off});
 }
 
 // Extracts MySQL server hostname from a validated mysqlConn pointer.
 // Follows the pointer chain: mysqlConn -> cfg (*Config) -> Addr (string)
 static __always_inline bool
-read_mysql_hostname_from_mysqlconn(void *mysql_conn_ptr, char *hostname, u64 max_len) {
+read_mysql_hostname_from_mysqlconn(void *ctx, void *mysql_conn_ptr, char *hostname, u64 max_len) {
     if (!mysql_conn_ptr) {
         return 0;
     }
 
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
 
     // Dereference mysqlConn.cfg to get pointer to Config struct
     void *cfg_ptr = 0;
@@ -166,12 +166,12 @@ read_mysql_hostname_from_mysqlconn(void *mysql_conn_ptr, char *hostname, u64 max
 // Extracts PostgreSQL server hostname from a pgx.Conn pointer.
 // Follows the pointer chain: Conn -> config (*ConnConfig) -> Host (string)
 static __always_inline bool
-read_pgx_hostname_from_conn(void *pgx_conn_ptr, char *hostname, u64 max_len) {
+read_pgx_hostname_from_conn(void *ctx, void *pgx_conn_ptr, char *hostname, u64 max_len) {
     if (!pgx_conn_ptr) {
         return 0;
     }
 
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
 
     // Dereference Conn.config to get pointer to ConnConfig struct
     void *config_ptr = 0;
@@ -201,12 +201,12 @@ read_pgx_hostname_from_conn(void *pgx_conn_ptr, char *hostname, u64 max_len) {
 // Extracts PostgreSQL server hostname from a lib/pq conn pointer.
 // Follows the pointer chain: conn -> cfg (Config) -> Host (string)
 static __always_inline bool
-read_pq_hostname_from_pqconn(void *pq_conn_ptr, char *hostname, u64 max_len) {
+read_pq_hostname_from_pqconn(void *ctx, void *pq_conn_ptr, char *hostname, u64 max_len) {
     if (!pq_conn_ptr) {
         return 0;
     }
 
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
 
     const u64 cfg_offset = go_offset_of(ot, (go_offset){.v = _pq_conn_cfg_pos});
     if (!cfg_offset) {
@@ -226,8 +226,8 @@ read_pq_hostname_from_pqconn(void *pq_conn_ptr, char *hostname, u64 max_len) {
     return hostname[0] != '\0';
 }
 
-static __always_inline bool supports_pq_conn_cfg_hostname() {
-    off_table_t *ot = get_offsets_table();
+static __always_inline bool supports_pq_conn_cfg_hostname(void *ctx) {
+    off_table_t *ot = get_offsets_table(ctx);
 
     return go_offset_of(ot, (go_offset){.v = _pq_one_eleven_zero}) != 0;
 }
@@ -242,7 +242,8 @@ static __always_inline bool supports_pq_conn_cfg_hostname() {
 //	DBMySQL
 //	DBMSSQL
 // )
-static __always_inline void extract_sql_hostname(sql_request_trace_t *trace,
+static __always_inline void extract_sql_hostname(void *ctx,
+                                                 sql_request_trace_t *trace,
                                                  u64 driver_conn_ptr,
                                                  void *goroutine_addr,
                                                  u8 conn_type) {
@@ -255,18 +256,18 @@ static __always_inline void extract_sql_hostname(sql_request_trace_t *trace,
 
     if (conn_type == SQL_CONN_TYPE_PGX) {
         if (read_pgx_hostname_from_conn(
-                (void *)driver_conn_ptr, (char *)trace->hostname, sizeof(trace->hostname))) {
+                ctx, (void *)driver_conn_ptr, (char *)trace->hostname, sizeof(trace->hostname))) {
             bpf_dbg_printk("extracted pgx hostname: %s", trace->hostname);
             trace->sub_type = k_db_postgres;
         }
         return;
     }
 
-    void *pq_conn_ptr = get_pq_conn_ptr(driver_conn_ptr);
+    void *pq_conn_ptr = get_pq_conn_ptr(ctx, driver_conn_ptr);
     if (pq_conn_ptr) {
-        if (supports_pq_conn_cfg_hostname()) {
+        if (supports_pq_conn_cfg_hostname(ctx)) {
             if (read_pq_hostname_from_pqconn(
-                    pq_conn_ptr, (char *)trace->hostname, sizeof(trace->hostname))) {
+                    ctx, pq_conn_ptr, (char *)trace->hostname, sizeof(trace->hostname))) {
                 bpf_dbg_printk("extracted lib/pq hostname from conn.cfg: %s", trace->hostname);
                 trace->sub_type = k_db_postgres;
                 return;
@@ -289,10 +290,10 @@ static __always_inline void extract_sql_hostname(sql_request_trace_t *trace,
         return;
     }
 
-    void *mysql_conn_ptr = get_mysql_conn_ptr(driver_conn_ptr);
+    void *mysql_conn_ptr = get_mysql_conn_ptr(ctx, driver_conn_ptr);
     if (mysql_conn_ptr) {
         if (read_mysql_hostname_from_mysqlconn(
-                mysql_conn_ptr, (char *)trace->hostname, sizeof(trace->hostname))) {
+                ctx, mysql_conn_ptr, (char *)trace->hostname, sizeof(trace->hostname))) {
             trace->sub_type = k_db_mysql;
             bpf_dbg_printk("extracted MySQL hostname: %s", trace->hostname);
         }
@@ -323,7 +324,8 @@ static __always_inline void set_sql_info(
 
 // Common SQL query return handler.
 // Works for both database/sql and pgx.
-static __always_inline int process_sql_return(void *goroutine_addr, u8 error, u8 conn_type) {
+static __always_inline int
+process_sql_return(void *ctx, void *goroutine_addr, u8 error, u8 conn_type) {
     go_addr_key_t g_key = {};
     go_addr_key_from_id(&g_key, goroutine_addr);
 
@@ -362,7 +364,7 @@ static __always_inline int process_sql_return(void *goroutine_addr, u8 error, u8
 
         __builtin_memcpy(&trace->conn, &invocation->conn, sizeof(connection_info_t));
 
-        extract_sql_hostname(trace, invocation->driver_conn_ptr, goroutine_addr, conn_type);
+        extract_sql_hostname(ctx, trace, invocation->driver_conn_ptr, goroutine_addr, conn_type);
 
         // submit the completed trace via ringbuffer
         bpf_ringbuf_submit(trace, get_flags());
@@ -438,7 +440,7 @@ int GUARDED_PROG(obi_uprobe_queryReturn, struct pt_regs *, ctx) {
 
     // queryDC returns (*Rows, error)
     void *resp_ptr = GO_PARAM1(ctx);
-    return process_sql_return(goroutine_addr, resp_ptr == 0, SQL_CONN_TYPE_DATABASE_SQL);
+    return process_sql_return(ctx, goroutine_addr, resp_ptr == 0, SQL_CONN_TYPE_DATABASE_SQL);
 }
 
 SEC("uprobe/pgx_Query_return")
@@ -449,7 +451,7 @@ int GUARDED_PROG(obi_uprobe_pgx_Query_return, struct pt_regs *, ctx) {
 
     // pgx.Conn.Query returns (Rows, error)
     void *err_ptr = GO_PARAM3(ctx);
-    return process_sql_return(goroutine_addr, err_ptr != 0, SQL_CONN_TYPE_PGX);
+    return process_sql_return(ctx, goroutine_addr, err_ptr != 0, SQL_CONN_TYPE_PGX);
 }
 
 SEC("uprobe/pq_network_return")
