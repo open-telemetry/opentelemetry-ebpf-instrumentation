@@ -1262,7 +1262,7 @@ int GUARDED_PROG(obi_uprobe_writeSubset, struct pt_regs *, ctx) {
     }
 
     const u64 io_writer_n_pos = go_offset_of(ot, (go_offset){.v = _io_writer_n_pos});
-    if (!io_writer_n_pos) {
+    if (!io_writer_n_pos || io_writer_n_pos == (u64)-1) {
         goto done;
     }
 
@@ -1365,7 +1365,8 @@ static __always_inline int on_writeSubset_returns(struct pt_regs *ctx,
     const u64 io_writer_n_pos = go_offset_of(ot, (go_offset){.v = _io_writer_n_pos});
 
     // writing with bad offsets can crash the application, be defensive here
-    if (!io_writer_buf_ptr_pos || !io_writer_n_pos) {
+    if (!io_writer_buf_ptr_pos || !io_writer_n_pos || io_writer_buf_ptr_pos == (u64)-1 ||
+        io_writer_n_pos == (u64)-1) {
         goto done;
     }
 
