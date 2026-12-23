@@ -269,6 +269,8 @@ Compatible changes:
   candidate: func PIDNamespaceKnown() bool
 - go.opentelemetry.io/obi/pkg/ebpf/common: PIDSamplers: added
   candidate: type PIDSamplers struct{pidEntries}
+- go.opentelemetry.io/obi/pkg/ebpf/common: ProbeDesc.Cookie: added
+  candidate: field Cookie uint64
 - go.opentelemetry.io/obi/pkg/ebpf/common: ProcessEvent: added
   candidate: type ProcessEvent struct{_ structs.HostLayout; Type uint8; Pad [7]uint8; Ts uint64; Pid BpfPidInfoT; Parent BpfPidInfoT}
 - go.opentelemetry.io/obi/pkg/ebpf/common: ReadExceptionRecord: added
