@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/cilium/ebpf/features"
+	"github.com/cilium/ebpf/link"
 	"github.com/cilium/ebpf/rlimit"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -172,6 +173,37 @@ func TestFailedGoAttachmentRemovesOffsets(t *testing.T) {
 		h.goTracer.beforeGoProbes = nil
 		process = startUprobeTargetProcess(t, bin)
 		h.attach(process)
+		assert.Equal(t, "1", process.send(t, "NO_TP", "TP_COUNT="))
+	})
+}
+
+func TestNewExecutableAttachesToTheInspectedExecutable(t *testing.T) {
+	forEachUprobeBackend(t, func(t *testing.T, disableMulti bool) {
+		bin := buildHTTPClientTarget(t)
+		other := bin + "-copy"
+		runShell(t, `cp "$1" "$2"`, bin, other)
+		h := newUprobeTargetHarness(t, disableMulti)
+		process := startUprobeTargetProcess(t, bin)
+		info := goProcessFileInfo(t, process.pid())
+		offsets, err := goexec.InspectOffsets(info, goFunctionNames(&h.cfg))
+		require.NoError(t, err)
+		attach := func(path string) error {
+			executable, err := link.OpenExecutable(path)
+			require.NoError(t, err)
+			return h.tracer.NewExecutable(executable, &ebpftracer.Instrumentable{
+				Type: svc.InstrumentableGolang, FileInfo: info, Offsets: offsets,
+			})
+		}
+		h.goTracer.beforeGoProbes = func() { t.Error("no probe may be attached") }
+
+		process.send(t, "EXEC "+other, "READY")
+		require.ErrorContains(t, attach(info.ProExeLinkPath()), "executable identity changed")
+		assert.Empty(t, h.offsetsTables())
+
+		h.goTracer.beforeGoProbes = nil
+		process.send(t, "EXEC "+bin, "READY")
+		require.NoError(t, attach(other))
+		h.tracer.AllowPID(info.Pid(), info.Ns(), info)
 		assert.Equal(t, "1", process.send(t, "NO_TP", "TP_COUNT="))
 	})
 }

@@ -449,11 +449,11 @@ func (pt *ProcessTracer) NewExecutableInstance(ie *Instrumentable) error {
 	return nil
 }
 
-// NewExecutable attaches probes to exe.
+// NewExecutable attaches probes to the executable that ie was inspected from, and
+// fails if its process no longer runs it. The supplied link.Executable is ignored.
 //
-// Compatibility v1: Use [ProcessTracer.NewExecutableFile] to pin the attachment target instead.
-// link.Executable is unstable for processes that replace the binary with exec.
-func (pt *ProcessTracer) NewExecutable(exe *link.Executable, ie *Instrumentable) error {
+// Deprecated: Use [ProcessTracer.NewExecutableFile] instead.
+func (pt *ProcessTracer) NewExecutable(_ *link.Executable, ie *Instrumentable) error {
 	pt.instrumentablesMu.Lock()
 	defer pt.instrumentablesMu.Unlock()
 
@@ -461,7 +461,13 @@ func (pt *ProcessTracer) NewExecutable(exe *link.Executable, ie *Instrumentable)
 		return errTracerStopped
 	}
 
-	return pt.attachExecutable(exe, ie.FileInfo.ProExeLinkPath(), ie)
+	file, err := ie.FileInfo.OpenExecutable()
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+
+	return pt.attachExecutableFile(file, ie)
 }
 
 // NewExecutableFile attaches to a pinned executable. The caller owns file and must
@@ -475,6 +481,10 @@ func (pt *ProcessTracer) NewExecutableFile(file *os.File, ie *Instrumentable) er
 		return errTracerStopped
 	}
 
+	return pt.attachExecutableFile(file, ie)
+}
+
+func (pt *ProcessTracer) attachExecutableFile(file *os.File, ie *Instrumentable) error {
 	exePath := fmt.Sprintf("/proc/self/fd/%d", file.Fd())
 	exe, err := link.OpenExecutable(exePath)
 	if err != nil {
@@ -484,7 +494,8 @@ func (pt *ProcessTracer) NewExecutableFile(file *os.File, ie *Instrumentable) er
 	return pt.attachExecutable(exe, exePath, ie)
 }
 
-// The caller holds instrumentablesMu for the entire attachment and commit.
+// The caller holds instrumentablesMu for the entire attachment and commit, and the
+// file of exe open: it holds the inode until the probes do.
 func (pt *ProcessTracer) attachExecutable(exe *link.Executable, exePath string, ie *Instrumentable) error {
 	i := instrumenter{
 		key:         ExecutableKey{Dev: ie.FileInfo.Dev(), Ino: ie.FileInfo.Ino()},
