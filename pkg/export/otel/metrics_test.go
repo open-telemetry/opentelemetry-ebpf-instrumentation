@@ -1906,6 +1906,9 @@ func TestMetricsDiscarded(t *testing.T) {
 	svcExportMetrics := svc.Attrs{Features: export.FeatureAll}
 	svcExportMetrics.SetExportsOTelMetrics()
 
+	svcExportMetricsDotnet := svc.Attrs{Features: export.FeatureAll, SDKLanguage: svc.InstrumentableDotnet}
+	svcExportMetricsDotnet.SetExportsOTelMetrics()
+
 	svcExportTraces := svc.Attrs{Features: export.FeatureAll}
 	svcExportTraces.SetExportsOTelTraces()
 
@@ -1928,6 +1931,16 @@ func TestMetricsDiscarded(t *testing.T) {
 			name:      "/v1/traces span is not filtered",
 			span:      request.Span{Service: svcExportTraces, Type: request.EventTypeHTTPClient, Method: "GET", Route: "/v1/traces", RequestStart: 100, End: 200},
 			discarded: false,
+		},
+		{
+			name:      "DNS span of a service exporting metrics is not filtered",
+			span:      request.Span{Service: svcExportMetrics, Type: request.EventTypeDNS, RequestStart: 100, End: 200},
+			discarded: false,
+		},
+		{
+			name:      "DNS span of a .NET service exporting metrics is filtered",
+			span:      request.Span{Service: svcExportMetricsDotnet, Type: request.EventTypeDNS, RequestStart: 100, End: 200},
+			discarded: true,
 		},
 	}
 

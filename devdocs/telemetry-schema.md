@@ -314,6 +314,12 @@ section empty once drained.
 - Tool call responses in the opt-in `gen_ai.input.messages` attribute carry the tool output
   under `response`, as the GenAI semantic conventions define, instead of `result`. Update
   consumers that read `result` from `tool_call_response` parts.
+- A service detected as exporting OTLP metrics (`exclude_otel_instrumented_services`) keeps
+  `dns.lookup.duration` (`dns_lookup_duration_seconds` in Prometheus) instead of losing it
+  with its other RED metrics. Services detected as .NET still drop it: .NET records it when
+  HttpClient instrumentation or the `System.Net.NameResolution` meter is enabled. Go programs
+  on the Go tracer produce no DNS lookup metrics, so nothing changes for them. See "DNS lookup
+  metrics are kept" in [exclude-otel-instrumented-services.md](exclude-otel-instrumented-services.md).
 
 ## Hosting notes
 
