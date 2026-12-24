@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "f40bc3b4dd622d41f83629500c1929aa",
+    "content-hash": "7a1e0a021a377334ae41f95b0f84ac1f",
     "packages": [
         {
             "name": "brick/math",
@@ -1078,16 +1078,16 @@
         },
         {
             "name": "laravel/framework",
-            "version": "v13.48.0",
+            "version": "v13.49.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/laravel/framework.git",
-                "reference": "f0d2a18ff7f856fc4b7a3a902af1829aa1b5c29f"
+                "reference": "c784622ee7ca60c909fe97bd02acbd26bc1df6ac"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/laravel/framework/zipball/f0d2a18ff7f856fc4b7a3a902af1829aa1b5c29f",
-                "reference": "f0d2a18ff7f856fc4b7a3a902af1829aa1b5c29f",
+                "url": "https://api.github.com/repos/laravel/framework/zipball/c784622ee7ca60c909fe97bd02acbd26bc1df6ac",
+                "reference": "c784622ee7ca60c909fe97bd02acbd26bc1df6ac",
                 "shasum": ""
             },
             "require": {
@@ -1307,8 +1307,8 @@
                 "issues": "https://github.com/laravel/framework/issues",
                 "source": "https://github.com/laravel/framework"
             },
-            "time": "2026-12-16T15:02:24+00:00",
-            "published-time": "2026-12-16T15:02:34+00:00"
+            "time": "2026-12-22T15:23:42+00:00",
+            "published-time": "2026-12-22T15:23:52+00:00"
         },
         {
             "name": "laravel/prompts",
@@ -1433,16 +1433,16 @@
         },
         {
             "name": "league/commonmark",
-            "version": "2.10.12",
+            "version": "2.11.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/thephpleague/commonmark.git",
-                "reference": "a5f8f142e6c17e01da2a1df5b4da00488cc77f47"
+                "reference": "8e4f42619bc20a38add5d6b901420d5fea19b98d"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/thephpleague/commonmark/zipball/a5f8f142e6c17e01da2a1df5b4da00488cc77f47",
-                "reference": "a5f8f142e6c17e01da2a1df5b4da00488cc77f47",
+                "url": "https://api.github.com/repos/thephpleague/commonmark/zipball/8e4f42619bc20a38add5d6b901420d5fea19b98d",
+                "reference": "8e4f42619bc20a38add5d6b901420d5fea19b98d",
                 "shasum": ""
             },
             "require": {
@@ -1479,7 +1479,7 @@
             "type": "library",
             "extra": {
                 "branch-alias": {
-                    "dev-main": "2.11-dev"
+                    "dev-main": "2.12-dev"
                 }
             },
             "autoload": {
@@ -1530,14 +1530,10 @@
                 {
                     "url": "https://github.com/colinodell",
                     "type": "github"
-                },
-                {
-                    "url": "https://tidelift.com/funding/github/packagist/league/commonmark",
-                    "type": "tidelift"
                 }
             ],
-            "time": "2026-12-10T23:24:15+00:00",
-            "published-time": "2026-12-10T23:24:35+00:00"
+            "time": "2026-12-22T01:44:06+00:00",
+            "published-time": "2026-12-22T01:50:10+00:00"
         },
         {
             "name": "league/config",
