@@ -26,7 +26,7 @@ func TestResolveServiceMetadata(t *testing.T) {
 		writeDotnetFile(t, filepath.Join(root, "app", "Orders.Api.deps.json"), depsJSON("Orders.Api", "2.3.4-beta.1"))
 		fileInfo := mockDotnetProcess(t, root, "/usr/bin/dotnet", []string{"Orders.Api.dll"}, nil, nil)
 
-		err = ResolveServiceMetadata(fileInfo)
+		err = ResolveServiceMetadata(fileInfo, false)
 
 		require.NoError(t, err)
 		service := fileInfo.ServiceAttrs()
@@ -44,7 +44,7 @@ func TestResolveServiceMetadata(t *testing.T) {
 			"exec", "--depsfile", "metadata/service.deps.json", "Orders.Api.dll",
 		}, nil, nil)
 
-		err = ResolveServiceMetadata(fileInfo)
+		err = ResolveServiceMetadata(fileInfo, false)
 
 		require.NoError(t, err)
 		service := fileInfo.ServiceAttrs()
@@ -59,7 +59,7 @@ func TestResolveServiceMetadata(t *testing.T) {
 		expectedErr := errors.New("must not inspect")
 		fileInfo := mockDotnetProcess(t, root, "/app/Orders.Api", nil, expectedErr, expectedErr)
 
-		err = ResolveServiceMetadata(fileInfo)
+		err = ResolveServiceMetadata(fileInfo, false)
 
 		require.NoError(t, err)
 		service := fileInfo.ServiceAttrs()
@@ -72,7 +72,7 @@ func TestResolveServiceMetadata(t *testing.T) {
 		require.NoError(t, err)
 		fileInfo := mockDotnetProcess(t, root, "/usr/bin/dotnet", []string{"/app/Orders.Worker.dll"}, nil, nil)
 
-		err = ResolveServiceMetadata(fileInfo)
+		err = ResolveServiceMetadata(fileInfo, false)
 
 		require.NoError(t, err)
 		service := fileInfo.ServiceAttrs()
@@ -87,7 +87,7 @@ func TestResolveServiceMetadata(t *testing.T) {
 		fileInfo := mockDotnetProcess(t, root, "/usr/bin/dotnet", []string{"Orders.Api.dll"}, nil, nil)
 		fileInfo.SetUID(svc.UID{Name: "explicit", Namespace: "production"})
 
-		err = ResolveServiceMetadata(fileInfo)
+		err = ResolveServiceMetadata(fileInfo, false)
 
 		require.NoError(t, err)
 		service := fileInfo.ServiceAttrs()
@@ -99,7 +99,7 @@ func TestResolveServiceMetadata(t *testing.T) {
 		fileInfo = mockDotnetProcess(t, root, "/usr/bin/dotnet", []string{"Orders.Api.dll"}, nil, nil)
 		fileInfo.SetMetadata(map[attr.Name]string{serviceVersion: "explicit-version"})
 
-		err = ResolveServiceMetadata(fileInfo)
+		err = ResolveServiceMetadata(fileInfo, false)
 
 		require.NoError(t, err)
 		service = fileInfo.ServiceAttrs()
@@ -115,7 +115,7 @@ func TestResolveServiceMetadata(t *testing.T) {
 		fileInfo.SetUID(svc.UID{Name: "explicit"})
 		fileInfo.SetMetadata(map[attr.Name]string{serviceVersion: "2.0.0"})
 
-		err = ResolveServiceMetadata(fileInfo)
+		err = ResolveServiceMetadata(fileInfo, false)
 
 		require.NoError(t, err)
 		service := fileInfo.ServiceAttrs()
@@ -129,7 +129,7 @@ func TestResolveServiceMetadata(t *testing.T) {
 		expectedErr := errors.New("process disappeared")
 		fileInfo := mockDotnetProcess(t, root, "/usr/bin/dotnet", []string{"Orders.Api.dll"}, nil, expectedErr)
 
-		err = ResolveServiceMetadata(fileInfo)
+		err = ResolveServiceMetadata(fileInfo, false)
 
 		require.ErrorIs(t, err, expectedErr)
 		assert.Equal(t, "Orders.Api", fileInfo.ServiceAttrs().UID.Name)
@@ -141,7 +141,7 @@ func TestResolveServiceMetadata(t *testing.T) {
 		expectedErr := errors.New("process disappeared")
 		fileInfo := mockDotnetProcess(t, root, "/usr/bin/dotnet", nil, expectedErr, nil)
 
-		err = ResolveServiceMetadata(fileInfo)
+		err = ResolveServiceMetadata(fileInfo, false)
 
 		require.ErrorIs(t, err, expectedErr)
 		assert.Empty(t, fileInfo.ServiceAttrs().UID.Name)

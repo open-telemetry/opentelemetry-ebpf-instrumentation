@@ -160,3 +160,24 @@ func testDotnetFailureMetrics(t *testing.T, url string) {
 		require.Positive(ct, seconds)
 	}, testTimeout, 100*time.Millisecond)
 }
+
+// The test server declares service.namespace=OBI.Tests in the OTEL_RESOURCE_ATTRIBUTES
+// key of its appsettings.json, which OBI reads from the process working directory.
+func testDotNetInferredServiceNamespace(t *testing.T) {
+	const url = "http://localhost:5267"
+	waitForTestComponents(t, url)
+	for range 4 {
+		ti.DoHTTPGet(t, url+"/greeting", 200)
+	}
+
+	pq := promtest.Client{HostPort: prometheusHostPort}
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		results, err := pq.Query(`http_server_request_duration_seconds_count{` +
+			`service_namespace="OBI.Tests",` +
+			`service_name="dotnetserver",` +
+			`job="OBI.Tests/dotnetserver",` +
+			`http_route="/greeting"}`)
+		require.NoError(ct, err)
+		enoughPromResults(ct, results)
+	}, testTimeout, 100*time.Millisecond)
+}

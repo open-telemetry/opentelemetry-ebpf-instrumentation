@@ -20,8 +20,7 @@ import (
 )
 
 const (
-	maxDotnetAssemblyBytes int64 = 256 * 1024 * 1024
-	maxDotnetRoutes              = 10_000
+	maxDotnetRoutes = 10_000
 )
 
 type dotnetExtractor struct {
@@ -46,7 +45,7 @@ func ExtractDotnetRoutes(ctx context.Context, fi *exec.FileInfo) (*RouteHarveste
 	if err != nil {
 		return nil, err
 	}
-	f, found := langtools.OpenMetadataFile(path, maxDotnetAssemblyBytes)
+	f, found := langtools.OpenMetadataFile(path, dotnettools.MaxAssemblyBytes)
 	if f == nil {
 		if !found {
 			return nil, fmt.Errorf(".NET entry assembly disappeared for pid %d", fi.Pid())

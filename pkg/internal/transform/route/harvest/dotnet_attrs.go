@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/microsoft/go-winmd/winmd"
+
+	"go.opentelemetry.io/obi/pkg/internal/dotnettools"
 )
 
 const (
@@ -286,33 +288,11 @@ func (e *dotnetExtractor) decode(a winmd.CustomAttribute) (winmd.CustomAttribute
 }
 
 func (e *dotnetExtractor) attrType(a winmd.CustomAttribute) (string, string, bool) {
-	if a.Type.Tag != winmd.CustomAttributeType_MemberRef {
-		return "", "", false
-	}
-	m, err := e.md.Tables.MemberRef.At(a.Type.Index)
-	if err != nil || m.Name.String() != ".ctor" {
-		return "", "", false
-	}
-	return e.memberType(m)
+	return dotnettools.CustomAttributeType(e.md, a)
 }
 
 func (e *dotnetExtractor) memberType(m winmd.MemberRef) (string, string, bool) {
-	switch m.Class.Tag {
-	case winmd.MemberRefParent_TypeRef:
-		t, err := e.md.Tables.TypeRef.At(m.Class.Index)
-		if err != nil {
-			return "", "", false
-		}
-		return t.Name.String(), t.Namespace.String(), true
-	case winmd.MemberRefParent_TypeDef:
-		t, err := e.md.Tables.TypeDef.At(m.Class.Index)
-		if err != nil {
-			return "", "", false
-		}
-		return t.Name.String(), t.Namespace.String(), true
-	default:
-		return "", "", false
-	}
+	return dotnettools.MemberRefType(e.md, m)
 }
 
 // dotnetTokens replaces the ASP.NET attribute route tokens with their attribute owner.
