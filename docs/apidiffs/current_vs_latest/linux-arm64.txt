@@ -667,6 +667,27 @@ Compatible changes:
   candidate: const SourceGCE Source = "gce"
 
 Incompatible changes:
+- go.opentelemetry.io/obi/pkg/appolly/services: (*go.opentelemetry.io/obi/pkg/appolly/services.ExportModes).UnmarshalYAML: changed from func(*gopkg.in/yaml.v3.Node) error to func(func(interface{}) error) error
+  released: func (*ExportModes).UnmarshalYAML(value *gopkg.in/yaml.v3.Node) error
+  candidate: func (*ExportModes).UnmarshalYAML(unmarshal func(any) error) error
+- go.opentelemetry.io/obi/pkg/appolly/services: (*go.opentelemetry.io/obi/pkg/appolly/services.GlobAttr).UnmarshalYAML: changed from func(*gopkg.in/yaml.v3.Node) error to func(func(interface{}) error) error
+  released: func (*GlobAttr).UnmarshalYAML(value *gopkg.in/yaml.v3.Node) error
+  candidate: func (*GlobAttr).UnmarshalYAML(unmarshal func(any) error) error
+- go.opentelemetry.io/obi/pkg/appolly/services: (*go.opentelemetry.io/obi/pkg/appolly/services.IntEnum).UnmarshalYAML: changed from func(*gopkg.in/yaml.v3.Node) error to func(func(interface{}) error) error
+  released: func (*IntEnum).UnmarshalYAML(value *gopkg.in/yaml.v3.Node) error
+  candidate: func (*IntEnum).UnmarshalYAML(unmarshal func(any) error) error
+- go.opentelemetry.io/obi/pkg/appolly/services: (*go.opentelemetry.io/obi/pkg/appolly/services.RegexpAttr).UnmarshalYAML: changed from func(*gopkg.in/yaml.v3.Node) error to func(func(interface{}) error) error
+  released: func (*RegexpAttr).UnmarshalYAML(value *gopkg.in/yaml.v3.Node) error
+  candidate: func (*RegexpAttr).UnmarshalYAML(unmarshal func(any) error) error
+- go.opentelemetry.io/obi/pkg/config: (*go.opentelemetry.io/obi/pkg/config.HTTPParsingMatch).UnmarshalYAML: changed from func(*gopkg.in/yaml.v3.Node) error to func(func(interface{}) error) error
+  released: func (*HTTPParsingMatch).UnmarshalYAML(value *gopkg.in/yaml.v3.Node) error
+  candidate: func (*HTTPParsingMatch).UnmarshalYAML(unmarshal func(any) error) error
+- go.opentelemetry.io/obi/pkg/export: (*go.opentelemetry.io/obi/pkg/export.Features).UnmarshalYAML: changed from func(*gopkg.in/yaml.v3.Node) error to func(func(interface{}) error) error
+  released: func (*Features).UnmarshalYAML(value *gopkg.in/yaml.v3.Node) error
+  candidate: func (*Features).UnmarshalYAML(unmarshal func(any) error) error
+- go.opentelemetry.io/obi/pkg/internal/pipe/cidr: (*go.opentelemetry.io/obi/pkg/internal/pipe/cidr.Definitions).UnmarshalYAML: changed from func(*gopkg.in/yaml.v3.Node) error to func(func(interface{}) error) error
+  released: func (*Definitions).UnmarshalYAML(value *gopkg.in/yaml.v3.Node) error
+  candidate: func (*Definitions).UnmarshalYAML(unmarshal func(any) error) error
 - go.opentelemetry.io/obi/pkg/internal/statsolly/ebpf: TCPIo.Bytes: changed from uint32 to uint64
   released: field Bytes uint32
   candidate: field Bytes uint64
