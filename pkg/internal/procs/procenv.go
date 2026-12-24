@@ -11,22 +11,28 @@ import (
 	"go.opentelemetry.io/obi/pkg/appolly/app"
 )
 
-func envStrsToMap(varsStr []string) map[string]string {
-	vars := make(map[string]string, validEnvCount(varsStr))
+// envStrsToMap clones the kept keys and values, so the map does not pin the
+// whole environment buffer they are sliced from.
+func envStrsToMap(varsStr []string, keep func(name string) bool) map[string]string {
+	vars := make(map[string]string, validEnvCount(varsStr, keep))
 
 	for _, s := range varsStr {
-		if key, val, ok := parseEnvVar(s); ok {
-			vars[key] = val
+		if key, val, ok := parseEnvVar(s); ok && keep(key) {
+			vars[strings.Clone(key)] = strings.Clone(val)
 		}
 	}
 
 	return vars
 }
 
-func validEnvCount(varsStr []string) int {
+func keepAll(string) bool {
+	return true
+}
+
+func validEnvCount(varsStr []string, keep func(name string) bool) int {
 	count := 0
 	for _, s := range varsStr {
-		if _, _, ok := parseEnvVar(s); ok {
+		if key, _, ok := parseEnvVar(s); ok && keep(key) {
 			count++
 		}
 	}
@@ -45,17 +51,30 @@ func parseEnvVar(s string) (string, string, bool) {
 }
 
 func EnvVars(pid app.PID) (map[string]string, error) {
+	varsStr, err := environ(pid)
+	if err != nil {
+		return nil, err
+	}
+
+	return envStrsToMap(varsStr, keepAll), nil
+}
+
+// KeptEnvVars returns only the environment variables of pid for which keep
+// returns true, so the rest of a large environment is not retained.
+func KeptEnvVars(pid app.PID, keep func(name string) bool) (map[string]string, error) {
+	varsStr, err := environ(pid)
+	if err != nil {
+		return nil, err
+	}
+
+	return envStrsToMap(varsStr, keep), nil
+}
+
+func environ(pid app.PID) ([]string, error) {
 	proc, err := procfs.NewProc(int(pid))
 	if err != nil {
 		return nil, err
 	}
 
-	varsStr, err := proc.Environ()
-	if err != nil {
-		return nil, err
-	}
-
-	m := envStrsToMap(varsStr)
-
-	return m, nil
+	return proc.Environ()
 }

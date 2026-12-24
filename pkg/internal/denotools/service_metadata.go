@@ -29,6 +29,9 @@ const (
 	serviceVersion                = attr.Name("service.version")
 )
 
+// EnvVarNames are the process environment variables this package reads.
+var EnvVarNames = []string{denoNoPackageJSON}
+
 var (
 	rootDirForPID = ebpfcommon.RootDirectoryForPID
 	cmdlineForPID = ebpfcommon.CMDLineForPID

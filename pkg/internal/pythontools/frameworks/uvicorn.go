@@ -11,7 +11,7 @@ func ParseUvicorn(args []string, env map[string]string) PythonLaunch {
 		return PythonLaunch{}
 	}
 
-	appDir := env["UVICORN_APP_DIR"]
+	appDir := env[envUvicornAppDir]
 
 options:
 	for i := 0; i < len(args); i++ {
@@ -35,7 +35,7 @@ options:
 		launch.TargetKind = TargetModule
 		return launch
 	}
-	if target := CleanValue(env["UVICORN_APP"]); target != "" {
+	if target := CleanValue(env[envUvicornApp]); target != "" {
 		launch.Target = target
 		launch.TargetKind = TargetModule
 	}

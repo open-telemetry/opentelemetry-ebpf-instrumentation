@@ -8,7 +8,7 @@ import (
 )
 
 func ParseFlask(args []string, env map[string]string) PythonLaunch {
-	target := env["FLASK_APP"]
+	target := env[envFlaskApp]
 
 options:
 	for i := 0; i < len(args); i++ {

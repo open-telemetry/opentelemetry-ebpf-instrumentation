@@ -11,7 +11,7 @@ import (
 
 func ParseGunicorn(args []string, env map[string]string) PythonLaunch {
 	var settings gunicornSettings
-	fields, ok := splitShellFields(env["GUNICORN_CMD_ARGS"])
+	fields, ok := splitShellFields(env[envGunicornCmdArgs])
 	if !ok {
 		return PythonLaunch{}
 	}

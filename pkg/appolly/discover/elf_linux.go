@@ -68,7 +68,7 @@ func findExecElf(p *services.ProcessInfo, svcID *svc.Attrs) (_ *exec.FileInfo, r
 		}
 	}()
 
-	envVars, err := procs.EnvVars(p.Pid)
+	envVars, err := procs.KeptEnvVars(p.Pid, keepEnvVar)
 	if err != nil {
 		return nil, err
 	}
