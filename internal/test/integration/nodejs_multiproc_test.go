@@ -51,19 +51,34 @@ func testNestedTraces(t *testing.T) {
 		ti.DoHTTPGet(t, "http://localhost:5000/a", 200)
 	}
 
-	// Get the first 5 traces
+	routes := []struct {
+		path string
+		port int
+	}{
+		{"/a", 5000},
+		{"/c", 5002},
+		{"/d", 5003},
+	}
+
+	// Jaeger can return the root before the downstream spans arrive.
 	var multipleTraces []jaeger.Trace
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
 		resp, err := getJaeger(jaegerQueryURL + "?service=service-a&operation=GET%20%2Fa")
 		require.NoError(ct, err)
-		if resp == nil {
-			return
-		}
+		require.NotNil(ct, resp)
+		defer resp.Body.Close()
 		require.Equal(ct, http.StatusOK, resp.StatusCode)
 		var tq jaeger.TracesQuery
 		require.NoError(ct, json.NewDecoder(resp.Body).Decode(&tq))
 		traces := tq.FindBySpan(jaeger.Tag{Key: "url.path", Type: "string", Value: "/a"})
-		require.LessOrEqual(ct, 5, len(traces))
+		require.GreaterOrEqual(ct, len(traces), 5)
+		for _, trace := range traces {
+			for _, route := range routes {
+				operation := "GET " + route.path
+				require.NotEmpty(ct, trace.FindByOperationName(operation, "server"),
+					"missing %s server span in trace %s", operation, trace.TraceID)
+			}
+		}
 		multipleTraces = traces
 	}, testTimeout, 500*time.Millisecond)
 
@@ -95,12 +110,11 @@ func testNestedTraces(t *testing.T) {
 		assert.Empty(t, sd, sd.String())
 	}
 
-	// Ensure all 5 traces have proper full chain
 	for _, trace := range multipleTraces {
 		traceID = ""
-		checkTrace(&trace, "/a", 5000, 200)
-		checkTrace(&trace, "/c", 5002, 200)
-		checkTrace(&trace, "/d", 5003, 200)
+		for _, route := range routes {
+			checkTrace(&trace, route.path, route.port, http.StatusOK)
+		}
 	}
 }
 
