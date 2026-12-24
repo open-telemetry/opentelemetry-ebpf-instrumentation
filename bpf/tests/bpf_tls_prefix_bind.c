@@ -7,9 +7,9 @@
 // carried it, even though the ciphertext reaches the socket in a different
 // callback from the SSL_write that produced it.
 //
-// test_uncorrelated_write_takes_the_inbound_guess covers the unchanged
-// handle_ssl_buf, where no correlation is available. That is what gives the
-// passing assertions in the other direction their meaning.
+// test_uncorrelated_write_takes_the_inbound_guess covers handle_ssl_buf where
+// no correlation is available. That is what gives the passing assertions in
+// the other direction their meaning.
 
 #include <stdint.h>
 #include <stdio.h>
@@ -148,12 +148,12 @@ static long test_map_delete(void *map, const void *key) {
 
     for (int i = 0; i < k_max_entries; i++) {
         if (m->entries[i].used && memcmp(m->entries[i].key, key, m->key_size) == 0) {
-            // Free the slot but leave the value bytes alone. A kernel hash map
-            // frees the element under RCU, so a pointer handed out by an
-            // earlier lookup stays readable for the rest of the program - and
-            // handle_ssl_buf does read one after deleting it.
+            // A deleted element of a preallocated map is free for the next
+            // update, so a pointer from an earlier lookup can read other data.
+            // Overwrite the value: code that reads it after the delete fails.
             m->entries[i].used = 0;
             memset(m->entries[i].key, 0, sizeof(m->entries[i].key));
+            memset(m->entries[i].val, 0xdd, sizeof(m->entries[i].val));
             return 0;
         }
     }
