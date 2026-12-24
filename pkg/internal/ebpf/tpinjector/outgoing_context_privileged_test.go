@@ -35,7 +35,7 @@ func TestOutgoingContextProcessIsolation(t *testing.T) {
 				filter = 0
 			}
 			objs := loadTPInjectorObjects(t, map[string]any{
-				"filter_pids": filter, "inject_flags": uint32(3),
+				"filter_pids": filter, "inject_flags": uint32(BpfInjectFlagK_injectHttpHeaders | BpfInjectFlagK_injectTcpOptions),
 			})
 			attach := link.RawAttachProgramOptions{
 				Target: objs.SockDir.FD(), Program: objs.ObiPacketExtender,

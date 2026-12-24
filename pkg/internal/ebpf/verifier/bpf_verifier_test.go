@@ -330,11 +330,12 @@ func TestBPFVerifierWithConstants(t *testing.T) {
 	})
 
 	// tpinjector
-	// inject_flags is a bitmask: bit 0 = HTTP headers, bit 1 = TCP options.
+	injectHeaders := uint32(tpinjectorbpf.BpfInjectFlagK_injectHttpHeaders)
+	injectTCP := uint32(tpinjectorbpf.BpfInjectFlagK_injectTcpOptions)
 	forEachCombination(t, "tpinjector/Bpf", tpinjectorbpf.LoadBpf, []constOption{
 		{"g_bpf_debug", []any{true, false}},
 		{"filter_pids", []any{int32(0), int32(1)}},
-		{"inject_flags", []any{uint32(0), uint32(1), uint32(2), uint32(3)}},
+		{"inject_flags", []any{uint32(0), injectHeaders, injectTCP, injectHeaders | injectTCP}},
 		{"max_transaction_time", []any{uint64(0), uint64(60_000_000_000)}},
 		{"enroll_instrumented_only", []any{true, false}},
 		// pinned on; tpinjector/BpfPidNamespace leaves it off

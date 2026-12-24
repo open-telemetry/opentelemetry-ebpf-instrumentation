@@ -67,9 +67,8 @@ func TestJavaHTTP1ReservationPreservesTCPOptions(t *testing.T) {
 		m.Pinning = ebpf.PinNone
 	}
 	require.NoError(t, ebpfconvenience.RewriteConstants(spec, map[string]any{
-		"filter_pids": int32(0),
-		// k_inject_http_headers | k_inject_tcp_options: context_propagation=all.
-		"inject_flags": uint32(1<<0 | 1<<1),
+		"filter_pids":  int32(0),
+		"inject_flags": uint32(tpinjector.BpfInjectFlagK_injectHttpHeaders | tpinjector.BpfInjectFlagK_injectTcpOptions),
 	}))
 	injector, err := ebpf.NewCollectionWithOptions(spec, ebpf.CollectionOptions{
 		MapReplacements: map[string]*ebpf.Map{

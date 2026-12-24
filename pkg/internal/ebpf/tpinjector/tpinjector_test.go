@@ -23,6 +23,9 @@ import (
 const expectedSpecCount = 2
 
 func TestTracer_Constants(t *testing.T) {
+	headers := uint32(BpfInjectFlagK_injectHttpHeaders)
+	tcp := uint32(BpfInjectFlagK_injectTcpOptions)
+
 	tests := []struct {
 		name                string
 		contextPropagation  string
@@ -41,28 +44,28 @@ func TestTracer_Constants(t *testing.T) {
 			name:                "headers only",
 			contextPropagation:  "headers",
 			bpfPidFilterOff:     false,
-			expectedInjectFlags: 1, // k_inject_http_headers
+			expectedInjectFlags: headers,
 			expectedFilterPids:  1,
 		},
 		{
 			name:                "tcp only",
 			contextPropagation:  "tcp",
 			bpfPidFilterOff:     false,
-			expectedInjectFlags: 2, // k_inject_tcp_options
+			expectedInjectFlags: tcp,
 			expectedFilterPids:  1,
 		},
 		{
 			name:                "headers and tcp",
 			contextPropagation:  "headers,tcp",
 			bpfPidFilterOff:     false,
-			expectedInjectFlags: 3, // k_inject_http_headers | k_inject_tcp_options
+			expectedInjectFlags: headers | tcp,
 			expectedFilterPids:  1,
 		},
 		{
 			name:                "all",
 			contextPropagation:  "all",
 			bpfPidFilterOff:     false,
-			expectedInjectFlags: 3, // k_inject_http_headers | k_inject_tcp_options
+			expectedInjectFlags: headers | tcp,
 			expectedFilterPids:  1,
 		},
 		{
@@ -76,7 +79,7 @@ func TestTracer_Constants(t *testing.T) {
 			name:                "headers, filter off",
 			contextPropagation:  "headers",
 			bpfPidFilterOff:     true,
-			expectedInjectFlags: 1,
+			expectedInjectFlags: headers,
 			expectedFilterPids:  0,
 		},
 	}
