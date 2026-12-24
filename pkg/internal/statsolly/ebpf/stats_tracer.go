@@ -172,6 +172,9 @@ func NewStatsFetcher(cfg *config.EBPFTracer, features *export.Features, selector
 	}
 
 	ebpfconvenience.SetupMapSizes(spec, cfg.MapsConfig.GlobalScaleFactor)
+	if !roleUsed {
+		spec.Maps["sock_role"].MaxEntries = ebpfconvenience.MinMapEntries
+	}
 
 	constants := map[string]any{
 		"g_bpf_debug":             cfg.BpfDebug,
