@@ -3,7 +3,11 @@
 
 package ebpfcommon // import "go.opentelemetry.io/obi/pkg/ebpf/common"
 
-import "github.com/cilium/ebpf"
+import (
+	"github.com/cilium/ebpf"
+
+	"go.opentelemetry.io/obi/pkg/export/imetrics"
+)
 
 // RingbufWriteStats contains cumulative write counters from the eBPF map.
 type RingbufWriteStats = BpfRingbufWriteStatsT
@@ -21,4 +25,8 @@ func LookupRingbufWriteStats(statsMap *ebpf.Map, key uint32) (RingbufWriteStats,
 		total.Failures += stats.Failures
 	}
 	return total, nil
+}
+
+func RingbufMetricsEnabled(metrics imetrics.Reporter) bool {
+	return metrics != nil && !imetrics.IsBuiltinNoopReporter(metrics) && metrics.BpfInternalMetricsScrapeInterval() > 0
 }
