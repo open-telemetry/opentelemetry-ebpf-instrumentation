@@ -84,6 +84,11 @@ type nvmlFieldValue struct {
 	value      uint64
 }
 
+type nvmlSample struct {
+	timeStamp uint64
+	value     uint64
+}
+
 type nvmlEventData struct {
 	device    uintptr
 	eventType uint64
@@ -127,6 +132,9 @@ type library struct {
 	EventSetCreate       func(set *uintptr) int32                                                                 `nvml:"nvmlEventSetCreate"`
 	RegisterEvents       func(device uintptr, eventTypes uint64, set uintptr) int32                               `nvml:"nvmlDeviceRegisterEvents"`
 	EventSetWait         func(set uintptr, data *nvmlEventData, timeoutMillis uint32) int32                       `nvml:"nvmlEventSetWait_v2"`
+
+	// The samples that the driver keeps of the utilization of the GPU.
+	DeviceSamples func(device uintptr, samplingType int32, since uint64, valueType, count *uint32, samples *nvmlSample) int32 `nvml:"nvmlDeviceGetSamples"`
 }
 
 // openLibrary loads the library from the first of the paths that has it.
