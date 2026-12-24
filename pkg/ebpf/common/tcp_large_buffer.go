@@ -105,8 +105,8 @@ func appendTCPLargeBuffer(parseCtx *EBPFParseContext, record *ringbuf.Record) (r
 	return request.Span{}, true, nil
 }
 
-// The kprobe producers stop each message at their protocol's size. The Go uprobes ship only HTTP and keep
-// no total, so a streamed body, or a key nothing extracts, would grow until it expires.
+// The producers stop each message in BPF, at their protocol's size. The Go uprobes ship only HTTP and can
+// miss where a message starts, which extends the previous buffer, so their buffers are also capped here.
 func (ctx *EBPFParseContext) largeBufferMaxBytes(source uint8) int {
 	switch source {
 	case largeBufferSourceGo:

@@ -132,6 +132,10 @@ static __always_inline void ship_large_request(void *buf,
     // read the streamid. Each HTTP2 frame must have it, otherwise the HTTP2 reader cannot
     // tie the buffer to the individual request.
     if (is_http2_conn) {
+        // A DATA frame cut short can't be parsed, and large reads can start mid-frame
+        if (len >= http_max_captured_bytes) {
+            return;
+        }
         if (read_http2_stream_id(buf, len, &prev_key.stream_id)) {
             bpf_d_printk("http2 stream_id=%d", prev_key.stream_id);
         } else {
@@ -198,11 +202,19 @@ static __always_inline void ship_large_request(void *buf,
 
     bpf_d_printk("event_type=%d, packet_type=%d, is_http=%d", event_type, packet_type, is_http);
 
+    const bool new_message = !prev_event || is_http != k_http_not;
+    const u32 captured_bytes = new_message ? 0 : prev_event->captured_bytes[direction];
+
+    if (captured_bytes >= http_max_captured_bytes) {
+        return;
+    }
+
+    const u32 bytes_to_send = min((u64)len, (u64)(http_max_captured_bytes - captured_bytes));
+
     large_buf->type = k_event_type_tcp_large_buffer;
     large_buf->packet_type = packet_type;
     large_buf->direction = direction;
-    large_buf->action = (!prev_event || is_http != k_http_not) ? k_large_buf_action_init
-                                                               : k_large_buf_action_append;
+    large_buf->action = new_message ? k_large_buf_action_init : k_large_buf_action_append;
     large_buf->kind = k_large_buf_layer_app;
     large_buf->source = k_large_buffer_source_go;
     tp_info_t empty = {0};
@@ -224,14 +236,22 @@ static __always_inline void ship_large_request(void *buf,
         large_buf->tp = empty;
     }
 
+    const u32 bytes_sent =
+        large_buf_emit_chunks(large_buf, buf, bytes_to_send, k_large_buf_read_user);
+
     if (is_http == k_http_request) {
         go_large_buffer_req_t event = {.event_type = event_type};
         event.tp = large_buf->tp;
+        event.captured_bytes[direction] = bytes_sent;
 
         bpf_map_update_elem(&ongoing_large_buffers, &prev_key, &event, BPF_ANY);
+    } else if (prev_event) {
+        if (is_http == k_http_response) {
+            // Go servers can read the next request's first byte alone, so its start is missed
+            prev_event->captured_bytes[!direction] = 0;
+        }
+        prev_event->captured_bytes[direction] = captured_bytes + bytes_sent;
     }
-
-    large_buf_emit_chunks(large_buf, buf, len, k_large_buf_read_user);
 }
 
 static __always_inline bool http_large_buffers_enabled() {
@@ -239,7 +259,7 @@ static __always_inline bool http_large_buffers_enabled() {
 }
 
 static __always_inline bool http_large_buffer_skip(s64 len) {
-    return !http_large_buffers_enabled() || len >= http_max_captured_bytes || len <= 0;
+    return !http_large_buffers_enabled() || len <= 0;
 }
 
 static __always_inline void send_http_large_buffers_if_needed(
