@@ -28,47 +28,50 @@ public class SocketChannelInst {
   public static ElementMatcher<? super TypeDescription> type() {
     return ElementMatchers.isSubTypeOf(SocketChannel.class)
         .and(ElementMatchers.not(ElementMatchers.isAbstract()))
-        .and(ElementMatchers.not(ElementMatchers.isInterface()))
-        .and(ElementMatchers.declaresField(ElementMatchers.named("localAddress")))
-        .and(ElementMatchers.declaresField(ElementMatchers.named("remoteAddress")));
-  }
-
-  public static boolean matches(Class<?> clazz) {
-    return SocketChannel.class.isAssignableFrom(clazz);
+        .and(ElementMatchers.not(ElementMatchers.isInterface()));
   }
 
   public static AgentBuilder.Transformer transformer() {
-    return (builder, type, classLoader, module, protectionDomain) ->
-        builder
-            .visit(
-                Advice.to(WriteAdvice.class)
-                    .on(
-                        ElementMatchers.named("write")
-                            .and(ElementMatchers.takesArgument(0, ByteBuffer.class))))
-            .visit(
-                Advice.to(WriteAdviceArray.class)
-                    .on(
-                        ElementMatchers.named("write")
-                            .and(ElementMatchers.takesArgument(0, ByteBuffer[].class))))
-            .visit(
-                Advice.to(ReadAdvice.class)
-                    .on(
-                        ElementMatchers.named("read")
-                            .and(ElementMatchers.takesArguments(1))
-                            .and(ElementMatchers.takesArgument(0, ByteBuffer.class))))
-            .visit(
-                Advice.to(ReadAdviceArray.class)
-                    .on(
-                        ElementMatchers.named("read")
-                            .and(ElementMatchers.takesArguments(3))
-                            .and(ElementMatchers.takesArgument(0, ByteBuffer[].class))))
-            .visit(
-                Advice.to(CleanupAdvice.class)
-                    .on(
-                        ElementMatchers.named("shutdownInput")
-                            .or(ElementMatchers.named("shutdownOutput"))
-                            .or(ElementMatchers.named("kill"))
-                            .or(ElementMatchers.named("tryClose"))));
+    ElementMatcher<TypeDescription> hasAddresses =
+        ElementMatchers.declaresField(ElementMatchers.named("localAddress"))
+            .and(ElementMatchers.declaresField(ElementMatchers.named("remoteAddress")));
+    return (builder, type, classLoader, module, protectionDomain) -> {
+      // The loaded type matcher uses reflection, which can load unrelated field types
+      // while recursive transformation is suppressed. The builder has the JVM's class bytes.
+      if (!hasAddresses.matches(builder.toTypeDescription())) {
+        return builder;
+      }
+      return builder
+          .visit(
+              Advice.to(WriteAdvice.class)
+                  .on(
+                      ElementMatchers.named("write")
+                          .and(ElementMatchers.takesArgument(0, ByteBuffer.class))))
+          .visit(
+              Advice.to(WriteAdviceArray.class)
+                  .on(
+                      ElementMatchers.named("write")
+                          .and(ElementMatchers.takesArgument(0, ByteBuffer[].class))))
+          .visit(
+              Advice.to(ReadAdvice.class)
+                  .on(
+                      ElementMatchers.named("read")
+                          .and(ElementMatchers.takesArguments(1))
+                          .and(ElementMatchers.takesArgument(0, ByteBuffer.class))))
+          .visit(
+              Advice.to(ReadAdviceArray.class)
+                  .on(
+                      ElementMatchers.named("read")
+                          .and(ElementMatchers.takesArguments(3))
+                          .and(ElementMatchers.takesArgument(0, ByteBuffer[].class))))
+          .visit(
+              Advice.to(CleanupAdvice.class)
+                  .on(
+                      ElementMatchers.named("shutdownInput")
+                          .or(ElementMatchers.named("shutdownOutput"))
+                          .or(ElementMatchers.named("kill"))
+                          .or(ElementMatchers.named("tryClose"))));
+    };
   }
 
   public static final class WriteAdvice {

@@ -19,10 +19,6 @@ public class JavaForkJoinTaskInst {
     return ElementMatchers.isSubTypeOf(ForkJoinTask.class);
   }
 
-  public static boolean matches(Class<?> clazz) {
-    return ForkJoinTask.class.isAssignableFrom(clazz);
-  }
-
   public static AgentBuilder.Transformer transformer() {
     return (builder, type, classLoader, module, protectionDomain) ->
         builder

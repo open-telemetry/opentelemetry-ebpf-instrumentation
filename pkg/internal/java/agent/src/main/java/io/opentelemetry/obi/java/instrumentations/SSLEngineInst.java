@@ -30,10 +30,6 @@ public class SSLEngineInst {
     return ElementMatchers.isSubTypeOf(SSLEngine.class);
   }
 
-  public static boolean matches(Class<?> clazz) {
-    return SSLEngine.class.isAssignableFrom(clazz);
-  }
-
   public static AgentBuilder.Transformer transformer() {
     return (builder, type, classLoader, module, protectionDomain) ->
         builder

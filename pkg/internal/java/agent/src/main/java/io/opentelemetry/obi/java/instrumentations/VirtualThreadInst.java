@@ -31,10 +31,6 @@ public class VirtualThreadInst {
     return ElementMatchers.named("java.lang.VirtualThread");
   }
 
-  public static boolean matches(Class<?> clazz) {
-    return "java.lang.VirtualThread".equals(clazz.getName());
-  }
-
   public static AgentBuilder.Transformer transformer() {
     return (builder, type, classLoader, module, protectionDomain) ->
         builder

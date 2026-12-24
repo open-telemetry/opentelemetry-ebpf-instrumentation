@@ -40,14 +40,6 @@ public class SSLSocketStreamInst {
         .and(ElementMatchers.named("sun.security.ssl.SSLSocketImpl$AppOutputStream"));
   }
 
-  public static boolean matchesInputStream(Class<?> clazz) {
-    return clazz.getName().equals("sun.security.ssl.SSLSocketImpl$AppInputStream");
-  }
-
-  public static boolean matchesOutputStream(Class<?> clazz) {
-    return clazz.getName().equals("sun.security.ssl.SSLSocketImpl$AppOutputStream");
-  }
-
   public static AgentBuilder.Transformer inputStreamTransformer() {
     return (builder, type, classLoader, module, protectionDomain) ->
         builder

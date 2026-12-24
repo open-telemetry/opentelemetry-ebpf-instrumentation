@@ -6,6 +6,8 @@
 package io.opentelemetry.obi.java;
 
 import static net.bytebuddy.dynamic.loading.ClassInjector.UsingInstrumentation.Target.BOOTSTRAP;
+import static net.bytebuddy.matcher.ElementMatchers.isDefaultFinalizer;
+import static net.bytebuddy.matcher.ElementMatchers.isVirtual;
 import static net.bytebuddy.matcher.ElementMatchers.nameStartsWith;
 
 import io.opentelemetry.obi.java.ebpf.*;
@@ -24,15 +26,21 @@ import java.lang.instrument.Instrumentation;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.util.*;
+import java.util.concurrent.TimeUnit;
 import net.bytebuddy.agent.ByteBuddyAgent;
 import net.bytebuddy.agent.builder.AgentBuilder;
+import net.bytebuddy.agent.builder.AgentBuilder.RedefinitionStrategy;
+import net.bytebuddy.description.type.TypeDefinition;
 import net.bytebuddy.description.type.TypeDescription;
 import net.bytebuddy.dynamic.ClassFileLocator;
 import net.bytebuddy.dynamic.loading.ClassInjector;
+import net.bytebuddy.dynamic.scaffold.MethodGraph;
 import net.bytebuddy.pool.TypePool;
 import net.bytebuddy.utility.JavaModule;
 
 public class Agent {
+  private static final int RETRANSFORMATION_BATCH_SIZE = 128;
+
   public static int IOCTL_CMD = 0x0b10b1;
 
   public static volatile boolean debugOn = false;
@@ -48,7 +56,9 @@ public class Agent {
     public static native int gettid();
   }
 
-  static AgentBuilder builder(Map<String, String> opts, Instrumentation inst) {
+  static AgentBuilder builder(Map<String, String> opts) {
+    Retransformation retransformation = new Retransformation();
+    MethodGraph.Compiler declaredMethods = new DeclaredMethods();
     AgentBuilder builder =
         new AgentBuilder.Default()
             .with(
@@ -61,18 +71,251 @@ public class Agent {
                 })
             .disableClassFormatChanges()
             .ignore(nameStartsWith("io.opentelemetry.obi"))
+            // Link hierarchy matchers before registration to avoid racing application class
+            // loading on the first match (see #4244).
+            .warmUp(Object.class)
+            .with(RedefinitionStrategy.RETRANSFORMATION)
             .with(
-                AgentBuilder.RedefinitionStrategy
-                    .RETRANSFORMATION) // required for dynamic injection
+                RedefinitionStrategy.BatchAllocator.ForFixedSize.ofSize(
+                    RETRANSFORMATION_BATCH_SIZE))
+            .with(retransformation::discover)
+            .with(RedefinitionStrategy.Listener.BatchReallocator.splitting())
+            .with(retransformation)
+            .with(AgentBuilder.InitializationStrategy.NoOp.INSTANCE)
             .with(
-                AgentBuilder.InitializationStrategy.NoOp.INSTANCE) // required for dynamic injection
-            .with(AgentBuilder.TypeStrategy.Default.REDEFINE) // required for dynamic injection
-        ;
+                (type, byteBuddy, locator, methodNameTransformer, loader, module, domain) -> {
+                  if (!(type instanceof TypeDescription.ForLoadedType)) {
+                    retransformation.recordLoad(loader, type.getName());
+                    return byteBuddy.redefine(type, locator);
+                  }
+
+                  // Advice only changes declared method bodies. Decoration also preserves
+                  // the original class modifiers, including those of anonymous classes.
+                  return byteBuddy
+                      .with(declaredMethods)
+                      .ignore(isDefaultFinalizer())
+                      .decorate(
+                          retransformationType(type, locator, loader, retransformation), locator);
+                });
     if (optEnabled(opts, "debugBB")) {
       builder = builder.with(AgentBuilder.Listener.StreamWriting.toSystemOut());
     }
 
-    return builder;
+    return builder
+        .type(ClassLoaderInst.type())
+        .transform(ClassLoaderInst.transformer())
+        .type(SSLSocketInst.type())
+        .transform(SSLSocketInst.transformer())
+        .type(SSLSocketStreamInst.inputStreamType())
+        .transform(SSLSocketStreamInst.inputStreamTransformer())
+        .type(SSLSocketStreamInst.outputStreamType())
+        .transform(SSLSocketStreamInst.outputStreamTransformer())
+        .type(SSLEngineInst.type())
+        .transform(SSLEngineInst.transformer())
+        .type(SocketChannelInst.type())
+        .transform(SocketChannelInst.transformer())
+        .type(NettySSLHandlerInst.type())
+        .transform(NettySSLHandlerInst.transformer())
+        .type(JavaExecutorInst.type())
+        .transform(JavaExecutorInst.transformer())
+        .type(JdkHttpClientInst.type())
+        .transform(JdkHttpClientInst.transformer(optEnabled(opts, "httpHeaders")))
+        .type(ApacheHttpClientInst.type())
+        .transform(ApacheHttpClientInst.transformer(optEnabled(opts, "httpHeaders")))
+        .type(CallableInst.type())
+        .transform(CallableInst.transformer())
+        .type(RunnableInst.type())
+        .transform(RunnableInst.transformer())
+        .type(JavaForkJoinTaskInst.type())
+        .transform(JavaForkJoinTaskInst.transformer())
+        .type(VirtualThreadInst.type())
+        .transform(VirtualThreadInst.transformer());
+  }
+
+  // Decoration ignores synthetic methods by default and ForDeclaredMethods omits bridges.
+  // Either can be the only implementation of a task's run() or call().
+  private static final class DeclaredMethods extends MethodGraph.Compiler.AbstractBase {
+    @Override
+    public MethodGraph.Linked compile(TypeDefinition type, TypeDescription viewPoint) {
+      return new MethodGraph.Linked.Delegation(
+          MethodGraph.Simple.of(type.getDeclaredMethods().filter(isVirtual())),
+          MethodGraph.Empty.INSTANCE,
+          Collections.emptyMap());
+    }
+  }
+
+  // Reflecting on signatures during transformation recursively loads other targets without
+  // advice. Read the JVM's bytes lazily, reusing the already loaded hierarchy since custom
+  // loaders need not expose class files for their supertypes.
+  private static TypeDescription retransformationType(
+      TypeDescription type,
+      ClassFileLocator locator,
+      ClassLoader loader,
+      Retransformation retransformation) {
+    TypePool.CacheProvider cache =
+        new TypePool.CacheProvider.Simple() {
+          @Override
+          public TypePool.Resolution register(String name, TypePool.Resolution result) {
+            // Fall back only when advice needs a loader-private signature type, e.g. a
+            // custom Future. A cached miss would also break subsequent advice lookups.
+            if (!result.isResolved()) {
+              result = retransformation.resolveSignature(name, loader);
+            }
+            return super.register(name, result);
+          }
+        };
+
+    if (type.getSuperClass() != null) {
+      TypeDescription parent = type.getSuperClass().asErasure();
+      cache.register(parent.getName(), new TypePool.Resolution.Simple(parent));
+    }
+    for (TypeDescription iface : type.getInterfaces().asErasures()) {
+      cache.register(iface.getName(), new TypePool.Resolution.Simple(iface));
+    }
+
+    return new TypePool.Default.WithLazyResolution(cache, locator, TypePool.Default.ReaderMode.FAST)
+        .describe(type.getName())
+        .resolve();
+  }
+
+  // Only the installing thread drives discovery. Application threads can report types
+  // that the new transformer has already matched while a snapshot is being processed.
+  private static final class Discovery implements Iterator<Iterable<Class<?>>> {
+    // A definition can pass the load hook before registration and finish after the first
+    // snapshot. Check once more without waiting for all application class loading to stop.
+    private static final int SNAPSHOT_COUNT = 2;
+
+    private final Thread owner = Thread.currentThread();
+    private final Instrumentation instrumentation;
+    private final Map<ClassLoader, Set<String>> loadTimeMatches = new IdentityHashMap<>();
+    private final Set<Class<?>> seen = new HashSet<>();
+    private List<Class<?>> pending = new ArrayList<>();
+    private int remainingSnapshots = SNAPSHOT_COUNT;
+
+    Discovery(Instrumentation instrumentation) {
+      this.instrumentation = instrumentation;
+    }
+
+    synchronized void recordLoad(ClassLoader loader, String name) {
+      loadTimeMatches.computeIfAbsent(loader, ignored -> new HashSet<>()).add(name);
+    }
+
+    private synchronized boolean alreadyMatched(Class<?> type) {
+      if (loadTimeMatches.isEmpty()) {
+        return false;
+      }
+      Set<String> names = loadTimeMatches.get(type.getClassLoader());
+      return names != null && names.contains(type.getName());
+    }
+
+    @Override
+    public boolean hasNext() {
+      return remainingSnapshots > 0 || !pending.isEmpty();
+    }
+
+    @Override
+    public Iterable<Class<?>> next() {
+      if (!hasNext()) {
+        throw new NoSuchElementException();
+      }
+      if (pending.isEmpty()) {
+        remainingSnapshots--;
+        for (Class<?> type : instrumentation.getAllLoadedClasses()) {
+          enqueue(type);
+        }
+      }
+      List<Class<?>> group = pending;
+      pending = new ArrayList<>();
+      return group;
+    }
+
+    private boolean enqueue(Class<?> type) {
+      if (type == null || !seen.add(type) || alreadyMatched(type)) {
+        return false;
+      }
+      pending.add(type);
+      return true;
+    }
+
+    // The fallback can also load the class or interface that declares an inherited run().
+    void collectHierarchy(Class<?> type) {
+      if (!enqueue(type)) {
+        return;
+      }
+      collectHierarchy(type.getSuperclass());
+      for (Class<?> iface : type.getInterfaces()) {
+        collectHierarchy(iface);
+      }
+    }
+  }
+
+  private static final class Retransformation extends RedefinitionStrategy.Listener.Adapter {
+    private final long start = System.nanoTime();
+    private volatile Discovery discovery;
+    private int selected;
+    private int rejectedBatches;
+    private int skipped;
+
+    Iterable<Iterable<Class<?>>> discover(Instrumentation instrumentation) {
+      Discovery groups = new Discovery(instrumentation);
+      discovery = groups;
+      return () -> groups;
+    }
+
+    void recordLoad(ClassLoader loader, String name) {
+      Discovery active = discovery;
+      if (active != null) {
+        active.recordLoad(loader, name);
+      }
+    }
+
+    TypePool.Resolution resolveSignature(String name, ClassLoader loader) {
+      try {
+        Class<?> type = Class.forName(name, false, loader);
+        Discovery active = discovery;
+        if (active != null && Thread.currentThread() == active.owner) {
+          active.collectHierarchy(type);
+        }
+        return new TypePool.Resolution.Simple(TypeDescription.ForLoadedType.of(type));
+      } catch (ClassNotFoundException | LinkageError ignored) {
+        return new TypePool.Resolution.Illegal(name);
+      }
+    }
+
+    @Override
+    public void onComplete(
+        int batches, List<Class<?>> types, Map<List<Class<?>>, Throwable> failures) {
+      boolean complete = !discovery.hasNext();
+      if (complete) {
+        discovery = null;
+      }
+
+      if (!debugOn) {
+        return;
+      }
+
+      selected += types.size();
+      rejectedBatches += failures.size();
+      for (List<Class<?>> batch : failures.keySet()) {
+        if (batch.size() == 1) {
+          skipped++;
+        }
+      }
+      if (!complete) {
+        return;
+      }
+      System.err.println(
+          "Retransformation: selected="
+              + selected
+              + ", batches="
+              + batches
+              + ", rejectedBatches="
+              + rejectedBatches
+              + ", rejectedClasses="
+              + skipped
+              + ", elapsedMs="
+              + TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
+    }
   }
 
   // OBI reads this property from JVMs that already have an agent attached, to tell whether the
@@ -153,36 +396,7 @@ public class Agent {
       return;
     }
 
-    builder(opts, inst)
-        .type(ClassLoaderInst.type())
-        .transform(ClassLoaderInst.transformer())
-        .type(SSLSocketInst.type())
-        .transform(SSLSocketInst.transformer())
-        .type(SSLSocketStreamInst.inputStreamType())
-        .transform(SSLSocketStreamInst.inputStreamTransformer())
-        .type(SSLSocketStreamInst.outputStreamType())
-        .transform(SSLSocketStreamInst.outputStreamTransformer())
-        .type(SSLEngineInst.type())
-        .transform(SSLEngineInst.transformer())
-        .type(SocketChannelInst.type())
-        .transform(SocketChannelInst.transformer())
-        .type(NettySSLHandlerInst.type())
-        .transform(NettySSLHandlerInst.transformer())
-        .type(JavaExecutorInst.type())
-        .transform(JavaExecutorInst.transformer())
-        .type(JdkHttpClientInst.type())
-        .transform(JdkHttpClientInst.transformer(optEnabled(opts, "httpHeaders")))
-        .type(ApacheHttpClientInst.type())
-        .transform(ApacheHttpClientInst.transformer(optEnabled(opts, "httpHeaders")))
-        .type(CallableInst.type())
-        .transform(CallableInst.transformer())
-        .type(RunnableInst.type())
-        .transform(RunnableInst.transformer())
-        .type(JavaForkJoinTaskInst.type())
-        .transform(JavaForkJoinTaskInst.transformer())
-        .type(VirtualThreadInst.type())
-        .transform(VirtualThreadInst.transformer())
-        .installOn(inst);
+    builder(opts).installOn(inst);
 
     if (optEnabled(opts, "runtimeMetrics")) {
       try {
@@ -201,45 +415,6 @@ public class Agent {
   // Needed for Dynamic Agent Injection
   public static void agentmain(String args, Instrumentation inst) {
     premain(args, inst);
-    retransformLoadedClasses(inst);
-  }
-
-  // Package-private for testing. Retransforms already-loaded classes that match the agent's
-  // instrumentation targets. This is required for dynamic injection because some classes are
-  // loaded before ByteBuddy's transformer is installed.
-  static void retransformLoadedClasses(Instrumentation inst) {
-    for (Class<?> clazz : inst.getAllLoadedClasses()) {
-      // Skip lambda classes — on Java 8 retransforming them corrupts their constant pool
-      // linkage due to JDK-8145964, causing NoClassDefFoundError.
-      if (clazz.getName().contains("$$Lambda$")) {
-        continue;
-      }
-      if (ClassLoaderInst.matches(clazz)
-          || SSLSocketInst.matches(clazz)
-          || SSLSocketStreamInst.matchesInputStream(clazz)
-          || SSLSocketStreamInst.matchesOutputStream(clazz)
-          || SSLEngineInst.matches(clazz)
-          || SocketChannelInst.matches(clazz)
-          || JavaExecutorInst.matches(clazz)
-          || JdkHttpClientInst.matches(clazz)
-          || ApacheHttpClientInst.matches(clazz)
-          || CallableInst.matches(clazz)
-          || RunnableInst.matches(clazz)
-          || JavaForkJoinTaskInst.matches(clazz)
-          || NettySSLHandlerInst.matches(clazz)
-          || VirtualThreadInst.matches(clazz)) {
-        if (Agent.debugOn) {
-          System.err.println("Retransforming " + clazz);
-        }
-        try {
-          inst.retransformClasses(clazz);
-        } catch (Throwable t) { // Failure can be normal if we've retransformed this class before
-          if (Agent.debugOn) {
-            System.err.println("Error " + t.getMessage());
-          }
-        }
-      }
-    }
   }
 
   // Just a test method functionality, not used in the Agent

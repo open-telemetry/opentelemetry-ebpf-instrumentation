@@ -15,6 +15,7 @@ import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.Future;
 import net.bytebuddy.agent.builder.AgentBuilder;
 import net.bytebuddy.asm.Advice;
+import net.bytebuddy.description.method.MethodDescription;
 import net.bytebuddy.description.type.TypeDescription;
 import net.bytebuddy.matcher.ElementMatcher;
 import net.bytebuddy.matcher.ElementMatchers;
@@ -24,11 +25,13 @@ public class JavaExecutorInst {
     return ElementMatchers.isSubTypeOf(Executor.class);
   }
 
-  public static boolean matches(Class<?> clazz) {
-    return Executor.class.isAssignableFrom(clazz);
-  }
-
   public static AgentBuilder.Transformer transformer() {
+    // An executor's loader may see a Future but not its superclass. A failed hierarchy
+    // lookup should skip only the method that needs it.
+    ElementMatcher<MethodDescription> returnsFuture =
+        ElementMatchers.failSafe(
+            ElementMatchers.returns(
+                ElementMatchers.hasSuperType(ElementMatchers.is(Future.class))));
     return (builder, type, classLoader, module, protectionDomain) ->
         builder
             .visit(
@@ -59,39 +62,15 @@ public class JavaExecutorInst {
             .visit(
                 Advice.to(SetSubmitRunnableStateAdvice.class)
                     .on(
-                        ElementMatchers.named("submit")
+                        ElementMatchers.namedOneOf("submit", "schedule")
                             .and(ElementMatchers.takesArgument(0, Runnable.class))
-                            .and(
-                                ElementMatchers.returns(
-                                    ElementMatchers.hasSuperType(
-                                        ElementMatchers.is(Future.class))))))
-            .visit(
-                Advice.to(SetSubmitRunnableStateAdvice.class)
-                    .on(
-                        ElementMatchers.named("schedule")
-                            .and(ElementMatchers.takesArgument(0, Runnable.class))
-                            .and(
-                                ElementMatchers.returns(
-                                    ElementMatchers.hasSuperType(
-                                        ElementMatchers.is(Future.class))))))
+                            .and(returnsFuture)))
             .visit(
                 Advice.to(SetCallableStateAdvice.class)
                     .on(
-                        ElementMatchers.named("submit")
+                        ElementMatchers.namedOneOf("submit", "schedule")
                             .and(ElementMatchers.takesArgument(0, Callable.class))
-                            .and(
-                                ElementMatchers.returns(
-                                    ElementMatchers.hasSuperType(
-                                        ElementMatchers.is(Future.class))))))
-            .visit(
-                Advice.to(SetCallableStateAdvice.class)
-                    .on(
-                        ElementMatchers.named("schedule")
-                            .and(ElementMatchers.takesArgument(0, Callable.class))
-                            .and(
-                                ElementMatchers.returns(
-                                    ElementMatchers.hasSuperType(
-                                        ElementMatchers.is(Future.class))))))
+                            .and(returnsFuture)))
             .visit(
                 Advice.to(SetCallableStateForCallableCollectionAdvice.class)
                     .on(
