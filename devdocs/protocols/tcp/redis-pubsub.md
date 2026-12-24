@@ -1,13 +1,13 @@
 # Redis Pub/Sub
 
-OBI traces `github.com/redis/go-redis/v9.(*PubSub).ReceiveMessage` for ordinary
-and pattern subscriptions over RESP2 and RESP3. `PUBLISH`, `SUBSCRIBE`, and
+OBI traces go-redis/v9 `PubSub.ReceiveMessage`, `Receive`, and `ReceiveTimeout`
+for ordinary and pattern subscriptions over RESP2 and RESP3. `PUBLISH`, `SUBSCRIBE`, and
 `PSUBSCRIBE` remain separate Redis command spans.
 
 ## Application receives
 
-Each successful `ReceiveMessage` call produces a `CLIENT` span covering the
-call's entry through its return, following the OpenTelemetry
+Each receive call that returns a message produces a `CLIENT` span covering
+the outermost receive call's entry through its return, following the OpenTelemetry
 [receive conventions][messaging]. Socket reads alone do not establish when
 the application receives a message.
 
@@ -27,9 +27,10 @@ supplied the message.
 
 ## Limitations
 
-- `Receive`, `ReceiveTimeout`, `Channel`, and `ChannelWithSubscriptions` are not
-  instrumented. In particular, `Channel` prefetch does not produce receive spans.
-- Failed calls do not produce spans.
+- `Channel` and `ChannelWithSubscriptions` are not instrumented. Channel
+  prefetch does not produce receive spans.
+- Nested receive calls produce one span. Acknowledgements, pongs, failed calls,
+  and timeouts do not produce message spans.
 - Empty channel names and payloads are supported. Channel names longer than
   256 bytes or containing invalid UTF-8 are not exported.
 
