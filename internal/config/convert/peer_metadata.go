@@ -41,6 +41,10 @@ func applyV2PeerMetadata(cfg *obi.Config, enrich *schema.Enrich, complete bool) 
 		},
 		Mode:    peer.Mode(src.Mode),
 		Central: peer.MetadataCentralConfig{Address: src.Central.Address},
+		InBand: peer.MetadataInBandConfig{
+			Enabled:  src.InBand.Enabled,
+			Interval: src.InBand.Interval.TimeDuration(),
+		},
 	}
 
 	if !complete {
@@ -80,5 +84,9 @@ func peerMetadataEnrichment(cfg peer.MetadataConfig) schema.PeerMetadataEnricher
 			ServerName: cfg.TLS.ServerName,
 		},
 		Central: schema.PeerMetadataCentral{Address: cfg.Central.Address},
+		InBand: schema.PeerMetadataInBand{
+			Enabled:  cfg.InBand.Enabled,
+			Interval: schema.Duration(cfg.InBand.Interval),
+		},
 	}
 }

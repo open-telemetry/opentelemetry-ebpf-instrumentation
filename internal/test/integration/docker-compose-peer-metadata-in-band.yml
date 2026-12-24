@@ -1,0 +1,141 @@
+# Two simulated nodes on one Docker host.
+#
+# A "node" is one container (node-a, node-b) plus the containers that join its
+# namespaces with network_mode and pid: its client and its OBI agent.
+services:
+  # Node A: service-a listens on 8080. The node's network namespace also holds
+  # client-a and obi-a. The published port 18081 is client-a's control endpoint:
+  # GET /call/<path> makes it call node-b:8080/<path>.
+  node-a:
+    build:
+      context: ../../..
+      dockerfile: internal/test/integration/components/peermetadata/Dockerfile
+    image: hatest-peer-metadata-workload
+    command: [server, "8080"]
+    environment:
+      OTEL_SERVICE_NAME: service-a
+      OTEL_RESOURCE_ATTRIBUTES: service.namespace=ns-a
+    ports:
+      - "18081:8081"
+
+  # Client on node A. It calls service-b when the test hits its control endpoint.
+  client-a:
+    image: hatest-peer-metadata-workload
+    command: [client, node-b]
+    # Each node has its own network namespace and IP address on the
+    # Compose bridge. client-a calls node-b:8080 over real TCP, so OBI on node B
+    # sees node A's IP address as the peer, as it would between two hosts.
+    network_mode: service:node-a
+    # each agent only sees the processes of its own PID namespace,
+    # so it only discovers and instruments the workloads of its node.
+    pid: service:node-a
+    environment:
+      OTEL_SERVICE_NAME: client-a
+      OTEL_RESOURCE_ATTRIBUTES: service.namespace=ns-a
+    depends_on:
+      - node-a
+      - node-b
+
+  # Agent on node A. It sees client-a call node-b and sends in-band messages to
+  # node-b:8080 with client-a's identity.
+  obi-a:
+    build:
+      context: ../../..
+      dockerfile: internal/test/integration/components/obi/Dockerfile
+    image: hatest-obi-peer-metadata-in-band
+    command: ["--config=/configs/obi-config-peer-metadata-in-band-a-v2.yml"]
+    privileged: true
+    network_mode: service:node-a
+    pid: service:node-a
+    environment:
+      # OBI has no setting to turn off its Docker decorator: it runs when the
+      # Docker API answers. A missing socket keeps it off.
+      DOCKER_HOST: unix:///nonexistent/docker.sock
+      GOCOVERDIR: /coverage
+      OTEL_EBPF_BPF_WAKEUP_LEN: "1"
+    volumes:
+      - ./configs:/configs:ro
+      - ./system/sys/kernel/security:/sys/kernel/security
+      - ../../../testoutput:/coverage
+      - ../../../testoutput/run-peer-metadata-in-band-a:/var/run/obi
+    depends_on:
+      - client-a
+      - otelcol
+      - jaeger
+
+  # Node B: mirrors node A, with host port 28081.
+  node-b:
+    image: hatest-peer-metadata-workload
+    command: [server, "8080"]
+    environment:
+      OTEL_SERVICE_NAME: service-b
+      OTEL_RESOURCE_ATTRIBUTES: service.namespace=ns-b
+    ports:
+      - "28081:8081"
+    depends_on:
+      - node-a
+
+  # Client on node B. It calls service-a when the test hits its control endpoint.
+  client-b:
+    image: hatest-peer-metadata-workload
+    command: [client, node-a]
+    network_mode: service:node-b
+    pid: service:node-b
+    environment:
+      OTEL_SERVICE_NAME: client-b
+      OTEL_RESOURCE_ATTRIBUTES: service.namespace=ns-b
+    depends_on:
+      - node-a
+      - node-b
+
+  # Agent on node B. It receives obi-a's in-band messages and names client-a
+  # as the caller of service-b. It also sends client-b's identity to node A.
+  obi-b:
+    image: hatest-obi-peer-metadata-in-band
+    command: ["--config=/configs/obi-config-peer-metadata-in-band-b-v2.yml"]
+    privileged: true
+    network_mode: service:node-b
+    pid: service:node-b
+    environment:
+      # OBI has no setting to turn off its Docker decorator: it runs when the
+      # Docker API answers. A missing socket keeps it off.
+      DOCKER_HOST: unix:///nonexistent/docker.sock
+      GOCOVERDIR: /coverage
+      OTEL_EBPF_BPF_WAKEUP_LEN: "1"
+    volumes:
+      - ./configs:/configs:ro
+      - ./system/sys/kernel/security:/sys/kernel/security
+      - ../../../testoutput:/coverage
+      - ../../../testoutput/run-peer-metadata-in-band-b:/var/run/obi
+    depends_on:
+      - obi-a
+      - client-b
+      - otelcol
+      - jaeger
+
+  # Both agents push metrics here over OTLP, so Prometheus has the service graph
+  # edges reported on both nodes.
+  otelcol:
+    image: otel/opentelemetry-collector-contrib:0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0
+    command: ["--config=/etc/otelcol-config/otelcol-config.yml"]
+    volumes:
+      - ./configs/:/etc/otelcol-config:ro
+    depends_on:
+      - prometheus
+      - jaeger
+
+  prometheus:
+    image: quay.io/prometheus/prometheus:v3.17.0@sha256:6f3b8b7ead4fb2d146b89503b5d244ee51dfa58316badee0fabbbca78c141438
+    command:
+      - --config.file=/etc/prometheus/prometheus-config.yml
+      - --web.enable-lifecycle
+      - --web.route-prefix=/
+    volumes:
+      - ./configs/:/etc/prometheus:ro
+    ports:
+      - "9090:9090"
+
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e
+    ports:
+      - "16686:16686"

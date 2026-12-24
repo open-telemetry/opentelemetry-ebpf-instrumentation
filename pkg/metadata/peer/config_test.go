@@ -94,3 +94,24 @@ func TestCentralModeValidation(t *testing.T) {
 	cfg.Mode = ModePeer
 	require.ErrorContains(t, cfg.Validate(), "requires cert_file and key_file")
 }
+
+func TestInBandValidation(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Enabled = true
+	require.NoError(t, yaml.Unmarshal([]byte("in_band: {enabled: true}"), &cfg))
+	require.Equal(t, 30*time.Second, cfg.InBand.Interval, "unspecified fields keep their defaults")
+	require.NoError(t, cfg.Validate())
+
+	cfg.InBand.Interval = cfg.CallerTTL
+	require.ErrorContains(t, cfg.Validate(), "in_band.interval must be lower than caller_ttl")
+	cfg.InBand.Enabled = false
+	require.NoError(t, cfg.Validate(), "the interval only matters when in-band messages are enabled")
+
+	cfg.InBand.Interval = 999 * time.Microsecond
+	var validationErrors validator.ValidationErrors
+	require.ErrorAs(t, cfg.Validate(), &validationErrors)
+
+	cfg = (MetadataConfig{Enabled: true, InBand: MetadataInBandConfig{Enabled: true}}).WithDefaults()
+	require.Equal(t, 30*time.Second, cfg.InBand.Interval)
+	require.NoError(t, cfg.Validate())
+}
