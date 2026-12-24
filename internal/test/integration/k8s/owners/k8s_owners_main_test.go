@@ -20,11 +20,7 @@ import (
 	"go.opentelemetry.io/obi/internal/test/tools"
 )
 
-const (
-	testTimeout = 3 * time.Minute
-
-	jaegerQueryURL = "http://localhost:36686/api/traces"
-)
+const testTimeout = 3 * time.Minute
 
 var cluster *kube.Kind
 
@@ -55,12 +51,12 @@ func TestMain(m *testing.M) {
 		// teardown (enforcing)
 		kube.WeaverValidation(kube.WeaverRequireSpans()),
 		kube.Deploy(testpath.Manifests+"/03-otelcol-weaver.yml"),
-		kube.Deploy(testpath.Manifests+"/04-jaeger.yml"),
+		kube.Deploy(testpath.Manifests+"/04-jaeger.yml", kube.JaegerPort),
 		kube.Deploy(testpath.Manifests+"/08-weaver.yml"),
-		kube.DeployAfterWeaverReady(testpath.Manifests+"/05-uninstrumented-statefulset.yml"),
-		kube.DeployAfterWeaverReady(testpath.Manifests+"/05-uninstrumented-daemonset.yml"),
-		kube.DeployAfterWeaverReady(testpath.Manifests+"/05-uninstrumented-job.yml"),
-		kube.DeployAfterWeaverReady(testpath.Manifests+"/05-uninstrumented-cronjob.yml"),
+		kube.DeployAfterWeaverReady(testpath.Manifests+"/05-uninstrumented-statefulset.yml", 8080),
+		kube.DeployAfterWeaverReady(testpath.Manifests+"/05-uninstrumented-daemonset.yml", 8081),
+		kube.DeployAfterWeaverReady(testpath.Manifests+"/05-uninstrumented-job.yml", 8082),
+		kube.DeployAfterWeaverReady(testpath.Manifests+"/05-uninstrumented-cronjob.yml", 8083),
 		kube.DeployAfterWeaverReady(testpath.Manifests+"/06-obi-daemonset.yml"),
 	)
 

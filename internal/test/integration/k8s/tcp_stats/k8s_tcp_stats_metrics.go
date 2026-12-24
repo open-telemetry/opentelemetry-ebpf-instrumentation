@@ -19,13 +19,12 @@ import (
 )
 
 const (
-	testTimeout        = 5 * time.Minute
-	prometheusHostPort = "localhost:39090"
-	pingerPodName      = "internal-pinger-tcp-stats"
-	failPingerPodName  = "internal-pinger-tcp-stats-fail"
-	hostNetPingerName  = "hostnet-pinger"     // 05-hostnetwork-pinger.yml
-	hostNetPodPinger   = "hostnet-pod-pinger" // 05-hostnetwork-pod-pinger.yml
-	closedPort         = "19999"
+	testTimeout       = 5 * time.Minute
+	pingerPodName     = "internal-pinger-tcp-stats"
+	failPingerPodName = "internal-pinger-tcp-stats-fail"
+	hostNetPingerName = "hostnet-pinger"     // 05-hostnetwork-pinger.yml
+	hostNetPodPinger  = "hostnet-pod-pinger" // 05-hostnetwork-pod-pinger.yml
+	closedPort        = "19999"
 
 	// A cardinality-exploded metric makes each Prometheus query cost hundreds of
 	// milliseconds, so a sub-second poll only piles up in-flight requests.
@@ -73,7 +72,7 @@ func FeatureTCPStats() features.Feature {
 }
 
 func testTCPStatsEmitted(ctx context.Context, t *testing.T, _ *envconf.Config) context.Context {
-	pq := promtest.Client{HostPort: prometheusHostPort}
+	pq := kube.PrometheusFromContext(ctx)
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
 		results, err := pq.Query("obi_stat_tcp_io_bytes_total")
 		assert.NoError(ct, err)
@@ -83,7 +82,7 @@ func testTCPStatsEmitted(ctx context.Context, t *testing.T, _ *envconf.Config) c
 }
 
 func testTCPStatsIODecoration(ctx context.Context, t *testing.T, _ *envconf.Config) context.Context {
-	pq := promtest.Client{HostPort: prometheusHostPort}
+	pq := kube.PrometheusFromContext(ctx)
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
 		results, err := pq.Query(pingerFlow("obi_stat_tcp_io_bytes_total"))
 		assert.NoError(ct, err)
@@ -100,7 +99,7 @@ func testTCPStatsIODecoration(ctx context.Context, t *testing.T, _ *envconf.Conf
 }
 
 func testTCPStatsRTT(ctx context.Context, t *testing.T, _ *envconf.Config) context.Context {
-	pq := promtest.Client{HostPort: prometheusHostPort}
+	pq := kube.PrometheusFromContext(ctx)
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
 		counts, err := pq.Query(pingerFlow("obi_stat_tcp_rtt_seconds_count") + " > 0")
 		assert.NoError(ct, err)
@@ -122,7 +121,7 @@ func testTCPStatsRTT(ctx context.Context, t *testing.T, _ *envconf.Config) conte
 // dials. That connection is refused over loopback, whose addresses carry no
 // kubernetes metadata, so port and handshake role are what identify the series.
 func testTCPStatsFailedConnections(ctx context.Context, t *testing.T, _ *envconf.Config) context.Context {
-	pq := promtest.Client{HostPort: prometheusHostPort}
+	pq := kube.PrometheusFromContext(ctx)
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
 		results, err := pq.Query(`obi_stat_tcp_failed_connections_total{` +
 			`dst_port="` + closedPort + `",` +
@@ -139,7 +138,7 @@ func testTCPStatsFailedConnections(ctx context.Context, t *testing.T, _ *envconf
 // testserver connections, decorated like the other pinger flows, and the
 // server side, whose source is the testserver pod accepting them.
 func testTCPStatsSuccessfulConnections(ctx context.Context, t *testing.T, _ *envconf.Config) context.Context {
-	pq := promtest.Client{HostPort: prometheusHostPort}
+	pq := kube.PrometheusFromContext(ctx)
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
 		clientResults, err := pq.Query(pingerFlow("obi_stat_tcp_successful_connections_total") + ` > 0`)
 		assert.NoError(ct, err)
@@ -164,7 +163,7 @@ func testTCPStatsSuccessfulConnections(ctx context.Context, t *testing.T, _ *env
 // testTCPStatsHostNetworkPod checks a client that shares the node's IP: by IP alone, its
 // sockets are labeled as the node.
 func testTCPStatsHostNetworkPod(ctx context.Context, t *testing.T, _ *envconf.Config) context.Context {
-	pq := promtest.Client{HostPort: prometheusHostPort}
+	pq := kube.PrometheusFromContext(ctx)
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
 		results, err := pq.Query(`obi_stat_tcp_io_bytes_total{` +
 			`k8s_cluster_name="my-kube",` +
@@ -189,7 +188,7 @@ func testTCPStatsHostNetworkPod(ctx context.Context, t *testing.T, _ *envconf.Co
 // testTCPStatsOBIOwnTraffic checks OBI itself, a hostNetwork DaemonSet pod: its export
 // connections to the collector carry its DaemonSet, not the node.
 func testTCPStatsOBIOwnTraffic(ctx context.Context, t *testing.T, _ *envconf.Config) context.Context {
-	pq := promtest.Client{HostPort: prometheusHostPort}
+	pq := kube.PrometheusFromContext(ctx)
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
 		results, err := pq.Query(`obi_stat_tcp_io_bytes_total{` +
 			`k8s_cluster_name="my-kube",` +
@@ -206,7 +205,7 @@ func testTCPStatsOBIOwnTraffic(ctx context.Context, t *testing.T, _ *envconf.Con
 // testTCPStatsHostNetworkPodGatewaySource checks a hostNetwork pod dialing a pod on its own
 // node: its source address is the CNI gateway's, which no object has.
 func testTCPStatsHostNetworkPodGatewaySource(ctx context.Context, t *testing.T, _ *envconf.Config) context.Context {
-	pq := promtest.Client{HostPort: prometheusHostPort}
+	pq := kube.PrometheusFromContext(ctx)
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
 		results, err := pq.Query(`obi_stat_tcp_io_bytes_total{` +
 			`k8s_cluster_name="my-kube",` +

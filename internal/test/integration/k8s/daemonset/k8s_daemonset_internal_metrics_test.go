@@ -15,13 +15,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/e2e-framework/pkg/envconf"
 	"sigs.k8s.io/e2e-framework/pkg/features"
-
-	"go.opentelemetry.io/obi/internal/test/integration/components/promtest"
 )
-
-// prometheusHostPort is the host-mapped port of the suite's Prometheus
-// (02-prometheus-otelscrape.yml), which scrapes the otelcol's exporter.
-const prometheusHostPort = "localhost:39090"
 
 const forwardLagServiceName = "forward-lag-test"
 
@@ -34,7 +28,7 @@ func TestInternalMetrics_ForwardLag(t *testing.T) {
 	feat := features.New("OBI exports the kube informer forward-lag internal metric").
 		Assess("obi.kube.cache.forward.lag reaches Prometheus via the otelcol",
 			func(ctx context.Context, t *testing.T, cfg *envconf.Config) context.Context {
-				pq := promtest.Client{HostPort: prometheusHostPort}
+				pq := cluster.Prometheus()
 				require.EventuallyWithT(t, func(ct *assert.CollectT) {
 					results, err := pq.Query("obi_internal_build_info")
 					require.NoError(ct, err)

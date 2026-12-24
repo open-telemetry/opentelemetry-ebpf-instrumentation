@@ -42,7 +42,7 @@ func TestMain(m *testing.M) {
 		kube.LocalImage("httppinger:dev"),
 		kube.Deploy(testpath.Manifests+"/01-volumes.yml"),
 		kube.Deploy(testpath.Manifests+"/01-serviceaccount.yml"),
-		kube.Deploy(testpath.Manifests+"/02-prometheus-otelscrape.yml"),
+		kube.Deploy(testpath.Manifests+"/02-prometheus-otelscrape.yml", kube.PrometheusPort),
 		// weaver-tapped otelcol + in-cluster weaver pod, validated at suite
 		// teardown (enforcing)
 		kube.WeaverValidation(),

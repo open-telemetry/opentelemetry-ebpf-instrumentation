@@ -17,14 +17,9 @@ import (
 
 	"go.opentelemetry.io/obi/internal/test/integration/components/docker"
 	"go.opentelemetry.io/obi/internal/test/integration/components/kube"
-	"go.opentelemetry.io/obi/internal/test/integration/components/promtest"
 	k8s "go.opentelemetry.io/obi/internal/test/integration/k8s/common"
 	"go.opentelemetry.io/obi/internal/test/integration/k8s/common/testpath"
 	"go.opentelemetry.io/obi/internal/test/tools"
-)
-
-const (
-	prometheusHostPort = "localhost:39090"
 )
 
 var cluster *kube.Kind
@@ -54,8 +49,8 @@ func TestMain(m *testing.M) {
 		kube.LocalImage("obi-k8s-cache:dev"),
 		kube.Deploy(testpath.Manifests+"/01-volumes.yml"),
 		kube.Deploy(testpath.Manifests+"/01-serviceaccount.yml"),
-		kube.Deploy(testpath.Manifests+"/02-prometheus-promscrape.yml"),
-		kube.Deploy(testpath.Manifests+"/05-uninstrumented-service.yml"),
+		kube.Deploy(testpath.Manifests+"/02-prometheus-promscrape.yml", kube.PrometheusPort),
+		kube.Deploy(testpath.Manifests+"/05-uninstrumented-service.yml", 8080),
 		kube.Deploy(testpath.Manifests+"/06-obi-external-informer-tls.yml"),
 	)
 
@@ -65,7 +60,7 @@ func TestMain(m *testing.M) {
 // Run it alphabetically first (AA-prefix), with a longer timeout, to wait until all the components are up and
 // traces/metrics are flowing normally
 func TestInformersCacheTLS_MetricsDecoration_AA_WaitForComponents(t *testing.T) {
-	k8s.DoWaitForComponentsAvailable(t)
+	k8s.DoWaitForComponentsAvailable(t, cluster)
 }
 
 func TestInformersCacheTLS_MetricsDecoration_HTTP(t *testing.T) {
@@ -86,7 +81,7 @@ func TestInformersCacheTLS_ConnectedClientsOverTLS(t *testing.T) {
 }
 
 func metricVal(t require.TestingT, promQLQuery string) int {
-	pq := promtest.Client{HostPort: prometheusHostPort}
+	pq := cluster.Prometheus()
 
 	results, err := pq.Query(promQLQuery)
 	require.NoError(t, err)

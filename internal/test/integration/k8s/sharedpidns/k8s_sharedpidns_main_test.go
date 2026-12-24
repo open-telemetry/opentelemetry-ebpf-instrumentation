@@ -22,10 +22,7 @@ import (
 	"go.opentelemetry.io/obi/internal/test/tools"
 )
 
-const (
-	testTimeout    = 3 * time.Minute
-	jaegerQueryURL = "http://localhost:36686/api/traces"
-)
+const testTimeout = 3 * time.Minute
 
 var cluster *kube.Kind
 
@@ -56,12 +53,12 @@ func TestMain(m *testing.M) {
 		// a metrics-only report means the trace path broke.
 		kube.WeaverValidation(kube.WeaverRequireSpans()),
 		kube.Deploy(testpath.Manifests+"/03-otelcol-weaver.yml"),
-		kube.Deploy(testpath.Manifests+"/04-jaeger.yml"),
+		kube.Deploy(testpath.Manifests+"/04-jaeger.yml", kube.JaegerPort),
 		kube.Deploy(testpath.Manifests+"/08-weaver.yml"),
 		// Deploy a normal Deployment (no hostPID)
-		kube.DeployAfterWeaverReady(testpath.Manifests+"/05-uninstrumented-service.yml"),
+		kube.DeployAfterWeaverReady(testpath.Manifests+"/05-uninstrumented-service.yml", 8080),
 		// Deploy a DaemonSet with hostPID=true serving HTTP on port 8082
-		kube.DeployAfterWeaverReady(testpath.Manifests+"/05-hostpid-daemonset.yml"),
+		kube.DeployAfterWeaverReady(testpath.Manifests+"/05-hostpid-daemonset.yml", 8082),
 		// Deploy OBI configured to instrument both
 		kube.DeployAfterWeaverReady(testpath.Manifests+"/06-obi-daemonset-sharedpidns.yml"),
 	)

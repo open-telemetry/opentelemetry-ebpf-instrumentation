@@ -16,16 +16,12 @@ import (
 
 	"go.opentelemetry.io/obi/internal/test/integration/components/docker"
 	"go.opentelemetry.io/obi/internal/test/integration/components/kube"
-	"go.opentelemetry.io/obi/internal/test/integration/components/promtest"
 	k8s "go.opentelemetry.io/obi/internal/test/integration/k8s/common"
 	"go.opentelemetry.io/obi/internal/test/integration/k8s/common/testpath"
 	"go.opentelemetry.io/obi/internal/test/tools"
 )
 
-const (
-	prometheusHostPort = "localhost:39090"
-	testTimeout        = 3 * time.Minute
-)
+const testTimeout = 3 * time.Minute
 
 var cluster *kube.Kind
 
@@ -52,7 +48,7 @@ func TestMain(m *testing.M) {
 		kube.LocalImage("obi:dev"),
 		kube.Deploy(testpath.Manifests+"/01-volumes.yml"),
 		kube.Deploy(testpath.Manifests+"/01-serviceaccount.yml"),
-		kube.Deploy(testpath.Manifests+"/02-prometheus-otelscrape-multi-node.yml"),
+		kube.Deploy(testpath.Manifests+"/02-prometheus-otelscrape-multi-node.yml", kube.PrometheusPort),
 		// weaver-tapped otelcol + in-cluster weaver pod, validated at suite
 		// teardown (enforcing)
 		kube.WeaverValidation(),
@@ -67,7 +63,7 @@ func TestMain(m *testing.M) {
 
 func TestNoSourceAndDestAvailable(t *testing.T) {
 	// Wait for some metrics available at Prometheus
-	pq := promtest.Client{HostPort: prometheusHostPort}
+	pq := cluster.Prometheus()
 	for _, args := range []string{
 		`k8s_dst_name="httppinger"`,
 		`k8s_src_name="httppinger"`,

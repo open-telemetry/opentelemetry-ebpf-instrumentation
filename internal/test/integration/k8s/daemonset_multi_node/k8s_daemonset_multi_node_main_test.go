@@ -18,11 +18,7 @@ import (
 	"go.opentelemetry.io/obi/internal/test/tools"
 )
 
-const (
-	testTimeout = 3 * time.Minute
-
-	jaegerQueryURL = "http://localhost:36686/api/traces"
-)
+const testTimeout = 3 * time.Minute
 
 var cluster *kube.Kind
 
@@ -53,9 +49,9 @@ func TestMain(m *testing.M) {
 		// `otel` zone node), validated at suite teardown (enforcing)
 		kube.WeaverValidation(kube.WeaverRequireSpans()),
 		kube.Deploy(testpath.Manifests+"/03-otelcol-weaver-multi-node.yml"),
-		kube.Deploy(testpath.Manifests+"/04-jaeger-multi-node.yml"),
+		kube.Deploy(testpath.Manifests+"/04-jaeger-multi-node.yml", kube.JaegerPort),
 		kube.Deploy(testpath.Manifests+"/08-weaver-multi-node.yml"),
-		kube.DeployAfterWeaverReady(testpath.Manifests+"/05-uninstrumented-few-services.yml"),
+		kube.DeployAfterWeaverReady(testpath.Manifests+"/05-uninstrumented-few-services.yml", 8080),
 		kube.DeployAfterWeaverReady(testpath.Manifests+"/06-obi-daemonset-multi-node.yml"),
 	)
 

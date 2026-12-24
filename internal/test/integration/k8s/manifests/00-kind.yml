@@ -15,38 +15,46 @@ nodes:
       # OBI semconv registry, mounted read-only into the weaver pod
       - hostPath: ../../../../../schemas/obi
         containerPath: /obi-registry
+    # Let Docker allocate loopback ports. The test harness discovers them after startup.
     extraPortMappings:
       # weaver admin port (POST /stop from the test host); container side is
       # the pod hostPort 4320 (see 08-weaver.yml)
       - containerPort: 4320
-        hostPort: 32320
+        hostPort: -1
+        listenAddress: "127.0.0.1"
       # weavercol telemetry (dropped-export check at teardown); container side
       # is the pod hostPort 8888 (see 08-weaver.yml)
       - containerPort: 8888
-        hostPort: 32888
+        hostPort: -1
+        listenAddress: "127.0.0.1"
       # suite otelcol telemetry (first-hop dropped-export check)
       - containerPort: 8890
-        hostPort: 32889
-      # to avoid having to do port-forwarding from the Go client (a bit cumbersome process),
-      # we just make visible some container ports through host ports
-      # hostPorts need to be in range 30000-32767
-      # containerPort must be the "hostPort" value that needs to be
-      # exposed on each Pod container
+        hostPort: -1
+        listenAddress: "127.0.0.1"
       - containerPort: 8080
-        hostPort: 38080
+        hostPort: -1
+        listenAddress: "127.0.0.1"
       - containerPort: 8081
-        hostPort: 38081
+        hostPort: -1
+        listenAddress: "127.0.0.1"
       - containerPort: 8082
-        hostPort: 38082
+        hostPort: -1
+        listenAddress: "127.0.0.1"
       - containerPort: 8083
-        hostPort: 38083
+        hostPort: -1
+        listenAddress: "127.0.0.1"
       - containerPort: 8999
-        hostPort: 38999
+        hostPort: -1
+        listenAddress: "127.0.0.1"
       - containerPort: 9090
-        hostPort: 39090
+        hostPort: -1
+        listenAddress: "127.0.0.1"
       - containerPort: 16686
-        hostPort: 36686
+        hostPort: -1
+        listenAddress: "127.0.0.1"
       - containerPort: 5051
-        hostPort: 30551
+        hostPort: -1
+        listenAddress: "127.0.0.1"
       - containerPort: 7773
-        hostPort: 7773
+        hostPort: -1
+        listenAddress: "127.0.0.1"
