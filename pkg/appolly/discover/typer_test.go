@@ -76,6 +76,18 @@ func (d dummyCriterion) MetricsConfig() perapp.SvcMetricsConfig {
 	return perapp.SvcMetricsConfig{Features: d.features}
 }
 
+func TestProcessEventsForThirdPartySelector(t *testing.T) {
+	mockProcessEventNamespace(t)
+	cfg := obi.Config{}
+	cfg.ProcessEvents.Enabled = true
+	_, ok := processEventTarget(&typer{cfg: &cfg}, Event[ProcessMatch]{Type: EventCreated, Obj: ProcessMatch{
+		Process:   &services.ProcessInfo{Pid: 42, ExePath: "/bin/worker"},
+		StartTime: 123,
+		Criteria:  []services.Selector{dummyCriterion{}},
+	}})
+	require.True(t, ok)
+}
+
 func TestLoadAllGoFunctionNamesIncludesConditionalGoTracerSymbols(t *testing.T) {
 	ty := typer{cfg: &obi.Config{Routes: &transform.RoutesConfig{}}}
 	ty.loadAllGoFunctionNames()

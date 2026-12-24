@@ -91,6 +91,7 @@ type ProcessMatch struct {
 	Criteria            []services.Selector
 	LogEnricherCriteria []services.Selector
 	Process             *services.ProcessInfo
+	StartTime           uint64
 	SamplerConfig       *services.SamplerConfig
 	// DynamicSelectorPID is the runtime dynamic-selection owner PID. It is set by DynamicMatcher
 	// on direct matches and inherited unchanged by child processes matched via PPid. CriteriaMatcher
@@ -223,7 +224,7 @@ func (m *Matcher) matchCriteria(obj ProcessAttrs, proc *services.ProcessInfo, fi
 		m.Log.Debug("found process", "pid", proc.Pid, "comm", proc.ExePath, "metadata",
 			obj.metadata, "podLabels", obj.podLabels, "criteria", criteria, "logEnricherCriteria", logEnricherCriteria)
 
-		return &ProcessMatch{Criteria: criteria, LogEnricherCriteria: logEnricherCriteria, Process: proc, SamplerConfig: m.samplerConfig}
+		return &ProcessMatch{Criteria: criteria, LogEnricherCriteria: logEnricherCriteria, Process: proc, StartTime: obj.startTime, SamplerConfig: m.samplerConfig}
 	}
 
 	if len(logEnricherCriteria) > 0 {
@@ -283,6 +284,7 @@ func (m *Matcher) filterCreated(obj ProcessAttrs, findingCriteria []services.Sel
 		m.Log.Debug("found process by matching the process parent id", "pid", proc.Pid, "ppid", proc.PPid, "comm", proc.ExePath, "metadata", obj.metadata)
 
 		procMatch.Process = proc
+		procMatch.StartTime = obj.startTime
 
 		m.ProcessHistory[obj.pid] = procMatch
 

@@ -726,6 +726,50 @@ func TestDecorationProcessEvents(t *testing.T) {
 	testutil.ChannelEmpty(t, outputCh, 100*time.Millisecond)
 }
 
+func TestProcEventMetadataDecoratorMultipleSubscriptions(t *testing.T) {
+	for _, reverse := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reverse=%v", reverse), func(t *testing.T) {
+			appDecorator := newProcEventDecoratorHarness(t)
+			auditDecorator := newProcEventDecoratorHarness(t)
+			store := appDecorator.store
+			auditDecorator.decorator.store = store
+			decorators := []*procEventMetadataDecorator{appDecorator.decorator, auditDecorator.decorator}
+			if reverse {
+				decorators[0], decorators[1] = decorators[1], decorators[0]
+			}
+			const pid app.PID = 42
+			store.AddProcess(pid)
+			for _, decorator := range decorators {
+				store.Subscribe(decorator)
+				defer store.Unsubscribe(decorator)
+				event := procEventDecoratorProcessEvent(pid)
+				decorator.tracker.track("container-42", &event)
+			}
+			require.NoError(t, store.On(procEventDecoratorPodEvent("pod-42", pid)))
+			for _, decorator := range decorators {
+				event, ok := decorator.podEvents.TryDequeue()
+				require.True(t, ok, "each decorator must receive Pod notifications")
+				decorator.handlePodEvent(event)
+			}
+			for _, output := range []<-chan exec.ProcessEvent{appDecorator.output, auditDecorator.output} {
+				event := testutil.ReadChannel(t, output, timeout)
+				require.Equal(t, pid, event.File.Pid())
+				require.Equal(t, "pod-42", event.File.ServiceAttrs().Metadata[attr.K8sPodName])
+			}
+			require.NotEqual(t, appDecorator.decorator.ID(), auditDecorator.decorator.ID())
+			id := auditDecorator.decorator.ID()
+			require.Equal(t, id, auditDecorator.decorator.ID())
+
+			store.Unsubscribe(appDecorator.decorator)
+			require.NoError(t, store.On(procEventDecoratorPodEvent("pod-42", pid)))
+			_, ok := appDecorator.decorator.podEvents.TryDequeue()
+			require.False(t, ok)
+			_, ok = auditDecorator.decorator.podEvents.TryDequeue()
+			require.True(t, ok, "unsubscribing one decorator must not affect the other")
+		})
+	}
+}
+
 type procEventDecoratorHarness struct {
 	decorator   *procEventMetadataDecorator
 	store       *kube.Store

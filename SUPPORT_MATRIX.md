@@ -280,6 +280,24 @@ language-runtime metrics for the following environments:
 | Node.js | `nodejs.eventloop.time`, `nodejs.eventloop.utilization`, `nodejs.eventloop.delay.*`, `v8js.gc.duration`, `v8js.memory.heap.*`, `v8js.resource.active` | in-process readings (`perf_hooks`, `v8`) from the injected OBI agent, delivered over a `uv_fs_access` side channel decoded in eBPF | `application_runtime` (traces not required); `nodejs.enabled: false` disables the injection entirely; Node.js `14.10+`, delay and active-resource gauges `16.14+` | Main-thread event loop only; inspector must be reachable; heap spaces and resource types limited to the well-known semconv values; details in [devdocs/runtimes/nodejs.md](devdocs/runtimes/nodejs.md) | Experimental |
 | Python (CPython) | `cpython.gc.collections`, `cpython.gc.collected_objects`, `cpython.gc.uncollectable_objects` | PID-scoped USDT probe or internal GC uretprobe, reading cumulative runtime counters | Non-free-threaded CPython `3.9` through `3.14`; `amd64` supports USDT, recognized internal GC symbols, and validated stripped-ELF derivation; `arm64` requires USDT | Main interpreter only; details in [devdocs/runtimes/python.md](devdocs/runtimes/python.md) | Experimental |
 
+## Process lifecycle events
+
+Process lifecycle events are an opt-in Config v2 feature using the existing `capture.rules` workload matches. Set
+`capture.process_events.enabled: true` to capture `obi.process.exec` and `obi.process.exit` for selected workloads as
+structured OTel logs. Request instrumentation is skipped automatically when only process events and a logs exporter are
+configured; existing request-related exporters and capture settings remain effective. Capture does not depend on
+application traces or metrics and never enforces or blocks operations. Both `enabled` and `include_arguments` default to
+`false`. In Collector receiver mode, configure `process_events` directly under `receivers.obi` and connect it to the
+Collector logs pipeline for processing and export.
+
+The initial implementation targets Linux `5.8+` with BTF on amd64/arm64. Executions before selection are not replayed,
+and root processes that exit before discovery may be missed. Rule exclusions and `min_process_age` apply to root
+selection; descendants inherit selection on subsequent forks. Their individual exclusion rules cannot be guaranteed to
+apply before discovery. Caches and buffers are bounded, so events may be dropped; increasing BPF drop counts produce
+warnings. Command arguments are not captured by default. File and standard-stream events are out of scope. A readable
+tracefs mount is required; nonzero time namespace offsets are not supported. This feature and both events have
+Development status.
+
 ## Context Propagation Frameworks
 
 OBI currently documents the following asynchronous or runtime-specific context propagation support:

@@ -47,6 +47,58 @@ import (
 
 type envMap map[string]string
 
+func TestProcessEventsApplicationPipelineEnablement(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		change   func(*Config)
+		external bool
+		want     bool
+	}{
+		{"process-only", func(*Config) {}, false, false},
+		{"legacy-selection", func(c *Config) { c.ProcessEvents.Enabled = false }, false, true},
+		{"traces", func(c *Config) { c.Traces.TracesEndpoint = "http://localhost:4317" }, false, true},
+		{"trace-printer", func(c *Config) { c.TracePrinter = debug.TracePrinterText }, false, true},
+		{"propagation-disabled", func(c *Config) { c.EBPF.ContextPropagation = config.ContextPropagationDisabled }, false, false},
+		{"propagation-headers", func(c *Config) { c.EBPF.ContextPropagation = config.ContextPropagationHeaders }, false, true},
+		{"propagation-tcp", func(c *Config) { c.EBPF.ContextPropagation = config.ContextPropagationTCP }, false, true},
+		{"propagation-all", func(c *Config) { c.EBPF.ContextPropagation = config.ContextPropagationAll }, false, true},
+		{"otel-app-metrics", func(c *Config) { c.OTELMetrics.MetricsEndpoint = "http://localhost:4317" }, false, true},
+		{"prom-app-metrics", func(c *Config) { c.Prometheus.Port = 8080 }, false, true},
+		{"network-only-metrics", func(c *Config) { c.Prometheus.Port = 8080; c.Metrics.Features = export.FeatureNetwork }, false, false},
+		{"per-service-app-metrics", func(c *Config) {
+			c.Prometheus.Port = 8080
+			c.Metrics.Features = export.FeatureNetwork
+			c.Discovery.Instrument[0].Metrics.Features = export.FeatureApplicationRED
+		}, false, true},
+		{"exceptions", func(c *Config) { c.Exceptions.Enabled = true }, false, true},
+		{"log-enrichment", func(c *Config) { c.EBPF.LogEnricher.Services = []config.LogEnricherServiceConfig{{}} }, false, true},
+		{"external-consumer", func(*Config) {}, true, true},
+		{"no-target", func(c *Config) { c.Discovery.Instrument = nil }, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := DefaultConfig
+			cfg.ProcessEvents.Enabled = true
+			cfg.Discovery.Instrument = services.GlobDefinitionCriteria{{Path: services.NewGlob("/bin/worker")}}
+			cfg.Logs.Protocol = otelcfg.ProtocolDebug
+			tc.change(&cfg)
+			require.Equal(t, tc.want, cfg.ApplicationPipelineEnabled(tc.external))
+		})
+	}
+}
+
+func TestProcessEventsOnlyValidation(t *testing.T) {
+	cfg := DefaultConfig
+	cfg.ProcessEvents.Enabled = true
+	cfg.Discovery.Instrument = services.GlobDefinitionCriteria{{Path: services.NewGlob("/bin/worker")}}
+	cfg.Logs.Protocol = otelcfg.ProtocolDebug
+	require.False(t, cfg.ApplicationPipelineEnabled(false))
+	require.True(t, cfg.Enabled(FeatureAppO11y))
+	require.NoError(t, cfg.ValidateStatic())
+	require.NoError(t, cfg.ValidateStaticForReceiver())
+	cfg.Logs.Protocol = otelcfg.ProtocolUnset
+	require.ErrorContains(t, cfg.ValidateStatic(), "process event capture requires a logger_provider")
+}
+
 func TestJoinMetricsConfigIncludesPerServiceFeatures(t *testing.T) {
 	cfg := Config{
 		Metrics: perapp.GlobalMetricsConfig{
