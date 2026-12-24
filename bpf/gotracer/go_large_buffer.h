@@ -209,8 +209,7 @@ static __always_inline void ship_large_request(void *buf,
         return;
     }
 
-    u32 bytes_to_send = min((u64)len, (u64)(http_max_captured_bytes - captured_bytes));
-    bpf_clamp_umax(bytes_to_send, k_large_buf_per_emit_max);
+    const u32 bytes_to_send = min((u64)len, (u64)(http_max_captured_bytes - captured_bytes));
 
     large_buf->type = k_event_type_tcp_large_buffer;
     large_buf->packet_type = packet_type;
@@ -237,10 +236,13 @@ static __always_inline void ship_large_request(void *buf,
         large_buf->tp = empty;
     }
 
+    const u32 bytes_sent =
+        large_buf_emit_chunks(large_buf, buf, bytes_to_send, k_large_buf_read_user);
+
     if (is_http == k_http_request) {
         go_large_buffer_req_t event = {.event_type = event_type};
         event.tp = large_buf->tp;
-        event.captured_bytes[direction] = bytes_to_send;
+        event.captured_bytes[direction] = bytes_sent;
 
         bpf_map_update_elem(&ongoing_large_buffers, &prev_key, &event, BPF_ANY);
     } else if (prev_event) {
@@ -248,10 +250,8 @@ static __always_inline void ship_large_request(void *buf,
             // Go servers can read the next request's first byte alone, so its start is missed
             prev_event->captured_bytes[!direction] = 0;
         }
-        prev_event->captured_bytes[direction] = captured_bytes + bytes_to_send;
+        prev_event->captured_bytes[direction] = captured_bytes + bytes_sent;
     }
-
-    large_buf_emit_chunks(large_buf, buf, bytes_to_send, k_large_buf_read_user);
 }
 
 static __always_inline bool http_large_buffers_enabled() {

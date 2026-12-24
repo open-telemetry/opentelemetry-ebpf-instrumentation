@@ -65,6 +65,7 @@ typedef struct direction_stats {
 static go_large_buffer_req_t state;
 static bool has_state;
 static bool http2_conn;
+static bool ringbuf_full;
 static direction_stats_t stats[2];
 
 static const char k_request[] = "POST /v1/items HTTP/1.1\r\nHost: test\r\n\r\n";
@@ -93,6 +94,10 @@ static long update(void *map, const void *key, const void *value, unsigned long 
 }
 
 static long output(void *rb, void *data, unsigned long long size, unsigned long long flags) {
+    if (ringbuf_full) {
+        return -1;
+    }
+
     const tcp_large_buffer_t *chunk = data;
     direction_stats_t *s = &stats[chunk->direction];
 
@@ -111,6 +116,7 @@ static void reset(void) {
     memset(body, 'x', sizeof(body));
     has_state = false;
     http2_conn = false;
+    ringbuf_full = false;
     limit = k_limit;
 }
 
@@ -182,6 +188,28 @@ static void unsent_bytes_do_not_count(void) {
     assert(stats[TCP_RECV].bytes == limit);
 }
 
+static void ship_lost(const char *buf, u32 len, u8 direction) {
+    ringbuf_full = true;
+    ship(buf, len, direction);
+    ringbuf_full = false;
+}
+
+static void lost_chunks_do_not_count(void) {
+    reset();
+    ship_lost(k_request, k_request_len, TCP_RECV);
+    for (int i = 0; i < 10; i++) {
+        ship(body, 1000, TCP_RECV);
+    }
+    assert(stats[TCP_RECV].bytes == k_limit);
+
+    ship(k_response, k_response_len, TCP_SEND);
+    ship_lost(body, 1000, TCP_SEND);
+    for (int i = 0; i < 10; i++) {
+        ship(body, 1000, TCP_SEND);
+    }
+    assert(stats[TCP_SEND].bytes == k_limit);
+}
+
 // net/http's background read takes one byte into its own buffer, neither part looks like HTTP
 static void request_with_a_missed_start_has_its_own_total(void) {
     static const char first_byte[MIN_HTTP2_SIZE] = {'P'};
@@ -223,6 +251,7 @@ int main(void) {
     oversized_message_start_is_cut();
     oversized_body_is_cut();
     unsent_bytes_do_not_count();
+    lost_chunks_do_not_count();
     request_with_a_missed_start_has_its_own_total();
     http2_drops_oversized_chunks();
 
