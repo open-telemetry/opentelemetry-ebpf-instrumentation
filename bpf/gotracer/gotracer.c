@@ -27,27 +27,37 @@
 
 enum { k_max_go_executable_identity_requests = 64 };
 
-// Serialized transient TID entry held only during uprobe_register; userspace
+// Serialized transient thread entry held only during uprobe_register; userspace
 // inserts and deletes entries, BPF only looks up and updates in place.
 struct {
     __uint(type, BPF_MAP_TYPE_HASH);
-    __type(key, u32);
-    __type(value, executable_key_t);
+    __type(key, u64);   // current_thread_key()
+    __type(value, u64); // inode address
     __uint(max_entries, k_max_go_executable_identity_requests);
     __uint(map_flags, BPF_F_NO_PREALLOC);
     __uint(pinning, OBI_PIN_INTERNAL);
 } go_executable_identity_requests SEC(".maps");
 
+static __always_inline u64 current_thread_key(void) {
+    const struct task_struct *task = (const struct task_struct *)bpf_get_current_task();
+    const struct pid *pid = BPF_CORE_READ(task, thread_pid);
+    const u32 level = BPF_CORE_READ(pid, level);
+
+    struct upid upid = {};
+    bpf_probe_read_kernel(&upid, sizeof(upid), &pid->numbers[level]);
+
+    return ((u64)BPF_CORE_READ(upid.ns, ns.inum) << 32) | (u32)upid.nr;
+}
+
 SEC("kprobe/uprobe_register")
 int GUARDED_PROG(obi_capture_go_executable_identity, struct pt_regs *, ctx) {
-    const u32 tid = (u32)bpf_get_current_pid_tgid();
-    executable_key_t *identity = bpf_map_lookup_elem(&go_executable_identity_requests, &tid);
+    const u64 thread = current_thread_key();
+    u64 *identity = bpf_map_lookup_elem(&go_executable_identity_requests, &thread);
     if (!identity) {
         return 0;
     }
 
-    struct inode *inode = (struct inode *)PT_REGS_PARM1_CORE(ctx);
-    executable_key_from_inode(inode, identity);
+    *identity = (u64)PT_REGS_PARM1_CORE(ctx);
     return 0;
 }
 

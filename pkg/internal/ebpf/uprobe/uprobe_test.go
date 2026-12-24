@@ -198,6 +198,12 @@ func TestMultiOptionsReplicateRefCtrOffset(t *testing.T) {
 	assert.Equal(t, uint32(42), opts.PID)
 }
 
+func TestMultiOptionsReplicateCookie(t *testing.T) {
+	opts := multiOptions(Options{Addresses: []uint64{1, 2}, Cookie: 42})
+
+	assert.Equal(t, []uint64{42, 42}, opts.Cookies)
+}
+
 func TestMultiOptionsWithoutRefCtrOffset(t *testing.T) {
 	opts := multiOptions(Options{Addresses: []uint64{7}})
 

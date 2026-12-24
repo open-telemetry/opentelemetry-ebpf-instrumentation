@@ -10,9 +10,11 @@ import (
 	"context"
 	"debug/elf"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
+	osexec "os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -689,6 +691,25 @@ func TestGatherGoProbeGroupOffsetsRejectsUnknownPaddingBoundary(t *testing.T) {
 	assert.Equal(t, uint64(0x30), resolved[0].group.Probes[1].Probe.StartOffset)
 }
 
+func TestGatherGoProbeGroupOffsetsSetsCookie(t *testing.T) {
+	const target = 0xffff000012345678
+	shared := &ebpfcommon.ProbeDesc{Start: &ebpf.Program{}}
+	i := &instrumenter{
+		uprobeTarget: target,
+		offsets: &goexec.Offsets{Funcs: map[string][]goexec.FuncOffsets{
+			"fmt.errorf": {{Symbol: "fmt.errorf", Start: 0x10}},
+		}},
+	}
+
+	resolved := i.gatherGoProbeGroupOffsets(ebpfcommon.GoProbeGroup{
+		Probes: []ebpfcommon.GoProbe{{Symbol: "fmt.errorf", Probe: shared, ProcessScoped: true}},
+	})
+
+	require.Len(t, resolved, 1)
+	assert.Equal(t, uint64(target), resolved[0].group.Probes[0].Probe.Cookie)
+	assert.Zero(t, shared.Cookie)
+}
+
 func TestGatherGoProbeGroupOffsetsRequiresDirectCall(t *testing.T) {
 	const (
 		writeHeaders = "golang.org/x/net/http2.(*Framer).WriteHeaders"
@@ -1300,38 +1321,41 @@ func TestExecutableScopedStateFollowsReplacement(t *testing.T) {
 func TestUprobeTargetSharesInstrumenterUntilLastExecutableUnlinks(t *testing.T) {
 	firstKey := ExecutableKey{Dev: 5, Ino: 10}
 	secondKey := ExecutableKey{Dev: 6, Ino: 20}
-	uprobeKey := ExecutableKey{Dev: 7, Ino: 30}
+	const target = 0xffff000012345678
+	resolver := &stubUprobeTargetResolver{targets: map[uint64]*goexec.Offsets{target: {}}}
 	closer := &countingCloser{}
 	shared := &instrumenter{
-		key:       firstKey,
-		uprobeKey: uprobeKey,
-		closables: []io.Closer{closer},
-		modules:   map[tracerModule]struct{}{},
+		key:          firstKey,
+		uprobeTarget: target,
+		closables:    []io.Closer{closer},
+		modules:      map[tracerModule]struct{}{},
 	}
 	pt := &ProcessTracer{
 		log:             slog.Default(),
+		Programs:        []Tracer{resolver},
 		Instrumentables: map[ExecutableKey]*instrumenter{},
 	}
 	first := &Instrumentable{FileInfo: exec.New(exec.Init{Dev: firstKey.Dev, Ino: firstKey.Ino})}
 	second := &Instrumentable{FileInfo: exec.New(exec.Init{Dev: secondKey.Dev, Ino: secondKey.Ino})}
 
 	pt.commitInstrumenter(shared, first)
-	assert.Same(t, shared, pt.instrumenterForUprobeTarget(uprobeKey))
+	assert.Same(t, shared, pt.instrumenterForUprobeTarget(target))
 	pt.commitInstrumenterForKey(secondKey, shared, second)
 
 	pt.UnlinkExecutable(first.FileInfo, first.ExecutableGeneration)
 	assert.Equal(t, int32(0), closer.closes.Load())
 	assert.Same(t, shared, pt.Instrumentables[secondKey])
+	assert.Contains(t, resolver.targets, uint64(target))
 
 	pt.UnlinkExecutable(second.FileInfo, second.ExecutableGeneration)
 	assert.Equal(t, int32(1), closer.closes.Load())
+	assert.Empty(t, resolver.targets)
 }
 
 func TestDifferentUprobeTargetsDoNotShareInstrumenters(t *testing.T) {
-	firstTarget := ExecutableKey{Dev: 151, Ino: 2}
-	secondTarget := ExecutableKey{Dev: 162, Ino: 2}
-	first := &instrumenter{uprobeKey: firstTarget}
-	second := &instrumenter{uprobeKey: secondTarget}
+	const firstTarget, secondTarget = uint64(0xffff000000000100), uint64(0xffff000000000200)
+	first := &instrumenter{uprobeTarget: firstTarget}
+	second := &instrumenter{uprobeTarget: secondTarget}
 	pt := &ProcessTracer{
 		Instrumentables: map[ExecutableKey]*instrumenter{
 			{Dev: 1, Ino: 10}: first,
@@ -1348,30 +1372,117 @@ func TestDifferentUprobeTargetsDoNotShareInstrumenters(t *testing.T) {
 }
 
 func TestResolveUprobeTarget(t *testing.T) {
-	resolver := &stubUprobeTargetResolver{dev: 7, ino: 11}
-	pt := &ProcessTracer{Type: Go, Programs: []Tracer{resolver}}
+	resolver := &stubUprobeTargetResolver{target: 11}
+	pt := &ProcessTracer{log: slog.Default(), Type: Go, Programs: []Tracer{resolver}}
 	offsets := &goexec.Offsets{Funcs: map[string][]goexec.FuncOffsets{
 		goUprobeTargetProbeSymbol: {{Start: 123}},
 	}}
 
-	key, ok := pt.resolveUprobeTarget(nil, "/proc/123/exe", offsets)
+	target, err := pt.resolveUprobeTarget(nil, "/proc/123/exe", offsets)
 
-	require.True(t, ok)
-	assert.Equal(t, ExecutableKey{Dev: 7, Ino: 11}, key)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(11), target)
 	assert.Equal(t, uint64(123), resolver.offset)
-	assert.Equal(t, "/proc/123/exe", resolver.path)
+	assert.Equal(t, []string{"/proc/123/exe"}, resolver.paths)
 }
 
-func TestResolveUprobeTargetFallsBackToSeparateAttachment(t *testing.T) {
-	resolver := &stubUprobeTargetResolver{err: errors.New("resolver unavailable")}
-	pt := &ProcessTracer{Type: Go, Programs: []Tracer{resolver}}
+func TestResolveUprobeTargetWithoutNewproc1(t *testing.T) {
+	resolver := &stubUprobeTargetResolver{target: 11}
+	pt := &ProcessTracer{log: slog.Default(), Type: Go, Programs: []Tracer{resolver}}
 	offsets := &goexec.Offsets{Funcs: map[string][]goexec.FuncOffsets{
-		goUprobeTargetProbeSymbol: {{Start: 123}},
+		"net/http.serverHandler.ServeHTTP": {{Start: 456}},
 	}}
 
-	_, ok := pt.resolveUprobeTarget(nil, "/proc/123/exe", offsets)
+	_, err := pt.resolveUprobeTarget(nil, "/proc/123/exe", offsets)
 
-	assert.False(t, ok)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(456), resolver.offset)
+}
+
+func TestUprobeTargetIsRemovedWhenNoGoProbeAttaches(t *testing.T) {
+	const target = 0xffff000012345678
+	pt, resolver := newUprobeTargetTestTracer(t, target)
+	file, ie := startUprobeTargetTestProcess(t, resolver)
+
+	require.NoError(t, pt.NewExecutableFile(file, ie))
+
+	assert.Equal(t, 1, resolver.sets)
+	assert.Empty(t, resolver.targets)
+	assert.Nil(t, pt.instrumenterForUprobeTarget(target))
+}
+
+func TestFailedAttachmentKeepsUprobeTargetOfSharedInstrumenter(t *testing.T) {
+	const target = 0xffff000012345678
+	ownerKey := ExecutableKey{Dev: 5, Ino: 10}
+	pt, resolver := newUprobeTargetTestTracer(t, target)
+	owner := &instrumenter{key: ownerKey, uprobeTarget: target}
+	pt.Instrumentables[ownerKey] = owner
+	ownerOffsets := &goexec.Offsets{}
+	resolver.targets[target] = ownerOffsets
+	file, ie := startUprobeTargetTestProcess(t, resolver)
+	// the process is gone when its libraries are inspected
+	resolver.onResolve = resolver.stopProcess
+
+	require.Error(t, pt.NewExecutableFile(file, ie))
+
+	assert.Len(t, resolver.targets, 1)
+	assert.Same(t, ownerOffsets, resolver.targets[target])
+	assert.Equal(t, map[ExecutableKey]*instrumenter{ownerKey: owner}, pt.Instrumentables)
+}
+
+func newUprobeTargetTestTracer(t *testing.T, target uint64) (*ProcessTracer, *stubUprobeTargetResolver) {
+	t.Helper()
+	resolver := &stubUprobeTargetResolver{target: target, targets: map[uint64]*goexec.Offsets{}}
+	pt := NewProcessTracer(Go, []Tracer{resolver}, &obi.Config{}, imetrics.NoopReporter{})
+	pt.Instrumentables = map[ExecutableKey]*instrumenter{}
+	t.Cleanup(func() { require.NoError(t, pt.Close()) })
+	return pt, resolver
+}
+
+func startUprobeTargetTestProcess(t *testing.T, resolver *stubUprobeTargetResolver) (*os.File, *Instrumentable) {
+	t.Helper()
+	cmd := osexec.Command("sleep", "60")
+	require.NoError(t, cmd.Start())
+	resolver.stopProcess = sync.OnceFunc(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	t.Cleanup(resolver.stopProcess)
+
+	path := fmt.Sprintf("/proc/%d/exe", cmd.Process.Pid)
+	file, err := os.Open(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = file.Close() })
+	return file, &Instrumentable{
+		FileInfo: exec.New(exec.Init{Pid: app.PID(cmd.Process.Pid), ProExeLinkPath: path, Dev: 6, Ino: 20}),
+		Offsets: &goexec.Offsets{Funcs: map[string][]goexec.FuncOffsets{
+			goUprobeTargetProbeSymbol: {{Start: 123}},
+		}},
+	}
+}
+
+func TestNewExecutableFileFailsWithoutUprobeTarget(t *testing.T) {
+	pt, resolver := newUprobeTargetTestTracer(t, 0)
+	resolver.err = errors.New("resolver unavailable")
+	file, ie := startUprobeTargetTestProcess(t, resolver)
+
+	require.ErrorIs(t, pt.NewExecutableFile(file, ie), resolver.err)
+
+	assert.Zero(t, resolver.sets)
+	assert.Empty(t, pt.Instrumentables)
+}
+
+func TestNewExecutableFileRetriesFailedOffsets(t *testing.T) {
+	pt, resolver := newUprobeTargetTestTracer(t, 0xffff000012345678)
+	resolver.setErr = errors.New("map is full")
+	file, ie := startUprobeTargetTestProcess(t, resolver)
+
+	require.ErrorIs(t, pt.NewExecutableFile(file, ie), resolver.setErr)
+	assert.Empty(t, pt.Instrumentables)
+
+	resolver.setErr = nil
+	require.NoError(t, pt.NewExecutableFile(file, ie))
+	assert.Equal(t, 2, resolver.sets)
 }
 
 type countingUSDTIPMap struct {
@@ -1459,21 +1570,41 @@ type stubTracer struct {
 
 type stubUprobeTargetResolver struct {
 	stubTracer
-	dev    uint64
-	ino    uint64
-	path   string
-	offset uint64
-	err    error
+	target      uint64
+	paths       []string
+	offset      uint64
+	err         error
+	setErr      error
+	onResolve   func()
+	stopProcess func()
+	targets     map[uint64]*goexec.Offsets
+	sets        int
 }
 
 func (s *stubUprobeTargetResolver) ResolveUprobeTarget(
 	_ *link.Executable,
 	path string,
 	offset uint64,
-) (uint64, uint64, error) {
-	s.path = path
+) (uint64, error) {
+	s.paths = append(s.paths, path)
 	s.offset = offset
-	return s.dev, s.ino, s.err
+	if s.onResolve != nil {
+		s.onResolve()
+	}
+	return s.target, s.err
+}
+
+func (s *stubUprobeTargetResolver) SetUprobeTargetOffsets(target uint64, offsets *goexec.Offsets) error {
+	s.sets++
+	if s.setErr != nil {
+		return s.setErr
+	}
+	s.targets[target] = offsets
+	return nil
+}
+
+func (s *stubUprobeTargetResolver) RemoveUprobeTargetOffsets(target uint64) {
+	delete(s.targets, target)
 }
 
 func (s *stubTracer) AllowPID(app.PID, uint32, *exec.FileInfo)               {}

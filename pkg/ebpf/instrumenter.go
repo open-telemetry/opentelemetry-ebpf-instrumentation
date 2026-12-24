@@ -1132,6 +1132,7 @@ func (i *instrumenter) uprobe(
 	if probe.Start != nil {
 		up, err := uprobe.Attach(exe, exePath, probe.Start, uprobe.Options{
 			Addresses: []uint64{probe.StartOffset},
+			Cookie:    i.uprobeTarget,
 		})
 		if err != nil {
 			if i.metrics != nil {
@@ -1154,6 +1155,7 @@ func (i *instrumenter) uprobe(
 		// every RET instruction of the function shares one attachment
 		up, err := uprobe.Attach(exe, exePath, probe.End, uprobe.Options{
 			Addresses: probe.ReturnOffsets,
+			Cookie:    i.uprobeTarget,
 		})
 		if err != nil {
 			if i.metrics != nil {
@@ -1648,6 +1650,7 @@ func (i *instrumenter) gatherGoProbeGroupOffsets(group ebpfcommon.GoProbeGroup) 
 			}
 			for _, offs := range offsets {
 				probeCopy := *candidate.Probe
+				probeCopy.Cookie = i.uprobeTarget
 				if !applyGoProbeOffset(&probeCopy, offs) {
 					complete = false
 					break

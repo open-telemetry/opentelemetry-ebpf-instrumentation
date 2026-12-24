@@ -79,6 +79,7 @@ struct task_struct {
     struct pid *thread_pid;
     struct mm_struct *mm;
     struct files_struct *files;
+    struct uprobe_task *utask;
 };
 
 enum {

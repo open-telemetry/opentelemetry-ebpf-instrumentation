@@ -37,44 +37,6 @@ import (
 	"go.opentelemetry.io/obi/pkg/obi"
 )
 
-func TestGoOffsetsMapKey(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("skipping test because not on linux")
-	}
-	const inode = uint64(123)
-
-	testCases := []struct {
-		name      string
-		statDev   uint64
-		kernelDev uint64
-	}{
-		{
-			name:      "regular device",
-			statDev:   0xfc01,
-			kernelDev: 0xfc00001,
-		},
-		{
-			name:      "large minor number",
-			statDev:   0x1000ed,
-			kernelDev: 0x1ed,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			fileInfo := exec.New(exec.Init{
-				Dev: tc.statDev,
-				Ino: inode,
-			})
-
-			assert.Equal(t, executableIdentity{
-				Dev: tc.kernelDev,
-				Ino: inode,
-			}, goOffsetsMapKey(fileInfo))
-		})
-	}
-}
-
 func TestGRPCCorrelationMapsUseProcessScopedKeys(t *testing.T) {
 	type processAddressKey struct {
 		PID  uint64
@@ -484,7 +446,7 @@ func TestGoRuntimeMetricTargetABIAppendsGCGoalCache(t *testing.T) {
 }
 
 func TestGoExecutableKeyABI(t *testing.T) {
-	var key BpfExecutableKeyT
+	var key executableIdentity
 
 	assert.Equal(t, uintptr(16), unsafe.Sizeof(key))
 	assert.Equal(t, uintptr(0), unsafe.Offsetof(key.Dev))
@@ -2218,34 +2180,6 @@ func TestRuntimeMetricPIDInfoLeavesHostPIDZero(t *testing.T) {
 	assert.NotZero(t, pidInfo.UserPid)
 }
 
-var errFakeMapFull = errors.New("fake map full")
-
-type fakeGoOffsetsMap struct {
-	maxEntries int
-	entries    map[executableIdentity]BpfOffTableT
-}
-
-func (f *fakeGoOffsetsMap) Put(key, value any) error {
-	if f.entries == nil {
-		f.entries = map[executableIdentity]BpfOffTableT{}
-	}
-	k := key.(executableIdentity)
-	if _, exists := f.entries[k]; !exists && f.maxEntries > 0 && len(f.entries) >= f.maxEntries {
-		return errFakeMapFull
-	}
-	f.entries[k] = value.(BpfOffTableT)
-	return nil
-}
-
-func (f *fakeGoOffsetsMap) Delete(key any) error {
-	k := key.(executableIdentity)
-	if _, ok := f.entries[k]; !ok {
-		return ebpf.ErrKeyNotExist
-	}
-	delete(f.entries, k)
-	return nil
-}
-
 type fakeRuntimeMetricTargetMap struct {
 	entries map[BpfPidInfoT]BpfGoRuntimeMetricTargetT
 }
@@ -2267,50 +2201,6 @@ func (f *fakeRuntimeMetricTargetMap) Delete(key any) error {
 	return nil
 }
 
-func TestGoOffsetsMapStaleCleanupAndReplacement(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("skipping test because not on linux")
-	}
-	// Non-zero major device number ensures kernelDeviceNumber conversion is exercised,
-	// and maxEntries: 2 ensures stale entries are drained before Put to avoid E2BIG.
-	const statDev = uint64(0xfc01)
-
-	fakeMap := &fakeGoOffsetsMap{maxEntries: 2}
-	tracer := &Tracer{goOffsetsMap: fakeMap}
-
-	firstFile := exec.New(exec.Init{Dev: statDev, Ino: 10})
-	secondFile := exec.New(exec.Init{Dev: statDev, Ino: 20})
-	firstID := goOffsetsMapKey(firstFile)
-	secondID := goOffsetsMapKey(secondFile)
-	require.NotEqual(t, statDev, firstID.Dev)
-
-	// Register first executable and then replace it (same key: Put -> Unregister -> Register).
-	require.NoError(t, tracer.putGoOffsets(firstID, BpfOffTableT{}))
-	tracer.RegisterExecutable(firstFile)
-	require.NoError(t, tracer.putGoOffsets(firstID, BpfOffTableT{}))
-	tracer.UnregisterExecutable(firstFile.Dev(), firstFile.Ino())
-	tracer.RegisterExecutable(firstFile)
-
-	// Replacement must not leave firstID stale when another executable registers.
-	require.NoError(t, tracer.putGoOffsets(secondID, BpfOffTableT{}))
-	assert.Contains(t, fakeMap.entries, firstID)
-	assert.Contains(t, fakeMap.entries, secondID)
-
-	// Genuine unlink marks firstID stale, and the next putGoOffsets drains it before Put.
-	tracer.UnregisterExecutable(firstFile.Dev(), firstFile.Ino())
-	thirdID := goOffsetsMapKey(exec.New(exec.Init{Dev: statDev, Ino: 30}))
-	require.NoError(t, tracer.putGoOffsets(thirdID, BpfOffTableT{}))
-	assert.NotContains(t, fakeMap.entries, firstID)
-	assert.Contains(t, fakeMap.entries, secondID)
-	assert.Contains(t, fakeMap.entries, thirdID)
-
-	// Close drains any remaining stale entries before closing the shared map handle.
-	tracer.UnregisterExecutable(secondFile.Dev(), secondFile.Ino())
-	require.NoError(t, tracer.Close())
-	assert.NotContains(t, fakeMap.entries, secondID)
-	assert.Contains(t, fakeMap.entries, thirdID)
-}
-
 func TestRollbackUncommittedOffsets(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("skipping test because not on linux")
@@ -2321,15 +2211,13 @@ func TestRollbackUncommittedOffsets(t *testing.T) {
 	)
 	pid := app.PID(os.Getpid())
 	fileInfo := exec.New(exec.Init{Pid: pid, Ns: ns, Dev: statDev, Ino: 42})
-	identity := goOffsetsMapKey(fileInfo)
+	identity := executableIdentityOf(fileInfo)
 	pidInfo := BpfPidInfoT{UserPid: uint32(pid), Ns: ns}
 
-	t.Run("deletes both maps when executable is not committed and pid is not allowed", func(t *testing.T) {
-		offsetsMap := &fakeGoOffsetsMap{entries: map[executableIdentity]BpfOffTableT{identity: {}}}
+	t.Run("deletes executable state and runtime target when executable is not committed and pid is not allowed", func(t *testing.T) {
 		runtimeMap := &fakeRuntimeMetricTargetMap{entries: map[BpfPidInfoT]BpfGoRuntimeMetricTargetT{pidInfo: {}}}
 		tracer := &Tracer{
 			log:                               slog.Default(),
-			goOffsetsMap:                      offsetsMap,
 			goRuntimeMetricTargetMap:          runtimeMap,
 			runtimeMetricTargetKeys:           map[runtimeMetricTargetKey]BpfPidInfoT{{pid: pid, ns: ns}: pidInfo},
 			goChannelOffsetsByExecutable:      map[executableIdentity]bool{identity: true},
@@ -2341,7 +2229,6 @@ func TestRollbackUncommittedOffsets(t *testing.T) {
 
 		tracer.RollbackUncommittedOffsets(fileInfo, false)
 
-		assert.NotContains(t, offsetsMap.entries, identity)
 		assert.NotContains(t, runtimeMap.entries, pidInfo)
 		assert.NotContains(t, tracer.runtimeMetricTargetKeys, runtimeMetricTargetKey{pid: pid, ns: ns})
 		assert.NotContains(t, tracer.goChannelOffsetsByExecutable, identity)
@@ -2351,28 +2238,24 @@ func TestRollbackUncommittedOffsets(t *testing.T) {
 		assert.NotContains(t, tracer.goRuntimeGCGoalSourceByExecutable, identity)
 	})
 
-	t.Run("preserves executable offsets when keepExecutable is true and runtime target when pid is allowed", func(t *testing.T) {
-		offsetsMap := &fakeGoOffsetsMap{entries: map[executableIdentity]BpfOffTableT{identity: {}}}
+	t.Run("preserves executable state when keepExecutable is true and runtime target when pid is allowed", func(t *testing.T) {
 		runtimeMap := &fakeRuntimeMetricTargetMap{entries: map[BpfPidInfoT]BpfGoRuntimeMetricTargetT{pidInfo: {}}}
 		filter := ebpfcommon.NewPIDsFilter(&services.DiscoveryConfig{}, slog.Default(), imetrics.NoopReporter{})
 		filter.AllowPID(pid, ns, fileInfo, ebpfcommon.PIDTypeGo)
 		tracer := &Tracer{
 			log:                      slog.Default(),
 			pidsFilter:               filter,
-			goOffsetsMap:             offsetsMap,
 			goRuntimeMetricTargetMap: runtimeMap,
 			runtimeMetricTargetKeys:  map[runtimeMetricTargetKey]BpfPidInfoT{{pid: pid, ns: ns}: pidInfo},
 		}
 
 		tracer.RollbackUncommittedOffsets(fileInfo, true)
 
-		assert.Contains(t, offsetsMap.entries, identity)
 		assert.Contains(t, runtimeMap.entries, pidInfo)
 		assert.Contains(t, tracer.runtimeMetricTargetKeys, runtimeMetricTargetKey{pid: pid, ns: ns})
 	})
 
 	t.Run("deletes runtime target when pid was blocked within retention window", func(t *testing.T) {
-		offsetsMap := &fakeGoOffsetsMap{entries: map[executableIdentity]BpfOffTableT{identity: {}}}
 		runtimeMap := &fakeRuntimeMetricTargetMap{entries: map[BpfPidInfoT]BpfGoRuntimeMetricTargetT{pidInfo: {}}}
 		filter := ebpfcommon.NewPIDsFilter(&services.DiscoveryConfig{}, slog.Default(), imetrics.NoopReporter{})
 		filter.AllowPID(pid, ns, fileInfo, ebpfcommon.PIDTypeGo)
@@ -2381,19 +2264,17 @@ func TestRollbackUncommittedOffsets(t *testing.T) {
 		tracer := &Tracer{
 			log:                      slog.Default(),
 			pidsFilter:               filter,
-			goOffsetsMap:             offsetsMap,
 			goRuntimeMetricTargetMap: runtimeMap,
 			runtimeMetricTargetKeys:  map[runtimeMetricTargetKey]BpfPidInfoT{{pid: pid, ns: ns}: pidInfo},
 		}
 
 		tracer.RollbackUncommittedOffsets(fileInfo, true)
 
-		assert.Contains(t, offsetsMap.entries, identity)
 		assert.NotContains(t, runtimeMap.entries, pidInfo)
 		assert.NotContains(t, tracer.runtimeMetricTargetKeys, runtimeMetricTargetKey{pid: pid, ns: ns})
 	})
 
-	t.Run("clears all executable state when putGoOffsets fails in RegisterOffsets", func(t *testing.T) {
+	t.Run("clears all executable state when setting the offsets fails", func(t *testing.T) {
 		runtimeMap := &fakeRuntimeMetricTargetMap{entries: map[BpfPidInfoT]BpfGoRuntimeMetricTargetT{pidInfo: {}}}
 		tracer := &Tracer{
 			log:                               slog.Default(),
@@ -2406,14 +2287,17 @@ func TestRollbackUncommittedOffsets(t *testing.T) {
 			goRuntimeGCGoalSourceByExecutable: map[executableIdentity]goRuntimeGCGoalSource{identity: 1},
 		}
 
-		tracer.RegisterOffsets(fileInfo, &goexec.Offsets{
+		offsets := &goexec.Offsets{
 			Field: map[goexec.GoOffset]any{
 				goexec.HchanQcountPos:   uint64(1),
 				goexec.HchanDataqsizPos: uint64(2),
 				goexec.HchanSendxPos:    uint64(3),
 				goexec.HchanRecvxPos:    uint64(4),
 			},
-		})
+		}
+		tracer.RegisterOffsets(fileInfo, offsets)
+		require.Error(t, tracer.SetUprobeTargetOffsets(1, offsets))
+		tracer.RollbackUncommittedOffsets(fileInfo, false)
 
 		assert.NotContains(t, runtimeMap.entries, pidInfo)
 		assert.NotContains(t, tracer.runtimeMetricTargetKeys, runtimeMetricTargetKey{pid: pid, ns: ns})

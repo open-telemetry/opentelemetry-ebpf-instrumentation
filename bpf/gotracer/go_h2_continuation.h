@@ -30,7 +30,7 @@ static __always_inline u8 prepare_go_h2_continuation(struct pt_regs *ctx,
         return k_go_h2_continuation_ignored;
     }
 
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
     const u64 framer_w_pos = go_offset_of(ot, (go_offset){.v = _framer_w_pos});
     const u64 writer_n_pos = go_offset_of(ot, (go_offset){.v = writer_n_offset});
     if (framer_w_pos == (u64)-1 || writer_n_pos == (u64)-1) {

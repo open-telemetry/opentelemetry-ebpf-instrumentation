@@ -84,7 +84,7 @@ int GUARDED_PROG(obi_uprobe_ServeHTTP, struct pt_regs *, ctx) {
     go_addr_key_t g_key = {};
     go_addr_key_from_id(&g_key, goroutine_addr);
 
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
 
     // Lookup any header information setup for us by readContinuedLineSlice
     server_http_func_invocation_t *header_inv =
@@ -226,7 +226,7 @@ int GUARDED_PROG(obi_uprobe_muxSetMatch, struct pt_regs *, ctx) {
     bpf_dbg_printk("goroutine_addr=%lx, invocation=%llx", goroutine_addr, invocation);
 
     if (invocation && !invocation->pattern[0]) {
-        off_table_t *ot = get_offsets_table();
+        off_table_t *ot = get_offsets_table(ctx);
 
         void *path = GO_PARAM2(ctx);
         if (path) {
@@ -251,7 +251,7 @@ int GUARDED_PROG(obi_uprobe_ginGetValueRet, struct pt_regs *, ctx) {
     server_http_func_invocation_t *invocation =
         bpf_map_lookup_elem(&ongoing_http_server_requests, &g_key);
 
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
     const u64 fullpath_off = go_offset_of(ot, (go_offset){.v = _gin_fullpath_pos});
 
     bpf_dbg_printk("goroutine_addr=%lx, invocation=%llx, fullpath_off=%d",
@@ -305,7 +305,7 @@ int GUARDED_PROG(obi_uprobe_restfulRouteWrapRequestResponse, struct pt_regs *, c
         return 0;
     }
 
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
     const u64 path_off = go_offset_of(ot, (go_offset){.v = _restful_route_path_pos});
 
     void *route = GO_PARAM1(ctx);
@@ -383,7 +383,7 @@ int GUARDED_PROG(obi_uprobe_echoV4FindReturns, struct pt_regs *, ctx) {
     go_addr_key_t g_key = {};
     go_addr_key_from_id(&g_key, GOROUTINE_PTR(ctx));
 
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
     harvest_echo_route(&g_key,
                        go_offset_of(ot, (go_offset){.v = _echo_v4_context_path_pos}),
                        go_offset_of(ot, (go_offset){.v = _echo_v4_context_request_pos}));
@@ -404,15 +404,15 @@ int GUARDED_PROG(obi_uprobe_echoV5RouteReturns, struct pt_regs *, ctx) {
     go_addr_key_t g_key = {};
     go_addr_key_from_id(&g_key, GOROUTINE_PTR(ctx));
 
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
     harvest_echo_route(&g_key,
                        go_offset_of(ot, (go_offset){.v = _echo_v5_context_path_pos}),
                        go_offset_of(ot, (go_offset){.v = _echo_v5_context_request_pos}));
     return 0;
 }
 
-static __always_inline void track_server_connection(go_addr_key_t *g_key, void *c_ptr) {
-    off_table_t *ot = get_offsets_table();
+static __always_inline void track_server_connection(void *ctx, go_addr_key_t *g_key, void *c_ptr) {
+    off_table_t *ot = get_offsets_table(ctx);
     http_server_connection_t server = {0};
     bpf_probe_read_user(&server.net_conn,
                         sizeof(server.net_conn),
@@ -428,9 +428,9 @@ static __always_inline void track_server_connection(go_addr_key_t *g_key, void *
 
 // Prefer the reader's captured tuple; otherwise follow leading connection interfaces
 // through wrappers (including TLS), reading socket fields only from a verified TCPConn.
-static __always_inline void read_server_conn_info(void *iface, connection_info_t *conn) {
+static __always_inline void read_server_conn_info(void *ctx, void *iface, connection_info_t *conn) {
     enum { k_max_conn_depth = 6 };
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
     const u64 tcp_type = go_offset_of(ot, (go_offset){.v = _tcp_conn_type_addr});
 
     for (u8 depth = 0; depth < k_max_conn_depth; depth++) {
@@ -464,7 +464,7 @@ static __always_inline void read_server_conn_info(void *iface, connection_info_t
         }
 
         if (go_interface_type_matches(itab, tcp_type)) {
-            get_conn_info(ptr, conn);
+            get_conn_info(ctx, ptr, conn);
             return;
         }
 
@@ -477,7 +477,7 @@ int GUARDED_PROG(obi_uprobe_readRequestStart, struct pt_regs *, ctx) {
     bpf_dbg_printk("=== uprobe/readRequest ===");
 
     void *goroutine_addr = GOROUTINE_PTR(ctx);
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
 
     bpf_dbg_printk("goroutine_addr=%lx", goroutine_addr);
     go_addr_key_t g_key = {};
@@ -491,7 +491,7 @@ int GUARDED_PROG(obi_uprobe_readRequestStart, struct pt_regs *, ctx) {
         void *c_ptr = GO_PARAM1(ctx);
         if (c_ptr) {
             if (!existing) {
-                track_server_connection(&g_key, c_ptr);
+                track_server_connection(ctx, &g_key, c_ptr);
                 existing = bpf_map_lookup_elem(&ongoing_server_connections, &g_key);
             }
             void *tls_state = 0;
@@ -508,8 +508,8 @@ int GUARDED_PROG(obi_uprobe_readRequestStart, struct pt_regs *, ctx) {
             }
 
             if (existing) {
-                read_server_conn_info(c_ptr + go_offset_of(ot, (go_offset){.v = _c_rwc_pos}),
-                                      &existing->conn);
+                read_server_conn_info(
+                    ctx, c_ptr + go_offset_of(ot, (go_offset){.v = _c_rwc_pos}), &existing->conn);
             }
         }
     }
@@ -557,7 +557,7 @@ int GUARDED_PROG(obi_uprobe_http2Server_processHeaders, struct pt_regs *, ctx) {
 
     tp_info_t tp = {0};
 
-    process_meta_frame_headers(frame, &tp);
+    process_meta_frame_headers(ctx, frame, &tp);
 
     if (valid_trace(tp.trace_id)) {
         bpf_dbg_printk("found valid traceparent in http2 headers");
@@ -664,7 +664,7 @@ int GUARDED_PROG(obi_uprobe_readMimeHeader, struct pt_regs *, ctx) {
     if (!reader) {
         return 0;
     }
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
 
     void *r = 0;
     bpf_probe_read_user(
@@ -699,7 +699,7 @@ int GUARDED_PROG(obi_uprobe_readMimeHeader, struct pt_regs *, ctx) {
     headers->reader = (u64)r;
     headers->refill_start = k_go_http1_no_refill;
     headers->scan.phase = k_http1_header_name;
-    scan_go_http1_buffer(headers, pos);
+    scan_go_http1_buffer(ctx, headers, pos);
 
     // The readMIMEHeader return and bufio refill probes that finish a scan
     // are attached only when request headers are captured.
@@ -733,7 +733,7 @@ int GUARDED_PROG(obi_uprobe_readMimeHeader_returns, struct pt_regs *, ctx) {
         return 0;
     }
 
-    scan_go_http1_refill(headers);
+    scan_go_http1_refill(ctx, headers);
     inherit_go_http1_traceparent(&key, &headers->scan);
     bpf_map_delete_elem(&go_http1_header_scans, &key);
 
@@ -754,12 +754,12 @@ int GUARDED_PROG(obi_uprobe_http1ReaderFill, struct pt_regs *, ctx) {
         return 0;
     }
 
-    scan_go_http1_refill(headers);
+    scan_go_http1_refill(ctx, headers);
     if (headers->scan.phase == k_http1_headers_done) {
         return 0;
     }
 
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
     const unsigned char *reader = (const unsigned char *)headers->reader;
     s64 pos = 0;
     s64 end = 0;
@@ -945,7 +945,7 @@ static __always_inline void roundTripStartHelper(struct pt_regs *ctx) {
     go_addr_key_from_id(&g_key, goroutine_addr);
 
     void *req = GO_PARAM2(ctx);
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
 
     http_func_invocation_t invocation = {.start_monotime_ns = bpf_ktime_get_ns(), .tp = {0}};
 
@@ -1061,7 +1061,7 @@ int GUARDED_PROG(obi_uprobe_roundTripReturn, struct pt_regs *, ctx) {
     bpf_dbg_printk("=== uprobe/roundTrip_return ===");
 
     void *goroutine_addr = GOROUTINE_PTR(ctx);
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
 
     bpf_dbg_printk("goroutine_addr=%lx", goroutine_addr);
     go_addr_key_t g_key = {};
@@ -1241,7 +1241,7 @@ int GUARDED_PROG(obi_uprobe_writeSubset, struct pt_regs *, ctx) {
         goto done;
     }
 
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
 
     u64 *request_goaddr = bpf_map_lookup_elem(&header_req_map, &header_addr);
 
@@ -1262,7 +1262,7 @@ int GUARDED_PROG(obi_uprobe_writeSubset, struct pt_regs *, ctx) {
     }
 
     const u64 io_writer_n_pos = go_offset_of(ot, (go_offset){.v = _io_writer_n_pos});
-    if (!io_writer_n_pos) {
+    if (!io_writer_n_pos || io_writer_n_pos == (u64)-1) {
         goto done;
     }
 
@@ -1358,14 +1358,15 @@ static __always_inline int on_writeSubset_returns(struct pt_regs *ctx,
 
     bpf_dbg_printk("=== uprobe/header_writeSubset_returns ===");
 
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
     void *io_writer_addr = (void *)inv->io_writer_addr;
 
     const u64 io_writer_buf_ptr_pos = go_offset_of(ot, (go_offset){.v = _io_writer_buf_ptr_pos});
     const u64 io_writer_n_pos = go_offset_of(ot, (go_offset){.v = _io_writer_n_pos});
 
     // writing with bad offsets can crash the application, be defensive here
-    if (!io_writer_buf_ptr_pos || !io_writer_n_pos) {
+    if (!io_writer_buf_ptr_pos || !io_writer_n_pos || io_writer_buf_ptr_pos == (u64)-1 ||
+        io_writer_n_pos == (u64)-1) {
         goto done;
     }
 
@@ -1515,15 +1516,15 @@ static __always_inline void http2_server_conn_run_handler(struct pt_regs *ctx,
 
     void *sc = GO_PARAM1(ctx);
     void *rw = GO_PARAM2(ctx);
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
 
     go_addr_key_t g_key = {};
     go_addr_key_from_id(&g_key, goroutine_addr);
 
     if (sc) {
         http_server_connection_t server = {0};
-        read_server_conn_info(sc + go_offset_of(ot, (go_offset){.v = off_sc_conn_pos}),
-                              &server.conn);
+        read_server_conn_info(
+            ctx, sc + go_offset_of(ot, (go_offset){.v = off_sc_conn_pos}), &server.conn);
         bpf_map_update_elem(&ongoing_server_connections, &g_key, &server, BPF_ANY);
 
         go_addr_key_t rw_key = {};
@@ -1586,7 +1587,8 @@ static __always_inline bool find_http_client_request_key(const go_addr_key_t *wr
     return false;
 }
 
-static __always_inline void setup_http2_client_conn(void *goroutine_addr,
+static __always_inline void setup_http2_client_conn(void *ctx,
+                                                    void *goroutine_addr,
                                                     void *cc_ptr,
                                                     u32 stream_id,
                                                     go_offset_const off_cc_tconn_pos,
@@ -1613,7 +1615,7 @@ static __always_inline void setup_http2_client_conn(void *goroutine_addr,
 
     bpf_dbg_printk("writer_goroutine=%lx, request_goroutine=%lx", writer_key.addr, goroutine_addr);
 
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
 
     if (cc_ptr) {
         const u64 cc_tconn_pos = go_offset_of(ot, (go_offset){.v = off_cc_tconn_pos});
@@ -1637,7 +1639,7 @@ static __always_inline void setup_http2_client_conn(void *goroutine_addr,
             bpf_dbg_printk("tls_state=%llx, conn_ptr=%llx", tls_state, conn_ptr);
 
             connection_info_t conn = {0};
-            const u8 ok = get_conn_info(conn_ptr, &conn);
+            const u8 ok = get_conn_info(ctx, conn_ptr, &conn);
 
             if (ok) {
                 bpf_dbg_printk("goroutine_addr=%lx", goroutine_addr);
@@ -1701,7 +1703,7 @@ int GUARDED_PROG(obi_uprobe_http2ClientStreamEncodeAndWriteHeaders, struct pt_re
     http2_header_observation_t observation = {};
 
     void *req = (void *)GO_PARAM2(ctx);
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
     const u64 header_pos = go_offset_of(ot, (go_offset){.v = _req_header_ptr_pos});
     void *headers = 0;
     if (req && header_pos != (u64)-1 &&
@@ -1772,7 +1774,7 @@ int GUARDED_PROG(obi_uprobe_http2WriteHeaders, struct pt_regs *, ctx) {
     bpf_dbg_printk("=== uprobe/http2WriteHeaders ===");
 
     setup_http2_client_conn(
-        goroutine_addr, cc_ptr, (u32)stream_id, _cc_tconn_pos, _cc_tls_pos, _cc_framer_pos);
+        ctx, goroutine_addr, cc_ptr, (u32)stream_id, _cc_tconn_pos, _cc_tls_pos, _cc_framer_pos);
 
     return 0;
 }
@@ -1788,7 +1790,8 @@ int GUARDED_PROG(obi_uprobe_http2WriteHeaders_vendored, struct pt_regs *, ctx) {
 
     bpf_dbg_printk("=== uprobe/http2WriteHeadersVendored ===");
 
-    setup_http2_client_conn(goroutine_addr,
+    setup_http2_client_conn(ctx,
+                            goroutine_addr,
                             cc_ptr,
                             (u32)stream_id,
                             _cc_tconn_vendored_pos,
@@ -1915,7 +1918,7 @@ int GUARDED_PROG(obi_uprobe_golang_http2FramerWriteHeaders, struct pt_regs *, ct
         return 0;
     }
 
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
 
     const u64 stream_id = golang_stream_id(ctx, ot);
 
@@ -1934,7 +1937,7 @@ int GUARDED_PROG(obi_uprobe_net_http2FramerWriteHeaders, struct pt_regs *, ctx) 
         return 0;
     }
 
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
 
     const u64 stream_id = (u64)GO_PARAM2(ctx);
 
@@ -1999,7 +2002,7 @@ static __always_inline int reserve_http2_framer_padding(struct pt_regs *ctx,
         return 0;
     }
 
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
     const u64 stack_offset = go_offset_of(ot, (go_offset){.v = pad_offset});
     if (stack_offset == (u64)-1 || stack_offset < k_h2_pad_length_to_stream_id_offset ||
         stack_offset >= k_h2_pad_length_stack_offset_limit) {
@@ -2176,7 +2179,7 @@ int GUARDED_PROG(obi_uprobe_http2FramerEndWrite, struct pt_regs *, ctx) {
         return 0;
     }
 
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
     const u64 framer_w_pos = go_offset_of(ot, (go_offset){.v = _framer_w_pos});
     if (framer_w_pos == (u64)-1) {
         return 0;
@@ -2218,7 +2221,7 @@ static __always_inline int on_http2FramerWriteHeadersReturns(struct pt_regs *ctx
     bpf_dbg_printk("=== uprobe/http2FramerWriteHeaders_returns ===");
 
     void *goroutine_addr = GOROUTINE_PTR(ctx);
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
     go_addr_key_t g_key = {};
     go_addr_key_from_id(&g_key, goroutine_addr);
 
@@ -2324,7 +2327,7 @@ int GUARDED_PROG(obi_uprobe_connServe, struct pt_regs *, ctx) {
     go_addr_key_t g_key = {};
     go_addr_key_from_id(&g_key, goroutine_addr);
 
-    track_server_connection(&g_key, GO_PARAM1(ctx));
+    track_server_connection(ctx, &g_key, GO_PARAM1(ctx));
 
     return 0;
 }
@@ -2366,7 +2369,7 @@ int GUARDED_PROG(obi_uprobe_jsonrpcReadRequestHeaderReturns, struct pt_regs *, c
         return 0;
     }
 
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
 
     const u64 rpc_request_addr = invocation->rpc_request_addr;
 
@@ -2461,7 +2464,7 @@ SEC("uprobe/persistConnRoundTrip")
 int GUARDED_PROG(obi_uprobe_persistConnRoundTrip, struct pt_regs *, ctx) {
     bpf_dbg_printk("=== uprobe/persistConnRoundTrip ===");
     void *goroutine_addr = GOROUTINE_PTR(ctx);
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
 
     bpf_dbg_printk("goroutine_addr=%lx", goroutine_addr);
     go_addr_key_t g_key = {};
@@ -2512,7 +2515,7 @@ int GUARDED_PROG(obi_uprobe_persistConnRoundTrip, struct pt_regs *, ctx) {
             bpf_dbg_printk("conn_ptr=%llx", conn_ptr);
             if (conn_ptr) {
                 connection_info_t conn = {0};
-                if (!get_conn_info(conn_ptr, &conn)) {
+                if (!get_conn_info(ctx, conn_ptr, &conn)) {
                     // an app wrapping net.Conn leaves this unreadable; storing the zero
                     // connection would claim it as the Go-handled one and set it as this
                     // request's peer, neither of which is true

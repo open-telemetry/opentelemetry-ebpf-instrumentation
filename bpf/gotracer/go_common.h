@@ -293,10 +293,10 @@ static __always_inline u8 client_trace_parent(void *goroutine_addr, tp_info_t *t
 
 // Returns false when any user memory read fails. Such reads fail transiently, e.g. while
 // NUMA balancing has the page marked PROT_NONE, and must not yield a zeroed address.
-static __always_inline bool read_ip_and_port(void *src, u8 *dst_ip, u16 *dst_port) {
+static __always_inline bool read_ip_and_port(void *ctx, void *src, u8 *dst_ip, u16 *dst_port) {
     s64 addr_len = 0;
     void *addr_ip = 0;
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
     const u64 ip_ptr_pos = go_offset_of(ot, (go_offset){.v = _tcp_addr_ip_ptr_pos});
 
     if (bpf_probe_read_user(
@@ -330,13 +330,14 @@ static __always_inline bool read_ip_and_port(void *src, u8 *dst_ip, u16 *dst_por
     return true;
 }
 
-static __always_inline u8 get_conn_info_from_fd(void *fd_ptr,
+static __always_inline u8 get_conn_info_from_fd(void *ctx,
+                                                void *fd_ptr,
                                                 connection_info_t *info,
                                                 const bool mark_handled) {
     if (fd_ptr) {
         void *laddr_ptr = 0;
         void *raddr_ptr = 0;
-        off_table_t *ot = get_offsets_table();
+        off_table_t *ot = get_offsets_table(ctx);
         const u64 fd_laddr_pos = go_offset_of(ot, (go_offset){.v = _fd_laddr_pos});
 
         bpf_probe_read_user(
@@ -353,8 +354,8 @@ static __always_inline u8 get_conn_info_from_fd(void *fd_ptr,
         if (laddr_ptr && raddr_ptr) {
             // A failed read must not leave a partially filled connection (e.g. a zeroed
             // address): it would not match the key this connection has elsewhere.
-            if (!read_ip_and_port(laddr_ptr, info->s_addr, &info->s_port) ||
-                !read_ip_and_port(raddr_ptr, info->d_addr, &info->d_port)) {
+            if (!read_ip_and_port(ctx, laddr_ptr, info->s_addr, &info->s_port) ||
+                !read_ip_and_port(ctx, raddr_ptr, info->d_addr, &info->d_port)) {
                 bpf_memset(info, 0, sizeof(*info));
                 return 0;
             }
@@ -377,10 +378,10 @@ static __always_inline u8 get_conn_info_from_fd(void *fd_ptr,
     return 0;
 }
 
-static __always_inline void *fd_ptr_from_conn(void *conn_ptr) {
+static __always_inline void *fd_ptr_from_conn(void *ctx, void *conn_ptr) {
     if (conn_ptr) {
         void *fd_ptr = 0;
-        off_table_t *ot = get_offsets_table();
+        off_table_t *ot = get_offsets_table(ctx);
 
         bpf_probe_read_user(
             &fd_ptr,
@@ -393,12 +394,12 @@ static __always_inline void *fd_ptr_from_conn(void *conn_ptr) {
     return 0;
 }
 
-static __always_inline bool socket_cookie_from_go_fd(void *fd_ptr, u64 *cookie) {
+static __always_inline bool socket_cookie_from_go_fd(void *ctx, void *fd_ptr, u64 *cookie) {
     if (!fd_ptr || !cookie) {
         return false;
     }
 
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
     const u64 pfd_pos = go_offset_of(ot, (go_offset){.v = _net_fd_pfd_pos});
     const u64 sysfd_pos = go_offset_of(ot, (go_offset){.v = _poll_fd_sysfd_pos});
     if (pfd_pos == (u64)-1 || sysfd_pos == (u64)-1) {
@@ -435,13 +436,13 @@ static __always_inline bool socket_cookie_from_go_fd(void *fd_ptr, u64 *cookie) 
 }
 
 // HTTP black-box context propagation
-static __always_inline u8 get_conn_info(void *conn_ptr, connection_info_t *info) {
+static __always_inline u8 get_conn_info(void *ctx, void *conn_ptr, connection_info_t *info) {
     if (conn_ptr) {
-        void *fd_ptr = fd_ptr_from_conn(conn_ptr);
+        void *fd_ptr = fd_ptr_from_conn(ctx, conn_ptr);
         bpf_dbg_printk("Found fd, fd_ptr=%llx", fd_ptr);
 
         if (fd_ptr) {
-            return get_conn_info_from_fd(fd_ptr, info, true);
+            return get_conn_info_from_fd(ctx, fd_ptr, info, true);
         }
     }
 
@@ -484,12 +485,12 @@ static __always_inline void *unwrap_tls_conn_info(void *conn_ptr, void *tls_stat
     return conn_ptr;
 }
 
-static __always_inline void process_meta_frame_headers(void *frame, tp_info_t *tp) {
+static __always_inline void process_meta_frame_headers(void *ctx, void *frame, tp_info_t *tp) {
     if (!frame) {
         return;
     }
 
-    off_table_t *ot = get_offsets_table();
+    off_table_t *ot = get_offsets_table(ctx);
 
     void *fields = 0;
     const u64 fields_off = go_offset_of(ot, (go_offset){.v = _meta_headers_frame_fields_ptr_pos});

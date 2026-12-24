@@ -66,7 +66,7 @@ int GUARDED_PROG(obi_uprobe_netFdRead, struct pt_regs *, ctx) {
 
     void *fd_ptr = GO_PARAM1(ctx);
 
-    connection_info_t *conn = already_handled_goroutine(&g_key, fd_ptr);
+    connection_info_t *conn = already_handled_goroutine(ctx, &g_key, fd_ptr);
     if (conn) {
         if (!http_large_buffers_enabled()) {
             return 0;
@@ -113,7 +113,7 @@ int GUARDED_PROG(obi_continue_netfd_read, struct pt_regs *, ctx) {
         .skip = 0,
     };
 
-    if (!get_conn_info_from_fd(fd_ptr, &net_args.p_conn.conn, false)) {
+    if (!get_conn_info_from_fd(ctx, fd_ptr, &net_args.p_conn.conn, false)) {
         return 0;
     }
 
@@ -222,7 +222,7 @@ int GUARDED_PROG(obi_uprobe_netFdWrite, struct pt_regs *, ctx) {
         const int bytes_len = (int)min((s64)__INT_MAX__, len);
         pid_connection_info_t p_conn = {0};
 
-        if (!get_conn_info_from_fd(fd_ptr, &p_conn.conn, false)) {
+        if (!get_conn_info_from_fd(ctx, fd_ptr, &p_conn.conn, false)) {
             return 0;
         }
 
@@ -278,7 +278,7 @@ int GUARDED_PROG(obi_uprobe_netFdClose, struct pt_regs *, ctx) {
     // HTTP2 will remain in the LRU map and get kicked out, the connection + streamId will
     // not repeat and if it does we clean-up on new connection + stream setup_http2_client_conn.
 
-    if (!get_conn_info_from_fd(fd_ptr, &key.conn, false)) {
+    if (!get_conn_info_from_fd(ctx, fd_ptr, &key.conn, false)) {
         return 0;
     }
 

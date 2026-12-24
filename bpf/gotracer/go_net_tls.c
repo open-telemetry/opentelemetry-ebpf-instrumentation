@@ -63,7 +63,7 @@ int GUARDED_PROG(obi_uprobe_cryptoTlsRead, struct pt_regs *, ctx) {
 
     void *conn_conn = unwrap_conn(conn);
     if (conn_conn) {
-        void *fd_ptr = fd_ptr_from_conn(conn_conn);
+        void *fd_ptr = fd_ptr_from_conn(ctx, conn_conn);
 
         bpf_dbg_printk("found fd_ptr=%llx", fd_ptr);
 
@@ -71,14 +71,14 @@ int GUARDED_PROG(obi_uprobe_cryptoTlsRead, struct pt_regs *, ctx) {
             return 0;
         }
 
-        if (already_handled_goroutine(&g_key, fd_ptr)) {
+        if (already_handled_goroutine(ctx, &g_key, fd_ptr)) {
             if (!http_large_buffers_enabled()) {
                 return 0;
             }
             args.skip = 1;
         }
 
-        if (!get_conn_info_from_fd(fd_ptr, &args.p_conn.conn, false)) {
+        if (!get_conn_info_from_fd(ctx, fd_ptr, &args.p_conn.conn, false)) {
             bpf_dbg_printk("cannot read connection info from %llx", conn_conn);
             return 0;
         }
@@ -196,7 +196,7 @@ int GUARDED_PROG(obi_uprobe_cryptoTlsWrite, struct pt_regs *, ctx) {
 
     void *conn_conn = unwrap_conn(c);
     if (conn_conn) {
-        void *fd_ptr = fd_ptr_from_conn(conn_conn);
+        void *fd_ptr = fd_ptr_from_conn(ctx, conn_conn);
 
         bpf_dbg_printk("found fd_ptr=%llx", fd_ptr);
 
@@ -204,14 +204,14 @@ int GUARDED_PROG(obi_uprobe_cryptoTlsWrite, struct pt_regs *, ctx) {
             return 0;
         }
 
-        if (already_handled_goroutine(&g_key, fd_ptr)) {
+        if (already_handled_goroutine(ctx, &g_key, fd_ptr)) {
             if (!http_large_buffers_enabled()) {
                 return 0;
             }
             args.skip = 1;
         }
 
-        if (!get_conn_info_from_fd(fd_ptr, &args.p_conn.conn, false)) {
+        if (!get_conn_info_from_fd(ctx, fd_ptr, &args.p_conn.conn, false)) {
             bpf_dbg_printk("cannot read connection info from %llx", conn_conn);
             return 0;
         }
