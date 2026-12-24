@@ -3,14 +3,13 @@
 
 //go:build linux
 
-package generictracer // import "go.opentelemetry.io/obi/pkg/internal/ebpf/generictracer"
+package pythontracer // import "go.opentelemetry.io/obi/pkg/internal/ebpf/pythontracer"
 
 import (
 	"context"
 	"errors"
 	"fmt"
 	"io"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -21,6 +20,7 @@ import (
 	appruntime "go.opentelemetry.io/obi/pkg/appolly/app/runtime"
 	"go.opentelemetry.io/obi/pkg/appolly/app/svc"
 	"go.opentelemetry.io/obi/pkg/appolly/discover/exec"
+	ebpfcommon "go.opentelemetry.io/obi/pkg/ebpf/common"
 	cpythonruntime "go.opentelemetry.io/obi/pkg/internal/cpython/runtime"
 	"go.opentelemetry.io/obi/pkg/internal/ebpf/uprobe"
 	"go.opentelemetry.io/obi/pkg/internal/procs"
@@ -33,7 +33,7 @@ type pythonRuntimeTargetResolver interface {
 	Resolve(context.Context, app.PID, uint64) (*cpythonruntime.MetricTarget, error)
 }
 
-// pythonRuntimeMap is the map subset used by the lifecycle controller.
+// pythonRuntimeMap lets tests replace the BPF target and snapshot maps.
 type pythonRuntimeMap interface {
 	Put(key, value any) error
 	Lookup(key, valueOut any) error
@@ -53,33 +53,6 @@ type pythonRuntimeLifecycle struct {
 	cancel        context.CancelFunc
 }
 
-// pythonRuntimeController owns Python probe links and their BPF map state.
-type pythonRuntimeController struct {
-	tracer      *Tracer
-	resolver    pythonRuntimeTargetResolver
-	targetMap   pythonRuntimeMap
-	snapshotMap pythonRuntimeMap
-	attach      func(*cpythonruntime.MetricTarget, *ebpf.Program, int) (io.Closer, cpythonruntime.GCCompletionProbe, error)
-	startTime   func(app.PID) (uint64, error)
-
-	mu      sync.Mutex
-	targets map[app.PID]*pythonRuntimeLifecycle
-	closed  bool
-}
-
-func newPythonRuntimeController(tracer *Tracer) *pythonRuntimeController {
-	if tracer == nil || tracer.cfg == nil {
-		return nil
-	}
-	return &pythonRuntimeController{
-		tracer:    tracer,
-		resolver:  cpythonruntime.NewResolver(),
-		targets:   map[app.PID]*pythonRuntimeLifecycle{},
-		attach:    attachPythonRuntimeTarget,
-		startTime: cpythonruntime.ProcessStartTime,
-	}
-}
-
 // newPythonRuntimeGeneration returns a nonzero identity for stale-data checks.
 func newPythonRuntimeGeneration() uint64 {
 	for {
@@ -89,14 +62,13 @@ func newPythonRuntimeGeneration() uint64 {
 	}
 }
 
-// allow starts one asynchronous setup for an exact process lifecycle.
-func (c *pythonRuntimeController) allow(
-	pid app.PID,
-	ns uint32,
-	lifecycle *exec.FileInfo,
-	serviceSource *exec.FileInfo,
-) {
-	if c == nil || !pythonRuntimeEligible(pid, lifecycle, serviceSource) {
+// AllowPID starts one asynchronous setup for an exact process lifecycle.
+func (p *Tracer) AllowPID(pid app.PID, ns uint32, lifecycle *exec.FileInfo) {
+	serviceSource := lifecycle
+	if source := lifecycle.RuntimeMetricServiceSource(); source != nil {
+		serviceSource = source
+	}
+	if !pythonRuntimeEligible(pid, lifecycle, serviceSource) {
 		return
 	}
 	startTime := lifecycle.StartTime()
@@ -104,18 +76,18 @@ func (c *pythonRuntimeController) allow(
 		return
 	}
 
-	c.mu.Lock()
-	if c.closed {
-		c.mu.Unlock()
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
 		return
 	}
-	if existing := c.targets[pid]; existing != nil {
+	if existing := p.targets[pid]; existing != nil {
 		if existing.lifecycle == lifecycle && existing.startTime == startTime {
-			c.mu.Unlock()
+			p.mu.Unlock()
 			return
 		}
-		c.cleanupLocked(existing)
-		delete(c.targets, pid)
+		p.cleanupLocked(existing)
+		delete(p.targets, pid)
 	}
 
 	generation := newPythonRuntimeGeneration()
@@ -134,13 +106,12 @@ func (c *pythonRuntimeController) allow(
 	if serviceSource != lifecycle {
 		serviceSource.SetRuntimeMetricGeneration(pid, generation)
 	}
-	c.targets[pid] = target
-	c.mu.Unlock()
+	p.targets[pid] = target
+	p.mu.Unlock()
 
-	go c.resolveAndAttach(ctx, target)
+	go p.resolveAndAttach(ctx, target)
 }
 
-// pythonRuntimeEligible applies the service feature and export gates.
 func pythonRuntimeEligible(pid app.PID, lifecycle, serviceSource *exec.FileInfo) bool {
 	if pid <= 0 || lifecycle == nil || serviceSource == nil ||
 		serviceSource.SDKLanguage() != svc.InstrumentablePython {
@@ -150,38 +121,32 @@ func pythonRuntimeEligible(pid app.PID, lifecycle, serviceSource *exec.FileInfo)
 	return service.Features.AppRuntime() && service.ExportModes.CanExportMetrics()
 }
 
-// resolveAndAttach resolves one process lifecycle, then commits its map and link state.
-func (c *pythonRuntimeController) resolveAndAttach(ctx context.Context, target *pythonRuntimeLifecycle) {
-	metricTarget, err := c.resolver.Resolve(ctx, target.pid, target.startTime)
+func (p *Tracer) resolveAndAttach(ctx context.Context, target *pythonRuntimeLifecycle) {
+	metricTarget, err := p.resolver.Resolve(ctx, target.pid, target.startTime)
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
-			c.tracer.log.Debug("Python runtime metrics target resolution failed",
+			p.log.Debug("Python runtime metrics target resolution failed",
 				"pid", target.pid, "error", err)
 		}
-		c.removeUnattached(target)
+		p.removeUnattached(target)
 		return
 	}
 	defer metricTarget.Close()
 
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.closed || ctx.Err() != nil || c.targets[target.pid] != target {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed || ctx.Err() != nil || p.targets[target.pid] != target {
 		return
 	}
 	key, err := pythonRuntimePIDInfo(target.pid, target.ns)
 	if err != nil {
-		c.tracer.log.Debug("Python runtime metrics PID key lookup failed",
+		p.log.Debug("Python runtime metrics PID key lookup failed",
 			"pid", target.pid, "error", err)
-		delete(c.targets, target.pid)
+		delete(p.targets, target.pid)
 		return
 	}
 	target.key = key
-	targets, snapshots := c.maps()
-	if targets == nil || snapshots == nil || c.tracer.bpfObjects.ObiUprobePythonGcDone == nil {
-		delete(c.targets, target.pid)
-		return
-	}
-
+	targets, snapshots := p.maps()
 	_ = targets.Delete(key)
 	_ = snapshots.Delete(key)
 	value := BpfPythonRuntimeMetricTarget{
@@ -193,32 +158,32 @@ func (c *pythonRuntimeController) resolveAndAttach(ctx context.Context, target *
 		GcGenerationStats:       metricTarget.GCGenerationStats,
 	}
 	if err := targets.Put(key, value); err != nil {
-		c.tracer.log.Warn("Python runtime metrics target map update failed",
+		p.log.Warn("Python runtime metrics target map update failed",
 			"pid", target.pid, "error", err)
-		delete(c.targets, target.pid)
+		delete(p.targets, target.pid)
 		return
 	}
 
-	attached, probe, err := c.attach(
-		metricTarget, c.tracer.bpfObjects.ObiUprobePythonGcDone, int(target.pid))
+	attached, probe, err := p.attach(
+		metricTarget, p.bpfObjects.ObiUprobePythonGcDone, int(target.pid))
 	if err != nil {
 		_ = targets.Delete(key)
 		_ = snapshots.Delete(key)
-		delete(c.targets, target.pid)
-		c.tracer.log.Warn("Python runtime metrics probe attachment failed",
+		delete(p.targets, target.pid)
+		p.log.Warn("Python runtime metrics probe attachment failed",
 			"pid", target.pid, "probe", metricTarget.PrimaryProbe.Kind.String(), "error", err)
 		return
 	}
-	currentStartTime, err := c.startTime(target.pid)
+	currentStartTime, err := p.startTime(target.pid)
 	if err != nil || currentStartTime != target.startTime {
 		_ = attached.Close()
 		_ = targets.Delete(key)
 		_ = snapshots.Delete(key)
-		delete(c.targets, target.pid)
+		delete(p.targets, target.pid)
 		return
 	}
 	target.link = attached
-	c.tracer.log.Debug("Python runtime metrics attached",
+	p.log.Debug("Python runtime metrics attached",
 		"pid", target.pid,
 		"probe", probe.Kind.String(),
 		"source", probe.Source,
@@ -248,7 +213,6 @@ func attachPythonRuntimeTarget(target *cpythonruntime.MetricTarget, program *ebp
 	return fallback, *target.FallbackProbe, nil
 }
 
-// attachPythonRuntimeProbe selects an entry or return probe at a raw offset.
 func attachPythonRuntimeProbe(
 	executable *link.Executable,
 	executablePath string,
@@ -263,7 +227,6 @@ func attachPythonRuntimeProbe(
 	return uprobe.Attach(executable, executablePath, program, options)
 }
 
-// pythonRuntimeUprobeOptions converts a resolved GC completion probe into attach options.
 func pythonRuntimeUprobeOptions(
 	pid int,
 	probe cpythonruntime.GCCompletionProbe,
@@ -282,29 +245,25 @@ func pythonRuntimeUprobeOptions(
 }
 
 // removeUnattached removes only the lifecycle that failed asynchronous setup.
-func (c *pythonRuntimeController) removeUnattached(target *pythonRuntimeLifecycle) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.targets[target.pid] == target && target.link == nil {
-		delete(c.targets, target.pid)
+func (p *Tracer) removeUnattached(target *pythonRuntimeLifecycle) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.targets[target.pid] == target && target.link == nil {
+		delete(p.targets, target.pid)
 	}
 }
 
-// block drains the final snapshot before it removes one lifecycle.
-func (c *pythonRuntimeController) block(
-	pid app.PID,
-	ns uint32,
-	lifecycle *exec.FileInfo,
-) {
-	if c == nil || lifecycle == nil {
+// BlockPIDLifecycle drains the final snapshot before it removes one lifecycle.
+func (p *Tracer) BlockPIDLifecycle(pid app.PID, ns uint32, lifecycle *exec.FileInfo) {
+	if lifecycle == nil {
 		return
 	}
-	c.mu.Lock()
-	target := c.targets[pid]
+	p.mu.Lock()
+	target := p.targets[pid]
 	if target == nil || target.ns != ns || target.lifecycle != lifecycle ||
 		target.startTime != lifecycle.StartTime() ||
 		target.generation != lifecycle.RuntimeMetricGeneration(pid) {
-		c.mu.Unlock()
+		p.mu.Unlock()
 		return
 	}
 	target.cancel()
@@ -316,7 +275,7 @@ func (c *pythonRuntimeController) block(
 	final := appruntime.PythonRuntimeMetricFinal{
 		PID: pid, Generation: target.generation, Time: time.Now(),
 	}
-	targets, snapshots := c.maps()
+	targets, snapshots := p.maps()
 	if snapshots != nil {
 		var raw BpfPythonRuntimeMetricSnapshot
 		if err := snapshots.Lookup(target.key, &raw); err == nil && raw.Generation == target.generation {
@@ -331,33 +290,33 @@ func (c *pythonRuntimeController) block(
 		}
 	}
 	deletePythonRuntimeMapEntries(targets, snapshots, target.key)
-	delete(c.targets, pid)
-	c.mu.Unlock()
+	delete(p.targets, pid)
+	p.mu.Unlock()
 
 	if target.serviceSource != nil {
 		target.serviceSource.SetPythonRuntimeMetricFinal(final)
 	}
 }
 
-// close cancels pending setup and releases every active process target.
-func (c *pythonRuntimeController) close() {
-	if c == nil {
-		return
+// Close cancels pending setup and releases every probe link before the BPF
+// objects the links reference, whether Run started or not.
+func (p *Tracer) Close() error {
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return nil
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.closed {
-		return
+	p.closed = true
+	for pid, target := range p.targets {
+		p.cleanupLocked(target)
+		delete(p.targets, pid)
 	}
-	c.closed = true
-	for pid, target := range c.targets {
-		c.cleanupLocked(target)
-		delete(c.targets, pid)
-	}
+	p.mu.Unlock()
+
+	return ebpfcommon.CloseResources(append(p.closers, &p.bpfObjects)...)
 }
 
-// cleanupLocked releases one target while the controller lock is held.
-func (c *pythonRuntimeController) cleanupLocked(target *pythonRuntimeLifecycle) {
+func (p *Tracer) cleanupLocked(target *pythonRuntimeLifecycle) {
 	if target == nil {
 		return
 	}
@@ -366,11 +325,10 @@ func (c *pythonRuntimeController) cleanupLocked(target *pythonRuntimeLifecycle) 
 		_ = target.link.Close()
 		target.link = nil
 	}
-	targets, snapshots := c.maps()
+	targets, snapshots := p.maps()
 	deletePythonRuntimeMapEntries(targets, snapshots, target.key)
 }
 
-// deletePythonRuntimeMapEntries removes both halves of one BPF process state.
 func deletePythonRuntimeMapEntries(targets, snapshots pythonRuntimeMap, key BpfPidInfoT) {
 	if targets != nil {
 		_ = targets.Delete(key)
@@ -380,16 +338,12 @@ func deletePythonRuntimeMapEntries(targets, snapshots pythonRuntimeMap, key BpfP
 	}
 }
 
-// maps returns injected test maps or the loaded BPF maps.
-func (c *pythonRuntimeController) maps() (pythonRuntimeMap, pythonRuntimeMap) {
-	if c == nil || c.tracer == nil {
-		return nil, nil
+func (p *Tracer) maps() (pythonRuntimeMap, pythonRuntimeMap) {
+	if p.targetMap != nil || p.snapshotMap != nil {
+		return p.targetMap, p.snapshotMap
 	}
-	if c.targetMap != nil || c.snapshotMap != nil {
-		return c.targetMap, c.snapshotMap
-	}
-	return c.tracer.bpfObjects.PythonRuntimeMetricTargets,
-		c.tracer.bpfObjects.PythonRuntimeMetricSnapshots
+	return p.bpfObjects.PythonRuntimeMetricTargets,
+		p.bpfObjects.PythonRuntimeMetricSnapshots
 }
 
 // pythonRuntimePIDInfo builds the same namespace-aware key as task_pid in BPF.
