@@ -102,6 +102,18 @@ func TestSettleCompactsBatchInPlace(t *testing.T) {
 	got := <-out
 	assert.Same(t, &batch[0], &got[0])
 	assert.Equal(t, [][8]byte{{1}, {2}, {3}}, spanIDs(got))
+	assert.Zero(t, batch[3], "the leftover span must not keep its references alive")
+}
+
+func TestSettleReleasesInPlaceWhenChildrenFit(t *testing.T) {
+	s, out := testSettler(t, time.Minute)
+
+	batch := []request.Span{spanWithID(1), conditionalChild(100), spanWithID(2), serverSpan(200), spanWithID(3)}
+	s.process(context.Background(), batch)
+
+	got := <-out
+	assert.Same(t, &batch[0], &got[0])
+	assert.Equal(t, [][8]byte{{1}, {2}, childSpan, parentSpan, {3}}, spanIDs(got))
 }
 
 func TestSettleConditionalParentsKeepsInputBatch(t *testing.T) {
@@ -136,9 +148,9 @@ func TestSettleKeepsArrivalOrder(t *testing.T) {
 		child.SpanID = [8]byte{id}
 		s.process(context.Background(), []request.Span{child})
 	}
-	s.process(context.Background(), []request.Span{serverSpan(200), spanWithID(3)})
+	s.process(context.Background(), []request.Span{spanWithID(3), serverSpan(200), spanWithID(4)})
 
-	assert.Equal(t, [][8]byte{{1}, {2}, parentSpan, {3}}, spanIDs(collect(t, out)))
+	assert.Equal(t, [][8]byte{{3}, {1}, {2}, parentSpan, {4}}, spanIDs(<-out))
 }
 
 func spanWithID(id byte) request.Span {

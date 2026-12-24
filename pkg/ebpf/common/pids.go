@@ -323,6 +323,9 @@ func (pf *PIDsFilter) filterInPlace(spans []request.Span) []request.Span {
 		kept++
 	}
 
+	// don't keep what the leftover spans reference alive downstream
+	clear(spans[kept:])
+
 	pf.logFiltered(len(spans), kept)
 	return spans[:kept]
 }

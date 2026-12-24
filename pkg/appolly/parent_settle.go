@@ -124,10 +124,11 @@ func (s *parentSettler) run(in <-chan []request.Span) swarm.RunFunc {
 	}
 }
 
-// process takes ownership of the batch and settles its spans in place
+// process takes ownership of the batch and settles its spans in place. It only
+// needs a new slice when the released children don't fit before their parent.
 func (s *parentSettler) process(ctx context.Context, spans []request.Span) {
-	var released []request.Span
-	kept := 0
+	out := spans[:0]
+	inPlace := true
 
 	for i := range spans {
 		span := &spans[i]
@@ -135,7 +136,13 @@ func (s *parentSettler) process(ctx context.Context, spans []request.Span) {
 		// every span is a potential parent for children that arrived first
 		key := spanKey{traceID: span.TraceID, spanID: span.SpanID}
 		s.ends.Add(key, span.End)
-		released = append(released, s.release(key, span.End)...)
+
+		released := s.release(key, span.End)
+		if inPlace && len(out)+len(released) > i {
+			out = append(make([]request.Span, 0, len(spans)+len(released)), out...)
+			inPlace = false
+		}
+		out = append(out, released...)
 
 		if span.ParentConditional && span.ParentSpanID.IsValid() {
 			parent := spanKey{traceID: span.TraceID, spanID: span.ParentSpanID}
@@ -147,18 +154,19 @@ func (s *parentSettler) process(ctx context.Context, spans []request.Span) {
 			*span = settle(*span, end)
 		}
 
-		if kept != i {
-			spans[kept] = *span
+		if inPlace && len(out) == i {
+			out = spans[:i+1]
+			continue
 		}
-		kept++
+		out = append(out, *span)
 	}
 
-	// the released children arrived before the spans that are still in the batch
-	if len(released) > 0 {
-		s.output.SendCtx(ctx, released)
+	if inPlace {
+		// don't keep what the leftover spans reference alive downstream
+		clear(spans[len(out):])
 	}
-	if kept > 0 {
-		s.output.SendCtx(ctx, spans[:kept])
+	if len(out) > 0 {
+		s.output.SendCtx(ctx, out)
 	}
 }
 

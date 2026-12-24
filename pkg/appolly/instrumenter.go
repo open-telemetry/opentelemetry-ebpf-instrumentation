@@ -40,6 +40,7 @@ type graphFunctions struct {
 // Build instantiates the whole instrumentation --> processing --> submit
 // pipeline graph and returns it as a startable item.
 // Runtime metrics require a caller-owned queue shared with discovery.
+// The pipeline edits the span batches in place, so tracesCh must have no other subscribers.
 func Build(
 	ctx context.Context,
 	config *obi.Config,

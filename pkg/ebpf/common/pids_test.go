@@ -485,6 +485,7 @@ func TestFilterInPlace(t *testing.T) {
 	filtered := FilterInPlace(pf)(batch)
 	assert.Same(t, &batch[0], &filtered[0])
 	assert.Equal(t, allowed, resetTraceContext(filtered))
+	assert.Equal(t, make([]request.Span, 2), batch[2:], "the leftover spans must not keep their references alive")
 
 	// the exported method keeps every input span where it was
 	batch = newBatch()
