@@ -478,7 +478,7 @@ func NewEBPFParseContext(cfg *config.EBPFTracer, spansChan *msg.Queue[[]request.
 				return
 			}
 			if filter != nil {
-				spans = filter.Filter(spans)
+				spans = FilterInPlace(filter)(spans)
 			}
 			spansChan.SendCtx(emitCtx, spans)
 		}

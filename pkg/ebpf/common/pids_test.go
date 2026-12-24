@@ -466,6 +466,53 @@ func TestFilter_PreservesMultiplePIDTypes(t *testing.T) {
 	assert.False(t, pf.ValidPID(1123, 33, PIDTypeKProbes))
 }
 
+func TestFilterInPlace(t *testing.T) {
+	readNamespacePIDs = func(pid app.PID) ([]app.PID, error) {
+		return []app.PID{pid}, nil
+	}
+	pf := NewPIDsFilter(&services.DiscoveryConfig{}, slog.With("env", "testing"), &imetrics.NoopReporter{})
+	pf.AllowPID(123, 33, exec.New(exec.Init{}), PIDTypeGo)
+
+	span := func(pid app.PID, path string) request.Span {
+		return request.Span{Pid: request.PidInfo{UserPID: pid, Namespace: 33}, Path: path}
+	}
+	newBatch := func() []request.Span {
+		return []request.Span{span(456, "/a"), span(123, "/b"), span(456, "/c"), span(123, "/d")}
+	}
+	allowed := []request.Span{span(123, "/b"), span(123, "/d")}
+
+	batch := newBatch()
+	filtered := FilterInPlace(pf)(batch)
+	assert.Same(t, &batch[0], &filtered[0])
+	assert.Equal(t, allowed, resetTraceContext(filtered))
+	assert.Equal(t, make([]request.Span, 2), batch[2:], "the leftover spans must not keep their references alive")
+
+	// the exported method keeps every input span where it was
+	batch = newBatch()
+	filtered = pf.Filter(batch)
+	assert.NotSame(t, &batch[1], &filtered[0])
+	assert.Equal(t, allowed, resetTraceContext(filtered))
+	assert.Equal(t, newBatch(), resetTraceContext(batch))
+}
+
+func BenchmarkFilterInPlace(b *testing.B) {
+	readNamespacePIDs = func(pid app.PID) ([]app.PID, error) {
+		return []app.PID{pid}, nil
+	}
+	pf := NewPIDsFilter(&services.DiscoveryConfig{}, slog.With("env", "testing"), &imetrics.NoopReporter{})
+	pf.AllowPID(123, 33, exec.New(exec.Init{}), PIDTypeGo)
+	spans := make([]request.Span, 100)
+	for i := range spans {
+		spans[i].Pid = request.PidInfo{UserPID: 123, Namespace: 33}
+	}
+	filter := FilterInPlace(pf)
+
+	b.ReportAllocs()
+	for b.Loop() {
+		filter(spans)
+	}
+}
+
 func resetTraceContext(spans []request.Span) []request.Span {
 	for i := range spans {
 		spans[i].TraceID = trace.TraceID{0}

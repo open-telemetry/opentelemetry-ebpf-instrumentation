@@ -602,6 +602,25 @@ func TestTraceCallbackDoesNotBatch(t *testing.T) {
 
 func TestTraceQueueSplitsAtBatchLimit(t *testing.T) {
 	cfg := otelcfg.TracesConfig{QueueSize: 8, BatchMaxSize: 4, BatchTimeout: time.Hour}
+	batches := exportThroughQueue(t, cfg, tracesWithSpans("a", "b", "c"), tracesWithSpans("d", "e", "f"))
+
+	require.Len(t, batches, 2)
+	counts := []int{batches[0].SpanCount(), batches[1].SpanCount()}
+	require.ElementsMatch(t, []int{4, 2}, counts)
+	requireExportedSpans(t, batches, "a", "b", "c", "d", "e", "f")
+}
+
+func TestTraceQueueWithoutBatchLimit(t *testing.T) {
+	cfg := otelcfg.TracesConfig{QueueSize: 8}
+	batches := exportThroughQueue(t, cfg, tracesWithSpans("a", "b", "c"), tracesWithSpans("d"))
+
+	require.Len(t, batches, 2)
+	requireExportedSpans(t, batches, "a", "b", "c", "d")
+}
+
+func exportThroughQueue(t *testing.T, cfg otelcfg.TracesConfig, input ...ptrace.Traces) []ptrace.Traces {
+	t.Helper()
+
 	var batchesMu sync.Mutex
 	var batches []ptrace.Traces
 	exp := newOBITracesExporter(cfg, nil, func(_ context.Context, traces ptrace.Traces) error {
@@ -611,7 +630,15 @@ func TestTraceQueueSplitsAtBatchLimit(t *testing.T) {
 		return nil
 	}, nil)
 	require.NoError(t, exp.Start(context.Background()))
+	for _, traces := range input {
+		require.NoError(t, exp.ConsumeTraces(context.Background(), traces))
+	}
+	require.NoError(t, exp.Shutdown(context.Background()))
 
+	return batches
+}
+
+func tracesWithSpans(names ...string) ptrace.Traces {
 	traces := ptrace.NewTraces()
 	resource := traces.ResourceSpans().AppendEmpty()
 	resource.SetSchemaUrl("resource-schema")
@@ -619,16 +646,16 @@ func TestTraceQueueSplitsAtBatchLimit(t *testing.T) {
 	scope := resource.ScopeSpans().AppendEmpty()
 	scope.SetSchemaUrl("scope-schema")
 	scope.Scope().SetName("instrument")
-	spans := scope.Spans()
-	for range 3 {
-		spans.AppendEmpty()
+	for _, name := range names {
+		scope.Spans().AppendEmpty().SetName(name)
 	}
-	require.NoError(t, exp.ConsumeTraces(context.Background(), traces))
-	require.NoError(t, exp.ConsumeTraces(context.Background(), traces))
-	require.NoError(t, exp.Shutdown(context.Background()))
-	require.Len(t, batches, 2)
-	counts := []int{batches[0].SpanCount(), batches[1].SpanCount()}
-	require.ElementsMatch(t, []int{4, 2}, counts)
+	return traces
+}
+
+func requireExportedSpans(t *testing.T, batches []ptrace.Traces, want ...string) {
+	t.Helper()
+
+	var names []string
 	for _, batch := range batches {
 		for _, gotResource := range batch.ResourceSpans().All() {
 			require.Equal(t, "resource-schema", gotResource.SchemaUrl())
@@ -638,9 +665,13 @@ func TestTraceQueueSplitsAtBatchLimit(t *testing.T) {
 			for _, gotScope := range gotResource.ScopeSpans().All() {
 				require.Equal(t, "scope-schema", gotScope.SchemaUrl())
 				require.Equal(t, "instrument", gotScope.Scope().Name())
+				for _, span := range gotScope.Spans().All() {
+					names = append(names, span.Name())
+				}
 			}
 		}
 	}
+	require.ElementsMatch(t, want, names)
 }
 
 func TestTraceQueueExportsBatchesConcurrently(t *testing.T) {

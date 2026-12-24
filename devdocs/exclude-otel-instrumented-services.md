@@ -83,7 +83,7 @@ lifetime of the process.
 
 ### Where the flag is applied
 
-The match runs inside `PIDsFilter.Filter` in
+The match runs inside `PIDsFilter.admit` in
 [`pkg/ebpf/common/pids.go`](../pkg/ebpf/common/pids.go):
 
 ```go
