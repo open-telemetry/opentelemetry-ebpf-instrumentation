@@ -27,12 +27,31 @@ supplied the message.
 
 ## Limitations
 
-- `Channel` and `ChannelWithSubscriptions` are not instrumented. Channel
-  prefetch does not produce receive spans.
 - Nested receive calls produce one span. Acknowledgements, pongs, failed calls,
   and timeouts do not produce message spans.
 - Empty channel names and payloads are supported. Channel names longer than
   256 bytes or containing invalid UTF-8 are not exported.
+
+## Go channels
+
+`Channel`, `ChannelSize`, and `ChannelWithSubscriptions` register their returned
+Go channels. OBI observes successful application receives through
+`runtime.chanrecv` and `runtime.selectgo`, including direct reads, range loops,
+nonblocking reads, and selects with other cases. These emit the same `CLIENT`
+`receive` spans, timed from the receive or select call to its successful return.
+They do not measure the application's subsequent processing.
+
+Buffered messages produce no receive spans until the application takes them.
+A closed channel can still deliver buffered messages; an empty or closed-channel
+result, a selected timeout, or a subscription acknowledgement produces no
+message span. Reusing a channel allocation clears its old Redis registration.
+The runtime probes attach only to binaries containing Redis channel APIs and
+only when trace output is enabled. They do not depend on Go channel span links.
+
+The probes read the value copied to the application's receive destination.
+A receive expression that discards the value and gives the runtime no destination
+cannot supply message attributes and is not exported. A nil message pointer is
+also not exported. Channel names and payload sizes use the limits above.
 
 ## Node.js callbacks
 

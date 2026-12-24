@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -113,6 +114,9 @@ func pubSub(req *http.Request) error {
 		return err
 	}
 
+	if strings.HasPrefix(api, "channel") || strings.HasPrefix(api, "subscriptions") {
+		return pubSubChannel(ctx, client, subscription, channel, api)
+	}
 	if api != "" {
 		if err := subscription.Ping(ctx); err != nil {
 			return err
@@ -167,6 +171,137 @@ func pubSub(req *http.Request) error {
 		if _, err := subscription.ReceiveTimeout(ctx, 20*time.Millisecond); err == nil {
 			return errors.New("expected receive timeout")
 		}
+	}
+	return nil
+}
+
+func pubSubChannel(ctx context.Context, client *redis.Client, subscription *redis.PubSub, destination, api string) error {
+	size := 100
+	if strings.Contains(api, "unbuffered") {
+		size = 0
+	}
+	var messages <-chan *redis.Message
+	var all <-chan interface{}
+	if strings.HasPrefix(api, "subscriptions") {
+		all = subscription.ChannelWithSubscriptions(redis.WithChannelSize(size))
+		if err := subscription.Subscribe(ctx, destination+"-control"); err != nil {
+			return err
+		}
+		select {
+		case reply := <-all:
+			if _, ok := reply.(*redis.Subscription); !ok {
+				return fmt.Errorf("expected subscription, got %T", reply)
+			}
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	} else {
+		messages = subscription.Channel(redis.WithChannelSize(size))
+	}
+	if strings.Contains(api, "cancel") {
+		timer := time.NewTimer(20 * time.Millisecond)
+		defer timer.Stop()
+		select {
+		case <-messages:
+			return errors.New("unexpected message")
+		case <-all:
+			return errors.New("unexpected message")
+		case <-timer.C:
+			return nil
+		}
+	}
+	publish := func() error {
+		for i := range 3 {
+			if strings.Contains(api, "wait") {
+				time.Sleep(30 * time.Millisecond)
+			}
+			if count, err := client.Publish(ctx, destination, fmt.Sprintf("message-%d", i)).Result(); err != nil {
+				return err
+			} else if count != 1 {
+				return fmt.Errorf("expected one subscriber, got %d", count)
+			}
+		}
+		return nil
+	}
+	var published <-chan error
+	if strings.Contains(api, "wait") {
+		result := make(chan error, 1)
+		go func() { result <- publish() }()
+		published = result
+	} else if err := publish(); err != nil {
+		return err
+	}
+
+	if size > 0 && !strings.Contains(api, "wait") {
+		for len(messages)+len(all) < 3 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(time.Millisecond):
+			}
+		}
+	}
+	// Leave prefetched messages unread long enough for the exporter to flush.
+	if !strings.Contains(api, "wait") {
+		time.Sleep(300 * time.Millisecond)
+	}
+	if strings.Contains(api, "prefetch") {
+		return nil
+	}
+	if strings.Contains(api, "range") {
+		if err := subscription.Close(); err != nil {
+			return err
+		}
+		count := 0
+		if messages != nil {
+			for message := range messages {
+				if message.Channel != destination || message.Payload != fmt.Sprintf("message-%d", count) {
+					return fmt.Errorf("unexpected message %v", message)
+				}
+				count++
+			}
+		} else {
+			for reply := range all {
+				message, ok := reply.(*redis.Message)
+				if !ok || message.Channel != destination || message.Payload != fmt.Sprintf("message-%d", count) {
+					return fmt.Errorf("unexpected message %v", reply)
+				}
+				count++
+			}
+		}
+		if count != 3 {
+			return fmt.Errorf("expected three messages, got %d", count)
+		}
+		return nil
+	}
+	for i := range 3 {
+		var message *redis.Message
+		if strings.Contains(api, "select") {
+			select {
+			case message = <-messages:
+			case reply := <-all:
+				message, _ = reply.(*redis.Message)
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		} else if strings.Contains(api, "default") {
+			select {
+			case message = <-messages:
+			default:
+				return errors.New("expected buffered message")
+			}
+		} else if messages != nil {
+			message = <-messages
+		} else {
+			reply := <-all
+			message, _ = reply.(*redis.Message)
+		}
+		if message == nil || message.Channel != destination || message.Payload != fmt.Sprintf("message-%d", i) {
+			return fmt.Errorf("unexpected message %v", message)
+		}
+	}
+	if published != nil {
+		return <-published
 	}
 	return nil
 }
