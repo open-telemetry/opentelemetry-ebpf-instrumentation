@@ -1105,7 +1105,7 @@ static __always_inline int __obi_continue_protocol_http(struct pt_regs *ctx,
 
             // For server requests, we first look for TCP info (setup by TC ingress) and then we fall back to black-box info.
             found_tp = find_trace_for_server_request(
-                &args->pid_conn.conn, &tp_p->tp, k_event_type_http_request);
+                &args->pid_conn, &tp_p->tp, k_event_type_http_request, args->self_ref);
             if (found_tp) {
                 sample_remote_child(&tp_p->tp);
             }
@@ -1217,6 +1217,7 @@ static __always_inline int __obi_protocol_http(struct pt_regs *ctx) {
         __builtin_memcpy(&self_ref_parent_id, &self_ref_tp->parent_id, sizeof(u64));
     }
     args->self_ref_parent_id = self_ref_parent_id;
+    args->self_ref = self_ref_tp != NULL;
 
     http_info_t *info = get_or_set_http_info(
         in, &args->pid_conn, args->packet_type, args->direction, (struct sock *)args->sock_ptr);

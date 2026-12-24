@@ -950,7 +950,7 @@ static __always_inline int h2_server_finalize(void *ctx, const bool use_bpf_loop
 
     if (!valid_trace(tp_p->tp.trace_id)) {
         find_trace_for_server_request(
-            &g_ctx->stream.pid_conn.conn, &tp_p->tp, k_event_type_http_request);
+            &g_ctx->stream.pid_conn, &tp_p->tp, k_event_type_http_request, false);
     }
 
     if (!valid_trace(tp_p->tp.trace_id)) {

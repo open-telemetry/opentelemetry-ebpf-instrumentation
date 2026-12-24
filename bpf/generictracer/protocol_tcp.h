@@ -93,7 +93,7 @@ static __always_inline void tcp_get_or_set_trace_info(tcp_req_t *req,
                            orig_dport);
     } else { // Server
         const u8 found =
-            find_trace_for_server_request(&pid_conn->conn, &req->tp, k_event_type_tcp_request);
+            find_trace_for_server_request(pid_conn, &req->tp, k_event_type_tcp_request, false);
         bpf_dbg_printk("Looking up server trace info, found=%d", found);
         if (found) {
             urand_bytes(req->tp.span_id, SPAN_ID_SIZE_BYTES);
