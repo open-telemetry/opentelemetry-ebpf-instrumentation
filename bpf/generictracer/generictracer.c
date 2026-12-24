@@ -3,6 +3,8 @@
 
 //go:build obi_bpf_ignore
 
+#define OBI_DOTNET_CONTEXT 1
+
 #include <common/exception_emit.h>
 
 #include "dotnet.c"

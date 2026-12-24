@@ -2028,6 +2028,7 @@ func applyFullV2Runtimes(cfg *obi.Config, runtimes schema.CaptureRuntimes) {
 	cfg.Java.DebugInstrumentation = runtimes.Java.Debug.BytecodeInstrumentation
 	cfg.Java.Timeout = runtimes.Java.AttachTimeout.TimeDuration()
 	cfg.Rust.Enabled = runtimes.Rust.Enabled
+	cfg.Dotnet.Enabled = runtimes.Dotnet.Enabled
 }
 
 func applyPartialV2Runtimes(cfg *obi.Config, runtimes schema.CaptureRuntimes) {
@@ -2051,6 +2052,9 @@ func applyPartialV2Runtimes(cfg *obi.Config, runtimes schema.CaptureRuntimes) {
 	}
 	if runtimes.Rust.Enabled {
 		cfg.Rust.Enabled = true
+	}
+	if runtimes.Dotnet.Enabled {
+		cfg.Dotnet.Enabled = true
 	}
 }
 
@@ -2616,6 +2620,7 @@ func completeRuntimes(runtimes schema.CaptureRuntimes) bool {
 			runtimes.NodeJS.Enabled ||
 			runtimes.Java.Enabled ||
 			runtimes.Rust.Enabled ||
+			runtimes.Dotnet.Enabled ||
 			!zeroValue(runtimes.Java.Debug))
 }
 

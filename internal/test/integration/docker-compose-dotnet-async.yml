@@ -1,0 +1,52 @@
+name: obi-dotnet-async
+
+services:
+  source:
+    build:
+      context: ../../..
+      dockerfile: internal/test/integration/components/dotnet_async/Dockerfile
+      args:
+        FRAMEWORK: net${DOTNET_ASYNC_VERSION:-8}.0
+        RUNTIME_IMAGE: ${DOTNET_ASYNC_RUNTIME_IMAGE:-mcr.microsoft.com/dotnet/aspnet:8.0.33@sha256:b14a41431d252c640aae69b52320e512050fc53bafcb5012b97ccb9ca173c2d5}
+    image: hatest-dotnet-async-${DOTNET_ASYNC_VERSION:-8}
+    environment:
+      OTEL_SERVICE_NAME: dotnet-async-source
+      GRPC_DOWNSTREAM: backend
+    ports:
+      - "18381:5081"
+
+  backend:
+    build:
+      context: ../../..
+      dockerfile: internal/test/integration/components/dotnet_async/Dockerfile
+    image: hatest-dotnet-async-backend
+    environment:
+      OTEL_SERVICE_NAME: dotnet-async-backend
+
+  obi:
+    build:
+      context: ../../..
+      dockerfile: internal/test/integration/components/obi/Dockerfile
+    image: hatest-obi-dotnet-async
+    privileged: true
+    pid: host
+    network_mode: host
+    command: ["--config=/configs/obi-config-dotnet-async.yml"]
+    volumes:
+      - ./configs:/configs:ro
+      - ./system/sys/kernel/security_none:/sys/kernel/security:ro
+      - /sys/kernel/tracing:/sys/kernel/tracing:ro
+      - /sys/fs/cgroup:/sys/fs/cgroup
+    depends_on:
+      source:
+        condition: service_started
+      backend:
+        condition: service_started
+      jaeger:
+        condition: service_started
+
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e
+    ports:
+      - "18686:16686"
+      - "18418:4318"

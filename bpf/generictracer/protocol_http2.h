@@ -283,6 +283,7 @@ static __always_inline void http2_grpc_start(void *ctx,
     h2g_info->new_conn_id = 0;
     h2g_info->stream_id = s_key->stream_id;
     h2g_info->hpack_flags = 0;
+    h2g_info->runtime_trace = dotnet_http_active();
     http2_conn_info_data_t *h2g = bpf_map_lookup_elem(&ongoing_http2_connections, &s_key->pid_conn);
     if (h2g) {
         h2g_info->new_conn_id = h2g->id;
