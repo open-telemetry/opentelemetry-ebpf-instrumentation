@@ -773,6 +773,9 @@ func (p *Tracer) RegisterOffsets(fileInfo *exec.FileInfo, offsets *goexec.Offset
 			offTable.Table[iType.field] = address
 		}
 	}
+	if hash, ok := offsets.ITypeHashes["*errors.errorString"]; ok {
+		offTable.Table[goexec.ErrorStringHash] = uint64(hash)
+	}
 
 	ino := fileInfo.Ino()
 	identity := goOffsetsMapKey(fileInfo)
@@ -2117,6 +2120,12 @@ func (p *Tracer) GoProbes() map[string][]*ebpfcommon.ProbeDesc {
 		}},
 		"google.golang.org/grpc.(*clientStream).RecvMsg": {{
 			End: p.bpfObjects.ObiUprobeClientStreamRecvMsgReturn,
+		}},
+		"google.golang.org/grpc.newClientStreamWithParams": {{
+			End: p.bpfObjects.ObiUprobeNewClientStreamWithParamsReturn,
+		}},
+		"google.golang.org/grpc.(*clientStream).finish": {{
+			Start: p.bpfObjects.ObiUprobeClientStreamFinish,
 		}},
 		"google.golang.org/grpc.(*clientStream).CloseSend": {{
 			End: p.bpfObjects.ObiUprobeClientConnInvokeReturn,

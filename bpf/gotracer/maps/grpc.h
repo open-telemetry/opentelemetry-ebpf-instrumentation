@@ -9,6 +9,7 @@
 #include <common/connection_info.h>
 #include <common/go_addr_key.h>
 #include <common/map_sizing.h>
+#include <common/pin_internal.h>
 
 #include <gotracer/types/grpc.h>
 
@@ -25,6 +26,24 @@ struct {
     __type(value, grpc_client_func_invocation_t);
     __uint(max_entries, MAX_CONCURRENT_REQUESTS);
 } ongoing_grpc_client_requests SEC(".maps");
+
+// Streams can be received on another goroutine, so their spans are keyed by the stream
+struct {
+    __uint(type, BPF_MAP_TYPE_LRU_HASH);
+    __type(key, go_addr_key_t); // key: pid + *grpc.clientStream
+    __type(value, grpc_client_stream_t);
+    __uint(max_entries, MAX_CONCURRENT_REQUESTS);
+    __uint(pinning, OBI_PIN_INTERNAL);
+} ongoing_grpc_client_streams SEC(".maps");
+
+// Failed finish calls, for streams whose span has not moved to ongoing_grpc_client_streams yet
+struct {
+    __uint(type, BPF_MAP_TYPE_LRU_HASH);
+    __type(key, go_addr_key_t); // key: pid + *grpc.clientStream
+    __type(value, u64);         // time of the last failed finish
+    __uint(max_entries, MAX_CONCURRENT_REQUESTS);
+    __uint(pinning, OBI_PIN_INTERNAL);
+} failed_grpc_client_streams SEC(".maps");
 
 struct {
     __uint(type, BPF_MAP_TYPE_LRU_HASH);

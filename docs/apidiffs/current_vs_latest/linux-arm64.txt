@@ -513,6 +513,8 @@ Compatible changes:
   candidate: field DstNamesPerSource int
 - go.opentelemetry.io/obi/pkg/instrumenter: WithCriteriaUpdater: added
   candidate: func WithCriteriaUpdater(updater *go.opentelemetry.io/obi/pkg/appolly/discover.CriteriaUpdater) Option
+- go.opentelemetry.io/obi/pkg/internal/goexec: Offsets.ITypeHashes: added
+  candidate: field ITypeHashes map[string]uint32
 - go.opentelemetry.io/obi/pkg/internal/netolly/ebpf: (*go.opentelemetry.io/obi/pkg/internal/netolly/ebpf.Record).CrossesZones: added
   candidate: func (*Record).CrossesZones() bool
 - go.opentelemetry.io/obi/pkg/internal/netolly/ebpf: (*go.opentelemetry.io/obi/pkg/internal/netolly/ebpf.Record).SetEndpoints: added
