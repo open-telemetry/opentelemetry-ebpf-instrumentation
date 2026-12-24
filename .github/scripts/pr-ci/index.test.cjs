@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const requiredChecks = require('./index.cjs');
@@ -11,6 +13,7 @@ function fixture(selected = ['unit'], results = {}) {
   return {
     select: { result: 'success', outputs: { workflows: JSON.stringify(selected) } },
     security: { result: 'success' },
+    compatibility: { result: 'skipped' },
     unit: { result: 'success' },
     integration: { result: 'skipped' },
     k8s: { result: 'skipped' },
@@ -24,7 +27,7 @@ test('passing selected workflows and intentional skips satisfy the gate', () => 
   assert.deepEqual(requiredChecks(fixture()), []);
 });
 
-test('documentation can skip test suites and Weaver coverage', () => {
+test('documentation can skip Compatibility, test suites, and Weaver coverage', () => {
   assert.deepEqual(requiredChecks(fixture([], { unit: 'skipped' })), []);
 });
 
@@ -54,6 +57,13 @@ test('a missing selected workflow cannot satisfy the gate', () => {
   assert.throws(() => requiredChecks(needs), /Invalid required workflow selection/);
 });
 
+test('selected Compatibility must succeed', () => {
+  const selected = ['compatibility'];
+  assert.deepEqual(requiredChecks(fixture(selected)), ['compatibility: skipped']);
+  assert.deepEqual(requiredChecks(fixture(selected, { compatibility: 'failure' })), ['compatibility: failure']);
+  assert.deepEqual(requiredChecks(fixture(selected, { compatibility: 'success' })), []);
+});
+
 test('the unconditional security dependency must be present and successful', () => {
   assert.deepEqual(requiredChecks(fixture([], { security: 'skipped' })), ['security: skipped']);
   const needs = fixture();
@@ -77,10 +87,11 @@ test('missing or malformed selection outputs cannot silently skip tests', () => 
 });
 
 test('gate changes require every dependency to succeed', () => {
-  assert.deepEqual(requiredChecks(fixture(['all'])),
-    ['integration: skipped', 'k8s: skipped', 'oats: skipped', 'weaver-coverage: skipped']);
+  assert.deepEqual(requiredChecks(fixture(['all'])), [
+    'compatibility: skipped', 'integration: skipped', 'k8s: skipped', 'oats: skipped', 'weaver-coverage: skipped',
+  ]);
   const needs = fixture(['all'], {
-    integration: 'success', k8s: 'success', oats: 'success', 'weaver-coverage': 'success',
+    compatibility: 'success', integration: 'success', k8s: 'success', oats: 'success', 'weaver-coverage': 'success',
   });
   assert.deepEqual(requiredChecks(needs), []);
   delete needs['weaver-coverage'];
@@ -125,6 +136,49 @@ test('the gate explicitly needs every validation job in the workflow', () => {
   assert.doesNotMatch(workflow, /workflow_run:|statuses: write/);
 });
 
+test('Compatibility enforces the Go API assessment for selected PR revisions', t => {
+  const directory = path.resolve(__dirname, '../..');
+  const workflow = fs.readFileSync(path.join(directory, 'workflows/pull_request_ci.yml'), 'utf8');
+  const job = workflow.split('\n  compatibility:\n')[1].split(/\n  [\w-]+:\n/)[0];
+  assert.match(job, /uses: \$\/\.github\/workflows\/compatibility.yml/);
+  assert.match(job, /^    needs: select$/m);
+  assert.ok(job.includes("if: contains(fromJSON(needs.select.outputs.workflows), 'all') || contains(fromJSON(needs.select.outputs.workflows), 'compatibility')"));
+  assert.ok(job.includes('ref: ${{ github.sha }}'));
+  assert.ok(job.includes("target_ref: ${{ format('{0}^1', github.sha) }}"));
+
+  const child = fs.readFileSync(path.join(directory, 'workflows/compatibility.yml'), 'utf8');
+  assert.doesNotMatch(child, /^  pull_request:/m);
+  assert.match(child, /  push:\n    branches: \[main\]/);
+  const assessment = child.split('\n  go-api:\n')[1].split(/\n  [\w-]+:\n/)[0];
+  const step = name => assessment.split(`\n      - name: ${name}\n`)[1].split('\n      - name:')[0];
+  const comparison = step('Compare public Go API');
+  assert.doesNotMatch(comparison, /continue-on-error:/);
+  assert.doesNotMatch(assessment, /^    continue-on-error:/m);
+  assert.ok(step('Check API reports are up to date').includes(
+    "if: ${{ !cancelled() && (steps.compare.outcome == 'success' || steps.compare.outcome == 'failure') }}"));
+  for (const name of ['Summarize Go API result', 'Upload comparison report']) {
+    assert.match(step(name), /if: always\(\)/);
+  }
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-ci-compatibility-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, 'Makefile'),
+    'check-compat:\n' +
+    '\t@mkdir -p testoutput\n' +
+    '\t@echo \'{"api_reports_generated":true}\' > testoutput/compatibility.json\n' +
+    '\t@exit $$COMPARISON_EXIT_CODE\n');
+  const run = comparison.split('        run: |\n')[1].replace(/^ {10}/gm, '');
+  for (const code of [0, 1]) {
+    const result = spawnSync('bash', ['-eo', 'pipefail', '-c', run], {
+      cwd: root, encoding: 'utf8', env: { ...process.env, COMPARISON_EXIT_CODE: String(code) },
+    });
+    assert.ifError(result.error);
+    assert.equal(result.signal, null);
+    assert.equal(result.status === 0, code === 0, result.stderr);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'testoutput/compatibility.json'))).api_reports_generated, true);
+  }
+});
+
 
 test('called workflows isolate PR concurrency by parent run ID', () => {
   const directory = path.resolve(__dirname, '../..');
@@ -135,8 +189,12 @@ test('called workflows isolate PR concurrency by parent run ID', () => {
   for (const file of called) {
     const child = fs.readFileSync(path.resolve(directory, '..', file), 'utf8');
     const group = child.match(/^  group: (.+)$/m)?.[1];
-    assert.ok(group?.endsWith("-${{ github.event_name == 'pull_request' && github.run_id || 'standalone' }}"),
-      `${file} must isolate its concurrency group to the parent PR run`);
+    if (file.endsWith('/compatibility.yml')) {
+      assert.equal(group, 'compatibility-${{ github.run_id }}', 'Compatibility must isolate both PR and push runs');
+    } else {
+      assert.ok(group?.endsWith("-${{ github.event_name == 'pull_request' && github.run_id || 'standalone' }}"),
+        `${file} must isolate its concurrency group to the parent PR run`);
+    }
     if (file.endsWith('/check_gh_actions_security.yml')) {
       assert.match(child, /uses: zizmorcore\/zizmor-action@[a-f0-9]{40}/);
       assert.doesNotMatch(child, /uses: .*\.github\/workflows\//);
