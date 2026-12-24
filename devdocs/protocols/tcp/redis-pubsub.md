@@ -33,4 +33,39 @@ supplied the message.
 - Empty channel names and payloads are supported. Channel names longer than
   256 bytes or containing invalid UTF-8 are not exported.
 
+## Node.js callbacks
+
+OBI's Node.js injection observes callback dispatch in ioredis and node-redis:
+
+- ioredis: `DataHandler.handleSubscriberReply`, handling Pub/Sub messages over
+  RESP2 and RESP3. A span is emitted only when a message has
+  registered string or Buffer listeners.
+- node-redis: `PubSub.handleMessageReply`, with registered ordinary or pattern
+  listeners. Buffer and string callbacks for the same message share one span.
+
+These emit `CONSUMER` spans with `messaging.operation.name=process` and
+`messaging.operation.type=process`. The span covers the dispatch call, including
+synchronous application callbacks. Work continuing after a callback returns is
+outside that duration. Channel and body-size attributes match Go receives;
+payloads are not recorded. Exceptions retain their original behavior and mark
+the dispatch span as failed.
+
+Each dispatch starts a new trace and makes its processing span active while
+calling listeners. Outgoing requests and asynchronous work started by those
+listeners inherit that context, including after dispatch returns. When manual
+spans are enabled, spans created by listeners also inherit it. The previous
+context is restored when dispatch exits. OBI does not infer publisher context
+or inherit an old HTTP context from the subscription socket.
+
+Buffered socket writes retain their consumer parent when the batch belongs to
+one span. If Node.js combines writes from different spans into one native write,
+OBI omits the ambiguous consumer parent and preserves the application's batching.
+
+Injection finds the clients' CommonJS dispatch modules already in `require.cache`
+and patches copies loaded later. Bundled clients that do not expose those
+modules are not covered. This uses the existing Node.js injection and tracing
+settings; enabling manual spans is not required. The tests exercise ioredis
+5.8.2 and node-redis's client 5.10.0; live RESP2/RESP3 coverage also uses ioredis
+6.1.0.
+
 [messaging]: https://github.com/open-telemetry/semantic-conventions/blob/v1.41.0/docs/messaging/messaging-spans.md#consumer-spans

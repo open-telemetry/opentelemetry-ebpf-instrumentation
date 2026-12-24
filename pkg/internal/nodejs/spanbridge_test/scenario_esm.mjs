@@ -27,7 +27,7 @@ fs.existsSync = (p, ...rest) => {
 };
 
 // Inject the bridge FIRST — @opentelemetry/api is not imported yet.
-const src = readFileSync(join(__dirname, '..', 'spanbridge.js'), 'utf8');
+const src = readFileSync(join(__dirname, '..', 'spancontext.js'), 'utf8') + ';\n' + readFileSync(join(__dirname, '..', 'spanbridge.js'), 'utf8');
 // eslint-disable-next-line no-eval
 eval(src);
 

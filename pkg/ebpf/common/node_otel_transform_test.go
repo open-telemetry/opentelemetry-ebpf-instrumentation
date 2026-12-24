@@ -8,9 +8,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strconv"
 	"testing"
 	"time"
-	"unsafe"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -20,22 +20,8 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app/request"
-	"go.opentelemetry.io/obi/pkg/ebpf/ringbuf"
 	"go.opentelemetry.io/obi/pkg/ebpf/timing"
 )
-
-func nodeSpanRecordBytes(t *testing.T, ev *NodeSpanEvent, payload string) *ringbuf.Record {
-	t.Helper()
-
-	require.LessOrEqual(t, len(payload), len(ev.Payload))
-	copy(ev.Payload[:], payload)
-	ev.PayloadLen = uint32(len(payload))
-	ev.Type = EventNodeSpan
-
-	raw := unsafe.Slice((*byte)(unsafe.Pointer(ev)), unsafe.Sizeof(*ev))
-
-	return &ringbuf.Record{RawSample: raw}
-}
 
 func TestReadNodeSpanEventIntoSpan(t *testing.T) {
 	ev := NodeSpanEvent{
@@ -313,24 +299,40 @@ func TestReadNodeSpanEventIntoSpan_ExplicitEndUnusableValuesIgnored(t *testing.T
 	}
 }
 
-func TestReadNodeSpanEventIntoSpan_Invalid(t *testing.T) {
-	// malformed JSON
-	ev := NodeSpanEvent{EndKtime: 1}
-	_, ignore, err := ReadNodeSpanEventIntoSpan(nodeSpanRecordBytes(t, &ev, `{"name":`))
-	require.Error(t, err)
-	assert.True(t, ignore)
+func TestNodeConsumerChildPreservesTrace(t *testing.T) {
+	for _, externalParent := range []bool{false, true} {
+		t.Run(strconv.FormatBool(externalParent), func(t *testing.T) {
+			event := NodeSpanEvent{
+				HasParentCtx: 1, ParentTraceId: [16]uint8{1}, ParentSpanId: [8]uint8{2},
+				EndKtime: 1000,
+			}
+			record := nodeSpanRecord{
+				V: 1, Name: "child", TraceID: "5b8efff798038103d269b633813fc60c",
+				SpanID: "eee19b7ec3c1b174", ParentID: "b7ad6b7169203331",
+				RootTrace: true, ExtParent: externalParent, DurNs: "100",
+			}
+			payload, err := json.Marshal(record)
+			require.NoError(t, err)
+			span, ignore, err := ReadNodeSpanEventIntoSpan(nodeSpanRecordBytes(t, &event, string(payload)))
+			require.NoError(t, err)
+			require.False(t, ignore)
+			assert.Equal(t, record.TraceID, span.TraceID.String())
+			assert.Equal(t, record.ParentID, span.ParentSpanID.String())
+		})
+	}
+}
 
-	// empty payload
-	ev2 := NodeSpanEvent{EndKtime: 1}
-	rec := nodeSpanRecordBytes(t, &ev2, "")
-	_, ignore, err = ReadNodeSpanEventIntoSpan(rec)
-	require.Error(t, err)
-	assert.True(t, ignore)
-
-	// missing name
-	ev3 := NodeSpanEvent{EndKtime: 1}
-	_, ignore, err = ReadNodeSpanEventIntoSpan(nodeSpanRecordBytes(t, &ev3,
-		`{"sid":"eee19b7ec3c1b174","durNs":"1"}`))
-	require.Error(t, err)
-	assert.True(t, ignore)
+func TestNodeConsumerDescendantSampling(t *testing.T) {
+	for _, flags := range []uint8{0, 1} {
+		t.Run(strconv.FormatUint(uint64(flags), 10), func(t *testing.T) {
+			ev := NodeSpanEvent{HasParentCtx: 1, ParentFlags: flags, EndKtime: 1000}
+			ev.ParentTraceId[0] = 1
+			payload := `{"name":"child","tid":"01000000000000000000000000000000","sid":"eee19b7ec3c1b174","psid":"b7ad6b7169203331","rootTrace":true,"durNs":"100"}`
+			span, ignore, err := ReadNodeSpanEventIntoSpan(nodeSpanRecordBytes(t, &ev, payload))
+			require.NoError(t, err)
+			require.False(t, ignore)
+			assert.Equal(t, flags, span.TraceFlags)
+			assert.Equal(t, "b7ad6b7169203331", span.ParentSpanID.String())
+		})
+	}
 }

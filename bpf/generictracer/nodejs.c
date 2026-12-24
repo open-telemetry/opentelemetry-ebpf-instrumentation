@@ -217,21 +217,15 @@ static __always_inline int handle_async_switch(char *buf, const u64 pid_tgid) {
     return 0;
 }
 
-// Manual-span context override emitted by the span bridge (spanbridge.js):
-//     /dev/null/obi-mspan/[<4-digit fd>]<32-hex trace_id><16-hex span_id>   -> override
-//     /dev/null/obi-mspan/-                                   -> pop
+// Active span context emitted by spancontext.js:
+//     /dev/null/obi-mspan/[<4-digit fd>]<32-hex trace_id><16-hex span_id> -> override
+//     /dev/null/obi-mspan/+<32-hex trace_id><16-hex span_id> -> independent trace
+//     /dev/null/obi-mspan/- -> pop
 //
-// "Override" means: the innermost active manual span is now this one; make the
-// thread's traces_ctx_v1 entry point at it so OBI's automatic client spans nest
-// under the manual span instead of the server span. Both the exported client
-// span and the injected traceparent read it, through the two call sites of
-// nodejs_manual_parent_span_id in trace_parent.h. We keep the request (base)
-// trace id and only swap in the manual span's span id. The pre-override entry is
-// saved once per sync block in node_manual_ctx_shadow; "pop" restores it. This
-// mirrors go_sdk.c's update_tp_parent_go / prev_tp semantics.
-//
-// The log enricher (logenricher.c) also reads traces_ctx_v1, so while a manual
-// span is active, log lines correlate to it rather than to the server span.
+// Manual overrides keep the request trace ID and replace its span ID. The '+'
+// form keeps both IDs for consumer scopes and their descendants. Save the base
+// once per synchronous scope so pop can restore it. The shadow map also keeps
+// the active context if network capture updates traces_ctx_v1 before parenting.
 static __always_inline int handle_manual_ctx(const char *path, const u64 pid_tgid) {
     // One byte longer than the longest valid payload, so an over-long path is
     // distinguishable: bpf_probe_read_user_str returns the same count for an
@@ -253,10 +247,10 @@ static __always_inline int handle_manual_ctx(const char *path, const u64 pid_tgi
     // restored entry current, and a span ending after the request would parent
     // under it. The marker is the whole payload, so n counts it plus the NUL.
     if (hexbuf[0] == '-' && n == 2) {
-        obi_ctx_info_t *shadow = bpf_map_lookup_elem(&node_manual_ctx_shadow, &pid_tgid);
+        node_manual_ctx_t *shadow = bpf_map_lookup_elem(&node_manual_ctx_shadow, &pid_tgid);
         if (shadow) {
-            if (g_traces_ctx_v1_enabled && valid_trace(shadow->trace_id)) {
-                bpf_map_update_elem(&traces_ctx_v1, &pid_tgid, shadow, BPF_ANY);
+            if (g_traces_ctx_v1_enabled && valid_trace(shadow->base.trace_id)) {
+                bpf_map_update_elem(&traces_ctx_v1, &pid_tgid, &shadow->base, BPF_ANY);
             } else {
                 bpf_map_delete_elem(&traces_ctx_v1, &pid_tgid);
             }
@@ -270,7 +264,10 @@ static __always_inline int handle_manual_ctx(const char *path, const u64 pid_tgi
     // counts the NUL terminator.
     const unsigned char *hex = hexbuf;
     const tp_info_pid_t *server = 0;
-    if (n == k_mspan_fd_payload_len + 1) {
+    const bool root_trace = hexbuf[0] == '+' && n == k_mspan_hex_len + 2;
+    if (root_trace) {
+        hex = hexbuf + 1;
+    } else if (n == k_mspan_fd_payload_len + 1) {
         u32 fd = 0;
         if (nodejs_parse_fd(hexbuf, &fd) != 0) {
             return 0;
@@ -290,32 +287,35 @@ static __always_inline int handle_manual_ctx(const char *path, const u64 pid_tgi
     // for manual spans alone), the live entry otherwise. No base at all is
     // recorded as an all-zero marker so pop / span-end can tell it apart from a
     // real server context.
-    obi_ctx_info_t *shadow = bpf_map_lookup_elem(&node_manual_ctx_shadow, &pid_tgid);
+    node_manual_ctx_t *shadow = bpf_map_lookup_elem(&node_manual_ctx_shadow, &pid_tgid);
     if (!shadow) {
-        obi_ctx_info_t base = {};
+        node_manual_ctx_t saved = {};
+        obi_ctx_info_t *base = &saved.base;
         const obi_ctx_info_t *live = obi_ctx__get(pid_tgid);
         if (server) {
-            bpf_memcpy(base.trace_id, server->tp.trace_id, TRACE_ID_SIZE_BYTES);
-            bpf_memcpy(base.span_id, server->tp.span_id, SPAN_ID_SIZE_BYTES);
+            bpf_memcpy(base->trace_id, server->tp.trace_id, TRACE_ID_SIZE_BYTES);
+            bpf_memcpy(base->span_id, server->tp.span_id, SPAN_ID_SIZE_BYTES);
         } else if (live) {
-            base = *live;
+            *base = *live;
         }
-        bpf_map_update_elem(&node_manual_ctx_shadow, &pid_tgid, &base, BPF_ANY);
+        bpf_map_update_elem(&node_manual_ctx_shadow, &pid_tgid, &saved, BPF_ANY);
         shadow = bpf_map_lookup_elem(&node_manual_ctx_shadow, &pid_tgid);
         if (!shadow) {
             return 0;
         }
     }
 
+    shadow->root_trace = root_trace;
     obi_ctx_info_t newlive = {};
-    if (valid_trace(shadow->trace_id)) {
+    if (!root_trace && valid_trace(shadow->base.trace_id)) {
         // Keep the request trace id; adopt the manual span's span id.
-        bpf_memcpy(newlive.trace_id, shadow->trace_id, TRACE_ID_SIZE_BYTES);
+        bpf_memcpy(newlive.trace_id, shadow->base.trace_id, TRACE_ID_SIZE_BYTES);
     } else {
         // No request in flight: the manual span is its own (bridge) trace.
         bpf_memcpy(newlive.trace_id, sentinel.trace_id, TRACE_ID_SIZE_BYTES);
     }
     bpf_memcpy(newlive.span_id, sentinel.span_id, SPAN_ID_SIZE_BYTES);
+    shadow->active = newlive;
     bpf_map_update_elem(&traces_ctx_v1, &pid_tgid, &newlive, BPF_ANY);
 
     bpf_dbg_printk("nodejs_mspan override: pid_tgid=%llx", pid_tgid);
@@ -323,21 +323,15 @@ static __always_inline int handle_manual_ctx(const char *path, const u64 pid_tgi
     return 0;
 }
 
-// Manual span emitted by the injected span bridge (spanbridge.js):
+// Manual-span and Redis Pub/Sub hooks share this JSON transport:
 //     /dev/null/obi-spanfd/<fd><json>
 //     /dev/null/obi-span/<json>
-// The JSON document (name, ids, duration, attributes...) is copied verbatim
-// into a node_span_event_t; user space parses it (ReadNodeSpanEventIntoSpan).
-// We stamp the event with bpf_ktime_get_ns() (the sentinel fires inside
-// span.end(), so this is the span end time in the same monotonic domain the
-// rest of the pipeline uses) and with the request trace context — the server
-// trace of the incoming fd when the bridge sent one, traces_ctx_v1 otherwise —
-// so the span can be parented under OBI's automatic server span.
+// BPF forwards the payload and timestamps completion on the monotonic clock.
+// Request context is attached for manual-span parenting; the Go decoder keeps
+// Redis consumer traces independent of the subscription socket's context.
 //
-// Without an fd, prefer the saved base in node_manual_ctx_shadow over the live
-// traces_ctx_v1 entry: while a manual span is active the live entry holds this
-// span's own override, so a root manual span would otherwise become its own
-// parent.
+// Without an fd, prefer the saved base over traces_ctx_v1: the live entry can
+// hold the active span's own override, which would make it its own parent.
 static __always_inline int handle_node_span(const char *path, const u64 pid_tgid) {
     node_span_event_t *ev = events_ringbuf_reserve(sizeof(node_span_event_t), 0);
     if (!ev) {
@@ -377,10 +371,16 @@ static __always_inline int handle_node_span(const char *path, const u64 pid_tgid
             ev->parent_flags = tp->tp.flags;
         }
     } else if (variant == k_span_variant_plain) {
-        const obi_ctx_info_t *shadow = bpf_map_lookup_elem(&node_manual_ctx_shadow, &pid_tgid);
+        const node_manual_ctx_t *shadow = bpf_map_lookup_elem(&node_manual_ctx_shadow, &pid_tgid);
         const obi_ctx_info_t *octx;
-        if (shadow) {
-            octx = valid_trace(shadow->trace_id) ? shadow : NULL;
+        if (shadow && shadow->root_trace) {
+            octx = &shadow->active;
+            tp_info_t trace = {};
+            bpf_memcpy(trace.trace_id, octx->trace_id, sizeof(trace.trace_id));
+            sample_new_trace(&trace);
+            ev->parent_flags = trace.flags;
+        } else if (shadow) {
+            octx = valid_trace(shadow->base.trace_id) ? &shadow->base : NULL;
         } else {
             octx = obi_ctx__get(pid_tgid);
         }
@@ -667,9 +667,8 @@ int BPF_KPROBE_GUARDED(obi_uv_fs_access, void *loop, void *req, const char *path
     (void)loop;
     (void)req;
 
-    // the obi nodejs agents (fdextractor.js, spanbridge.js) pass signals to
-    // the ebpf layer by invoking uv_fs_access() with a fake path. Six
-    // formats are used:
+    // The Node.js agents pass signals to eBPF through uv_fs_access() with a
+    // fake path. Seven formats are used:
     //
     // 1. fd pair correlation (outgoing -> incoming):
     //    /dev/null/obi/<fd1><fd2>  — each fd is a left-zero-padded 4-digit number
@@ -677,10 +676,10 @@ int BPF_KPROBE_GUARDED(obi_uv_fs_access, void *loop, void *req, const char *path
     // 2. async context switch (before-hook fires before each JS callback):
     //    /dev/null/obi-ctx/<fd>    — 4-digit incoming fd for the current async context
     //
-    // 3. manual span end (spanbridge.js):
-    //    /dev/null/obi-spanfd/<fd><json> — serialized manual span, parented
-    //    under the server trace of the 4-digit incoming fd
-    //    /dev/null/obi-span/<json> — outside request scope, parent from traces_ctx_v1
+    // 3. completed span (spanbridge.js, redis_pubsub.js):
+    //    /dev/null/obi-spanfd/<fd><json> — attach the incoming fd's request context
+    //    /dev/null/obi-span/<json> — attach the saved base or traces_ctx_v1
+    //    The Go decoder decides whether the request context applies.
     //
     // 4. no request context (before-hook, callback outside any request):
     //    /dev/null/obi-noreqctx    — clears the stale traces_ctx_v1 entry
@@ -691,19 +690,20 @@ int BPF_KPROBE_GUARDED(obi_uv_fs_access, void *loop, void *req, const char *path
     // 6. v8js metrics (gc cycles, heap-space samples, active-resource census):
     //    /dev/null/obi-v8/<'g'|'h'|'a'><payload> — record layouts in types/nodejs.h
     //
-    // 7. manual-span context override / pop (spanbridge.js):
-    //    /dev/null/obi-mspan/<48-hex> — active manual span (trace_id+span_id)
-    //    /dev/null/obi-mspan/-        — no manual span active anymore
+    // 7. active span context (spancontext.js):
+    //    /dev/null/obi-mspan/[<fd>]<48-hex> — manual span (trace_id+span_id)
+    //    /dev/null/obi-mspan/+<48-hex> — consumer scope or its manual descendant
+    //    /dev/null/obi-mspan/- — retire the active override
     //
     // All paths share the prefix "/dev/null/obi" (13 chars). The characters at
     // positions 13-14 distinguish the formats:
     //   '/'       -> format 1 (fd pair)
     //   '-', 'c'  -> format 2 (context switch, "-ctx/" follows)
-    //   '-', 's'  -> format 3 (manual span, "-span/" or "-spanfd/" follows)
+    //   '-', 's'  -> format 3 (completed span, "-span/" or "-spanfd/" follows)
     //   '-', 'n'  -> format 4 (no request context, "-noreqctx")
     //   '-', 'r'  -> format 5 (runtime metrics, "-rt/" follows)
     //   '-', 'v'  -> format 6 (v8js metrics, "-v8/" follows)
-    //   '-', 'm'  -> format 7 (manual-span override, "-mspan/" follows)
+    //   '-', 'm'  -> format 7 (active span context, "-mspan/" follows)
     static const char prefix[] = "/dev/null/obi";
     static const u8 prefix_size = sizeof(prefix) - 1;
 
