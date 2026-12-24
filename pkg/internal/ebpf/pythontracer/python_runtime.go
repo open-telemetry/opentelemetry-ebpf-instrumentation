@@ -62,12 +62,8 @@ func newPythonRuntimeGeneration() uint64 {
 	}
 }
 
-// AllowPID starts one asynchronous setup for an exact process lifecycle.
-func (p *Tracer) AllowPID(pid app.PID, ns uint32, lifecycle *exec.FileInfo) {
-	serviceSource := lifecycle
-	if source := lifecycle.RuntimeMetricServiceSource(); source != nil {
-		serviceSource = source
-	}
+// allowRuntimeMetrics starts one asynchronous setup for an exact process lifecycle.
+func (p *Tracer) allowRuntimeMetrics(pid app.PID, ns uint32, lifecycle, serviceSource *exec.FileInfo) {
 	if !pythonRuntimeEligible(pid, lifecycle, serviceSource) {
 		return
 	}
@@ -253,8 +249,8 @@ func (p *Tracer) removeUnattached(target *pythonRuntimeLifecycle) {
 	}
 }
 
-// BlockPIDLifecycle drains the final snapshot before it removes one lifecycle.
-func (p *Tracer) BlockPIDLifecycle(pid app.PID, ns uint32, lifecycle *exec.FileInfo) {
+// blockRuntimeMetrics drains the final snapshot before it removes one lifecycle.
+func (p *Tracer) blockRuntimeMetrics(pid app.PID, ns uint32, lifecycle *exec.FileInfo) {
 	if lifecycle == nil {
 		return
 	}
@@ -312,6 +308,7 @@ func (p *Tracer) Close() error {
 		delete(p.targets, pid)
 	}
 	p.mu.Unlock()
+	p.closeExceptions()
 
 	return ebpfcommon.CloseResources(append(p.closers, &p.bpfObjects)...)
 }

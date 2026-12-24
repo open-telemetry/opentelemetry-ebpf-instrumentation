@@ -44,7 +44,7 @@ The message names the object, the map and the `unusedMapsAllowed` key in
 that only some tracers call. Move the map, together with the code that uses it,
 into a header that only those callers include. Then every other
 object stops emitting it. Examples: `generictracer/msghdr_buf.h`,
-`generictracer/python_exception_capture.h`, `pid/valid_pid.h`.
+`pythontracer/python_exception_capture.h`, `pid/valid_pid.h`.
 
 Add the map to `unusedMapsAllowed` instead only when it is unused on purpose, and
 write the reason next to it. Examples: a prog array the loader fills at load
