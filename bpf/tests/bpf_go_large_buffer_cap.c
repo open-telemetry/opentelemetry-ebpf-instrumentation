@@ -41,6 +41,18 @@ struct mm_struct {
     struct file *exe_file;
 };
 
+struct uprobe_task {
+    unsigned long vaddr;
+};
+
+struct trace_uprobe {
+    struct inode *inode;
+};
+
+struct uprobe_dispatch_data {
+    struct trace_uprobe *tu;
+};
+
 static long read_bytes(void *dst, u32 len, const void *src) {
     memcpy(dst, src, len);
     return 0;
