@@ -250,7 +250,7 @@ func testGoAutoSDKRichSpans(t *testing.T, version, service string, query ...stri
 	}
 
 	rootName := autoSDKSpanName("root", suffix)
-	trace := waitForGoAutoSDKTrace(t, service, rootName)
+	trace := waitForGoAutoSDKTrace(t, service, rootName, 2)
 
 	require.Len(t, trace.Spans, 2, "rich spans must not have synthetic duplicates")
 	roots := trace.FindByOperationName(rootName, "producer")
@@ -302,7 +302,7 @@ func testGoAutoSDKPageBoundarySpans(t *testing.T, version, service string) {
 	require.NotEmpty(t, spanAddress)
 
 	rootName := autoSDKSpanName("page-boundary-root", version)
-	trace := waitForGoAutoSDKTrace(t, service, rootName)
+	trace := waitForGoAutoSDKTrace(t, service, rootName, 2)
 
 	require.Len(t, trace.Spans, 2)
 	roots := trace.FindByOperationName(rootName, "internal")
@@ -323,7 +323,7 @@ func testGoAutoSDKOversizedPayload(t *testing.T, version, service string) {
 	ti.DoHTTPGet(t, "http://localhost:"+goAutoSDKPort+"/oversized", http.StatusOK)
 
 	afterName := autoSDKSpanName("after-oversized", version)
-	trace := waitForGoAutoSDKTrace(t, service, afterName)
+	trace := waitForGoAutoSDKTrace(t, service, afterName, 1)
 	require.Len(t, trace.Spans, 1)
 	after := trace.FindByOperationName(afterName, "internal")
 	require.Len(t, after, 1)
@@ -350,7 +350,7 @@ func testGoAutoSDKOversizedPayload(t *testing.T, version, service string) {
 	require.True(t, richAbsent)
 }
 
-func waitForGoAutoSDKTrace(t *testing.T, service, operation string) jaeger.Trace {
+func waitForGoAutoSDKTrace(t *testing.T, service, operation string, minSpans int) jaeger.Trace {
 	t.Helper()
 
 	var traces jaeger.TracesQuery
@@ -359,6 +359,9 @@ func waitForGoAutoSDKTrace(t *testing.T, service, operation string) jaeger.Trace
 		traces, err = fetchGoAutoSDKTraces(service, operation)
 		require.NoError(ct, err)
 		require.Len(ct, traces.Data, 1)
+		trace := traces.Data[0]
+		require.GreaterOrEqual(ct, len(trace.Spans), minSpans,
+			"incomplete trace %s for %s/%s", trace.TraceID, service, operation)
 	}, testTimeout, 100*time.Millisecond)
 
 	return traces.Data[0]
