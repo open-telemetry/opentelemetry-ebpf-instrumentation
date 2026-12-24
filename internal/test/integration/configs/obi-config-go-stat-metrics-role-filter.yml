@@ -1,0 +1,37 @@
+file_format: "1.0"
+log_level: debug
+meter_provider:
+  readers:
+    - periodic:
+        interval: 1000
+        exporter:
+          otlp_grpc:
+            endpoint: http://otelcol:4317
+            tls:
+              insecure: true
+extensions:
+  obi:
+    version: "2.0"
+    capture:
+      network:
+        stats:
+          enabled: true
+          features: [tcp_rtt, tcp_failed_connections]
+          # the filter reads the role although no metric selects it
+          filters:
+            traces:
+              network.tcp.handshake.role: {not_match: unknown}
+            metrics:
+              network.tcp.handshake.role: {not_match: unknown}
+      engine:
+        batching:
+          batch_timeout: 10ms
+    enrich:
+      enrichers:
+        kubernetes:
+          mode: disabled
+      attributes:
+        select:
+          "*":
+            include: ["*"]
+            exclude: [network.tcp.handshake.role]

@@ -12,6 +12,7 @@ import (
 	ciliumebpf "github.com/cilium/ebpf"
 	"github.com/stretchr/testify/require"
 
+	"go.opentelemetry.io/obi/pkg/filter"
 	"go.opentelemetry.io/obi/pkg/internal/statsolly/ebpf"
 	"go.opentelemetry.io/obi/pkg/internal/testutil"
 	"go.opentelemetry.io/obi/pkg/obi"
@@ -70,5 +71,22 @@ func TestRunForwardsRecordsDrainedAfterTheSignal(t *testing.T) {
 		require.NoError(t, err)
 	case <-time.After(5 * time.Second):
 		require.FailNow(t, "Stats agent did not stop")
+	}
+}
+
+func TestFiltersByRole(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		filters filter.AttributeFamilyConfig
+		want    bool
+	}{
+		{name: "no filter", filters: nil, want: false},
+		{name: "otel name", filters: filter.AttributeFamilyConfig{"network.tcp.handshake.role": {Match: "client"}}, want: true},
+		{name: "prometheus name", filters: filter.AttributeFamilyConfig{"network_tcp_handshake_role": {NotMatch: "unknown"}}, want: true},
+		{name: "other attribute", filters: filter.AttributeFamilyConfig{"dst.port": {Match: "443"}}, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, filtersByRole(tc.filters))
+		})
 	}
 }

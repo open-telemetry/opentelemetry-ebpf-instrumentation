@@ -228,3 +228,30 @@ func testStatMetricsTCPIoRoleGo(t *testing.T) {
 		})
 	}
 }
+
+// The filter drops role "unknown", so these series exist only when the probes read the role.
+func testStatMetricsRoleFilterGo(t *testing.T) {
+	pq := promtest.Client{HostPort: prometheusHostPort}
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		for _, query := range []string{
+			// the 8083 client connects after OBI attached, so both sides have a stored role
+			`obi_stat_tcp_rtt_seconds_count{dst_port="8083"}`,
+			`obi_stat_tcp_rtt_seconds_count{src_port="8083"}`,
+			`obi_stat_tcp_failed_connections_total{dst_port="19999"}`,
+		} {
+			results, err := pq.Query(query)
+			require.NoError(ct, err)
+			enoughPromResults(ct, results)
+		}
+	}, testTimeout, 100*time.Millisecond)
+
+	// the role is filtered on but not selected
+	for _, query := range []string{
+		`obi_stat_tcp_rtt_seconds_count{network_tcp_handshake_role!=""}`,
+		`obi_stat_tcp_failed_connections_total{network_tcp_handshake_role!=""}`,
+	} {
+		results, err := pq.Query(query)
+		require.NoError(t, err)
+		assert.Empty(t, results, query)
+	}
+}

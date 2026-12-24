@@ -172,6 +172,10 @@ The `inet_sock_set_state` tracepoint writes the role to the `sock_role` map when
 
 `obi_stat_tcp_successful_connections_total` takes the role from the transition itself, and `obi_stat_tcp_failed_connections_total` does the same for attempts that fail during the handshake, so neither depends on the map for those. `obi_stat_tcp_retransmits_total` reports a SYN resent in `SYN_SENT` as `client`, because the map has no entry for the socket yet.
 
+OBI reads the role from `sock_role` only for the metrics that select `network.tcp.handshake.role`, or for every enabled role metric when `filter.stats` filters on it. Otherwise the probes skip the lookup, and the role writer is not loaded when no metric reads the role.
+
+`obi_stat_tcp_resets_total` has no role, so `filter.stats` sees `unknown` for every reset: a filter on `network.tcp.handshake.role` that excludes `unknown` drops all resets.
+
 A simultaneous open, including a socket that connects to itself, moves from `SYN_SENT` to `SYN_RECV` before it is established, so all these metrics report it as `server`, except a SYN resent before the crossing SYN arrives, which is `client`.
 
 #### `obi_stat_tcp_retransmits_total` scope
