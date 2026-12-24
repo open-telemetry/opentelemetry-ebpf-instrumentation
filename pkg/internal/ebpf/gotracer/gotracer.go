@@ -2129,6 +2129,9 @@ func (p *Tracer) GoProbes() map[string][]*ebpfcommon.ProbeDesc {
 			Start: p.bpfObjects.ObiUprobeServerHandlerTransportHandleStreams,
 		}},
 		// Redis
+		"github.com/redis/go-redis/v9/internal/pool.(*Conn).WithReader": {{
+			End: p.bpfObjects.ObiUprobeRedisWithReaderRet,
+		}},
 		"github.com/redis/go-redis/v9/internal/pool.(*Conn).WithWriter": {{
 			Start: p.bpfObjects.ObiUprobeRedisWithWriter,
 			End:   p.bpfObjects.ObiUprobeRedisWithWriterRet,

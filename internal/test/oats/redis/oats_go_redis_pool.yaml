@@ -1,0 +1,39 @@
+name: go redis concurrent connection reuse
+fixture:
+  compose:
+    files:
+    - docker-compose-obi-go-redis.yml
+    - ../weaver/docker-compose-weaver.yml
+    env:
+    - OTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4318
+    app_service: testserver
+    app_port: 8080
+  finalize:
+    command: ../finalize-weaver.sh
+    timeout: 3m
+input:
+  - path: /query
+    retry:
+      timeout: 10s
+      interval: 500ms
+      continue_after_success: true
+  - path: /pool?protocol=2
+  - path: /pool?protocol=3
+expected:
+  traces:
+    - traceql: '{ .db.operation.name = "echo" && .db.query.text =~ "echo obi-pool-2-.*" }'
+      count: == 1
+      match_spans:
+        - name: echo
+    - traceql: '{ .db.operation.name = "echo" && .db.query.text =~ "echo obi-pool-2-.*" } | count() = 256'
+      count: == 1
+      match_spans:
+        - name: echo
+    - traceql: '{ .db.operation.name = "echo" && .db.query.text =~ "echo obi-pool-3-.*" }'
+      count: == 1
+      match_spans:
+        - name: echo
+    - traceql: '{ .db.operation.name = "echo" && .db.query.text =~ "echo obi-pool-3-.*" } | count() = 256'
+      count: == 1
+      match_spans:
+        - name: echo
