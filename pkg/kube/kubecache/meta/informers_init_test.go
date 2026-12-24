@@ -569,6 +569,21 @@ func TestPodToIndexableEntityHostNetwork(t *testing.T) {
 	}
 }
 
+func TestPodToIndexableEntityAppliesPodMetaFilter(t *testing.T) {
+	config := initConfigOpts([]InformerOption{WithPodMetaFilter(func(om *informer.ObjectMeta) {
+		om.Annotations = nil
+	})})
+	inf := &Informers{config: config}
+	entity, err := inf.podToIndexableEntity(&v1.Pod{ObjectMeta: metav1.ObjectMeta{
+		Labels:      map[string]string{"app": "inventory"},
+		Annotations: map[string]string{"team": "inventory"},
+	}})
+	require.NoError(t, err)
+	em := entity.(*indexableEntity).EncodedMeta
+	assert.Nil(t, em.Annotations)
+	assert.Equal(t, map[string]string{"app": "inventory"}, em.Labels)
+}
+
 func TestUnchangedDetectsFinishedPod(t *testing.T) {
 	running := &informer.ObjectMeta{Name: "pod", Pod: &informer.PodInfo{}}
 	finished := &informer.ObjectMeta{Name: "pod", Pod: &informer.PodInfo{Finished: true}}
