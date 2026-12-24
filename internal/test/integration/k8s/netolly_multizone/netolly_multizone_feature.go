@@ -13,13 +13,10 @@ import (
 	"sigs.k8s.io/e2e-framework/pkg/envconf"
 	"sigs.k8s.io/e2e-framework/pkg/features"
 
-	"go.opentelemetry.io/obi/internal/test/integration/components/promtest"
+	"go.opentelemetry.io/obi/internal/test/integration/components/kube"
 )
 
-const (
-	testTimeout        = 3 * time.Minute
-	prometheusHostPort = "localhost:39090"
-)
+const testTimeout = 3 * time.Minute
 
 func FeatureMultizoneNetworkFlows() features.Feature {
 	return features.New("Multizone Network flows").
@@ -29,7 +26,7 @@ func FeatureMultizoneNetworkFlows() features.Feature {
 }
 
 func testFlowsDecoratedWithZone(ctx context.Context, t *testing.T, _ *envconf.Config) context.Context {
-	pq := promtest.Client{HostPort: prometheusHostPort}
+	pq := kube.PrometheusFromContext(ctx)
 
 	// checking pod-to-pod node communication (request)
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
@@ -95,7 +92,7 @@ func testFlowsDecoratedWithZone(ctx context.Context, t *testing.T, _ *envconf.Co
 }
 
 func testInterZoneMetric(ctx context.Context, t *testing.T, _ *envconf.Config) context.Context {
-	pq := promtest.Client{HostPort: prometheusHostPort}
+	pq := kube.PrometheusFromContext(ctx)
 
 	// inter-zone bytes are reported
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {

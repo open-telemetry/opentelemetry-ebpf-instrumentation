@@ -46,8 +46,8 @@ func TestMain(m *testing.M) {
 		kube.LocalImage("httppinger:dev"),
 		kube.Deploy(testpath.Manifests+"/01-volumes.yml"),
 		kube.Deploy(testpath.Manifests+"/01-serviceaccount.yml"),
-		kube.Deploy(testpath.Manifests+"/02-prometheus-promscrape.yml"),
-		kube.Deploy(testpath.Manifests+"/05-instrumented-service-prometheus.yml"),
+		kube.Deploy(testpath.Manifests+"/02-prometheus-promscrape.yml", kube.PrometheusPort),
+		kube.Deploy(testpath.Manifests+"/05-instrumented-service-prometheus.yml", 8080),
 	)
 
 	cluster.Run(m)

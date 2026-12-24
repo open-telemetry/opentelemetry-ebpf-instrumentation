@@ -42,12 +42,12 @@ func TestMain(m *testing.M) {
 		kube.LocalImage("httppinger:dev"),
 		kube.Deploy(testpath.Manifests+"/01-volumes.yml"),
 		kube.Deploy(testpath.Manifests+"/01-serviceaccount.yml"),
-		kube.Deploy(testpath.Manifests+"/02-prometheus-otelscrape.yml"),
+		kube.Deploy(testpath.Manifests+"/02-prometheus-otelscrape.yml", kube.PrometheusPort),
 		// weaver-tapped otelcol + in-cluster weaver pod, validated at suite
 		// teardown (enforcing)
 		kube.WeaverValidation(kube.WeaverRequireSpans()),
 		kube.Deploy(testpath.Manifests+"/03-otelcol-weaver.yml"),
-		kube.Deploy(testpath.Manifests+"/04-jaeger.yml"),
+		kube.Deploy(testpath.Manifests+"/04-jaeger.yml", kube.JaegerPort),
 		kube.Deploy(testpath.Manifests+"/08-weaver.yml"),
 		kube.DeployAfterWeaverReady(testpath.Manifests+"/05-uninstrumented-service.yml"),
 		kube.DeployAfterWeaverReady(testpath.Manifests+"/06-obi-daemonset-disable-informers.yml"),

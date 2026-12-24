@@ -18,11 +18,7 @@ import (
 	"go.opentelemetry.io/obi/internal/test/tools"
 )
 
-const (
-	testTimeout = 2 * time.Minute
-
-	jaegerQueryURL = "http://localhost:36686/api/traces"
-)
+const testTimeout = 2 * time.Minute
 
 var cluster *kube.Kind
 
@@ -53,16 +49,16 @@ func TestMain(m *testing.M) {
 		kube.LocalImage("httppinger:dev"),
 		kube.Deploy(testpath.Manifests+"/01-volumes.yml"),
 		kube.Deploy(testpath.Manifests+"/01-serviceaccount.yml"),
-		kube.Deploy(testpath.Manifests+"/02-prometheus-otelscrape.yml"),
+		kube.Deploy(testpath.Manifests+"/02-prometheus-otelscrape.yml", kube.PrometheusPort),
 		// weaver-tapped otelcol + in-cluster weaver pod, validated at suite
 		// teardown (enforcing). RequireSpans: this suite routes OBI traces
 		// through the tap, so a metrics-only report means the trace path
 		// broke and span semconv went unchecked.
 		kube.WeaverValidation(kube.WeaverRequireSpans()),
 		kube.Deploy(testpath.Manifests+"/03-otelcol-weaver.yml"),
-		kube.Deploy(testpath.Manifests+"/04-jaeger.yml"),
+		kube.Deploy(testpath.Manifests+"/04-jaeger.yml", kube.JaegerPort),
 		kube.Deploy(testpath.Manifests+"/08-weaver.yml"),
-		kube.DeployAfterWeaverReady(testpath.Manifests+"/05-instrumented-service-otel.yml"),
+		kube.DeployAfterWeaverReady(testpath.Manifests+"/05-instrumented-service-otel.yml", 8080),
 	)
 
 	cluster.Run(m)

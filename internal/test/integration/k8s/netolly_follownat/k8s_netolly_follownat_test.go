@@ -19,16 +19,12 @@ import (
 
 	"go.opentelemetry.io/obi/internal/test/integration/components/docker"
 	"go.opentelemetry.io/obi/internal/test/integration/components/kube"
-	"go.opentelemetry.io/obi/internal/test/integration/components/promtest"
 	k8s "go.opentelemetry.io/obi/internal/test/integration/k8s/common"
 	"go.opentelemetry.io/obi/internal/test/integration/k8s/common/testpath"
 	"go.opentelemetry.io/obi/internal/test/tools"
 )
 
-const (
-	testTimeout        = 3 * time.Minute
-	prometheusHostPort = "localhost:39090"
-)
+const testTimeout = 3 * time.Minute
 
 var cluster *kube.Kind
 
@@ -55,7 +51,7 @@ func TestMain(m *testing.M) {
 		kube.LocalImage("httppinger:dev"),
 		kube.Deploy(testpath.Manifests+"/01-volumes.yml"),
 		kube.Deploy(testpath.Manifests+"/01-serviceaccount.yml"),
-		kube.Deploy(testpath.Manifests+"/02-prometheus-otelscrape.yml"),
+		kube.Deploy(testpath.Manifests+"/02-prometheus-otelscrape.yml", kube.PrometheusPort),
 		// weaver-tapped otelcol + in-cluster weaver pod, validated at suite
 		// teardown (enforcing)
 		kube.WeaverValidation(),
@@ -87,7 +83,7 @@ func TestNetworkFlowBytes_FollowNAT(t *testing.T) {
 }
 
 func testServiceTrafficBetweenPods(ctx context.Context, t *testing.T, _ *envconf.Config) context.Context {
-	pq := promtest.Client{HostPort: prometheusHostPort}
+	pq := cluster.Prometheus()
 
 	// requests and responses to the testserver Service are reported between the two pods
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {

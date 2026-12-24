@@ -29,11 +29,11 @@ func TestCronJobMetadata(t *testing.T) {
 				require.EventuallyWithT(t, func(ct *assert.CollectT) {
 					// Invoking both service instances, but we will expect that only one
 					// is instrumented, according to the discovery mechanisms
-					resp, err := http.Get("http://localhost:38083/pingpong")
+					resp, err := http.Get(cluster.HTTPURL(8083) + "/pingpong")
 					require.NoError(ct, err)
 					require.Equal(ct, http.StatusOK, resp.StatusCode)
 
-					resp, err = http.Get(jaegerQueryURL + "?service=cronjobservice")
+					resp, err = http.Get(cluster.JaegerQueryURL() + "?service=cronjobservice")
 					require.NoError(ct, err)
 					if resp == nil {
 						return

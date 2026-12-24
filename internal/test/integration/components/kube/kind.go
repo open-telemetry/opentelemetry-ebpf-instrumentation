@@ -31,6 +31,7 @@ import (
 	"sigs.k8s.io/e2e-framework/pkg/env"
 	"sigs.k8s.io/e2e-framework/pkg/envconf"
 	"sigs.k8s.io/e2e-framework/pkg/envfuncs"
+	"sigs.k8s.io/e2e-framework/support"
 	"sigs.k8s.io/e2e-framework/support/kind"
 
 	"go.opentelemetry.io/obi/internal/test/integration/components/jaeger"
@@ -58,8 +59,11 @@ type Kind struct {
 	deployAfterWeaverReady []string
 	localImages            []string
 	logsDir                string
-	promEndpoint           string
-	jaegerEndpoint         string
+	requiredPorts          []uint16
+	hostPorts              map[uint16]string
+	promEndpoint           *string
+	jaegerEndpoint         *string
+	setupComplete          bool
 
 	weaverValidation bool
 	// weaverRequireSpans additionally fails the suite if the weaver report
@@ -82,19 +86,21 @@ type Kind struct {
 // of the test cluster
 type Option func(k *Kind)
 
-// Deploy can be passed to NewKind to deploy extra components, in addition to the base deployment.
-func Deploy(manifest string) Option {
+// Deploy registers a manifest and the node ports the test host needs to reach.
+func Deploy(manifest string, ports ...uint16) Option {
 	return func(k *Kind) {
 		k.deployManifests = append(k.deployManifests, manifest)
+		k.requiredPorts = append(k.requiredPorts, ports...)
 	}
 }
 
 // DeployAfterWeaverReady deploys telemetry-producing components only after
 // the Weaver tap is reachable and its drop-counter baseline has been captured.
-// It requires WeaverValidation.
-func DeployAfterWeaverReady(manifest string) Option {
+// As with Deploy, ports are the node ports needed by the test host. It requires WeaverValidation.
+func DeployAfterWeaverReady(manifest string, ports ...uint16) Option {
 	return func(k *Kind) {
 		k.deployAfterWeaverReady = append(k.deployAfterWeaverReady, manifest)
+		k.requiredPorts = append(k.requiredPorts, ports...)
 	}
 }
 
@@ -114,18 +120,18 @@ func ExportLogs(folder string) Option {
 }
 
 // ExportPrometheus overrides the prometheus host:port, where all the stored metrics will be collected from
-// before the Kind cluster is shut down. Default: localhost:39090
+// before the Kind cluster is shut down.
 func ExportPrometheus(hostPort string) Option {
 	return func(k *Kind) {
-		k.promEndpoint = hostPort
+		k.promEndpoint = &hostPort
 	}
 }
 
 // ExportJaeger overrides a jaeger host:port, where all the stored traces will be collected from
-// before the Kind cluster is shut down. Default: localhost:36686
+// before the Kind cluster is shut down.
 func ExportJaeger(hostPort string) Option {
 	return func(k *Kind) {
-		k.jaegerEndpoint = hostPort
+		k.jaegerEndpoint = &hostPort
 	}
 }
 
@@ -152,6 +158,7 @@ func LocalImage(nameTag string) Option {
 func WeaverValidation(opts ...WeaverOption) Option {
 	return func(k *Kind) {
 		k.weaverValidation = true
+		k.requiredPorts = append(k.requiredPorts, weaverAdminPort, weaverColMetricsPort, otelcolMetricsPort)
 		for _, o := range opts {
 			o(k)
 		}
@@ -175,12 +182,10 @@ func WeaverRequireSpans() WeaverOption {
 // NewKind creates a kind cluster given a name and set of Option instances.
 func NewKind(kindClusterName string, options ...Option) *Kind {
 	k := &Kind{
-		testEnv:        env.New(),
-		clusterName:    kindClusterName,
-		timeout:        2 * time.Minute,
-		promEndpoint:   "localhost:39090",
-		jaegerEndpoint: "localhost:36686",
-		logsDir:        testpath.KindLogs,
+		testEnv:     env.New(),
+		clusterName: kindClusterName,
+		timeout:     2 * time.Minute,
+		logsDir:     testpath.KindLogs,
 	}
 	for _, option := range options {
 		option(k)
@@ -194,16 +199,20 @@ func NewKind(kindClusterName string, options ...Option) *Kind {
 // Run the Kind cluster for the later execution of tests.
 func (k *Kind) Run(m *testing.M) {
 	log := log()
+	provider := kind.NewProvider()
 	var funcs []env.Func
 	if k.kindConfigPath != "" {
 		log.Info("adding func: createKindCluster", "name", k.clusterName, "image", kindImage, "path", k.kindConfigPath)
 		funcs = append(funcs,
 			// TODO: allow overriding kindImage
-			envfuncs.CreateClusterWithConfig(kind.NewProvider(), k.clusterName, k.kindConfigPath, kind.WithImage(kindImage)))
+			envfuncs.CreateClusterWithConfig(provider, k.clusterName, k.kindConfigPath, kind.WithImage(kindImage)))
 	} else {
 		log.Info("adding func: createKindCluster", "name", k.clusterName)
 		funcs = append(funcs,
-			envfuncs.CreateCluster(kind.NewProvider(), k.clusterName))
+			envfuncs.CreateCluster(provider, k.clusterName))
+	}
+	if len(k.requiredPorts) > 0 {
+		funcs = append(funcs, k.discoverPorts)
 	}
 	for _, img := range k.localImages {
 		log.Info("adding func: loadLocalImage", "img", img)
@@ -225,22 +234,13 @@ func (k *Kind) Run(m *testing.M) {
 		funcs = append(funcs, deploy(mf))
 	}
 
-	var finishes []env.Func
-	if k.weaverValidation {
-		log.Info("adding finish func: validateWeaver")
-		finishes = append(finishes, k.validateWeaverFinish())
-	}
-	finishes = append(finishes,
-		k.exportLogs(),
-		k.exportAllMetrics(),
-		k.exportAllTraces(),
-		k.deleteLabeled(),
-		envfuncs.DestroyCluster(k.clusterName),
-	)
+	funcs = append(funcs, func(ctx context.Context, _ *envconf.Config) (context.Context, error) {
+		k.setupComplete = true
+		return ctx, nil
+	})
 
 	log.Info("starting kind setup")
-	code := k.testEnv.Setup(funcs...).
-		Finish(finishes...).Run(m)
+	code := k.testEnv.Setup(funcs...).Finish(k.finish(provider)).Run(m)
 	log.With("returnCode", code).Info("tests finished run")
 	if k.weaverFailed && code == 0 {
 		log.Error("weaver semconv validation failed — failing the suite")
@@ -252,6 +252,35 @@ func (k *Kind) Run(m *testing.M) {
 	// Same for a weaver validation failure at teardown.
 	if code != 0 {
 		os.Exit(code)
+	}
+}
+
+// The framework runs Finish even when setup failed and no tests ran.
+func (k *Kind) finish(provider support.E2EClusterProvider) env.Func {
+	return func(ctx context.Context, cfg *envconf.Config) (context.Context, error) {
+		// The provider gets its kubeconfig after creation, but enters the framework
+		// context only after the control plane is ready. Clean up if that wait fails.
+		if provider.GetKubeconfig() == "" {
+			return ctx, nil
+		}
+
+		var finishes []env.Func
+		if k.setupComplete && k.weaverValidation {
+			finishes = append(finishes, k.validateWeaverFinish())
+		}
+		finishes = append(finishes, k.exportLogs())
+		if k.setupComplete {
+			finishes = append(finishes, k.exportAllMetrics(), k.exportAllTraces(), k.deleteLabeled())
+		}
+
+		// A pod cleanup error must not prevent cluster destruction.
+		for _, finish := range finishes {
+			var err error
+			if ctx, err = finish(ctx, cfg); err != nil {
+				log().Error("kind cleanup failed", "error", err)
+			}
+		}
+		return ctx, provider.Destroy(ctx)
 	}
 }
 
@@ -272,7 +301,11 @@ func (k *Kind) exportLogs() env.Func {
 
 func (k *Kind) exportAllMetrics() env.Func {
 	return func(ctx context.Context, _ *envconf.Config) (context.Context, error) {
-		if k.promEndpoint == "" {
+		endpoint := k.hostPorts[PrometheusPort]
+		if k.promEndpoint != nil {
+			endpoint = *k.promEndpoint
+		}
+		if endpoint == "" {
 			return ctx, nil
 		}
 		_ = os.MkdirAll(path.Join(k.logsDir, k.clusterName), 0o755)
@@ -282,7 +315,7 @@ func (k *Kind) exportAllMetrics() env.Func {
 			return ctx, nil
 		}
 		defer out.Close()
-		if err := DumpMetrics(out, k.promEndpoint); err != nil {
+		if err := DumpMetrics(out, endpoint); err != nil {
 			log().Error("dumping prometheus metrics", "error", err)
 			return ctx, nil
 		}
@@ -292,7 +325,11 @@ func (k *Kind) exportAllMetrics() env.Func {
 
 func (k *Kind) exportAllTraces() env.Func {
 	return func(ctx context.Context, _ *envconf.Config) (context.Context, error) {
-		if k.promEndpoint == "" {
+		endpoint := k.hostPorts[JaegerPort]
+		if k.jaegerEndpoint != nil {
+			endpoint = *k.jaegerEndpoint
+		}
+		if endpoint == "" {
 			return ctx, nil
 		}
 		_ = os.MkdirAll(path.Join(k.logsDir, k.clusterName), 0o755)
@@ -302,7 +339,7 @@ func (k *Kind) exportAllTraces() env.Func {
 			return ctx, nil
 		}
 		defer out.Close()
-		if err := DumpTraces(out, k.jaegerEndpoint); err != nil {
+		if err := DumpTraces(out, endpoint); err != nil {
 			log().Error("dumping jaeger traces", "error", err)
 			return ctx, nil
 		}
