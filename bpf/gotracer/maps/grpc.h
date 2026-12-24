@@ -36,6 +36,15 @@ struct {
     __uint(pinning, OBI_PIN_INTERNAL);
 } ongoing_grpc_client_streams SEC(".maps");
 
+// Failed finish calls, for streams whose span has not moved to ongoing_grpc_client_streams yet
+struct {
+    __uint(type, BPF_MAP_TYPE_LRU_HASH);
+    __type(key, go_addr_key_t); // key: pid + *grpc.clientStream
+    __type(value, u64);         // time of the last failed finish
+    __uint(max_entries, MAX_CONCURRENT_REQUESTS);
+    __uint(pinning, OBI_PIN_INTERNAL);
+} failed_grpc_client_streams SEC(".maps");
+
 struct {
     __uint(type, BPF_MAP_TYPE_LRU_HASH);
     __type(key, go_addr_key_t); // key: pointer to the request goroutine

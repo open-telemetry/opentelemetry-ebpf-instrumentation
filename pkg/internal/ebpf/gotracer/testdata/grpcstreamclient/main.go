@@ -25,8 +25,12 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// The server holds every stream open this long after its last message
-const finishDelay = 100 * time.Millisecond
+const (
+	// The server holds every stream open this long after its last message
+	finishDelay = 100 * time.Millisecond
+	// Long enough to connect and open the stream first
+	streamTimeout = time.Second
+)
 
 type jsonCodec struct{}
 
@@ -101,7 +105,8 @@ func main() {
 	}
 	fmt.Println("READY")
 
-	// LIST <count> <fail> <receive on another goroutine>
+	// LIST <count> <fail> <receive on another goroutine>: read a stream until it ends
+	// TIMEOUT: open a stream and never use it, so only its deadline ends it
 	scanner := bufio.NewScanner(os.Stdin)
 	for scanner.Scan() {
 		fields := strings.Fields(scanner.Text())
@@ -110,18 +115,36 @@ func main() {
 			server.Stop()
 			return
 		}
-		if len(fields) != 4 || fields[0] != "LIST" {
+
+		var err error
+		switch {
+		case len(fields) == 1 && fields[0] == "TIMEOUT":
+			err = openUntilTimeout(conn)
+		case len(fields) == 4 && fields[0] == "LIST":
+			count, _ := strconv.Atoi(fields[1])
+			request := listRequest{Count: count, Fail: fields[2] == "true"}
+			err = list(conn, request, fields[3] == "true")
+		default:
 			continue
 		}
 
-		count, _ := strconv.Atoi(fields[1])
-		request := listRequest{Count: count, Fail: fields[2] == "true"}
-		if err := list(conn, request, fields[3] == "true"); err != nil {
+		if err != nil {
 			fmt.Printf("RESULT error %v\n", err)
 		} else {
 			fmt.Println("RESULT ok")
 		}
 	}
+}
+
+func openUntilTimeout(conn *grpc.ClientConn) error {
+	ctx, cancel := context.WithTimeout(context.Background(), streamTimeout)
+	defer cancel()
+
+	if _, err := conn.NewStream(ctx, listDesc, "/ListService/List"); err != nil {
+		return err
+	}
+	<-ctx.Done()
+	return nil
 }
 
 func list(conn *grpc.ClientConn, request listRequest, otherGoroutine bool) error {

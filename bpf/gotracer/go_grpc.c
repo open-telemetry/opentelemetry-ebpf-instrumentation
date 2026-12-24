@@ -53,6 +53,7 @@
     49 // 1 + 1 + 8 + 1 +~ 38 = type byte + hpack_len_as_byte("traceparent") + strlen(hpack("traceparent")) + len_as_byte(38) + hpack(generated tracepanent id)
 
 enum { k_max_grpc_client_header_fields = 256 };
+enum { k_grpc_status_ok = 0, k_grpc_status_unknown = 2 };
 
 typedef struct grpc_client_headers {
     u32 stream_id;
@@ -497,14 +498,15 @@ static __always_inline void clientConnStart(void *goroutine_addr,
                                             void *method_len,
                                             u64 stack_off,
                                             u8 is_stream) {
+    const u64 now = bpf_ktime_get_ns();
     grpc_client_func_invocation_t invocation = {
-        .start_monotime_ns = bpf_ktime_get_ns(),
+        .start_monotime_ns = now,
         .cc = (u64)cc_ptr,
         .method = (u64)method_ptr,
         .method_len = (u64)method_len,
         .tp = {0},
         .flags = 0,
-        .is_stream = is_stream,
+        .stream_opened_ns = is_stream ? now : 0,
     };
     off_table_t *ot = get_offsets_table();
     go_addr_key_t g_key = {};
@@ -634,7 +636,18 @@ static __always_inline void grpc_client_submit(const grpc_client_func_invocation
 
 // Getting the gRPC client status is complex, if there's an error we set Code.Unknown = 2
 static __always_inline u16 grpc_client_status(const void *err) {
-    return err ? 2 : 0;
+    return err ? k_grpc_status_unknown : k_grpc_status_ok;
+}
+
+// More than one goroutine can end the same stream, the one that deletes the entry submits its span
+static __always_inline void grpc_client_stream_end(const go_addr_key_t *cs_key,
+                                                   const grpc_client_stream_t *stream,
+                                                   u16 status) {
+    if (bpf_map_delete_elem(&ongoing_grpc_client_streams, cs_key) != 0) {
+        return;
+    }
+
+    grpc_client_submit(&stream->inv, &stream->conn, status);
 }
 
 static __always_inline int grpc_connect_done(struct pt_regs *ctx, void *err) {
@@ -738,8 +751,8 @@ int GUARDED_PROG(obi_uprobe_newClientStreamWithParams_return, struct pt_regs *, 
 
     const grpc_client_func_invocation_t *invocation =
         bpf_map_lookup_elem(&ongoing_grpc_client_requests, &g_key);
-    if (!invocation || !invocation->is_stream) {
-        // a stream finished before its span moved here leaves an entry at a now reused address
+    if (!invocation || !invocation->stream_opened_ns) {
+        // a finish missed while the probes attach leaves an entry at a now reused address
         bpf_map_delete_elem(&ongoing_grpc_client_streams, &cs_key);
         return 0;
     }
@@ -754,6 +767,13 @@ int GUARDED_PROG(obi_uprobe_newClientStreamWithParams_return, struct pt_regs *, 
 
     go_obi_ctx__end(&g_key, k_obi_ctx_grpc_client, &stream.inv.tp);
     bpf_map_delete_elem(&ongoing_grpc_client_requests, &g_key);
+
+    // an older failure belongs to a previous stream at this address
+    const u64 *failed_ns = bpf_map_lookup_elem(&failed_grpc_client_streams, &cs_key);
+    if (failed_ns && *failed_ns >= stream.inv.stream_opened_ns) {
+        grpc_client_stream_end(&cs_key, &stream, k_grpc_status_unknown);
+    }
+
     return 0;
 }
 
@@ -791,29 +811,31 @@ static __always_inline bool go_error_is_eof(const void *err_itab, const void *er
     return bpf_memcmp(buf.bytes, k_eof, sizeof(buf.bytes)) == 0;
 }
 
-// grpc-go calls this once per stream, on the goroutine that ends it; io.EOF means status OK
+// The first call ends the stream and later ones have no effect; io.EOF means status OK
 SEC("uprobe/clientStream_finish")
 int GUARDED_PROG(obi_uprobe_clientStream_finish, struct pt_regs *, ctx) {
     go_addr_key_t cs_key = {};
     go_addr_key_from_id(&cs_key, GO_PARAM1(ctx));
-
-    const grpc_client_stream_t *found = bpf_map_lookup_elem(&ongoing_grpc_client_streams, &cs_key);
-    if (!found) {
-        return 0;
-    }
-
-    // the cancellation watcher and RecvMsg can finish the same stream at once: one delete wins
-    const grpc_client_stream_t stream = *found;
-    if (bpf_map_delete_elem(&ongoing_grpc_client_streams, &cs_key) != 0) {
-        return 0;
-    }
 
     void *err = GO_PARAM2(ctx);
     if (go_error_is_eof(err, GO_PARAM3(ctx))) {
         err = NULL;
     }
 
-    grpc_client_submit(&stream.inv, &stream.conn, grpc_client_status(err));
+    if (err) {
+        // a stream can be cancelled before newClientStreamWithParams returns, whose probe then ends
+        // the span; recorded before the lookup so that one of the two probes always sees the other
+        const u64 failed_ns = bpf_ktime_get_ns();
+        bpf_map_update_elem(&failed_grpc_client_streams, &cs_key, &failed_ns, BPF_ANY);
+    }
+
+    const grpc_client_stream_t *found = bpf_map_lookup_elem(&ongoing_grpc_client_streams, &cs_key);
+    if (!found) {
+        return 0;
+    }
+
+    const grpc_client_stream_t stream = *found;
+    grpc_client_stream_end(&cs_key, &stream, grpc_client_status(err));
     return 0;
 }
 
@@ -832,6 +854,13 @@ int GUARDED_PROG(obi_uprobe_transport_http2Client_NewStream, struct pt_regs *, c
     const u64 grpc_t_conn_pos = go_offset_of(ot, (go_offset){.v = _grpc_t_scheme_pos});
     bpf_dbg_printk(
         "goroutine_addr=%lx, t_ptr=%llx, t.conn_pos=%x", goroutine_addr, t_ptr, grpc_t_conn_pos);
+
+    grpc_client_func_invocation_t *invocation =
+        bpf_map_lookup_elem(&ongoing_grpc_client_requests, &g_key);
+    if (invocation && invocation->stream_opened_ns) {
+        // the clientStream is allocated by now, and nothing can finish it yet
+        invocation->stream_opened_ns = bpf_ktime_get_ns();
+    }
 
     if (t_ptr) {
         void *conn_ptr = t_ptr + go_offset_of(ot, (go_offset){.v = _grpc_t_conn_pos}) + 8;
@@ -910,9 +939,6 @@ int GUARDED_PROG(obi_uprobe_transport_http2Client_NewStream, struct pt_regs *, c
 
         if (g_bpf_header_propagation) {
             bpf_dbg_printk("conn_ptr_key=%llx", conn_ptr_key);
-
-            grpc_client_func_invocation_t *invocation =
-                bpf_map_lookup_elem(&ongoing_grpc_client_requests, &g_key);
 
             if (invocation && conn_ptr_key) {
                 transport_new_client_invocation_t wrapper = {};

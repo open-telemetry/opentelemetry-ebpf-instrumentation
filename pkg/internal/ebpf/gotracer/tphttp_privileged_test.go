@@ -394,6 +394,11 @@ func startHTTP2ClientTarget(t *testing.T, bin string, useTLS bool) func(t *testi
 	}
 }
 
+const (
+	legacyGRPCVersion = "v1.83.0"
+	legacyGRPCGoMod   = "go 1.25.0\n\nrequire google.golang.org/grpc " + legacyGRPCVersion + "\n"
+)
+
 func buildGRPCClientTarget(t *testing.T, name string) string {
 	t.Helper()
 
@@ -406,10 +411,14 @@ func buildGRPCClientTarget(t *testing.T, name string) string {
 
 func buildLegacyGRPCClientTarget(t *testing.T, name string, env []string, buildArgs ...string) string {
 	t.Helper()
+	return buildGRPCClientTargetInModule(t, name, legacyGRPCGoMod, env, buildArgs...)
+}
+
+func buildGRPCClientTargetInModule(t *testing.T, name, goMod string, env []string, buildArgs ...string) string {
+	t.Helper()
 
 	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"),
-		[]byte("module "+name+"\n\ngo 1.25.0\n\nrequire google.golang.org/grpc v1.83.0\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module "+name+"\n\n"+goMod), 0o600))
 	source, err := filepath.Abs(filepath.Join("testdata", name, "main.go"))
 	require.NoError(t, err)
 	bin := filepath.Join(dir, name)
@@ -418,7 +427,7 @@ func buildLegacyGRPCClientTarget(t *testing.T, name string, env []string, buildA
 	cmd.Dir = dir
 	cmd.Env = append(append(os.Environ(), "GOWORK=off"), env...)
 	out, err := cmd.CombinedOutput()
-	require.NoErrorf(t, err, "go build legacy %s:\n%s", name, string(out))
+	require.NoErrorf(t, err, "go build %s in its own module:\n%s", name, string(out))
 	return bin
 }
 

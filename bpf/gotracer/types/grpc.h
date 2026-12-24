@@ -27,8 +27,7 @@ typedef struct grpc_client_func_invocation {
     u64 method_len;
     tp_info_t tp;
     u64 flags;
-    u8 is_stream;
-    u8 _pad[7];
+    u64 stream_opened_ns; // 0 for unary RPCs
 } grpc_client_func_invocation_t;
 
 typedef struct grpc_client_stream {

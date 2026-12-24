@@ -7,10 +7,12 @@ package gotracer
 
 import (
 	"context"
-	"fmt"
+	"encoding/json"
 	"io"
 	"os"
 	osexec "os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -56,25 +58,25 @@ func TestGRPCClientStreamSpans(t *testing.T) {
 		}},
 	}
 	tests := []struct {
-		name           string
-		count          int
-		fail           bool
-		otherGoroutine bool
-		wantStatus     int
+		name       string
+		command    string
+		wantResult string
+		wantStatus int
 	}{
-		{name: "messages then OK", count: 3, otherGoroutine: true},
-		{name: "no messages then OK", count: 0, otherGoroutine: true},
-		{name: "error status", count: 1, fail: true, otherGoroutine: true, wantStatus: 2},
-		{name: "same goroutine", count: 3},
+		{name: "messages then OK", command: "LIST 3 false true", wantResult: "ok"},
+		{name: "no messages then OK", command: "LIST 0 false true", wantResult: "ok"},
+		{name: "error status", command: "LIST 1 true true", wantResult: "error", wantStatus: 2},
+		{name: "same goroutine", command: "LIST 3 false false", wantResult: "ok"},
+		{name: "timeout without receiving", command: "TIMEOUT", wantResult: "ok", wantStatus: 2},
 	}
 
 	for _, target := range targets {
 		t.Run(target.name, func(t *testing.T) {
-			list := startGRPCStreamClientTarget(t, target.build(t, "grpcstreamclient"))
+			run := startGRPCStreamClientTarget(t, target.build(t, "grpcstreamclient"))
 
 			for _, tt := range tests {
 				t.Run(tt.name, func(t *testing.T) {
-					spans := list(t, tt.count, tt.fail, tt.otherGoroutine)
+					spans := run(t, tt.command, tt.wantResult)
 					require.Len(t, spans, 1)
 					assert.Equal(t, tt.wantStatus, spans[0].Status)
 					assert.GreaterOrEqual(t, time.Duration(spans[0].End-spans[0].Start), grpcStreamFinishDelay)
@@ -84,10 +86,59 @@ func TestGRPCClientStreamSpans(t *testing.T) {
 	}
 }
 
+// TestGRPCClientStreamFinishedWhileOpening checks that a stream cancelled before grpc-go returns it
+// to the caller still gets its span.
+func TestGRPCClientStreamFinishedWhileOpening(t *testing.T) {
+	require.Equal(t, 0, os.Geteuid(), "privileged eBPF test must run as root")
+	require.NoError(t, rlimit.RemoveMemlock())
+
+	run := startGRPCStreamClientTarget(t, buildFinishFirstGRPCClientTarget(t, "grpcstreamclient"))
+
+	spans := run(t, "TIMEOUT", "ok")
+	require.Len(t, spans, 1)
+	assert.Equal(t, 2, spans[0].Status)
+	assert.GreaterOrEqual(t, time.Duration(spans[0].End-spans[0].Start), grpcStreamFinishDelay)
+}
+
+// buildFinishFirstGRPCClientTarget builds the target with a grpc-go that returns a new stream only
+// after the stream finished, an order that is otherwise a rare race.
+func buildFinishFirstGRPCClientTarget(t *testing.T, name string) string {
+	t.Helper()
+
+	const (
+		constructorReturn = "\n\treturn cs, nil\n}\n"
+		waitForFinish     = `
+	for finished := false; !finished; time.Sleep(time.Millisecond) {
+		cs.mu.Lock()
+		finished = cs.finished
+		cs.mu.Unlock()
+	}`
+	)
+
+	out, err := osexec.Command("go", "mod", "download", "-json", "google.golang.org/grpc@"+legacyGRPCVersion).Output()
+	require.NoError(t, err)
+	var module struct{ Dir string }
+	require.NoError(t, json.Unmarshal(out, &module))
+
+	// go build does not accept an overlay for files in the module cache
+	grpcDir := filepath.Join(t.TempDir(), "grpc")
+	require.NoError(t, os.CopyFS(grpcDir, os.DirFS(module.Dir)))
+	streamFile := filepath.Join(grpcDir, "stream.go")
+	source, err := os.ReadFile(streamFile)
+	require.NoError(t, err)
+	require.Equal(t, 1, strings.Count(string(source), constructorReturn))
+	patched := strings.Replace(string(source), constructorReturn, waitForFinish+constructorReturn, 1)
+	require.NoError(t, os.Chmod(streamFile, 0o600))
+	require.NoError(t, os.WriteFile(streamFile, []byte(patched), 0o600))
+
+	goMod := legacyGRPCGoMod + "\nreplace google.golang.org/grpc => " + grpcDir + "\n"
+	return buildGRPCClientTargetInModule(t, name, goMod, nil)
+}
+
 func startGRPCStreamClientTarget(
 	t *testing.T,
 	bin string,
-) func(t *testing.T, count int, fail, otherGoroutine bool) []request.Span {
+) func(t *testing.T, command, wantResult string) []request.Span {
 	t.Helper()
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -124,11 +175,11 @@ func startGRPCStreamClientTarget(
 		stopTracer()
 	})
 
-	return func(t *testing.T, count int, fail, otherGoroutine bool) []request.Span {
+	return func(t *testing.T, command, wantResult string) []request.Span {
 		t.Helper()
-		_, err := fmt.Fprintf(stdin, "LIST %d %t %t\n", count, fail, otherGoroutine)
+		_, err := io.WriteString(stdin, command+"\n")
 		require.NoError(t, err)
-		waitForClientLine(t, stdoutLines, "RESULT", 30*time.Second)
+		waitForClientLine(t, stdoutLines, "RESULT "+wantResult, 30*time.Second)
 
 		var spans []request.Span
 		deadline := time.After(grpcStreamSpanWindow)
