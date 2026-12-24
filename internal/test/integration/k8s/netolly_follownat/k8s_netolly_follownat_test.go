@@ -65,16 +65,9 @@ func TestMain(m *testing.M) {
 }
 
 func TestNetworkFlowBytes_FollowNAT(t *testing.T) {
-	pinger := kube.Template[k8s.Pinger]{
-		TemplateFile: k8s.UninstrumentedPingerManifest,
-		Data: k8s.Pinger{
-			PodName:   "internal-pinger",
-			TargetURL: "http://testserver:8080/iping",
-			// a new connection per request, so the conntrack entries are created while OBI runs
-			Env: map[string]string{"DISABLE_KEEPALIVES": "true"},
-		},
-	}
+	pinger := servicePinger("internal-pinger")
 	cluster.TestEnv().Test(t, features.New("network flow bytes through kube-proxy").
+		Setup(warmUpService).
 		Setup(pinger.Deploy()).
 		Teardown(pinger.Delete()).
 		Assess("counts Service traffic once, between the pods", testServiceTrafficBetweenPods).
@@ -82,22 +75,50 @@ func TestNetworkFlowBytes_FollowNAT(t *testing.T) {
 	)
 }
 
-func testServiceTrafficBetweenPods(ctx context.Context, t *testing.T, _ *envconf.Config) context.Context {
-	pq := cluster.Prometheus()
+func servicePinger(name string) kube.Template[k8s.Pinger] {
+	return kube.Template[k8s.Pinger]{
+		TemplateFile: k8s.UninstrumentedPingerManifest,
+		Data: k8s.Pinger{
+			PodName:   name,
+			TargetURL: "http://testserver:8080/iping",
+			// a new connection per request, so the conntrack entries are created while OBI runs
+			Env: map[string]string{"DISABLE_KEEPALIVES": "true"},
+		},
+	}
+}
 
+func warmUpService(ctx context.Context, t *testing.T, cfg *envconf.Config) context.Context {
+	// Before kube-proxy has a backend, rejected SYNs count against the Service.
+	// Keep those bytes out of the measured pinger's counters.
+	warmup := servicePinger("warmup-pinger")
+	ctx = warmup.Deploy()(ctx, t, cfg)
+	defer warmup.Delete()(ctx, t, cfg)
+
+	waitForFlow(t, testserverReplyTo(warmup.Data.PodName))
+	return ctx
+}
+
+func testserverReplyTo(podName string) string {
+	return fmt.Sprintf(`obi_network_flow_bytes_total{k8s_src_owner_name="testserver",k8s_src_type="Pod",dst_name=%q}`, podName)
+}
+
+func waitForFlow(t *testing.T, query string) {
+	t.Helper()
+	pq := cluster.Prometheus()
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		results, err := pq.Query(query)
+		require.NoError(ct, err)
+		require.NotEmpty(ct, results)
+	}, testTimeout, 100*time.Millisecond, "waiting for %s", query)
+}
+
+func testServiceTrafficBetweenPods(ctx context.Context, t *testing.T, _ *envconf.Config) context.Context {
 	// requests and responses to the testserver Service are reported between the two pods
-	require.EventuallyWithT(t, func(ct *assert.CollectT) {
-		results, err := pq.Query(`obi_network_flow_bytes_total{src_name="internal-pinger",k8s_dst_owner_name="testserver",k8s_dst_type="Pod"}`)
-		require.NoError(ct, err)
-		require.NotEmpty(ct, results)
-	}, testTimeout, 100*time.Millisecond)
-	require.EventuallyWithT(t, func(ct *assert.CollectT) {
-		results, err := pq.Query(`obi_network_flow_bytes_total{k8s_src_owner_name="testserver",k8s_src_type="Pod",dst_name="internal-pinger"}`)
-		require.NoError(ct, err)
-		require.NotEmpty(ct, results)
-	}, testTimeout, 100*time.Millisecond)
+	waitForFlow(t, `obi_network_flow_bytes_total{src_name="internal-pinger",k8s_dst_owner_name="testserver",k8s_dst_type="Pod"}`)
+	waitForFlow(t, testserverReplyTo("internal-pinger"))
 
 	// AND never to or from the Service address, which would count the same bytes twice
+	pq := cluster.Prometheus()
 	results, err := pq.Query(`obi_network_flow_bytes_total{src_name="internal-pinger",k8s_dst_type="Service"}`)
 	require.NoError(t, err)
 	require.Empty(t, results)
