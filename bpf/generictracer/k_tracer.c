@@ -26,6 +26,7 @@
 #include <common/tracked_connection.h>
 
 #include <generictracer/dns.h>
+#include <generictracer/k_func.h>
 #include <generictracer/k_send_receive.h>
 #include <generictracer/send_buffer.h>
 #include <generictracer/k_tracer_defs.h>
@@ -68,9 +69,9 @@ SCRATCH_MEM_TYPED(backup_buffer, backup_buffer_t)
 
 // Used by accept to grab the sock details
 SEC("kprobe/security_socket_accept")
-int BPF_KPROBE_GUARDED(obi_kprobe_security_socket_accept,
-                       struct socket *sock,
-                       struct socket *newsock) {
+int BPF_KFUNC_GUARDED(obi_kprobe_security_socket_accept,
+                      struct socket *sock,
+                      struct socket *newsock) {
     (void)ctx;
     (void)sock;
 
@@ -103,7 +104,7 @@ int BPF_KPROBE_GUARDED(obi_kprobe_security_socket_accept,
 // Note: A current limitation is that likely we won't capture the first accept request. The
 // process may have already reached accept, before the instrumenter has launched.
 SEC("kretprobe/sys_accept4")
-int BPF_KRETPROBE_GUARDED(obi_kretprobe_sys_accept4, s32 fd) {
+int BPF_KRETFUNC_GUARDED(obi_kretprobe_sys_accept4, s32 fd) {
     (void)ctx;
 
     const u64 id = bpf_get_current_pid_tgid();
@@ -175,7 +176,8 @@ cleanup:
 }
 
 SEC("kprobe/sys_connect")
-int BPF_KPROBE_GUARDED(obi_kprobe_sys_connect) {
+int BPF_KFUNC_GUARDED(obi_kprobe_sys_connect, const struct pt_regs *regs) {
+    (void)ctx;
     const u64 id = bpf_get_current_pid_tgid();
 
     if (!valid_pid(id)) {
@@ -184,8 +186,7 @@ int BPF_KPROBE_GUARDED(obi_kprobe_sys_connect) {
 
     // unwrap fd because of sys call
     int fd;
-    struct pt_regs *__ctx = (struct pt_regs *)PT_REGS_PARM1(ctx);
-    bpf_probe_read(&fd, sizeof(int), (void *)&PT_REGS_PARM1(__ctx));
+    bpf_probe_read_kernel(&fd, sizeof(fd), (const void *)&PT_REGS_PARM1(regs));
 
     bpf_dbg_printk("=== kprobe/sys_connect id=%d, fd=%d ===", id, fd);
 
@@ -216,7 +217,7 @@ static __always_inline void store_sock_pid(struct sock *sk) {
 
 // Used by connect so that we can grab the sock details
 SEC("kprobe/tcp_connect")
-int BPF_KPROBE_GUARDED(obi_kprobe_tcp_connect, struct sock *sk) {
+int BPF_KFUNC_GUARDED(obi_kprobe_tcp_connect, struct sock *sk) {
     (void)ctx;
 
     const u64 id = bpf_get_current_pid_tgid();
@@ -247,7 +248,7 @@ int BPF_KPROBE_GUARDED(obi_kprobe_tcp_connect, struct sock *sk) {
 }
 
 SEC("kprobe/udp_sendmsg")
-int BPF_KPROBE_GUARDED(obi_kprobe_udp_sendmsg, struct sock *sk, struct msghdr *msg, size_t len) {
+int BPF_KFUNC_GUARDED(obi_kprobe_udp_sendmsg, struct sock *sk, struct msghdr *msg, size_t len) {
     (void)ctx;
 
     const u64 id = bpf_get_current_pid_tgid();
@@ -300,7 +301,7 @@ int BPF_KPROBE_GUARDED(obi_kprobe_udp_sendmsg, struct sock *sk, struct msghdr *m
 // resolver whose send fails asked nothing, so a later nameless datagram on that
 // socket must not be reported as its answer.
 SEC("kretprobe/udp_sendmsg")
-int BPF_KRETPROBE_GUARDED(obi_kretprobe_udp_sendmsg, int ret) {
+int BPF_KRETFUNC_GUARDED(obi_kretprobe_udp_sendmsg, int ret) {
     (void)ctx;
 
     const u64 id = bpf_get_current_pid_tgid();
@@ -325,7 +326,7 @@ int BPF_KRETPROBE_GUARDED(obi_kretprobe_udp_sendmsg, int ret) {
 // key's meaning to the socket's lifetime, so a later socket at the same address
 // cannot inherit its DNS classification.
 SEC("kprobe/udp_destroy_sock")
-int BPF_KPROBE_GUARDED(obi_kprobe_udp_destroy_sock, struct sock *sk) {
+int BPF_KFUNC_GUARDED(obi_kprobe_udp_destroy_sock, struct sock *sk) {
     (void)ctx;
 
     obi_forget_unconn_dns_sock(sk);
@@ -378,7 +379,7 @@ static __always_inline void setup_cp_support_conn_info(pid_connection_info_t *p_
 // We tap into sys_connect so we can track properly the processes doing
 // HTTP client calls
 SEC("kretprobe/sys_connect")
-int BPF_KRETPROBE_GUARDED(obi_kretprobe_sys_connect, int res) {
+int BPF_KRETFUNC_GUARDED(obi_kretprobe_sys_connect, int res) {
     (void)ctx;
 
     const u64 id = bpf_get_current_pid_tgid();
@@ -496,7 +497,7 @@ setup_connection_to_pid_mapping(u64 id, pid_connection_info_t *p_conn, u16 orig_
 // finish the request on the return of tcp_sendmsg. Therefore for any request less
 // than 1MB we just finish the request on the kprobe path.
 SEC("kprobe/tcp_sendmsg")
-int BPF_KPROBE_GUARDED(obi_kprobe_tcp_sendmsg, struct sock *sk, struct msghdr *msg, size_t size) {
+int BPF_KFUNC_GUARDED(obi_kprobe_tcp_sendmsg, struct sock *sk, struct msghdr *msg, size_t size) {
     const u64 id = bpf_get_current_pid_tgid();
 
     if (!valid_pid(id)) {
@@ -649,7 +650,7 @@ int BPF_KPROBE_GUARDED(obi_kprobe_tcp_sendmsg, struct sock *sk, struct msghdr *m
 // This is a backup path kprobe in case tcp_sendmsg doesn't fire, which
 // happens on certain kernels if sk_msg is attached.
 SEC("kprobe/tcp_rate_check_app_limited")
-int BPF_KPROBE_GUARDED(obi_kprobe_tcp_rate_check_app_limited, struct sock *sk) {
+int BPF_KFUNC_GUARDED(obi_kprobe_tcp_rate_check_app_limited, struct sock *sk) {
     const u64 id = bpf_get_current_pid_tgid();
 
     if (!valid_pid(id)) {
@@ -744,7 +745,7 @@ int BPF_KPROBE_GUARDED(obi_kprobe_tcp_rate_check_app_limited, struct sock *sk) {
 }
 
 SEC("kretprobe/tcp_sendmsg")
-int BPF_KRETPROBE_GUARDED(obi_kretprobe_tcp_sendmsg, int sent_len) {
+int BPF_KRETFUNC_GUARDED(obi_kretprobe_tcp_sendmsg, int sent_len) {
     (void)ctx;
     const u64 id = bpf_get_current_pid_tgid();
 
@@ -889,7 +890,7 @@ static __always_inline void finish_tcp_close(struct sock *sk) {
 }
 
 SEC("kprobe/failed_connect")
-int BPF_KPROBE_GUARDED(obi_emit_failed_connect, struct sock *sk) {
+int BPF_KFUNC_GUARDED(obi_emit_failed_connect, struct sock *sk) {
     (void)ctx;
 
     failed_connect_args_t *args = failed_connect_mem();
@@ -909,7 +910,7 @@ int BPF_KPROBE_GUARDED(obi_emit_failed_connect, struct sock *sk) {
 }
 
 SEC("kprobe/tcp_close")
-int BPF_KPROBE_GUARDED(obi_kprobe_tcp_close_finish, struct sock *sk) {
+int BPF_KFUNC_GUARDED(obi_kprobe_tcp_close_finish, struct sock *sk) {
     (void)ctx;
 
     finish_tcp_close(sk);
@@ -917,7 +918,7 @@ int BPF_KPROBE_GUARDED(obi_kprobe_tcp_close_finish, struct sock *sk) {
 }
 
 SEC("kprobe/tcp_close")
-int BPF_KPROBE_GUARDED(obi_kprobe_tcp_close, struct sock *sk, long timeout) {
+int BPF_KFUNC_GUARDED(obi_kprobe_tcp_close, struct sock *sk, long timeout) {
     (void)timeout;
 
     const u64 id = bpf_get_current_pid_tgid();
@@ -964,7 +965,7 @@ int BPF_KPROBE_GUARDED(obi_kprobe_tcp_close, struct sock *sk, long timeout) {
 }
 
 SEC("kprobe/sock_def_error_report")
-int BPF_KPROBE_GUARDED(obi_kprobe_sock_def_error_report, struct sock *sk) {
+int BPF_KFUNC_GUARDED(obi_kprobe_sock_def_error_report, struct sock *sk) {
     const u64 id = bpf_get_current_pid_tgid();
 
     if (!valid_pid(id)) {
@@ -1025,12 +1026,12 @@ static __always_inline void setup_recvmsg(u64 id, struct sock *sk, struct msghdr
 
 //int tcp_recvmsg(struct sock *sk, struct msghdr *msg, size_t len, int flags, int *addr_len)
 SEC("kprobe/tcp_recvmsg")
-int BPF_KPROBE_GUARDED(obi_kprobe_tcp_recvmsg,
-                       struct sock *sk,
-                       struct msghdr *msg,
-                       size_t len,
-                       int flags,
-                       int *addr_len) { //NOLINT(readability-non-const-parameter)
+int BPF_KFUNC_GUARDED(obi_kprobe_tcp_recvmsg,
+                      struct sock *sk,
+                      struct msghdr *msg,
+                      size_t len,
+                      int flags,
+                      int *addr_len) { //NOLINT(readability-non-const-parameter)
     (void)ctx;
     (void)len;
     (void)flags;
@@ -1055,10 +1056,7 @@ int BPF_KPROBE_GUARDED(obi_kprobe_tcp_recvmsg,
 // the context propagation. This probe happens before tcp_recvmsg and wraps it
 // so if tcp_recvmsg happens, it will overwrite the data in the args.
 SEC("kprobe/sock_recvmsg")
-int BPF_KPROBE_GUARDED(obi_kprobe_sock_recvmsg,
-                       struct socket *sock,
-                       struct msghdr *msg,
-                       int flags) {
+int BPF_KFUNC_GUARDED(obi_kprobe_sock_recvmsg, struct socket *sock, struct msghdr *msg, int flags) {
     (void)ctx;
     (void)flags;
 
@@ -1085,7 +1083,7 @@ int BPF_KPROBE_GUARDED(obi_kprobe_sock_recvmsg,
 // the context propagation. When tcp_recvmsg happened, the args would be
 // cleaned up by that probe and this kprobe won't do anything.
 SEC("kretprobe/sock_recvmsg")
-int BPF_KRETPROBE_GUARDED(obi_kretprobe_sock_recvmsg, int copied_len) {
+int BPF_KRETFUNC_GUARDED(obi_kretprobe_sock_recvmsg, int copied_len) {
     (void)ctx;
 
     const u64 id = bpf_get_current_pid_tgid();
@@ -1326,7 +1324,7 @@ done:
 
 // backup path for the retprobe of recv msg not firing
 SEC("kprobe/tcp_cleanup_rbuf")
-int BPF_KPROBE_GUARDED(obi_kprobe_tcp_cleanup_rbuf, struct sock *sk, int copied) {
+int BPF_KFUNC_GUARDED(obi_kprobe_tcp_cleanup_rbuf, struct sock *sk, int copied) {
     const u64 id = bpf_get_current_pid_tgid();
 
     if (!valid_pid(id)) {
@@ -1348,7 +1346,7 @@ int BPF_KPROBE_GUARDED(obi_kprobe_tcp_cleanup_rbuf, struct sock *sk, int copied)
 }
 
 SEC("kretprobe/tcp_recvmsg")
-int BPF_KRETPROBE_GUARDED(obi_kretprobe_tcp_recvmsg, int copied_len) {
+int BPF_KRETFUNC_GUARDED(obi_kretprobe_tcp_recvmsg, int copied_len) {
     const u64 id = bpf_get_current_pid_tgid();
 
     if (!valid_pid(id)) {
@@ -1556,7 +1554,7 @@ int GUARDED_PROG(obi_socket__http_dns_filter, struct __sk_buff *, skb) {
     and server_traces are keyed off the namespace:pid.
 */
 SEC("kretprobe/sys_clone")
-int BPF_KRETPROBE_GUARDED(obi_kretprobe_sys_clone, int tid) {
+int BPF_KRETFUNC_GUARDED(obi_kretprobe_sys_clone, int tid) {
     (void)ctx;
 
     const u64 id = bpf_get_current_pid_tgid();
@@ -1581,7 +1579,7 @@ int BPF_KRETPROBE_GUARDED(obi_kretprobe_sys_clone, int tid) {
 }
 
 SEC("kprobe/sys_exit")
-int BPF_KPROBE_GUARDED(obi_kprobe_sys_exit, int status) {
+int BPF_KFUNC_GUARDED(obi_kprobe_sys_exit, int status) {
     (void)ctx;
     (void)status;
 
@@ -1635,7 +1633,7 @@ int GUARDED_PROG(obi_tp_sched_process_exit, void *, ctx) {
 
 // lets user space attribute forked children that exit before discovery polls them
 SEC("kprobe/wake_up_new_task")
-int BPF_KPROBE_GUARDED(obi_kprobe_wake_up_new_task, struct task_struct *task) {
+int BPF_KFUNC_GUARDED(obi_kprobe_wake_up_new_task, struct task_struct *task) {
     (void)ctx;
 
     if (!valid_pid(bpf_get_current_pid_tgid())) {
@@ -1659,7 +1657,7 @@ int BPF_KPROBE_GUARDED(obi_kprobe_wake_up_new_task, struct task_struct *task) {
 }
 
 SEC("kprobe/setup_new_exec")
-int BPF_KPROBE_GUARDED(obi_kprobe_setup_new_exec) {
+int BPF_KFUNC_GUARDED(obi_kprobe_setup_new_exec) {
     (void)ctx;
 
     const u64 id = bpf_get_current_pid_tgid();
@@ -1683,7 +1681,7 @@ int BPF_KPROBE_GUARDED(obi_kprobe_setup_new_exec) {
 }
 
 SEC("kprobe/inet_csk_listen_stop")
-int BPF_KPROBE_GUARDED(obi_kprobe_inet_csk_listen_stop, struct sock *sk) {
+int BPF_KFUNC_GUARDED(obi_kprobe_inet_csk_listen_stop, struct sock *sk) {
     (void)ctx;
 
     const u64 id = bpf_get_current_pid_tgid();
