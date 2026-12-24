@@ -414,7 +414,7 @@ func pythonSnapshotFromRingbuf(
 	if event.Type != EventTypePythonRuntimeMetric {
 		return RuntimeMetricSnapshot{}, true, nil
 	}
-	service, ok := runtimeMetricService(filter.CurrentPIDs(ebpfcommon.PIDTypeKProbes), event.PID)
+	service, ok := runtimeMetricService(filter, ebpfcommon.PIDTypeKProbes, event.PID)
 	if !ok {
 		return RuntimeMetricSnapshot{}, true, nil
 	}
@@ -525,7 +525,7 @@ func scalarSnapshotFromRingbuf(
 	if err != nil {
 		return RuntimeMetricSnapshot{}, true, err
 	}
-	service, ok := runtimeMetricService(filter.CurrentPIDs(ebpfcommon.PIDTypeGo), event.PID)
+	service, ok := runtimeMetricService(filter, ebpfcommon.PIDTypeGo, event.PID)
 	if !ok {
 		return RuntimeMetricSnapshot{}, true, nil
 	}
@@ -557,7 +557,7 @@ func histogramSnapshotFromRingbuf(
 		return RuntimeMetricSnapshot{}, true, nil
 	}
 
-	service, ok := runtimeMetricService(filter.CurrentPIDs(ebpfcommon.PIDTypeGo), event.PID)
+	service, ok := runtimeMetricService(filter, ebpfcommon.PIDTypeGo, event.PID)
 	if !ok {
 		return RuntimeMetricSnapshot{}, true, nil
 	}
@@ -579,14 +579,11 @@ func histogramSnapshotFromRingbuf(
 }
 
 func runtimeMetricService(
-	currentPIDs map[uint32]map[app.PID]svc.Attrs,
+	filter ebpfcommon.ServiceFilter,
+	pidType ebpfcommon.PIDType,
 	key goRuntimeMetricRawKey,
 ) (svc.Attrs, bool) {
-	pids, ok := currentPIDs[key.Ns]
-	if !ok {
-		return svc.Attrs{}, false
-	}
-	service, ok := pids[app.PID(key.UserPID)]
+	service, ok := ebpfcommon.ServiceForPID(filter, app.PID(key.UserPID), key.Ns, pidType)
 	if !ok || !service.Features.AppRuntime() {
 		return svc.Attrs{}, false
 	}
