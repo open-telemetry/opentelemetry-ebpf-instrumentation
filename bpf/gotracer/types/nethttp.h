@@ -41,7 +41,7 @@ typedef struct server_http_func_invocation {
     u8 path[k_path_max_len];
     u8 raw_query[k_query_max_len];
     u8 pattern[k_pattern_max_len];
-    u8 host[k_host_max_len];
+    unsigned char host[k_host_max_len];
     u8 is_tls;
     bool is_jsonrpc;
     u8 proto_major;

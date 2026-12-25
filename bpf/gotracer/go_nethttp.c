@@ -152,7 +152,6 @@ int GUARDED_PROG(obi_uprobe_ServeHTTP, struct pt_regs *, ctx) {
 
         bpf_dbg_printk("path=%s", invocation->path);
         bpf_dbg_printk("raw_query=%s", invocation->raw_query);
-        bpf_dbg_printk("host=%s", invocation->host);
 
         res = bpf_probe_read(
             &invocation->content_length,
