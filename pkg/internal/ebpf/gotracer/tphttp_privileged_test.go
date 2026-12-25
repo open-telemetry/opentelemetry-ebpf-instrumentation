@@ -35,6 +35,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/export/imetrics"
 	"go.opentelemetry.io/obi/pkg/internal/goexec"
 	"go.opentelemetry.io/obi/pkg/internal/procs"
+	"go.opentelemetry.io/obi/pkg/internal/testutil"
 	"go.opentelemetry.io/obi/pkg/obi"
 	"go.opentelemetry.io/obi/pkg/pipe/msg"
 )
@@ -123,6 +124,67 @@ func TestHTTP2ClientTraceparentBeforeImmediateFlush(t *testing.T) {
 			})
 		}
 	})
+}
+
+// TestHTTPServerSpansReportRequestHost checks that Go HTTP server spans carry the host of the
+// request, which is where server.address comes from.
+func TestHTTPServerSpansReportRequestHost(t *testing.T) {
+	require.Equal(t, 0, os.Geteuid(), "privileged eBPF test must run as root")
+	require.NoError(t, rlimit.RemoveMemlock())
+
+	for _, tt := range []struct {
+		name         string
+		build        func(*testing.T) string
+		command      string
+		resultPrefix string
+		wantVersion  request.ProtoVersion
+		wantHost     string
+	}{
+		{
+			name:         "HTTP/1.1",
+			build:        buildHTTPClientTarget,
+			command:      "HOST shop.example.com:8443",
+			resultPrefix: "TP_COUNT=",
+			wantVersion:  request.ProtoVersionHTTP11,
+			wantHost:     "shop.example.com",
+		},
+		{
+			name:         "HTTP/1.1 with a host that does not fit",
+			build:        buildHTTPClientTarget,
+			command:      "HOST " + strings.Repeat("a", len(ebpfcommon.HTTPRequestTrace{}.Host)+1),
+			resultPrefix: "TP_COUNT=",
+			wantVersion:  request.ProtoVersionHTTP11,
+		},
+		{
+			name:         "HTTP/2",
+			build:        buildHTTP2ClientTarget,
+			command:      "TLS_BUFFERED",
+			resultPrefix: "TP_RESULT=",
+			wantVersion:  request.ProtoVersionHTTP2,
+			wantHost:     "127.0.0.1",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			target := startUprobeTargetProcess(t, tt.build(t))
+			stopTracer, spanQueue := attachGoTracer(t, target.pid(), config.ContextPropagationDisabled)
+			t.Cleanup(stopTracer)
+			spans := spanQueue.Subscribe()
+
+			target.send(t, tt.command, tt.resultPrefix)
+
+			var server *request.Span
+			for server == nil {
+				batch := testutil.ReadChannel(t, spans, 10*time.Second)
+				for i := range batch {
+					if batch[i].Type == request.EventTypeHTTP {
+						server = &batch[i]
+					}
+				}
+			}
+			assert.Equal(t, tt.wantVersion, server.ProtoVersion)
+			assert.Equal(t, tt.wantHost, request.HostWithoutPort(request.HostFromSchemeHost(server)))
+		})
+	}
 }
 
 // buildHTTPClientTarget compiles the self-contained helper binary. Its single

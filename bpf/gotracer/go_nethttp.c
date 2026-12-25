@@ -142,8 +142,17 @@ int GUARDED_PROG(obi_uprobe_ServeHTTP, struct pt_regs *, ctx) {
                     invocation->raw_query,
                     sizeof(invocation->raw_query));
 
+        // best-effort: a request can come without a host, and its span then has none. A host that
+        // does not fit is left out as well, since part of a name can be the name of another server.
+        const u64 host_pos = go_offset_of(ot, (go_offset){.v = _req_host_ptr_pos});
+        if (host_pos != (u64)-1 &&
+            peek_go_str_len("host", req, host_pos) <= sizeof(invocation->host)) {
+            read_go_str("host", req, host_pos, invocation->host, sizeof(invocation->host));
+        }
+
         bpf_dbg_printk("path=%s", invocation->path);
         bpf_dbg_printk("raw_query=%s", invocation->raw_query);
+        bpf_dbg_printk("host=%s", invocation->host);
 
         res = bpf_probe_read(
             &invocation->content_length,
@@ -876,7 +885,6 @@ static __always_inline int serve_http_returns(struct pt_regs *ctx, const bool pa
     trace->type = k_event_type_http_request;
     trace->start_monotime_ns = invocation->start_monotime_ns;
     trace->end_monotime_ns = bpf_ktime_get_ns();
-    trace->host[0] = '\0';
     if (invocation->is_tls) {
         bpf_memcpy(trace->scheme, "https", 6);
     } else {
@@ -899,6 +907,7 @@ static __always_inline int serve_http_returns(struct pt_regs *ctx, const bool pa
     bpf_memcpy(trace->path, invocation->path, sizeof(trace->path));
     bpf_memcpy(trace->raw_query, invocation->raw_query, sizeof(trace->raw_query));
     bpf_memcpy(trace->pattern, invocation->pattern, sizeof(trace->pattern));
+    bpf_memcpy(trace->host, invocation->host, sizeof(trace->host));
     trace->status = (u16)invocation->status;
     trace->response_length = invocation->response_length;
     trace->is_jsonrpc = invocation->is_jsonrpc;

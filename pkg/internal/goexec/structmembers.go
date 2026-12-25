@@ -119,6 +119,7 @@ const (
 	ResponseLengthPtrPos
 	ContentLengthPtrPos
 	ReqHeaderPtrPos
+	ReqHostPtrPos
 	ReqProtoMajorPos
 	ReqProtoMinorPos
 	RespProtoMajorPos
@@ -329,6 +330,7 @@ var structMembers = map[string]structInfo{
 			"Method":        MethodPtrPos,
 			"ContentLength": ContentLengthPtrPos,
 			"Header":        ReqHeaderPtrPos,
+			"Host":          ReqHostPtrPos,
 			"ProtoMajor":    ReqProtoMajorPos,
 			"ProtoMinor":    ReqProtoMinorPos,
 		},
