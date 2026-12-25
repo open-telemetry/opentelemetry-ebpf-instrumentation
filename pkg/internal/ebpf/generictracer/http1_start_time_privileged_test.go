@@ -20,7 +20,7 @@ import (
 func TestHTTP1RequestStartsWhenConnectionOpened(t *testing.T) {
 	const opened = uint64(1234)
 	for _, isServer := range []bool{true, false} {
-		objects := loadJavaHTTP1Reservations(t, true)
+		objects := loadJavaHTTP1Reservations(t, false)
 		for _, ports := range []struct{ client, server uint16 }{
 			{client: 45000, server: 8080},
 			{client: 45000, server: 40000},
