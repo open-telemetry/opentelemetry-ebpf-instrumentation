@@ -145,7 +145,7 @@ func TestHostileSectionCountsHaveBoundedAllocation(t *testing.T) {
 		allocated := allocatedBytesPerOperation(func() {
 			data.Reset()
 			data.Write(question)
-			questionAllocationSink = parseQSections(data, math.MaxUint16)
+			questionAllocationSink = parseQSections(data, question, math.MaxUint16)
 		})
 		runtime.KeepAlive(questionAllocationSink)
 		t.Logf("allocated %d bytes per hostile question parse", allocated)
@@ -172,7 +172,7 @@ func TestHostileSectionCountsHaveBoundedAllocation(t *testing.T) {
 
 func TestSectionCountsDoNotControlCapacity(t *testing.T) {
 	t.Run("questions", func(t *testing.T) {
-		questions := parseQSections(bytes.NewBuffer([]byte{0}), math.MaxUint16)
+		questions := parseQSections(bytes.NewBuffer([]byte{0}), nil, math.MaxUint16)
 		if capacity := cap(questions); capacity != 0 {
 			t.Fatalf("question capacity = %d, want 0", capacity)
 		}
@@ -205,7 +205,7 @@ func TestSectionCountsDoNotControlCapacity(t *testing.T) {
 func TestSectionParsersRejectPartialResults(t *testing.T) {
 	t.Run("questions", func(t *testing.T) {
 		question := []byte{1, 'a', 0, 0, 1, 0, 1}
-		if got := parseQSections(bytes.NewBuffer(question), 2); got != nil {
+		if got := parseQSections(bytes.NewBuffer(question), question, 2); got != nil {
 			t.Fatalf("parseQSections() = %d questions, want nil", len(got))
 		}
 	})
@@ -216,6 +216,48 @@ func TestSectionParsersRejectPartialResults(t *testing.T) {
 			t.Fatalf("parseRecords() = %d records, want nil", len(got))
 		}
 	})
+}
+
+func TestParseDNSMessageNestedCompressionPointer(t *testing.T) {
+	message := []byte{
+		0x12, 0x34, 0x81, 0x80,
+		0, 1, 0, 2, 0, 0, 0, 0,
+		7, 'e', 'x', 'a', 'm', 'p', 'l', 'e',
+		3, 'c', 'o', 'm', 0,
+	}
+	message = binary.BigEndian.AppendUint16(message, typeA)
+	message = binary.BigEndian.AppendUint16(message, 1)
+
+	// example.com CNAME www.example.com, with the target as "3 www" plus a pointer to example.com.
+	message = append(message, 0xc0, 0x0c)
+	message = binary.BigEndian.AppendUint16(message, typeCNAME)
+	message = binary.BigEndian.AppendUint16(message, 1)
+	message = binary.BigEndian.AppendUint32(message, 60)
+	message = binary.BigEndian.AppendUint16(message, 6)
+	message = append(message, 3, 'w', 'w', 'w', 0xc0, 0x0c)
+
+	// www.example.com A 192.0.2.1, with the name as "3 www" plus a pointer to example.com.
+	message = append(message, 3, 'w', 'w', 'w', 0xc0, 0x0c)
+	message = binary.BigEndian.AppendUint16(message, typeA)
+	message = binary.BigEndian.AppendUint16(message, 1)
+	message = binary.BigEndian.AppendUint32(message, 60)
+	message = binary.BigEndian.AppendUint16(message, 4)
+	message = append(message, 192, 0, 2, 1)
+
+	got := parseDNSMessage(message)
+	if got == nil {
+		t.Fatal("parseDNSMessage() = nil")
+	}
+	if len(got.answers) != 2 {
+		t.Fatalf("answer count = %d, want 2", len(got.answers))
+	}
+	if got.answers[0].name != "example.com" || got.answers[0].typ != typeCNAME {
+		t.Fatalf("unexpected CNAME answer: %#v", got.answers[0])
+	}
+	if got.answers[1].name != "www.example.com" || got.answers[1].typ != typeA ||
+		!bytes.Equal(got.answers[1].data, []byte{192, 0, 2, 1}) {
+		t.Fatalf("unexpected A answer: %#v", got.answers[1])
+	}
 }
 
 func TestParseRecordRejectsPointerAtMessageEnd(t *testing.T) {
@@ -254,7 +296,7 @@ func TestParseRecordCompressionPointerBoundaries(t *testing.T) {
 
 func TestLabelAndRecordTruncation(t *testing.T) {
 	t.Run("partial label", func(t *testing.T) {
-		if label, valid := parseSectionLabel(bytes.NewBuffer([]byte{3, 'w', 'w'})); valid {
+		if label, valid := parseSectionLabel(bytes.NewBuffer([]byte{3, 'w', 'w'}), nil); valid {
 			t.Fatalf("parseSectionLabel() = %q, true; want invalid", label)
 		}
 	})
@@ -262,7 +304,7 @@ func TestLabelAndRecordTruncation(t *testing.T) {
 	t.Run("invalid label length", func(t *testing.T) {
 		label := append([]byte{maxLabelLength + 1}, make([]byte, maxLabelLength+1)...)
 		label = append(label, 0)
-		if got, valid := parseSectionLabel(bytes.NewBuffer(label)); valid {
+		if got, valid := parseSectionLabel(bytes.NewBuffer(label), nil); valid {
 			t.Fatalf("parseSectionLabel() = %q, true; want invalid", got)
 		}
 	})
@@ -274,7 +316,7 @@ func TestLabelAndRecordTruncation(t *testing.T) {
 			label = append(label, make([]byte, length)...)
 		}
 		label = append(label, 0)
-		if got, valid := parseSectionLabel(bytes.NewBuffer(label)); valid {
+		if got, valid := parseSectionLabel(bytes.NewBuffer(label), nil); valid {
 			t.Fatalf("parseSectionLabel() = %q, true; want invalid", got)
 		}
 	})

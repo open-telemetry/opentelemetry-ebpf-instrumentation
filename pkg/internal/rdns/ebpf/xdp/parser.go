@@ -18,6 +18,9 @@ const (
 	maxNameLength     = 255
 	minQuestionLength = 1 + 2*wordSize
 	minRecordLength   = 1 + 5*wordSize
+
+	compressionPointerTag        = 0xc0
+	compressionPointerOffsetMask = 0x3f
 )
 
 // readByte reads and returns a single byte from the buffer
@@ -71,7 +74,7 @@ func parseDNSMessage(rawData []byte) *dnsMessage {
 	arcount := binary.BigEndian.Uint16(readWord(data))
 	_, _ = nscount, arcount
 
-	r.questions = parseQSections(data, qdcount)
+	r.questions = parseQSections(data, rawData, qdcount)
 
 	if len(r.questions) == 0 {
 		return nil
@@ -89,10 +92,10 @@ func parseDNSMessage(rawData []byte) *dnsMessage {
 // parseQSections parses the question section of a DNS message.
 // It processes the specified number of questions and returns them as a slice.
 // Returns nil if any question is malformed.
-func parseQSections(data *bytes.Buffer, qdcount uint16) []*question {
+func parseQSections(data *bytes.Buffer, base []byte, qdcount uint16) []*question {
 	questions := make([]*question, 0, sectionCapacity(qdcount, data.Len(), minQuestionLength))
 	for range qdcount {
-		q := parseQSection(data)
+		q := parseQSection(data, base)
 		if q == nil {
 			return nil
 		}
@@ -104,11 +107,11 @@ func parseQSections(data *bytes.Buffer, qdcount uint16) []*question {
 // parseQSection parses a single question section from a DNS message.
 // It extracts the query name, type, and class.
 // Returns nil if the section is malformed.
-func parseQSection(data *bytes.Buffer) *question {
+func parseQSection(data *bytes.Buffer, base []byte) *question {
 	s := question{}
 
 	var valid bool
-	s.qName, valid = parseSectionLabel(data)
+	s.qName, valid = parseSectionLabel(data, base)
 
 	if !valid || s.qName == "" {
 		return nil
@@ -124,36 +127,53 @@ func parseQSection(data *bytes.Buffer) *question {
 	return &s
 }
 
-// parseSectionLabel parses a DNS label sequence from the buffer.
-// Labels are separated by dots and terminated by a zero-length label.
-// Returns false if the label sequence is malformed.
-func parseSectionLabel(data *bytes.Buffer) (string, bool) {
+// parseSectionLabel parses a DNS name from the buffer. A name is a label sequence
+// ending in a zero-length label, a compression pointer, or labels ending in a pointer
+// (RFC 1035, Section 4.1.4). Pointers are resolved against base, the whole message.
+// Returns false if the name is malformed.
+func parseSectionLabel(data *bytes.Buffer, base []byte) (string, bool) {
 	var labelBuilder strings.Builder
 
 	sep := ""
 	nameLength := 0
+	labels := data
 
 	for {
-		if data.Len() == 0 {
+		if labels.Len() == 0 {
 			return "", false
 		}
 
-		labelLen := int(readByte(data))
+		labelLen := int(readByte(labels))
+		// Pointer jumps count toward maxNameLength too, which bounds pointer loops.
 		nameLength++
 		if nameLength > maxNameLength {
 			return "", false
+		}
+
+		if labelLen&compressionPointerTag == compressionPointerTag {
+			if labels.Len() == 0 {
+				return "", false
+			}
+
+			offset := (labelLen&compressionPointerOffsetMask)<<8 | int(readByte(labels))
+			if offset >= len(base) {
+				return "", false
+			}
+
+			labels = bytes.NewBuffer(base[offset:])
+			continue
 		}
 
 		if labelLen == 0 {
 			break
 		}
 
-		if labelLen > maxLabelLength || data.Len() < labelLen || nameLength+labelLen > maxNameLength {
+		if labelLen > maxLabelLength || labels.Len() < labelLen || nameLength+labelLen > maxNameLength {
 			return "", false
 		}
 
 		labelBuilder.WriteString(sep)
-		labelBuilder.Write(data.Next(labelLen))
+		labelBuilder.Write(labels.Next(labelLen))
 		nameLength += labelLen
 
 		sep = "."
@@ -191,30 +211,7 @@ func parseRecord(data *bytes.Buffer, base []byte) *record {
 	r := record{}
 	validName := false
 
-	labelLen := readByte(data)
-
-	// we have a compressed label
-	if (labelLen & 0xc0) == 0xc0 {
-		if data.Len() == 0 {
-			return nil
-		}
-
-		labelLen &= 0x3f
-		lenLo := readByte(data)
-
-		offsetBe := []byte{labelLen, lenLo}
-		offset := binary.BigEndian.Uint16(offsetBe)
-
-		if int(offset) >= len(base) {
-			return nil
-		}
-
-		r.name, validName = parseSectionLabel(bytes.NewBuffer(base[offset:]))
-	} else {
-		_ = data.UnreadByte()
-		r.name, validName = parseSectionLabel(data)
-	}
-
+	r.name, validName = parseSectionLabel(data, base)
 	if !validName {
 		return nil
 	}
