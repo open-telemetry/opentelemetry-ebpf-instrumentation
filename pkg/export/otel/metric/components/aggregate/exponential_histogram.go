@@ -31,7 +31,7 @@ const (
 type expoHistogramDataPoint[N int64 | float64] struct {
 	attrs attribute.Set
 	res   exemplar.FilteredReservoir[N]
-	start time.Time
+	start int64
 
 	count uint64
 	min   N
@@ -332,7 +332,7 @@ func (e *expoHistogram[N]) measure(ctx context.Context, value N, fltrAttr attrib
 		v = newExpoHistogramDataPoint[N](attr, e.maxSize, e.maxScale, e.noMinMax, e.noSum)
 		v.res = e.newRes()
 		if e.recordStart {
-			v.start = now()
+			v.start = now().UnixNano()
 		}
 
 		e.values[attr.Equivalent()] = v
@@ -419,7 +419,7 @@ func (e *expoHistogram[N]) cumulative(dest *sdkmetricdata.Aggregation) int {
 	var i int
 	for _, val := range e.values {
 		hDPts[i].Attributes = val.attrs
-		hDPts[i].StartTime = val.start
+		hDPts[i].StartTime = time.Unix(0, val.start)
 		hDPts[i].Time = t
 		hDPts[i].Count = val.count
 		hDPts[i].Scale = int32(val.scale)

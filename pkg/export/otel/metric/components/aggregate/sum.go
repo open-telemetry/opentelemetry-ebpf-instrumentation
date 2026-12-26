@@ -18,7 +18,7 @@ type sumValue[N int64 | float64] struct {
 	n     N
 	res   exemplar.FilteredReservoir[N]
 	attrs attribute.Set
-	start time.Time
+	start int64
 }
 
 // valueMap is the storage for sums.
@@ -49,7 +49,7 @@ func (s *valueMap[N]) measure(ctx context.Context, value N, fltrAttr attribute.S
 	if !ok {
 		v.res = s.newRes()
 		if s.recordStart {
-			v.start = now()
+			v.start = now().UnixNano()
 		}
 	}
 
@@ -139,7 +139,7 @@ func (s *sum[N]) cumulative(dest *sdkmetricdata.Aggregation) int {
 	var i int
 	for _, value := range s.values {
 		dPts[i].Attributes = value.attrs
-		dPts[i].StartTime = value.start
+		dPts[i].StartTime = time.Unix(0, value.start)
 		dPts[i].Time = t
 		dPts[i].Value = value.n
 		collectExemplars(&dPts[i].Exemplars, value.res.Collect)
@@ -160,10 +160,10 @@ func (s *sum[N]) cumulative(dest *sdkmetricdata.Aggregation) int {
 // observatrions as their arithmetic sum. Each sum is scoped by attributes and
 // the aggregation cycle the measurements were made in.
 func newPrecomputedSum[N int64 | float64](temporality sdkmetricdata.Temporality, monotonic bool, limit int, r func() exemplar.FilteredReservoir[N]) *precomputedSum[N] {
-	var starts, nextStarts map[attribute.Distinct]time.Time
+	var starts, nextStarts map[attribute.Distinct]int64
 	if temporality != sdkmetricdata.DeltaTemporality {
-		starts = make(map[attribute.Distinct]time.Time)
-		nextStarts = make(map[attribute.Distinct]time.Time)
+		starts = make(map[attribute.Distinct]int64)
+		nextStarts = make(map[attribute.Distinct]int64)
 	}
 	return &precomputedSum[N]{
 		valueMap:   newValueMap[N](limit, false, r),
@@ -181,8 +181,8 @@ type precomputedSum[N int64 | float64] struct {
 	monotonic bool
 	start     time.Time
 
-	starts     map[attribute.Distinct]time.Time
-	nextStarts map[attribute.Distinct]time.Time
+	starts     map[attribute.Distinct]int64
+	nextStarts map[attribute.Distinct]int64
 	reported   map[attribute.Distinct]N
 }
 
@@ -248,6 +248,7 @@ func (s *precomputedSum[N]) cumulative(dest *sdkmetricdata.Aggregation) int {
 	defer s.Unlock()
 
 	t := now()
+	defaultStart := s.start.UnixNano()
 	n := len(s.values)
 	dPts := reset(sData.DataPoints, n, n)
 
@@ -255,10 +256,10 @@ func (s *precomputedSum[N]) cumulative(dest *sdkmetricdata.Aggregation) int {
 	for key, val := range s.values {
 		start, ok := s.starts[key]
 		if !ok {
-			start = s.start
+			start = defaultStart
 		}
 		dPts[i].Attributes = val.attrs
-		dPts[i].StartTime = start
+		dPts[i].StartTime = time.Unix(0, start)
 		dPts[i].Time = t
 		dPts[i].Value = val.n
 		collectExemplars(&dPts[i].Exemplars, val.res.Collect)

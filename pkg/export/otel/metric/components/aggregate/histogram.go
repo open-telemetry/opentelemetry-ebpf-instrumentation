@@ -19,7 +19,7 @@ import (
 type buckets[N int64 | float64] struct {
 	attrs attribute.Set
 	res   exemplar.FilteredReservoir[N]
-	start time.Time
+	start int64
 
 	counts   []uint64
 	count    uint64
@@ -100,7 +100,7 @@ func (s *histValues[N]) measure(ctx context.Context, value N, fltrAttr attribute
 		b = newBuckets[N](attr, len(s.bounds)+1)
 		b.res = s.newRes()
 		if s.recordStart {
-			b.start = now()
+			b.start = now().UnixNano()
 		}
 
 		// Ensure min and max are recorded values (not zero), for new buckets.
@@ -211,7 +211,7 @@ func (s *histogram[N]) cumulative(dest *sdkmetricdata.Aggregation) int {
 	var i int
 	for _, val := range s.values {
 		hDPts[i].Attributes = val.attrs
-		hDPts[i].StartTime = val.start
+		hDPts[i].StartTime = time.Unix(0, val.start)
 		hDPts[i].Time = t
 		hDPts[i].Count = val.count
 		hDPts[i].Bounds = bounds
