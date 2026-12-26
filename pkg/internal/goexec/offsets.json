@@ -316,7 +316,7 @@
       "config": {
         "versions": {
           "oldest": "5.0.0",
-          "newest": "5.13.0"
+          "newest": "5.14.0"
         },
         "offsets": [
           {
@@ -330,7 +330,7 @@
       "Host": {
         "versions": {
           "oldest": "5.0.0",
-          "newest": "5.13.0"
+          "newest": "5.14.0"
         },
         "offsets": [
           {
