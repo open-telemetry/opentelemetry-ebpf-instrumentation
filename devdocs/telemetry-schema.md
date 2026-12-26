@@ -320,6 +320,13 @@ section empty once drained.
   HttpClient instrumentation or the `System.Net.NameResolution` meter is enabled. Go programs
   on the Go tracer produce no DNS lookup metrics, so nothing changes for them. See "DNS lookup
   metrics are kept" in [exclude-otel-instrumented-services.md](exclude-otel-instrumented-services.md).
+- Cumulative OTLP metrics report per-series start timestamps instead of the instrument creation
+  timestamp for every data point. Synchronous cumulative instruments record the first observation
+  time for initial series (even without expiry) as well as series recreated after removal;
+  asynchronous cumulative instruments (`ObservableCounter`, `ObservableUpDownCounter`,
+  `ObservableGauge`) use instrument creation for the first collection interval, prune omitted
+  or removed series, and use the prior collection timestamp when new or previously omitted
+  attribute sets appear later. Metric names, attributes, and delta temporality are unchanged.
 
 ## Hosting notes
 
