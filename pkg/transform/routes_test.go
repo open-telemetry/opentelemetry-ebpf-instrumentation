@@ -515,8 +515,8 @@ func benchProvider(b *testing.B, unmatch UnmatchType) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	inCh, outCh := make(chan []request.Span, 10), make(chan []request.Span, 10)
-	// 40% of unmatched routes
+	out := output.Subscribe()
+	// 60% of unmatched routes
 	benchmarkInput := []request.Span{
 		{Type: request.EventTypeHTTP, Path: "/users/123"},
 		{Type: request.EventTypeHTTP, Path: "/users/123/product/456"},
@@ -526,8 +526,12 @@ func benchProvider(b *testing.B, unmatch UnmatchType) {
 	}
 	go router(b.Context())
 	for b.Loop() {
-		inCh <- benchmarkInput
-		<-outCh
+		input.SendCtx(b.Context(), benchmarkInput)
+		<-out
+		// the router sets Route in place and skips spans that already have one
+		for i := range benchmarkInput {
+			benchmarkInput[i].Route = ""
+		}
 	}
 }
 
