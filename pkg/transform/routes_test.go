@@ -526,12 +526,15 @@ func benchProvider(b *testing.B, unmatch UnmatchType) {
 	}
 	go router(b.Context())
 	for b.Loop() {
-		input.SendCtx(b.Context(), benchmarkInput)
-		<-out
 		// the router sets Route in place and skips spans that already have one
 		for i := range benchmarkInput {
 			benchmarkInput[i].Route = ""
 		}
+		input.SendCtx(b.Context(), benchmarkInput)
+		<-out
+	}
+	if benchmarkInput[0].Route != "/users/{id}" {
+		b.Fatalf("last round was not routed: got %q", benchmarkInput[0].Route)
 	}
 }
 
