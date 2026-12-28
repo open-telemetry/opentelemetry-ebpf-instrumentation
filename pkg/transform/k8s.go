@@ -134,6 +134,7 @@ func KubeDecoratorProviderWithDetectors(
 			clusterName: KubeClusterNameWithDetectors(ctx, cfg, ctxInfo, detectors),
 			input:       input.Subscribe(msg.SubscriberName("transform.KubeDecorator")),
 			output:      output,
+			ownMetadata: ctxInfo.OverrideAppExportQueue != nil,
 		}
 		return decorator.nodeLoop, nil
 	}
@@ -188,6 +189,8 @@ type metadataDecorator struct {
 	clusterName string
 	input       <-chan []request.Span
 	output      *msg.Queue[[]request.Span]
+	// ownMetadata gives each decorated span its own metadata map, because a custom exporter might modify it.
+	ownMetadata bool
 }
 
 func (md *metadataDecorator) nodeLoop(ctx context.Context) {
@@ -204,6 +207,9 @@ func (md *metadataDecorator) nodeLoop(ctx context.Context) {
 
 func (md *metadataDecorator) do(span *request.Span) {
 	if podMeta, containerName := md.store.PodContainerByPIDNs(span.Pid.Namespace, span.Pid.HostPID); podMeta != nil {
+		if md.ownMetadata {
+			span.Service.Metadata = maps.Clone(span.Service.Metadata)
+		}
 		applyKubeMetadata(md.store, &span.Service, podMeta, md.clusterName, containerName)
 	} else if span.Service.Metadata == nil {
 		// do not leave the service attributes map as nil
@@ -490,7 +496,7 @@ func applyKubeMetadata(store *kube.Store, s *svc.Attrs, meta *ikube.CachedObjMet
 	// (related issue: https://github.com/grafana/k8s-monitoring-helm/issues/942)
 	s.UID.Instance = meta.Meta.Namespace + "." + meta.Meta.Name + "." + containerName
 
-	metadata := sharedMetadata{attrs: s.Metadata}
+	metadata := sharedMetadata{attrs: s.Metadata, overrides: meta.OTELResourceMeta}
 	metadata.set(attr.K8sNamespaceName, meta.Meta.Namespace)
 	metadata.set(attr.K8sPodName, meta.Meta.Name)
 	metadata.set(attr.K8sContainerName, containerName)
@@ -523,12 +529,17 @@ func applyKubeMetadata(store *kube.Store, s *svc.Attrs, meta *ikube.CachedObjMet
 
 // sharedMetadata copies the attributes on the first change, because the spans of a process share the same map.
 type sharedMetadata struct {
-	attrs  map[attr.Name]string
-	copied bool
+	attrs map[attr.Name]string
+	// overrides are the values that applyKubeMetadata sets last.
+	overrides map[attr.Name]string
+	copied    bool
 }
 
 func (m *sharedMetadata) set(name attr.Name, value string) {
 	if current, ok := m.attrs[name]; ok && current == value {
+		return
+	}
+	if override, ok := m.overrides[name]; ok && override != value {
 		return
 	}
 	if !m.copied {

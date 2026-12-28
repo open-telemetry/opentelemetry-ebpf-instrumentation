@@ -450,10 +450,49 @@ func TestContainerInfoWithTemplate(t *testing.T) {
 		assert.Equal(tt, "namespaceB/applicationB/componentA/container4", name)
 		assert.Equal(tt, "namespaceB", namespace)
 	})
+}
 
-	assert.Len(t, store.otelServiceInfoByContainer, 6)
-	require.NoError(t, store.On(&informer.Event{Type: informer.EventType_DELETED, Resource: &podMetaB}))
+func TestServiceNameNamespaceForMetadataCache(t *testing.T) {
+	newPod := func(serviceName string) *informer.ObjectMeta {
+		return &informer.ObjectMeta{
+			Name: "pod", Namespace: "the-ns", Kind: "Pod",
+			Labels: map[string]string{"app.kubernetes.io/name": serviceName},
+			Pod:    &informer.PodInfo{Containers: []*informer.ContainerInfo{{Id: "container-id", Name: "api"}}},
+		}
+	}
+	store := NewStore(&fakeInformer{}, DefaultResourceLabels, nil, imetrics.NoopReporter{})
+	assertName := func(expected string, pod *informer.ObjectMeta) {
+		t.Helper()
+		name, namespace := store.ServiceNameNamespaceForMetadata(pod, "api")
+		assert.Equal(t, expected, name)
+		assert.Equal(t, "the-ns", namespace)
+	}
+
+	created := newPod("created")
+	require.NoError(t, store.On(&informer.Event{Type: informer.EventType_CREATED, Resource: created}))
+	assertName("created", created)
+	assertName("created", created)
+	assert.Len(t, store.otelServiceInfoByContainer, 1)
+
+	updated := newPod("updated")
+	require.NoError(t, store.On(&informer.Event{Type: informer.EventType_UPDATED, Resource: updated}))
 	assert.Empty(t, store.otelServiceInfoByContainer)
+
+	assertName("created", created)
+	assert.Empty(t, store.otelServiceInfoByContainer, "superseded objects must not be cached")
+
+	callerOwned := newPod("caller")
+	assertName("caller", callerOwned)
+	callerOwned.Labels["app.kubernetes.io/name"] = "edited"
+	assertName("edited", callerOwned)
+	assert.Empty(t, store.otelServiceInfoByContainer, "objects of the caller must not be cached")
+
+	assertName("updated", updated)
+	assert.Len(t, store.otelServiceInfoByContainer, 1)
+
+	require.NoError(t, store.On(&informer.Event{Type: informer.EventType_DELETED, Resource: updated}))
+	assertName("updated", updated)
+	assert.Empty(t, store.otelServiceInfoByContainer, "deleted objects must not be cached")
 }
 
 func TestContainerInfo(t *testing.T) {

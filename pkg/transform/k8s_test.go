@@ -1077,8 +1077,14 @@ func versionedPod(version string) *informer.ObjectMeta {
 	}
 }
 
-// newDecoratedProcess returns a process that already stores the metadata of its versionedPod.
-func newDecoratedProcess(tb testing.TB, inf *fakeInformer) (*metadataDecorator, *exec.FileInfo) {
+func podWithClusterAnnotation() *informer.ObjectMeta {
+	pod := versionedPod("1.2.3")
+	pod.Annotations = map[string]string{kube.ResourceAttributesPrefix + string(attr.K8sClusterName): "annotated-cluster"}
+	return pod
+}
+
+// newDecoratedProcess returns a process that already stores the metadata of the pod.
+func newDecoratedProcess(tb testing.TB, inf *fakeInformer, pod *informer.ObjectMeta) (*metadataDecorator, *exec.FileInfo) {
 	tb.Helper()
 
 	originalInfoForPID := kube.InfoForPID
@@ -1088,7 +1094,7 @@ func newDecoratedProcess(tb testing.TB, inf *fakeInformer) (*metadataDecorator, 
 	}
 
 	store := kube.NewStore(inf, kube.DefaultResourceLabels, nil, imetrics.NoopReporter{})
-	inf.Notify(&informer.Event{Type: informer.EventType_CREATED, Resource: versionedPod("1.2.3")})
+	inf.Notify(&informer.Event{Type: informer.EventType_CREATED, Resource: pod})
 	store.AddProcess(12)
 
 	service := svc.Attrs{Metadata: map[attr.Name]string{"container.id": "container-12"}}
@@ -1104,7 +1110,7 @@ func newDecoratedProcess(tb testing.TB, inf *fakeInformer) (*metadataDecorator, 
 
 func TestApplyKubeMetadataFollowsPodUpdates(t *testing.T) {
 	inf := &fakeInformer{}
-	decorator, file := newDecoratedProcess(t, inf)
+	decorator, file := newDecoratedProcess(t, inf, versionedPod("1.2.3"))
 	processMetadata := file.ServiceAttrs().Metadata
 	require.Equal(t, "1.2.3", processMetadata[serviceVersion])
 
@@ -1130,30 +1136,63 @@ func TestApplyKubeMetadataFollowsPodUpdates(t *testing.T) {
 	assert.Equal(t, processMetadata, file.ServiceAttrs().Metadata, "the metadata shared by the spans of the process must not change")
 }
 
+func TestMetadataDecoratorMapOwnership(t *testing.T) {
+	tests := []struct {
+		name        string
+		ownMetadata bool
+	}{
+		{name: "bundled exporters share the map of the process", ownMetadata: false},
+		{name: "custom exporters can modify the map of a span", ownMetadata: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			decorator, file := newDecoratedProcess(t, &fakeInformer{}, podWithClusterAnnotation())
+			decorator.ownMetadata = tt.ownMetadata
+
+			span := request.Span{
+				Pid:     request.PidInfo{HostPID: file.Pid(), Namespace: file.Ns()},
+				Service: file.UnsafeServiceAttrs(),
+			}
+			decorator.do(&span)
+			assert.Equal(t, "annotated-cluster", span.Service.Metadata[attr.K8sClusterName])
+			assert.Equal(t, file.ServiceAttrs().Metadata, span.Service.Metadata)
+
+			span.Service.Metadata["added.by.exporter"] = "value"
+			_, shared := file.ServiceAttrs().Metadata["added.by.exporter"]
+			assert.Equal(t, !tt.ownMetadata, shared)
+		})
+	}
+}
+
 func BenchmarkMetadataDecorator(b *testing.B) {
 	originalLogger := slog.Default()
 	b.Cleanup(func() { slog.SetDefault(originalLogger) })
 	slog.SetDefault(slog.New(slog.DiscardHandler))
 
-	decorator, file := newDecoratedProcess(b, &fakeInformer{})
-	undecorated := file.UnsafeServiceAttrs()
-	undecorated.Metadata = map[attr.Name]string{"container.id": "container-12"}
-
 	benchmarks := []struct {
-		name    string
-		service svc.Attrs
+		name        string
+		pod         *informer.ObjectMeta
+		undecorated bool
 	}{
-		{name: "decorated process", service: file.UnsafeServiceAttrs()},
-		{name: "undecorated process", service: undecorated},
+		{name: "decorated process", pod: versionedPod("1.2.3")},
+		{name: "decorated process with annotated cluster", pod: podWithClusterAnnotation()},
+		{name: "undecorated process", pod: versionedPod("1.2.3"), undecorated: true},
 	}
 
 	for _, bm := range benchmarks {
 		b.Run(bm.name, func(b *testing.B) {
+			decorator, file := newDecoratedProcess(b, &fakeInformer{}, bm.pod)
+			service := file.UnsafeServiceAttrs()
+			if bm.undecorated {
+				service.Metadata = map[attr.Name]string{"container.id": "container-12"}
+			}
+
 			b.ReportAllocs()
 			for b.Loop() {
 				span := request.Span{
 					Pid:     request.PidInfo{HostPID: file.Pid(), Namespace: file.Ns()},
-					Service: bm.service,
+					Service: service,
 					Host:    "10.0.0.12",
 					Peer:    "10.0.0.99",
 				}

@@ -502,7 +502,10 @@ func (s *Store) ServiceNameNamespaceForMetadata(om *informer.ObjectMeta, contain
 	defer s.access.Unlock()
 
 	name, namespace := s.serviceNameNamespaceOwnerID(om, containerName)
-	s.otelServiceInfoByContainer[container] = otelServiceNamePair{Name: name, Namespace: namespace}
+	// the caller might modify or drop any other object without the store knowing
+	if current, ok := s.objectMetaByQName[qName(om)]; ok && current.Meta == om {
+		s.otelServiceInfoByContainer[container] = otelServiceNamePair{Name: name, Namespace: namespace}
+	}
 
 	return name, namespace
 }
