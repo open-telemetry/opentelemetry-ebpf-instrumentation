@@ -18,6 +18,7 @@ import (
 	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/proto"
 
+	"go.opentelemetry.io/ebpf-profiler/process/processcontext"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	processcontextpb "go.opentelemetry.io/proto/otlp/processcontext/v1development"
 	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
@@ -340,11 +341,25 @@ func TestProcessContextDecorator_FindOTELContextMapping(t *testing.T) {
 
 			addr := pcd.findOTELContextMapping(pid, entry)
 			assert.NotZero(t, addr)
+			assert.True(t, entry.hasMapping)
 			assert.Equal(t, addr, pcd.findOTELContextMapping(pid, entry), "known mapping")
 
 			cleanup()
 			assert.Zero(t, pcd.findOTELContextMapping(pid, entry), "removed mapping")
+			assert.False(t, entry.hasMapping)
 		})
+	}
+}
+
+func TestContextMappingNameIsInAllAcceptedNames(t *testing.T) {
+	for _, name := range []string{
+		"/memfd:OTEL_CTX",
+		"/memfd:OTEL_CTX (deleted)",
+		"[anon_shmem:OTEL_CTX]",
+		"[anon:OTEL_CTX]",
+	} {
+		assert.True(t, processcontext.IsContextMapping(false, name), name)
+		assert.Contains(t, name, contextMappingName)
 	}
 }
 

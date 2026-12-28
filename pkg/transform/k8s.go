@@ -134,7 +134,6 @@ func KubeDecoratorProviderWithDetectors(
 			clusterName: KubeClusterNameWithDetectors(ctx, cfg, ctxInfo, detectors),
 			input:       input.Subscribe(msg.SubscriberName("transform.KubeDecorator")),
 			output:      output,
-			ownMetadata: ctxInfo.OverrideAppExportQueue != nil,
 		}
 		return decorator.nodeLoop, nil
 	}
@@ -189,8 +188,6 @@ type metadataDecorator struct {
 	clusterName string
 	input       <-chan []request.Span
 	output      *msg.Queue[[]request.Span]
-	// ownMetadata gives each decorated span its own metadata map, because a custom exporter might modify it.
-	ownMetadata bool
 }
 
 func (md *metadataDecorator) nodeLoop(ctx context.Context) {
@@ -207,9 +204,6 @@ func (md *metadataDecorator) nodeLoop(ctx context.Context) {
 
 func (md *metadataDecorator) do(span *request.Span) {
 	if podMeta, containerName := md.store.PodContainerByPIDNs(span.Pid.Namespace, span.Pid.HostPID); podMeta != nil {
-		if md.ownMetadata {
-			span.Service.Metadata = maps.Clone(span.Service.Metadata)
-		}
 		applyKubeMetadata(md.store, &span.Service, podMeta, md.clusterName, containerName)
 	} else if span.Service.Metadata == nil {
 		// do not leave the service attributes map as nil
@@ -496,58 +490,40 @@ func applyKubeMetadata(store *kube.Store, s *svc.Attrs, meta *ikube.CachedObjMet
 	// (related issue: https://github.com/grafana/k8s-monitoring-helm/issues/942)
 	s.UID.Instance = meta.Meta.Namespace + "." + meta.Meta.Name + "." + containerName
 
-	metadata := sharedMetadata{attrs: s.Metadata, overrides: meta.OTELResourceMeta}
-	metadata.set(attr.K8sNamespaceName, meta.Meta.Namespace)
-	metadata.set(attr.K8sPodName, meta.Meta.Name)
-	metadata.set(attr.K8sContainerName, containerName)
-	metadata.set(attr.K8sNodeName, meta.Meta.Pod.NodeName)
-	metadata.set(attr.K8sPodUID, meta.Meta.Pod.Uid)
-	metadata.set(attr.K8sPodStartTime, meta.Meta.Pod.StartTimeStr)
-	metadata.set(attr.K8sClusterName, clusterName)
+	// the spans of a process share the same metadata map, so it can't be modified in place
+	m := maps.Clone(s.Metadata)
+	if m == nil {
+		m = make(map[attr.Name]string)
+	}
+	m[attr.K8sNamespaceName] = meta.Meta.Namespace
+	m[attr.K8sPodName] = meta.Meta.Name
+	m[attr.K8sContainerName] = containerName
+	m[attr.K8sNodeName] = meta.Meta.Pod.NodeName
+	m[attr.K8sPodUID] = meta.Meta.Pod.Uid
+	m[attr.K8sPodStartTime] = meta.Meta.Pod.StartTimeStr
+	m[attr.K8sClusterName] = clusterName
 
 	// ownerKind could be also "Pod", but we won't insert it as "owner" label to avoid
 	// growing cardinality
 	if topOwner != nil {
-		metadata.set(attr.K8sOwnerName, topOwner.Name)
-		metadata.set(attr.K8sKind, topOwner.Kind)
+		m[attr.K8sOwnerName] = topOwner.Name
+		m[attr.K8sKind] = topOwner.Kind
 	}
 
 	for _, owner := range meta.Meta.Pod.Owners {
+		if _, ok := m[attr.K8sKind]; !ok {
+			m[attr.K8sKind] = owner.Kind
+		}
 		if kindLabel := OwnerLabelName(owner.Kind); kindLabel != "" {
-			metadata.set(kindLabel, owner.Name)
+			m[kindLabel] = owner.Name
 		}
 	}
 
-	for name, value := range meta.OTELResourceMeta {
-		metadata.set(name, value)
-	}
+	maps.Copy(m, meta.OTELResourceMeta)
 
-	s.Metadata = metadata.attrs
+	s.Metadata = m
 	s.HostName = meta.Meta.Name
 	return true
-}
-
-// sharedMetadata copies the attributes on the first change, because the spans of a process share the same map.
-type sharedMetadata struct {
-	attrs map[attr.Name]string
-	// overrides are the values that applyKubeMetadata sets last.
-	overrides map[attr.Name]string
-	copied    bool
-}
-
-func (m *sharedMetadata) set(name attr.Name, value string) {
-	if current, ok := m.attrs[name]; ok && current == value {
-		return
-	}
-	if override, ok := m.overrides[name]; ok && override != value {
-		return
-	}
-	if !m.copied {
-		attrs := make(map[attr.Name]string, len(m.attrs))
-		maps.Copy(attrs, m.attrs)
-		m.attrs, m.copied = attrs, true
-	}
-	m.attrs[name] = value
 }
 
 func OwnerLabelName(kind string) attr.Name {

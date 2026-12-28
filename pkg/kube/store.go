@@ -43,11 +43,6 @@ type otelServiceNamePair struct {
 	K8SNamespace string
 }
 
-type serviceContainer struct {
-	meta *informer.ObjectMeta
-	name string
-}
-
 type qualifiedName struct {
 	name      string
 	namespace string
@@ -129,8 +124,6 @@ type Store struct {
 	// todo: can be probably removed as objectMetaByIP already caches the service name/namespace
 	otelServiceInfoByIP map[string]otelServiceNamePair
 
-	otelServiceInfoByContainer map[serviceContainer]otelServiceNamePair
-
 	// Instead of subscribing to the informer directly, the rest of components
 	// will subscribe to this store, to make sure that any "new object" notification
 	// they receive is already present in the store
@@ -162,13 +155,13 @@ func NewStore(
 		objectMetaByIP:      map[string]*kube.CachedObjMeta{},
 		objectMetaByQName:   map[qualifiedName]*kube.CachedObjMeta{},
 		containersByOwner:   maps.Map2[string, string, *informer.ContainerInfo]{},
+		otelServiceInfoByIP: map[string]otelServiceNamePair{},
 		metadataNotifier:    kubeMetadata,
 		BaseNotifier:        meta.NewBaseNotifier(log),
 		resourceLabels:      resourceLabels,
 		serviceNameTemplate: serviceNameTemplate,
 		metrics:             internalMetrics,
 	}
-	store.resetServiceInfo()
 	kubeMetadata.Subscribe(store)
 	return store
 }
@@ -333,7 +326,7 @@ func (s *Store) unlockedAddObjectMeta(meta *informer.ObjectMeta) {
 		s.objectMetaByIP[ip] = cmeta
 	}
 
-	s.resetServiceInfo()
+	s.otelServiceInfoByIP = map[string]otelServiceNamePair{}
 
 	if meta.Pod != nil {
 		oID := fetchOwnerID(meta)
@@ -356,7 +349,9 @@ func (s *Store) unlockedAddObjectMeta(meta *informer.ObjectMeta) {
 func (s *Store) deleteObjectMeta(meta *informer.ObjectMeta) {
 	s.access.Lock()
 	defer s.access.Unlock()
-	s.resetServiceInfo()
+	// clean up the IP to service cache, we have to clean everything since
+	// Otel variables on specific pods can change the outcome.
+	s.otelServiceInfoByIP = map[string]otelServiceNamePair{}
 
 	// cleanup both the objectMeta information from the received event
 	// as well as from any previous snapshot in the system whose IPs and/or
@@ -366,13 +361,6 @@ func (s *Store) deleteObjectMeta(meta *informer.ObjectMeta) {
 		s.unlockedDeleteObjectMeta(previousObject.Meta)
 	}
 	s.unlockedDeleteObjectMeta(meta)
-}
-
-// resetServiceInfo cleans up the service caches. We have to clean everything since
-// Otel variables on specific pods can change the outcome.
-func (s *Store) resetServiceInfo() {
-	s.otelServiceInfoByIP = map[string]otelServiceNamePair{}
-	s.otelServiceInfoByContainer = map[serviceContainer]otelServiceNamePair{}
 }
 
 func (s *Store) unlockedDeleteObjectMeta(meta *informer.ObjectMeta) {
@@ -489,25 +477,9 @@ func (s *Store) ObjectMetaByIP(ip string) *kube.CachedObjMeta {
 }
 
 func (s *Store) ServiceNameNamespaceForMetadata(om *informer.ObjectMeta, containerName string) (string, string) {
-	container := serviceContainer{meta: om, name: containerName}
-
 	s.access.RLock()
-	serviceInfo, ok := s.otelServiceInfoByContainer[container]
-	s.access.RUnlock()
-	if ok {
-		return serviceInfo.Name, serviceInfo.Namespace
-	}
-
-	s.access.Lock()
-	defer s.access.Unlock()
-
-	name, namespace := s.serviceNameNamespaceOwnerID(om, containerName)
-	// the caller might modify or drop any other object without the store knowing
-	if current, ok := s.objectMetaByQName[qName(om)]; ok && current.Meta == om {
-		s.otelServiceInfoByContainer[container] = otelServiceNamePair{Name: name, Namespace: namespace}
-	}
-
-	return name, namespace
+	defer s.access.RUnlock()
+	return s.serviceNameNamespaceOwnerID(om, containerName)
 }
 
 // function implemented to provide consistent service metadata naming across multiple
@@ -623,14 +595,16 @@ func (s *Store) serviceNameNamespaceOwnerID(om *informer.ObjectMeta, containerNa
 		serviceNamespace = nsFromMeta
 	}
 
-	s.log.Debug("resolved service name/namespace",
-		"kind", om.Kind,
-		"name", om.Name,
-		"namespace", om.Namespace,
-		"container", containerName,
-		"service_name", serviceName,
-		"service_namespace", serviceNamespace,
-	)
+	if s.log.Enabled(context.TODO(), slog.LevelDebug) {
+		s.log.Debug("resolved service name/namespace",
+			"kind", om.Kind,
+			"name", om.Name,
+			"namespace", om.Namespace,
+			"container", containerName,
+			"service_name", serviceName,
+			"service_namespace", serviceNamespace,
+		)
+	}
 
 	return serviceName, serviceNamespace
 }

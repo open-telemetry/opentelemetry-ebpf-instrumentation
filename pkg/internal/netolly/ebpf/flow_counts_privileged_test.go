@@ -26,8 +26,6 @@ const (
 	concurrentWireSize = 14 + 20 + 8 + concurrentPayload
 	concurrentSenders  = 4
 	concurrentDuration = 2 * time.Second
-	// slow machines can need longer than concurrentDuration until two CPUs race to insert the flow
-	concurrentRaceTimeout = 30 * time.Second
 	// much shorter than any real export period, so that reads often race with the programs
 	concurrentReadPeriod = 100 * time.Millisecond
 	// A packet the programs add between the reader copying an entry and deleting it is lost. The
@@ -121,7 +119,7 @@ func assertConcurrentFlowCounts(t *testing.T, fetcher *flowFetcher, copies uint6
 
 	var sent atomic.Uint64
 	var wg sync.WaitGroup
-	var stopSending atomic.Bool
+	deadline := time.Now().Add(concurrentDuration)
 	payload := make([]byte, concurrentPayload)
 	for _, cpu := range cpus {
 		wg.Go(func() {
@@ -134,7 +132,7 @@ func assertConcurrentFlowCounts(t *testing.T, fetcher *flowFetcher, copies uint6
 				t.Errorf("pinning sender to CPU %d: %v", cpu, err)
 				return
 			}
-			for !stopSending.Load() {
+			for time.Now().Before(deadline) {
 				// straight to the system call: client.Write would serialize the senders on the
 				// socket's write lock, and the programs would never see the flow on two CPUs at once
 				var werr error
@@ -146,13 +144,6 @@ func assertConcurrentFlowCounts(t *testing.T, fetcher *flowFetcher, copies uint6
 			}
 		})
 	}
-	time.Sleep(concurrentDuration)
-	// each read deletes the entry, and the next packets the CPUs send race to insert it again
-	assert.Eventually(t, func() bool {
-		stats, err := fetcher.fetcher.LookupPacketStats()
-		return err == nil && stats.Collisions > 0
-	}, concurrentRaceTimeout, concurrentReadPeriod, "no packet lost the race to insert its flow")
-	stopSending.Store(true)
 	wg.Wait()
 	close(stopReading)
 	<-readerDone
@@ -164,6 +155,8 @@ func assertConcurrentFlowCounts(t *testing.T, fetcher *flowFetcher, copies uint6
 	t.Logf("%d CPUs sent %d packets; counted %d packets, %d bytes; %d insertion collisions",
 		len(cpus), want, packets, bytes, stats.Collisions)
 	require.Positive(t, want)
+	// each read deletes the entry, and the next packets the CPUs send race to insert it again
+	assert.Positive(t, stats.Collisions, "no packet lost the race to insert its flow")
 	assert.LessOrEqual(t, packets, copies*want, "packets counted twice")
 	assert.InEpsilon(t, float64(copies*want), float64(packets), maxLoss, "packets lost")
 	assert.LessOrEqual(t, bytes, copies*want*concurrentWireSize, "bytes counted twice")
