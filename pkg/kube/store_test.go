@@ -1785,3 +1785,29 @@ func TestStore_PercentEncodedResourceAttrs(t *testing.T) {
 		"team":              "payments core",
 	}, oMeta.OTELResourceMeta)
 }
+
+// BenchmarkServiceNameNamespaceForMetadata measures resolving the service name
+// and namespace of a Deployment pod, done for every span on Kubernetes.
+func BenchmarkServiceNameNamespaceForMetadata(b *testing.B) {
+	pod := &informer.ObjectMeta{
+		Name:      "inventory-api-abc",
+		Namespace: "shop",
+		Kind:      "Pod",
+		Ips:       []string{"10.0.0.2"},
+		Pod: &informer.PodInfo{
+			Owners:     []*informer.Owner{{Name: "inventory-api", Kind: "Deployment"}},
+			Containers: []*informer.ContainerInfo{{Id: "inventory-container", Name: "api"}},
+		},
+	}
+	store := NewStore(&fakeInformer{}, DefaultResourceLabels, nil, imetrics.NoopReporter{})
+
+	b.ReportAllocs()
+
+	var name, namespace string
+	for b.Loop() {
+		name, namespace = store.ServiceNameNamespaceForMetadata(pod, "api")
+	}
+
+	require.Equal(b, "inventory-api", name)
+	require.Equal(b, "shop", namespace)
+}
