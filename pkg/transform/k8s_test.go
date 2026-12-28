@@ -1053,3 +1053,112 @@ func (f *fakeInformer) Notify(event *informer.Event) {
 		_ = observer.On(event)
 	}
 }
+
+const serviceVersion = attr.Name("service.version")
+
+func versionedPod(version string) *informer.ObjectMeta {
+	return &informer.ObjectMeta{
+		Name: "pod-12", Namespace: "the-ns", Kind: "Pod",
+		Ips: []string{"10.0.0.12"},
+		Labels: map[string]string{
+			"app.kubernetes.io/name":    "a-cool-name",
+			"app.kubernetes.io/version": version,
+		},
+		Pod: &informer.PodInfo{
+			NodeName:     "the-node",
+			StartTimeStr: "2020-01-02 12:12:56",
+			Uid:          "uid-12",
+			Owners: []*informer.Owner{
+				{Kind: "ReplicaSet", Name: "deployment-12-abc"},
+				{Kind: "Deployment", Name: "deployment-12"},
+			},
+			Containers: []*informer.ContainerInfo{{Name: "a-container", Id: "container-12"}},
+		},
+	}
+}
+
+// newDecoratedProcess returns a process that already stores the metadata of its versionedPod.
+func newDecoratedProcess(tb testing.TB, inf *fakeInformer) (*metadataDecorator, *exec.FileInfo) {
+	tb.Helper()
+
+	originalInfoForPID := kube.InfoForPID
+	tb.Cleanup(func() { kube.InfoForPID = originalInfoForPID })
+	kube.InfoForPID = func(app.PID) (container.Info, error) {
+		return container.Info{ContainerID: "container-12", PIDNamespace: 1012}, nil
+	}
+
+	store := kube.NewStore(inf, kube.DefaultResourceLabels, nil, imetrics.NoopReporter{})
+	inf.Notify(&informer.Event{Type: informer.EventType_CREATED, Resource: versionedPod("1.2.3")})
+	store.AddProcess(12)
+
+	service := svc.Attrs{Metadata: map[attr.Name]string{"container.id": "container-12"}}
+	service.SetAutoName()
+	file := exec.New(exec.Init{Service: service, Pid: 12, Ns: 1012})
+
+	podMeta, containerName := store.PodContainerByPIDNs(file.Ns(), file.Pid())
+	require.NotNil(tb, podMeta)
+	AppendKubeMetadata(store, file, podMeta, "the-cluster", containerName)
+
+	return &metadataDecorator{store: store, clusterName: "the-cluster"}, file
+}
+
+func TestApplyKubeMetadataFollowsPodUpdates(t *testing.T) {
+	inf := &fakeInformer{}
+	decorator, file := newDecoratedProcess(t, inf)
+	processMetadata := file.ServiceAttrs().Metadata
+	require.Equal(t, "1.2.3", processMetadata[serviceVersion])
+
+	decorate := func() svc.Attrs {
+		service := file.UnsafeServiceAttrs()
+		podMeta, containerName := decorator.store.PodContainerByContainerID("container-12")
+		require.True(t, applyKubeMetadata(decorator.store, &service, podMeta, decorator.clusterName, containerName))
+		return service
+	}
+
+	service := decorate()
+	assert.Equal(t, "a-cool-name", service.UID.Name)
+	assert.Equal(t, processMetadata, service.Metadata)
+
+	updated := versionedPod("2.0.0")
+	updated.Labels["app.kubernetes.io/name"] = "a-cooler-name"
+	inf.Notify(&informer.Event{Type: informer.EventType_UPDATED, Resource: updated})
+
+	service = decorate()
+	assert.Equal(t, "a-cooler-name", service.UID.Name)
+	assert.Equal(t, "2.0.0", service.Metadata[serviceVersion])
+	assert.Equal(t, "container-12", service.Metadata["container.id"])
+	assert.Equal(t, processMetadata, file.ServiceAttrs().Metadata, "the metadata shared by the spans of the process must not change")
+}
+
+func BenchmarkMetadataDecorator(b *testing.B) {
+	originalLogger := slog.Default()
+	b.Cleanup(func() { slog.SetDefault(originalLogger) })
+	slog.SetDefault(slog.New(slog.DiscardHandler))
+
+	decorator, file := newDecoratedProcess(b, &fakeInformer{})
+	undecorated := file.UnsafeServiceAttrs()
+	undecorated.Metadata = map[attr.Name]string{"container.id": "container-12"}
+
+	benchmarks := []struct {
+		name    string
+		service svc.Attrs
+	}{
+		{name: "decorated process", service: file.UnsafeServiceAttrs()},
+		{name: "undecorated process", service: undecorated},
+	}
+
+	for _, bm := range benchmarks {
+		b.Run(bm.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				span := request.Span{
+					Pid:     request.PidInfo{HostPID: file.Pid(), Namespace: file.Ns()},
+					Service: bm.service,
+					Host:    "10.0.0.12",
+					Peer:    "10.0.0.99",
+				}
+				decorator.do(&span)
+			}
+		})
+	}
+}

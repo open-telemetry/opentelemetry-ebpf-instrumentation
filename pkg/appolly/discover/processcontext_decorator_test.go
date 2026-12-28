@@ -6,6 +6,7 @@
 package discover
 
 import (
+	"fmt"
 	"log/slog"
 	"os"
 	"testing"
@@ -26,6 +27,7 @@ import (
 	execpkg "go.opentelemetry.io/obi/pkg/appolly/discover/exec"
 	"go.opentelemetry.io/obi/pkg/ebpf"
 	attr "go.opentelemetry.io/obi/pkg/export/attributes/names"
+	"go.opentelemetry.io/obi/pkg/internal/procs"
 )
 
 const (
@@ -52,24 +54,16 @@ func writeOTELCTXHeader(buf []byte, payloadSize uint32, payloadPtr uint64, publi
 // setupOTELCTXMapping creates a memfd named "OTEL_CTX", writes a valid header
 // pointing at payload, and maps it into the current process.  The caller must
 // call the returned cleanup function when done.
-func setupOTELCTXMapping(t *testing.T, ctx *processcontextpb.ProcessContext) (cleanup func()) {
-	t.Helper()
+func setupOTELCTXMapping(tb testing.TB, ctx *processcontextpb.ProcessContext) (cleanup func()) {
+	tb.Helper()
 
 	payload, err := proto.Marshal(ctx)
-	require.NoError(t, err)
+	require.NoError(tb, err)
 
 	// Keep the payload alive for the duration of the mapping.
 	payloadPtr := uint64(uintptr(unsafe.Pointer(&payload[0])))
 
-	fd, err := unix.MemfdCreate(otelCtxSignature, 0)
-	require.NoError(t, err)
-
-	require.NoError(t, unix.Ftruncate(fd, otelCtxHeaderSize))
-
-	mem, err := unix.Mmap(fd, 0, otelCtxHeaderSize, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
-	require.NoError(t, err)
-
-	unix.Close(fd)
+	mem := mapNamedMemfd(tb, otelCtxSignature)
 
 	writeOTELCTXHeader(mem, uint32(len(payload)), payloadPtr, 1)
 
@@ -77,6 +71,36 @@ func setupOTELCTXMapping(t *testing.T, ctx *processcontextpb.ProcessContext) (cl
 		_ = unix.Munmap(mem)
 		// Keep payload alive until cleanup.
 		_ = payload
+	}
+}
+
+func mapNamedMemfd(tb testing.TB, name string) []byte {
+	tb.Helper()
+
+	fd, err := unix.MemfdCreate(name, 0)
+	require.NoError(tb, err)
+	defer unix.Close(fd)
+
+	require.NoError(tb, unix.Ftruncate(fd, otelCtxHeaderSize))
+
+	mem, err := unix.Mmap(fd, 0, otelCtxHeaderSize, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
+	require.NoError(tb, err)
+
+	return mem
+}
+
+func serviceContext(name string) *processcontextpb.ProcessContext {
+	return &processcontextpb.ProcessContext{
+		Resource: &resourcepb.Resource{
+			Attributes: []*commonpb.KeyValue{
+				{
+					Key: "service.name",
+					Value: &commonpb.AnyValue{
+						Value: &commonpb.AnyValue_StringValue{StringValue: name},
+					},
+				},
+			},
+		},
 	}
 }
 
@@ -301,6 +325,81 @@ func TestProcessContextDecorator_Poll_PicksUpUpdatedContext(t *testing.T) {
 	// Ensure the payload stays alive.
 	_ = payload1
 	_ = payload2
+}
+
+func TestProcessContextDecorator_FindOTELContextMapping(t *testing.T) {
+	pcd := newTestPCD()
+	pid := app.PID(os.Getpid())
+	entry := &processEntry{}
+
+	assert.Zero(t, pcd.findOTELContextMapping(pid, entry))
+
+	for _, name := range []string{"first mapping", "mapping published again"} {
+		t.Run(name, func(t *testing.T) {
+			cleanup := setupOTELCTXMapping(t, serviceContext("svc"))
+
+			addr := pcd.findOTELContextMapping(pid, entry)
+			assert.NotZero(t, addr)
+			assert.Equal(t, addr, pcd.findOTELContextMapping(pid, entry), "known mapping")
+
+			cleanup()
+			assert.Zero(t, pcd.findOTELContextMapping(pid, entry), "removed mapping")
+		})
+	}
+}
+
+func TestProcessContextDecorator_FindOTELContextMapping_IgnoresOtherNames(t *testing.T) {
+	mem := mapNamedMemfd(t, otelCtxSignature+"_other")
+	defer func() { _ = unix.Munmap(mem) }()
+
+	pid := app.PID(os.Getpid())
+	named, err := procs.MapsContain(pid, contextMappingName)
+	require.NoError(t, err)
+	require.True(t, named)
+
+	assert.Zero(t, newTestPCD().findOTELContextMapping(pid, &processEntry{}))
+}
+
+func BenchmarkProcessContextDecorator_Poll(b *testing.B) {
+	for _, mappings := range []int{100, 500, 2000} {
+		b.Run(fmt.Sprintf("%d mappings", mappings), func(b *testing.B) {
+			addMappings(b, mappings)
+			benchmarkPoll(b)
+		})
+	}
+
+	b.Run("500 mappings with context", func(b *testing.B) {
+		addMappings(b, 500)
+		defer setupOTELCTXMapping(b, serviceContext("svc"))()
+		benchmarkPoll(b)
+	})
+}
+
+func benchmarkPoll(b *testing.B) {
+	b.Helper()
+
+	pcd := newTestPCD()
+	ev := newTestEvent(app.PID(os.Getpid()))
+	pcd.handleCreated(&ev)
+
+	b.ReportAllocs()
+	for b.Loop() {
+		pcd.poll()
+	}
+}
+
+// addMappings alternates page protections, because the kernel merges equal neighbors.
+func addMappings(b *testing.B, count int) {
+	b.Helper()
+
+	pageSize := os.Getpagesize()
+	mem, err := unix.Mmap(-1, 0, count*pageSize, unix.PROT_READ, unix.MAP_PRIVATE|unix.MAP_ANON)
+	require.NoError(b, err)
+	b.Cleanup(func() { _ = unix.Munmap(mem) })
+
+	for page := 0; page < count; page += 2 {
+		require.NoError(b, unix.Mprotect(mem[page*pageSize:(page+1)*pageSize], unix.PROT_READ|unix.PROT_WRITE))
+	}
 }
 
 func TestProcessContextDecorator_AddAttribute_PreservesExplicitUID(t *testing.T) {

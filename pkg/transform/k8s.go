@@ -490,43 +490,53 @@ func applyKubeMetadata(store *kube.Store, s *svc.Attrs, meta *ikube.CachedObjMet
 	// (related issue: https://github.com/grafana/k8s-monitoring-helm/issues/942)
 	s.UID.Instance = meta.Meta.Namespace + "." + meta.Meta.Name + "." + containerName
 
-	k8sMeta := map[attr.Name]string{
-		attr.K8sNamespaceName: meta.Meta.Namespace,
-		attr.K8sPodName:       meta.Meta.Name,
-		attr.K8sContainerName: containerName,
-		attr.K8sNodeName:      meta.Meta.Pod.NodeName,
-		attr.K8sPodUID:        meta.Meta.Pod.Uid,
-		attr.K8sPodStartTime:  meta.Meta.Pod.StartTimeStr,
-		attr.K8sClusterName:   clusterName,
-	}
-
-	m := make(map[attr.Name]string)
-	if s.Metadata != nil {
-		maps.Copy(m, s.Metadata)
-	}
-	maps.Copy(m, k8sMeta)
+	metadata := sharedMetadata{attrs: s.Metadata}
+	metadata.set(attr.K8sNamespaceName, meta.Meta.Namespace)
+	metadata.set(attr.K8sPodName, meta.Meta.Name)
+	metadata.set(attr.K8sContainerName, containerName)
+	metadata.set(attr.K8sNodeName, meta.Meta.Pod.NodeName)
+	metadata.set(attr.K8sPodUID, meta.Meta.Pod.Uid)
+	metadata.set(attr.K8sPodStartTime, meta.Meta.Pod.StartTimeStr)
+	metadata.set(attr.K8sClusterName, clusterName)
 
 	// ownerKind could be also "Pod", but we won't insert it as "owner" label to avoid
 	// growing cardinality
 	if topOwner != nil {
-		m[attr.K8sOwnerName] = topOwner.Name
-		m[attr.K8sKind] = topOwner.Kind
+		metadata.set(attr.K8sOwnerName, topOwner.Name)
+		metadata.set(attr.K8sKind, topOwner.Kind)
 	}
 
 	for _, owner := range meta.Meta.Pod.Owners {
-		if _, ok := m[attr.K8sKind]; !ok {
-			m[attr.K8sKind] = owner.Kind
-		}
 		if kindLabel := OwnerLabelName(owner.Kind); kindLabel != "" {
-			m[kindLabel] = owner.Name
+			metadata.set(kindLabel, owner.Name)
 		}
 	}
 
-	maps.Copy(m, meta.OTELResourceMeta)
+	for name, value := range meta.OTELResourceMeta {
+		metadata.set(name, value)
+	}
 
-	s.Metadata = m
+	s.Metadata = metadata.attrs
 	s.HostName = meta.Meta.Name
 	return true
+}
+
+// sharedMetadata copies the attributes on the first change, because the spans of a process share the same map.
+type sharedMetadata struct {
+	attrs  map[attr.Name]string
+	copied bool
+}
+
+func (m *sharedMetadata) set(name attr.Name, value string) {
+	if current, ok := m.attrs[name]; ok && current == value {
+		return
+	}
+	if !m.copied {
+		attrs := make(map[attr.Name]string, len(m.attrs))
+		maps.Copy(attrs, m.attrs)
+		m.attrs, m.copied = attrs, true
+	}
+	m.attrs[name] = value
 }
 
 func OwnerLabelName(kind string) attr.Name {

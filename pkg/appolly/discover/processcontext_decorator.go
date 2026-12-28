@@ -21,6 +21,9 @@ import (
 	"go.opentelemetry.io/obi/pkg/pipe/swarm"
 )
 
+// contextMappingName is part of every mapping name that processcontext.IsContextMapping accepts.
+const contextMappingName = "OTEL_CTX"
+
 func pclog() *slog.Logger {
 	return slog.With("component", "ProcessContextDecorator")
 }
@@ -45,6 +48,8 @@ func ProcessContextDecoratorProvider(
 type processEntry struct {
 	fi          *execpkg.FileInfo
 	contextInfo processcontext.Info
+	// hasMapping is true if the last poll found the OTEL_CTX mapping.
+	hasMapping bool
 }
 
 // processContextDecorator enriches discovered processes with context information
@@ -116,26 +121,41 @@ func (pcd *processContextDecorator) poll() {
 
 // pollEntry locates the OTEL_CTX mapping and resolves its latest resource attributes.
 func (pcd *processContextDecorator) pollEntry(pid app.PID, entry *processEntry) {
-	mappingAddr, _ := pcd.findOTELContextMapping(pid)
+	mappingAddr := pcd.findOTELContextMapping(pid, entry)
 	rm := remotememory.NewProcessVirtualMemory(libpf.PID(pid))
 	entry.contextInfo = processcontext.Resolve(
 		uint64(mappingAddr), libpf.PID(pid), rm, entry.contextInfo, nil)
 	pcd.applyContext(entry.fi, entry.contextInfo)
 }
 
-func (pcd *processContextDecorator) findOTELContextMapping(pid app.PID) (libpf.Address, bool) {
+// findOTELContextMapping returns 0 if the process has no OTEL_CTX mapping.
+func (pcd *processContextDecorator) findOTELContextMapping(pid app.PID, entry *processEntry) libpf.Address {
+	// Most processes have no context mapping, and looking for its name is cheaper than parsing all the mappings.
+	if !entry.hasMapping {
+		named, err := procs.MapsContain(pid, contextMappingName)
+		if err != nil {
+			pcd.log.Debug("failed to read process maps", "pid", pid, "error", err)
+		}
+		if !named {
+			return 0
+		}
+	}
+
+	entry.hasMapping = false
+
 	maps, err := procs.FindLibMaps(pid)
 	if err != nil {
 		pcd.log.Debug("failed to read process maps", "pid", pid, "error", err)
-		return 0, false
+		return 0
 	}
 
 	for _, m := range maps {
 		if processcontext.IsContextMapping(m.Perms.Execute, m.Pathname) {
-			return libpf.Address(m.StartAddr), true
+			entry.hasMapping = true
+			return libpf.Address(m.StartAddr)
 		}
 	}
-	return 0, false
+	return 0
 }
 
 func (pcd *processContextDecorator) applyContext(fi *execpkg.FileInfo, info processcontext.Info) {

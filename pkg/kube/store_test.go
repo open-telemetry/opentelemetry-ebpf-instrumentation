@@ -450,6 +450,10 @@ func TestContainerInfoWithTemplate(t *testing.T) {
 		assert.Equal(tt, "namespaceB/applicationB/componentA/container4", name)
 		assert.Equal(tt, "namespaceB", namespace)
 	})
+
+	assert.Len(t, store.otelServiceInfoByContainer, 6)
+	require.NoError(t, store.On(&informer.Event{Type: informer.EventType_DELETED, Resource: &podMetaB}))
+	assert.Empty(t, store.otelServiceInfoByContainer)
 }
 
 func TestContainerInfo(t *testing.T) {
