@@ -54,3 +54,21 @@ func BenchmarkPostProcessHTTPSpanPlainHTTP1(b *testing.B) {
 	require.Equal(b, request.HTTPSubtypeNone, span.SubType)
 	require.Nil(b, span.GenAI)
 }
+
+// BenchmarkHTTPInfoEventToSpan measures a plain HTTP/1.1 client event without
+// large buffers, the default kprobe HTTP path.
+func BenchmarkHTTPInfoEventToSpan(b *testing.B) {
+	event := clientRequestEvent()
+	event.ConnInfo.S_port = 54321
+	event.ConnInfo.D_port = 9100
+	copy(event.Tp.TraceId[:], "0123456789abcdef")
+
+	b.ReportAllocs()
+
+	var span request.Span
+	for b.Loop() {
+		span, _, _ = HTTPInfoEventToSpan(nil, event)
+	}
+
+	require.Equal(b, "/r", span.Path)
+}
