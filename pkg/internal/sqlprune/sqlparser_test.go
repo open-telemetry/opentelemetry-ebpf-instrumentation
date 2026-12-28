@@ -420,3 +420,33 @@ func BenchmarkSQLParseOperationAndTables(b *testing.B) {
 		})
 	}
 }
+
+func TestSQLParseOperationAndTablesLongQuery(t *testing.T) {
+	// sqlparser's stream tokenizer reads 4096 bytes at a time: these queries put a token across that boundary
+	const chunk = 4096
+
+	tests := []struct {
+		name   string
+		query  string
+		tables []string
+	}{
+		{
+			name:   "table name across the boundary",
+			query:  "SELECT *" + strings.Repeat(" ", chunk-len("SELECT *")-len(" FROM ")-2) + " FROM users",
+			tables: []string{"users"},
+		},
+		{
+			name:   "string literal across the boundary",
+			query:  "SELECT * FROM orders WHERE note = '" + strings.Repeat("x", chunk) + "' AND id IN (SELECT id FROM customers)",
+			tables: []string{"orders", "customers"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			op, tables := SQLParseOperationAndTables(tt.query)
+			assert.Equal(t, "SELECT", op)
+			assert.Equal(t, tt.tables, tables)
+		})
+	}
+}
