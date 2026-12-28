@@ -128,7 +128,10 @@ func (e *exceptionLogEmitter) emit(ctx context.Context, info *global.ContextInfo
 		// and shuts it down once; cache eviction only releases the logger.
 		provider := sdklog.NewLoggerProvider(sdklog.WithResource(res), sdklog.WithProcessor(e.processor),
 			sdklog.WithAttributeCountLimit(-1), sdklog.WithAttributeValueLengthLimit(-1))
-		logger = provider.Logger(reporterName)
+		logger = provider.Logger(reporterName,
+			otellog.WithInstrumentationVersion(attr.TelemetryDistroVersion()),
+			otellog.WithSchemaURL(attr.OBISchemaURL),
+		)
 		e.loggers.Add(key, logger)
 	}
 	var record otellog.Record
@@ -239,7 +242,9 @@ func (e *consumerLogsExporter) Export(ctx context.Context, records []sdklog.Reco
 		res.SetSchemaUrl(r.Resource().SchemaURL())
 		tracesgen.AttrsToMap(r.Resource().Attributes()).CopyTo(res.Resource().Attributes())
 		scope := res.ScopeLogs().AppendEmpty()
+		scope.SetSchemaUrl(r.InstrumentationScope().SchemaURL)
 		scope.Scope().SetName(r.InstrumentationScope().Name)
+		scope.Scope().SetVersion(r.InstrumentationScope().Version)
 		record := scope.LogRecords().AppendEmpty()
 		record.SetEventName(r.EventName())
 		if !r.Timestamp().IsZero() {
