@@ -399,3 +399,24 @@ func TestSQLParseUseDatabase(t *testing.T) {
 		})
 	}
 }
+
+func BenchmarkSQLParseOperationAndTables(b *testing.B) {
+	benchmarks := []struct {
+		name  string
+		query string
+	}{
+		{name: "select", query: "SELECT * FROM users WHERE id = ?"},
+		{name: "join", query: "SELECT u.id, o.total FROM users u JOIN orders o ON o.user_id = u.id WHERE u.id = ?"},
+		{name: "insert", query: "INSERT INTO orders (user_id, total, created_at) VALUES (?, ?, ?)"},
+		{name: "long", query: "SELECT * FROM orders WHERE id IN (" + strings.Repeat("?, ", 2000) + "?)"},
+	}
+
+	for _, bm := range benchmarks {
+		b.Run(bm.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				SQLParseOperationAndTables(bm.query)
+			}
+		})
+	}
+}
