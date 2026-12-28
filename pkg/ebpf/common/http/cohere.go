@@ -6,6 +6,7 @@ package ebpfcommon // import "go.opentelemetry.io/obi/pkg/ebpf/common/http"
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -104,7 +105,9 @@ func CohereSpan(baseSpan *request.Span, req *http.Request, resp *http.Response) 
 		return *baseSpan, false
 	}
 
-	slog.Debug("Cohere", "request", string(reqB), "response", string(respB))
+	if slog.Default().Enabled(context.TODO(), slog.LevelDebug) {
+		slog.Debug("Cohere", "request", string(reqB), "response", string(respB))
+	}
 
 	var cohereReq cohereChatRequest
 	unmarshalJSONBestEffort(reqB, &cohereReq)

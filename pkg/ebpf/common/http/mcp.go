@@ -5,6 +5,7 @@ package ebpfcommon // import "go.opentelemetry.io/obi/pkg/ebpf/common/http"
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -113,7 +114,9 @@ func MCPSpanFromParsed(baseSpan *request.Span, req *http.Request, resp *http.Res
 		}
 	}
 
-	slog.Debug("MCP", "method", rpcReq.Method, "session", sessionID)
+	if slog.Default().Enabled(context.TODO(), slog.LevelDebug) {
+		slog.Debug("MCP", "method", rpcReq.Method, "session", sessionID)
+	}
 
 	result := &request.MCPCall{
 		Method:    rpcReq.Method,

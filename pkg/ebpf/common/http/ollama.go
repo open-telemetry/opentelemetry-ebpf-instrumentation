@@ -6,6 +6,7 @@ package ebpfcommon // import "go.opentelemetry.io/obi/pkg/ebpf/common/http"
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -158,7 +159,9 @@ func OllamaSpan(baseSpan *request.Span, req *http.Request, resp *http.Response) 
 		return *baseSpan, false
 	}
 
-	slog.Debug("Ollama", "request", string(reqB), "response", string(respB))
+	if slog.Default().Enabled(context.TODO(), slog.LevelDebug) {
+		slog.Debug("Ollama", "request", string(reqB), "response", string(respB))
+	}
 
 	var ollamaReq ollamaRequest
 	unmarshalJSONBestEffort(reqB, &ollamaReq)
