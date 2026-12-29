@@ -16,7 +16,7 @@ extensions:
       network:
         stats:
           enabled: true
-          features: [tcp_rtt, tcp_failed_connections]
+          features: [tcp_rtt, tcp_failed_connections, tcp_resets]
           # the filter reads the role although no metric selects it
           filters:
             traces:
