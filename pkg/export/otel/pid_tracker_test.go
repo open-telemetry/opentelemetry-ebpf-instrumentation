@@ -5,6 +5,8 @@ package otel
 
 import (
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 
@@ -231,6 +233,50 @@ func TestPidServiceTracker_PIDLiveOrUnknownUsesProcessGeneration(t *testing.T) {
 	tracker.RemovePID(pid)
 	assert.False(t, tracker.PIDLiveOrUnknown(pid, uid, 0))
 	assert.True(t, tracker.PIDLiveOrUnknown(pid, uid, 2))
+}
+
+func TestPidServiceTracker_TerminatedPIDsExpire(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tracker := NewPidServiceTracker()
+		uid := makeUID("worker", "ns")
+		tracker.AddPIDWithGeneration(1, uid, 1)
+		tracker.RemovePID(1)
+		tracker.AddPIDWithGeneration(2, uid, 1)
+		tracker.RemovePID(2)
+
+		time.Sleep(terminatedPIDTTL / 2)
+		tracker.AddPIDWithGeneration(2, uid, 2)
+		assert.False(t, tracker.PIDLiveOrUnknown(2, uid, 1))
+		assert.True(t, tracker.PIDLiveOrUnknown(2, uid, 2))
+		tracker.RemovePID(2)
+		assert.False(t, tracker.PIDLiveOrUnknown(1, uid, 1))
+
+		time.Sleep(terminatedPIDTTL / 2)
+		assert.True(t, tracker.PIDLiveOrUnknown(1, uid, 1), "a late snapshot must not extend retention")
+		assert.False(t, tracker.PIDLiveOrUnknown(2, uid, 2), "the reused PID has its own exit time")
+		assert.True(t, tracker.PIDLiveOrUnknown(2, uid, 3))
+
+		time.Sleep(terminatedPIDTTL / 2)
+		tracker.AddPID(3, uid)
+		tracker.RemovePID(3)
+		assert.Equal(t, 1, tracker.terminatedPIDs.Len(), "exits alone should prune stale entries")
+	})
+}
+
+func TestPidServiceTracker_TerminatedPIDsBounded(t *testing.T) {
+	tracker := NewPidServiceTracker()
+	uid := makeUID("worker", "ns")
+	tracker.AddPID(1, uid)
+	const last = maxTerminatedPIDs + 2
+	for pid := app.PID(2); pid <= last; pid++ {
+		tracker.AddPID(pid, uid)
+		tracker.RemovePID(pid)
+	}
+	assert.Equal(t, 1, tracker.Count())
+	assert.True(t, tracker.ServiceLive(uid))
+	assert.Equal(t, maxTerminatedPIDs, tracker.terminatedPIDs.Len())
+	assert.True(t, tracker.PIDLiveOrUnknown(2, uid, 0), "oldest exit should be evicted")
+	assert.False(t, tracker.PIDLiveOrUnknown(last, uid, 0), "recent exits must still reject snapshots")
 }
 
 func TestPidServiceTracker_UpdateUID(t *testing.T) {
