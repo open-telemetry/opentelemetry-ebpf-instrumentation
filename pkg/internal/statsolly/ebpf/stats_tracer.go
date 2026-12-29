@@ -130,34 +130,15 @@ func NewStatsFetcher(cfg *config.EBPFTracer, features *export.Features, selector
 	}
 	roleUsed := connRoleUsed(features, attrSel)
 
-	var toDisable []string
-	if !features.StatsTCPFailedConnections() {
-		toDisable = append(toDisable, progObiStatsTpInetSockSetStateTCPFailedConnection)
-	}
-	if !features.StatsTCPSuccessfulConnections() {
-		toDisable = append(toDisable, progObiStatsTpInetSockSetStateTCPSuccessfulConnection)
-	}
-	if !roleUsed {
-		toDisable = append(toDisable, progObiStatsTpInetSockSetStateConnRole, progObiStatsTpTCPDestroySock)
-	}
-	if !features.StatsTCPRtt() {
-		toDisable = append(toDisable, progObiStatsKprobeTCPCloseSrtt)
-	}
-	if !features.StatsTCPRetransmits() {
-		toDisable = append(toDisable, progObiStatsRawTpTCPRetransmitSkb)
-	}
-	if !features.StatsTCPResets() {
-		toDisable = append(toDisable, progObiStatsRawTpTCPSendReset, progObiStatsRawTpTCPReceiveReset, progObiStatsKprobeTCPRcvStateProcess, progObiStatsRawTpTCPDestroySockSegRst)
-	}
-	if !features.StatsTCPIo() {
-		toDisable = append(toDisable, progObiStatsKprobeTCPSend, progObiStatsKretprobeTCPSendmsgLocked, progObiStatsKretprobeDoTCPSendpages, progObiStatsKprobeTCPCleanupRbuf, progObiStatsRawTpTCPDestroySockIoFlush, progObiStatsKprobeTCPDisconnect)
-	}
+	toDisable, toShrink := disabledByConfig(features, roleUsed)
 
 	if err := fixupSpec(spec, toDisable); err != nil {
 		return nil, fmt.Errorf("fixing up BPF spec: %w", err)
 	}
 
 	ebpfconvenience.SetupMapSizes(spec, cfg.MapsConfig.GlobalScaleFactor)
+
+	ebpfconvenience.ShrinkMaps(spec, toShrink...)
 
 	constants := map[string]any{
 		"g_bpf_debug":                       cfg.BpfDebug,
@@ -405,6 +386,36 @@ func (m *StatsFetcher) DebugEventsMap() *ebpf.Map {
 
 func (m *StatsFetcher) TCPIoAccumMap() *ebpf.Map {
 	return m.objects.TcpIoAccum
+}
+
+// disabledByConfig returns the programs the config turns off, and the maps that only those
+// programs write. The programs that keep running only look those maps up.
+func disabledByConfig(features *export.Features, roleUsed bool) (toDisable, toShrink []string) {
+	if !features.StatsTCPFailedConnections() {
+		toDisable = append(toDisable, progObiStatsTpInetSockSetStateTCPFailedConnection)
+	}
+	if !features.StatsTCPSuccessfulConnections() {
+		toDisable = append(toDisable, progObiStatsTpInetSockSetStateTCPSuccessfulConnection)
+	}
+	if !roleUsed {
+		toDisable = append(toDisable, progObiStatsTpInetSockSetStateConnRole, progObiStatsTpTCPDestroySock)
+		toShrink = append(toShrink, StatsMapSockRole)
+	}
+	if !features.StatsTCPRtt() {
+		toDisable = append(toDisable, progObiStatsKprobeTCPCloseSrtt)
+	}
+	if !features.StatsTCPRetransmits() {
+		toDisable = append(toDisable, progObiStatsRawTpTCPRetransmitSkb)
+	}
+	if !features.StatsTCPResets() {
+		toDisable = append(toDisable, progObiStatsRawTpTCPSendReset, progObiStatsRawTpTCPReceiveReset, progObiStatsKprobeTCPRcvStateProcess, progObiStatsRawTpTCPDestroySockSegRst)
+		toShrink = append(toShrink, StatsMapClosingSegRst)
+	}
+	if !features.StatsTCPIo() {
+		toDisable = append(toDisable, progObiStatsKprobeTCPSend, progObiStatsKretprobeTCPSendmsgLocked, progObiStatsKretprobeDoTCPSendpages, progObiStatsKprobeTCPCleanupRbuf, progObiStatsRawTpTCPDestroySockIoFlush, progObiStatsKprobeTCPDisconnect)
+		toShrink = append(toShrink, StatsMapTcpIoAccum, StatsMapTcpSendmsgSock)
+	}
+	return toDisable, toShrink
 }
 
 // fixupSpec replaces disabled programs with no-op stubs before loading,
