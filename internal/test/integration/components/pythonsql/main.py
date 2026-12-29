@@ -43,6 +43,24 @@ async def prepquery():
     conn.close()
     return {"status": "OK"}
 
+@app.get("/call")
+async def call():
+    conn = psycopg.connect(**DB_CONFIG)
+    cur = conn.cursor()
+    cur.execute("CALL accounting.archive_invoices(1)")
+    cur.close()
+    conn.close()
+    return {"status": "OK"}
+
+@app.get("/prepcall")
+async def prepcall():
+    conn = psycopg.connect(**DB_CONFIG)
+    cur = conn.cursor()
+    cur.execute("CALL accounting.archive_invoices(%s)", (1,), prepare=True)
+    cur.close()
+    conn.close()
+    return {"status": "OK"}
+
 @app.get("/error")
 async def error():
     conn = psycopg.connect(**DB_CONFIG)

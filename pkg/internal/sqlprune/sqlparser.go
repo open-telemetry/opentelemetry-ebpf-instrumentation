@@ -14,6 +14,8 @@ import (
 	"go.opentelemetry.io/obi/pkg/appolly/app/request"
 )
 
+const callOperation = "CALL"
+
 var tokenIsDBOperation = map[int]bool{
 	sqlparser.SELECT:   true,
 	sqlparser.STREAM:   true,
@@ -46,11 +48,18 @@ var tokenIsDBOperation = map[int]bool{
 // Rule [3] from the db metrics says don't put the collection name if there is more
 // than one table mentioned in the SQL statement.
 // https://opentelemetry.io/docs/specs/semconv/db/database-metrics/#metric-dbclientoperationduration
-func SQLTargetCollection(op string, tables []string) string {
-	if len(tables) == 0 || (op == "SELECT" && len(tables) > 1) {
+func SQLTargetCollection(op string, targets []string) string {
+	if len(targets) == 0 || op == callOperation || (op == "SELECT" && len(targets) > 1) {
 		return ""
 	}
-	return tables[0]
+	return targets[0]
+}
+
+func SQLStoredProcedure(op string, targets []string) string {
+	if op != callOperation || len(targets) == 0 {
+		return ""
+	}
+	return targets[0]
 }
 
 func SQLParseOperationAndTable(query string) (string, string) {
@@ -85,10 +94,43 @@ func SQLQuerySummary(op string, tables []string) string {
 }
 
 // SQLParseOperationAndTables returns the operation and the distinct table
-// names referenced by the statement, in order of appearance
+// names referenced by the statement, in order of appearance. The only target
+// of a CALL is its stored procedure.
 func SQLParseOperationAndTables(query string) (operation string, tables []string) {
 	defer recoverTokenizer(func() { operation, tables = "", nil })
+	if procedure := parseCalledProcedure(query); procedure != "" {
+		return callOperation, []string{procedure}
+	}
 	return parseOperationAndTables(query)
+}
+
+// parseCalledProcedure requires the name to be followed by arguments or the end
+// of the statement, so that prose starting with "call" is not taken for SQL.
+func parseCalledProcedure(query string) string {
+	tokens := sqlparser.NewStringTokenizer(query)
+
+	// the tokenizer has no dedicated token type for CALL
+	if _, keyword := scanSkippingComments(tokens); !strings.EqualFold(string(keyword), callOperation) {
+		return ""
+	}
+
+	var parts []string
+	for {
+		tokenType, part := scanSkippingComments(tokens)
+		if tokenType == sqlparser.LEX_ERROR || len(part) == 0 {
+			return ""
+		}
+		parts = append(parts, string(part))
+
+		switch tokenType, _ = scanSkippingComments(tokens); tokenType {
+		case '.':
+			continue
+		case '(', ';', 0:
+			return strings.Join(parts, ".")
+		default:
+			return ""
+		}
+	}
 }
 
 // the tokenizer panics on some MySQL version comments, such as /*!*/, and the query comes from the monitored application
@@ -173,7 +215,7 @@ func SQLParseUseDatabase(query string) (db string, isUse bool) {
 
 	tokens := sqlparser.NewStringTokenizer(query)
 
-	if scanSkippingComments(tokens) != sqlparser.USE {
+	if tokenType, _ := scanSkippingComments(tokens); tokenType != sqlparser.USE {
 		return "", false
 	}
 	isUse = true
@@ -184,9 +226,9 @@ func SQLParseUseDatabase(query string) (db string, isUse bool) {
 	}
 
 	tokens = sqlparser.NewStringTokenizer(rest)
-	tokenType := scanSkippingComments(tokens)
+	tokenType, _ := scanSkippingComments(tokens)
 	if tokenType == ';' {
-		tokenType = scanSkippingComments(tokens)
+		tokenType, _ = scanSkippingComments(tokens)
 	}
 	if tokenType != 0 {
 		return "", true
@@ -255,12 +297,12 @@ func isUnquotedIdentifierRune(r rune, size int) bool {
 	}
 }
 
-func scanSkippingComments(tokens *sqlparser.Tokenizer) int {
-	tokenType, _ := tokens.Scan()
+func scanSkippingComments(tokens *sqlparser.Tokenizer) (int, []byte) {
+	tokenType, data := tokens.Scan()
 	for tokenType == sqlparser.COMMENT {
-		tokenType, _ = tokens.Scan()
+		tokenType, data = tokens.Scan()
 	}
-	return tokenType
+	return tokenType, data
 }
 
 func SQLParseError(kind request.SQLKind, buf []uint8) *request.SQLError {

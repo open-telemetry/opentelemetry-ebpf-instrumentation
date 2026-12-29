@@ -2229,6 +2229,20 @@ func TestTraceAttributesSelector_DBQuerySummary(t *testing.T) {
 	assert.Equal(t, "SELECT orders", v.AsString())
 }
 
+func TestTraceAttributesSelector_DBStoredProcedure(t *testing.T) {
+	span := &request.Span{
+		Type:              request.EventTypeSQLClient,
+		Method:            "CALL",
+		DBStoredProcedure: "sales.refresh",
+	}
+	attrs := TraceAttributesSelector(span, defaultTraceAttrs(t))
+
+	v, ok := attrValue(attrs, "db.stored_procedure.name")
+	require.True(t, ok)
+	assert.Equal(t, "sales.refresh", v.AsString())
+	assert.Zero(t, countAttr(attrs, "db.collection.name"))
+}
+
 func TestTraceAttributesSelector_UserAgentOriginal(t *testing.T) {
 	noOpts := defaultTraceAttrs(t)
 

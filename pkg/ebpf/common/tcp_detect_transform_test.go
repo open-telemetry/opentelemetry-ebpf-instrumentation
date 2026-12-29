@@ -271,6 +271,46 @@ func TestSQLDetection(t *testing.T) {
 	}
 }
 
+func TestSQLDetectionLeadingKeyword(t *testing.T) {
+	tests := []struct {
+		name    string
+		payload string
+		op      string
+		targets []string
+		sql     string
+	}{
+		{name: "call", payload: "CALL sales.refresh()", op: "CALL", targets: []string{"sales.refresh"}, sql: "CALL sales.refresh()"},
+		{name: "call after binary header", payload: "\x03\x00\x01call refresh(1)\x00", op: "CALL", targets: []string{"refresh"}, sql: "call refresh(1)"},
+		{name: "call after comments", payload: "/* update users */ -- x\nCALL refresh()", op: "CALL", targets: []string{"refresh"}, sql: "CALL refresh()"},
+		{name: "call with subquery", payload: "CALL refresh((SELECT id FROM items))", op: "CALL", targets: []string{"refresh"}, sql: "CALL refresh((SELECT id FROM items))"},
+		{name: "call in an identifier", payload: "SELECT * FROM callers", op: "SELECT", targets: []string{"callers"}, sql: "SELECT * FROM callers"},
+		{name: "call in a value", payload: "SET note = 'CALL refresh()'"},
+		{name: "prose before sql", payload: "call me then SELECT * FROM items", op: "SELECT", targets: []string{"items"}, sql: "SELECT * FROM items"},
+		{name: "show create procedure", payload: "SHOW CREATE PROCEDURE sales.refresh", op: "SHOW", sql: "SHOW CREATE PROCEDURE sales.refresh"},
+		{name: "show create table", payload: "SHOW CREATE TABLE items", op: "SHOW", targets: []string{"items"}, sql: "SHOW CREATE TABLE items"},
+		{name: "other show statements stay ignored", payload: "SHOW VARIABLES"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			op, targets, sql := detectSQL([]byte(tt.payload))
+			assert.Equal(t, tt.op, op)
+			assert.Equal(t, tt.targets, targets)
+			assert.Equal(t, tt.sql, sql)
+		})
+	}
+}
+
+func TestTCPToSQLToSpanStoredProcedure(t *testing.T) {
+	r := makeTCPReq("", 343534)
+	op, targets, sql := detectSQL([]byte("CALL sales.refresh()"))
+	s := TCPToSQLToSpan(&r, op, targets, sql, request.DBPostgres, "QUERY", nil)
+
+	assert.Equal(t, "CALL", s.Method)
+	assert.Empty(t, s.Path)
+	assert.Equal(t, "sales.refresh", s.DBStoredProcedure)
+	assert.Equal(t, "CALL sales.refresh", s.DBQuerySummary)
+}
+
 func TestSQLDetectionFails(t *testing.T) {
 	for _, s := range [][]byte{
 		[]byte("SELECT"), []byte("UPDATES{}"), []byte("DELETE {} "), []byte("INSERT// into accounts "),

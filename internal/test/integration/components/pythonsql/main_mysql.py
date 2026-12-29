@@ -99,6 +99,28 @@ async def root():
 
     return row
 
+@app.get("/call")
+async def call():
+    global conn
+    if conn is None:
+        conn = mysql.connector.connect(
+            database="sakila",
+            user="sakila",
+            password="p_ssW0rd",
+            host="sqlserver",
+            port="3306"
+        )
+
+    cur = conn.cursor()
+    cur.execute("CALL film_in_stock(1, 1, @film_count)")
+    rows = cur.fetchall()
+    # a CALL ends with a status result, which must be read before the connection is reused
+    while cur.nextset():
+        pass
+    cur.close()
+
+    return rows
+
 @app.get("/bigquery")
 async def bigquery():
     global conn

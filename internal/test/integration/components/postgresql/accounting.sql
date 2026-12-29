@@ -58,6 +58,20 @@ CREATE TABLE accounting.invoices (
 ALTER TABLE accounting.invoices OWNER TO postgres;
 
 --
+-- Name: archive_invoices(integer); Type: PROCEDURE; Schema: accounting; Owner: postgres
+--
+
+CREATE PROCEDURE accounting.archive_invoices(IN before_id integer)
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+END;
+$$;
+
+
+ALTER PROCEDURE accounting.archive_invoices(IN before_id integer) OWNER TO postgres;
+
+--
 -- Data for Name: contacts; Type: TABLE DATA; Schema: accounting; Owner: postgres
 --
 
