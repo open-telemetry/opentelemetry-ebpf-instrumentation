@@ -359,3 +359,20 @@ func BenchmarkInspectOffsets(b *testing.B) {
 		require.NoError(b, err)
 	}
 }
+
+func TestInstrumentationPointsFindStackCheckBranch(t *testing.T) {
+	functions := []string{
+		"net/http.serverHandler.ServeHTTP",
+		"net/http.(*conn).serve",
+		"runtime.newproc1",
+	}
+	offsets, err := instrumentationPoints(pingServerELF(t, strippedBuild), functions)
+	require.NoError(t, err)
+
+	for _, function := range functions {
+		require.Len(t, offsets[function], 1, function)
+		offs := offsets[function][0]
+		assert.Greater(t, offs.EntryProbe(), offs.Start, function)
+		assert.Less(t, offs.EntryProbe(), offs.Returns[0], function)
+	}
+}

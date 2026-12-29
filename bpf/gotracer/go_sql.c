@@ -25,6 +25,7 @@
 #include <common/ringbuf.h>
 
 #include <gotracer/go_common.h>
+#include <gotracer/go_entry_prog.h>
 #include <gotracer/go_str.h>
 
 #include <maps/go_sql.h>
@@ -377,7 +378,7 @@ process_sql_return(void *ctx, void *goroutine_addr, u8 error, u8 conn_type) {
 }
 
 SEC("uprobe/queryDC")
-int GUARDED_PROG(obi_uprobe_queryDC, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_queryDC, ctx) {
     bpf_dbg_printk("=== uprobe/queryDC ===");
     void *goroutine_addr = GOROUTINE_PTR(ctx);
     bpf_dbg_printk("goroutine_addr=%lx", goroutine_addr);
@@ -391,7 +392,7 @@ int GUARDED_PROG(obi_uprobe_queryDC, struct pt_regs *, ctx) {
 }
 
 SEC("uprobe/pgx_Query")
-int GUARDED_PROG(obi_uprobe_pgx_Query, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_pgx_Query, ctx) {
     bpf_dbg_printk("=== uprobe/pgx_Query ===");
     void *goroutine_addr = GOROUTINE_PTR(ctx);
     bpf_dbg_printk("goroutine_add=%lx", goroutine_addr);
@@ -405,7 +406,7 @@ int GUARDED_PROG(obi_uprobe_pgx_Query, struct pt_regs *, ctx) {
 }
 
 SEC("uprobe/pgx_Exec")
-int GUARDED_PROG(obi_uprobe_pgx_Exec, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_pgx_Exec, ctx) {
     bpf_dbg_printk("=== uprobe/pgx_Exec ===");
     void *goroutine_addr = GOROUTINE_PTR(ctx);
     bpf_dbg_printk("goroutine_addr=%lx", goroutine_addr);
@@ -419,7 +420,7 @@ int GUARDED_PROG(obi_uprobe_pgx_Exec, struct pt_regs *, ctx) {
 }
 
 SEC("uprobe/execDC")
-int GUARDED_PROG(obi_uprobe_execDC, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_execDC, ctx) {
     bpf_dbg_printk("=== uprobe/execDC ===");
     void *goroutine_addr = GOROUTINE_PTR(ctx);
     bpf_dbg_printk("goroutine_addr=%lx", goroutine_addr);

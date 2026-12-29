@@ -177,8 +177,8 @@ func (p *Tracer) attachExceptionProbeLocked(pid app.PID, executable executableId
 	return links
 }
 
-// attachGoExceptionProbe attaches probe to pid only: an entry probe at the
-// function start, or a return probe at each of its RET instructions.
+// attachGoExceptionProbe attaches probe to pid only: an entry probe at
+// StartOffset, or a return probe at each of its RET instructions.
 func attachGoExceptionProbe(pid app.PID, executable executableIdentity, probe *ebpfcommon.ProbeDesc) ([]io.Closer, error) {
 	target, err := openTargetExecutable(pid, executable.Dev, executable.Ino)
 	if err != nil {

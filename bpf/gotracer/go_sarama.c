@@ -22,6 +22,7 @@
 #include <common/ringbuf.h>
 
 #include <gotracer/go_common.h>
+#include <gotracer/go_entry_prog.h>
 
 #include <gotracer/maps/kafka.h>
 
@@ -30,7 +31,7 @@
 #include <logger/bpf_dbg.h>
 
 SEC("uprobe/sarama_sendInternal")
-int GUARDED_PROG(obi_uprobe_sarama_sendInternal, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_sarama_sendInternal, ctx) {
     bpf_dbg_printk("=== uprobe/sarama_sendInternal ===");
     void *goroutine_addr = GOROUTINE_PTR(ctx);
     void *b_ptr = GO_PARAM1(ctx);
@@ -63,7 +64,7 @@ int GUARDED_PROG(obi_uprobe_sarama_sendInternal, struct pt_regs *, ctx) {
 }
 
 SEC("uprobe/sarama_broker_write")
-int GUARDED_PROG(obi_uprobe_sarama_broker_write, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_sarama_broker_write, ctx) {
     bpf_dbg_printk("=== uprobe/sarama_broker_write ===");
     void *goroutine_addr = GOROUTINE_PTR(ctx);
 
@@ -150,7 +151,7 @@ int GUARDED_PROG(obi_uprobe_sarama_broker_write, struct pt_regs *, ctx) {
 }
 
 SEC("uprobe/sarama_response_promise_handle")
-int GUARDED_PROG(obi_uprobe_sarama_response_promise_handle, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_sarama_response_promise_handle, ctx) {
     bpf_dbg_printk("=== uprobe/sarama_response_promise_handle ===");
 
     void *p = GO_PARAM1(ctx);

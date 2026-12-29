@@ -23,6 +23,7 @@
 #include <common/trace_helpers.h>
 
 #include <gotracer/go_common.h>
+#include <gotracer/go_entry_prog.h>
 
 #include <gotracer/maps/grpc.h>
 #include <gotracer/maps/kafka.h>
@@ -1280,7 +1281,7 @@ enum offsets : u8 {
 };
 
 SEC("uprobe/runtime.goexit1")
-int GUARDED_PROG(obi_uprobe_runtime_goexit1, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_runtime_goexit1, ctx) {
     go_addr_key_t g_key = {};
     go_addr_key_from_id(&g_key, GOROUTINE_PTR(ctx));
     bpf_map_delete_elem(&ongoing_http_server_requests, &g_key);

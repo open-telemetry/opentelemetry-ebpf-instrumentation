@@ -23,6 +23,7 @@
 #include <common/scratch_mem.h>
 
 #include <gotracer/go_common.h>
+#include <gotracer/go_entry_prog.h>
 #include <gotracer/go_str.h>
 
 #include <gotracer/maps/mongo.h>
@@ -185,59 +186,59 @@ read_mongo_hostname_from_mnet(void *ctx, void *mnet_ptr, char *hostname, u64 max
 }
 
 SEC("uprobe/op_coll_insert")
-int GUARDED_PROG(obi_uprobe_mongo_op_insert, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_mongo_op_insert, ctx) {
     return obi_uprobe_mongo_coll_op(ctx, insert, insert_size);
 }
 
 SEC("uprobe/op_coll_delete")
-int GUARDED_PROG(obi_uprobe_mongo_op_delete, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_mongo_op_delete, ctx) {
     return obi_uprobe_mongo_coll_op(ctx, delete, delete_size);
 }
 
 SEC("uprobe/op_coll_find")
-int GUARDED_PROG(obi_uprobe_mongo_op_find, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_mongo_op_find, ctx) {
     return obi_uprobe_mongo_coll_op(ctx, find, find_size);
 }
 
 SEC("uprobe/op_coll_drop")
-int GUARDED_PROG(obi_uprobe_mongo_op_drop, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_mongo_op_drop, ctx) {
     return obi_uprobe_mongo_coll_op(ctx, drop, drop_size);
 }
 
 SEC("uprobe/op_coll_findAndModify")
-int GUARDED_PROG(obi_uprobe_mongo_op_findAndModify, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_mongo_op_findAndModify, ctx) {
     return obi_uprobe_mongo_coll_op(ctx, findAndModify, findAndModify_size);
 }
 
 SEC("uprobe/op_coll_updateOrReplace")
-int GUARDED_PROG(obi_uprobe_mongo_op_updateOrReplace, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_mongo_op_updateOrReplace, ctx) {
     return obi_uprobe_mongo_coll_op(ctx, updateOrReplace, updateOrReplace_size);
 }
 
 SEC("uprobe/op_coll_aggregate")
-int GUARDED_PROG(obi_uprobe_mongo_op_aggregate, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_mongo_op_aggregate, ctx) {
     return obi_uprobe_mongo_coll_op(ctx, aggregate, aggregate_size);
 }
 
 SEC("uprobe/op_coll_countDocuments")
-int GUARDED_PROG(obi_uprobe_mongo_op_countDocuments, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_mongo_op_countDocuments, ctx) {
     return obi_uprobe_mongo_coll_op(ctx, countDocuments, countDocuments_size);
 }
 
 SEC("uprobe/op_coll_estimatedDocumentCount")
-int GUARDED_PROG(obi_uprobe_mongo_op_estimatedDocumentCount, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_mongo_op_estimatedDocumentCount, ctx) {
     return obi_uprobe_mongo_coll_op(ctx, estimatedDocumentCount, estimatedDocumentCount_size);
 }
 
 SEC("uprobe/op_coll_distinct")
-int GUARDED_PROG(obi_uprobe_mongo_op_distinct, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_mongo_op_distinct, ctx) {
     return obi_uprobe_mongo_coll_op(ctx, distinct, distinct_size);
 }
 
 // go.mongodb.org/mongo-driver/x/mongo/driver.Operation.Execute
 // func (op Operation) Execute(ctx context.Context) error
 SEC("uprobe/op_execute")
-int GUARDED_PROG(obi_uprobe_mongo_op_execute, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_mongo_op_execute, ctx) {
     bpf_dbg_printk("=== uprobe/op_execute ===");
     void *goroutine_addr = GOROUTINE_PTR(ctx);
     bpf_dbg_printk("goroutine_addr=%lx", goroutine_addr);

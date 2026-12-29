@@ -1589,7 +1589,7 @@ func (i *instrumenter) gatherGoOffsets(goProbes map[string][]*ebpfcommon.ProbeDe
 
 func applyGoProbeOffset(probe *ebpfcommon.ProbeDesc, offs goexec.FuncOffsets) bool {
 	probe.Skip = false
-	probe.StartOffset = offs.Start
+	probe.StartOffset = offs.EntryProbe()
 	if probe.UsePadStart {
 		probe.StartOffset = offs.PadStart
 		probe.Skip = probe.StartOffset == 0 || offs.PadOffset == 0

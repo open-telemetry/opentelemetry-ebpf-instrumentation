@@ -256,6 +256,7 @@ func findFuncOffset(f *gosym.Func, elfF *elf.File) (FuncOffsets, bool, error) {
 					return FuncOffsets{}, false, nil
 				}
 				offs.Start += flagRead
+				offs.StackCheckBranch = 0
 			}
 			return offs, true, nil
 		}
@@ -285,11 +286,12 @@ func analyzeFunctionOffsets(baseOffset uint64, data []byte) (FuncOffsets, error)
 	}
 
 	return FuncOffsets{
-		Start:       baseOffset,
-		Returns:     returns,
-		CallTargets: callTargets,
-		PadStart:    padStart,
-		PadOffset:   padOffset,
+		Start:            baseOffset,
+		Returns:          returns,
+		CallTargets:      callTargets,
+		PadStart:         padStart,
+		PadOffset:        padOffset,
+		StackCheckBranch: findStackCheckBranch(baseOffset, data),
 	}, nil
 }
 
