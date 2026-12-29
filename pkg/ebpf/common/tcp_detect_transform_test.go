@@ -300,6 +300,54 @@ func TestSQLDetectionLeadingKeyword(t *testing.T) {
 	}
 }
 
+// Lengths from 32 up put a printable byte right before the statement.
+func TestDetectSQLPayloadPostgresFraming(t *testing.T) {
+	const (
+		call = "CALL accounting.archive_invoices(1)"
+		show = "SHOW CREATE TABLE warehouse_items"
+	)
+	query := func(sql string) []byte {
+		return postgresTestPacket(kPostgresQuery, append([]byte(sql), 0))
+	}
+	parse := func(name, sql string) []byte {
+		body := append([]byte(name), 0)
+		body = append(body, sql...)
+		return postgresTestPacket(kPostgresParse, append(body, 0, 0, 0))
+	}
+	tests := []struct {
+		name string
+		buf  []byte
+		op   string
+		sql  string
+	}{
+		{name: "query", buf: query(call), op: "CALL", sql: call},
+		{name: "show create", buf: query(show), op: "SHOW", sql: show},
+		{name: "unnamed parse", buf: parse("", call), op: "CALL", sql: call},
+		{name: "named parse", buf: parse("cached_statement_1", call), op: "CALL", sql: call},
+		{name: "after an empty query", buf: append(query(";"), query(call)...), op: "CALL", sql: call},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			op, _, sql, kind := detectSQLPayload(false, largebuf.NewLargeBufferFrom(tt.buf))
+			assert.Equal(t, request.DBPostgres, kind)
+			assert.Equal(t, tt.op, op)
+			assert.Equal(t, tt.sql, sql)
+		})
+	}
+}
+
+func TestDetectSQLPayloadGenericCall(t *testing.T) {
+	for payload, expected := range map[string]string{
+		"CALL sales.refresh(1)": "CALL",
+		"call John\r\n":         "",
+		"call 5551234":          "",
+	} {
+		op, _, _, kind := detectSQLPayload(true, largebuf.NewLargeBufferFrom([]byte(payload)))
+		assert.Equal(t, request.DBGeneric, kind)
+		assert.Equal(t, expected, op, payload)
+	}
+}
+
 func TestTCPToSQLToSpanStoredProcedure(t *testing.T) {
 	r := makeTCPReq("", 343534)
 	op, targets, sql := detectSQL([]byte("CALL sales.refresh()"))

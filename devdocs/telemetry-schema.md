@@ -320,6 +320,14 @@ section empty once drained.
   HttpClient instrumentation or the `System.Net.NameResolution` meter is enabled. Go programs
   on the Go tracer produce no DNS lookup metrics, so nothing changes for them. See "DNS lookup
   metrics are kept" in [exclude-otel-instrumented-services.md](exclude-otel-instrumented-services.md).
+- SQL `SHOW CREATE ...` statements report `db.operation.name` `SHOW` instead of `CREATE`. The
+  semantic conventions define the attribute as the operation being executed, and these
+  statements create nothing. `db.query.summary` and the span name change with it
+  (`SHOW orders` instead of `CREATE orders`), as do `db.operation.name` on
+  `db.client.operation.duration` and `span.name` on the span metrics, and `db.query.text`
+  carries the whole statement. Update queries that match these statements as `CREATE`.
+- SQL `CALL` statements are now reported, which adds spans and `db.client.operation.duration`
+  series with `db.operation.name` `CALL`. The spans carry `db.stored_procedure.name`.
 
 ## Hosting notes
 

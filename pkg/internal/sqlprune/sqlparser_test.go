@@ -171,7 +171,19 @@ func TestSQLStoredProcedure(t *testing.T) {
 		{name: "double quoted", query: `CALL "Sales"."Refresh"($1)`, procedure: "Sales.Refresh"},
 		{name: "comments", query: "/* app */ CALL /* x */ refresh() -- done", procedure: "refresh"},
 		{name: "subquery argument", query: "CALL refresh((SELECT id FROM items))", procedure: "refresh"},
+		{name: "keeps keyword case", query: "CALL Sales.Update()", procedure: "Sales.Update"},
+		{name: "dollar sign", query: "CALL refresh$x()", procedure: "refresh$x"},
+		{name: "non-ASCII", query: "CALL données()", procedure: "données"},
+		{name: "escaped quote", query: `CALL "a""b"()`, procedure: `a"b`},
+		{name: "hash comment", query: "# app\nCALL refresh()", procedure: "refresh"},
+		{name: "named like a transaction", query: "CALL start()", procedure: "start"},
+		{name: "after begin", query: "BEGIN; CALL refresh()", procedure: "refresh"},
+		{name: "after start transaction", query: "START TRANSACTION; CALL refresh()", procedure: "refresh"},
 		{name: "prose", query: "call me maybe"},
+		{name: "number", query: "call 5551234"},
+		{name: "string literal", query: "call 'hello there'"},
+		{name: "unterminated quote", query: `CALL "refresh`},
+		{name: "longer word", query: "callers()"},
 		{name: "keyword only", query: "CALL"},
 		{name: "missing name", query: "CALL (1)"},
 		{name: "unfinished name", query: "CALL sales."},
@@ -190,6 +202,12 @@ func TestSQLStoredProcedure(t *testing.T) {
 			assert.Equal(t, "CALL "+tt.procedure, SQLQuerySummary(op, targets))
 		})
 	}
+
+	t.Run("arguments", func(t *testing.T) {
+		assert.True(t, SQLCallHasArguments("CALL refresh()"))
+		assert.False(t, SQLCallHasArguments("CALL refresh"))
+		assert.False(t, SQLCallHasArguments("CALL refresh; (1)"))
+	})
 
 	t.Run("other operations have none", func(t *testing.T) {
 		op, targets := SQLParseOperationAndTables("SELECT * FROM call")

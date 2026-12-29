@@ -4,8 +4,6 @@
 package ebpfcommon // import "go.opentelemetry.io/obi/pkg/ebpf/common"
 
 import (
-	"bytes"
-
 	"go.opentelemetry.io/obi/pkg/appolly/app"
 	"go.opentelemetry.io/obi/pkg/appolly/app/request"
 	"go.opentelemetry.io/obi/pkg/internal/largebuf"
@@ -82,9 +80,9 @@ var sqlKeywords = [][]byte{
 
 // CALL and SHOW only count as the first word of a statement: "call" is a common
 // word in values and identifiers, and SHOW CREATE is not a CREATE.
-var (
-	sqlCallKeyword = []byte("CALL")
-	sqlShowKeyword = []byte("SHOW")
+const (
+	sqlCallKeyword = "CALL"
+	sqlShowKeyword = "SHOW"
 )
 
 var sqlExecuteKeyword = []byte("EXECUTE ")
@@ -125,11 +123,18 @@ func detectSQLPayload(useHeuristics bool, b *largebuf.LargeBuffer) (string, []st
 	}
 
 	view := b.UnsafeView()
-	if sqlKind == request.DBMySQL {
+	switch sqlKind {
+	case request.DBMySQL:
 		view = mysqlFirstPacket(view)
+	case request.DBPostgres:
+		view = postgresFirstStatement(view)
 	}
 
 	op, tables, sql := detectSQL(view)
+
+	if sqlKind == request.DBGeneric && op == sqlCallKeyword && !sqlprune.SQLCallHasArguments(sql) {
+		return "", nil, "", sqlKind
+	}
 
 	if !validSQL(op, len(tables) > 0, sqlKind) {
 		var table string
@@ -161,8 +166,8 @@ func detectSQL(buf []byte) (string, []string, string) {
 	}
 	scan := buf[start:]
 
-	statement := skipSQLComments(scan)
-	if hasLeadingKeyword(statement, sqlCallKeyword) {
+	statement := sqlprune.SQLTrimPreamble(scan)
+	if sqlprune.SQLHasLeadingKeyword(statement, sqlCallKeyword) {
 		op, targets, sql := parseSQL(statement)
 		if sqlprune.SQLStoredProcedure(op, targets) != "" {
 			return op, targets, sql
@@ -184,7 +189,7 @@ func detectSQL(buf []byte) (string, []string, string) {
 		return "", nil, ""
 	}
 
-	if hasLeadingKeyword(statement, sqlShowKeyword) {
+	if sqlprune.SQLHasLeadingKeyword(statement, sqlShowKeyword) {
 		return parseSQL(statement)
 	}
 	return parseSQL(scan[minIdx:])
@@ -194,39 +199,6 @@ func parseSQL(statement []byte) (string, []string, string) {
 	sql := cstr(statement)
 	op, tables := sqlprune.SQLParseOperationAndTables(sql)
 	return op, tables, sql
-}
-
-func hasLeadingKeyword(statement, keyword []byte) bool {
-	n := len(keyword)
-	return len(statement) > n && equalFoldASCII(statement[:n], keyword) &&
-		(isSQLSpace(statement[n]) || statement[n] == '/')
-}
-
-func isSQLSpace(b byte) bool {
-	return b == ' ' || b == '\t' || b == '\n' || b == '\r'
-}
-
-// skipSQLComments drops the whitespace and comments that precede a statement.
-func skipSQLComments(sql []byte) []byte {
-	for {
-		sql = bytes.TrimLeft(sql, " \t\n\r")
-
-		var end []byte
-		switch {
-		case bytes.HasPrefix(sql, []byte("/*")):
-			end = []byte("*/")
-		case bytes.HasPrefix(sql, []byte("--")):
-			end = []byte("\n")
-		default:
-			return sql
-		}
-
-		_, rest, found := bytes.Cut(sql, end)
-		if !found {
-			return nil
-		}
-		sql = rest
-	}
 }
 
 func TCPToSQLToSpan(trace *TCPRequestInfo, op string, tables []string, sql string, kind request.SQLKind, sqlCommand string, sqlError *request.SQLError) request.Span {

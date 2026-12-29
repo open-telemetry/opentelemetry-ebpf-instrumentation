@@ -121,6 +121,28 @@ async def call():
 
     return rows
 
+@app.get("/prepcall")
+async def prepcall():
+    newconn = mysql.connector.connect(
+        database="sakila",
+        user="sakila",
+        password="p_ssW0rd",
+        host="sqlserver",
+        port="3306"
+    )
+    try:
+        cur = newconn.cursor(prepared=True)
+        cur.execute("CALL film_in_stock(%s, %s, @film_count)", (1, 1))
+        rows = cur.fetchall()
+    finally:
+        newconn.close()
+
+    return rows
+
+@app.get("/showcreate")
+async def showcreate():
+    return newconn_query("SHOW CREATE TABLE actor", ssl_disabled=False)
+
 @app.get("/bigquery")
 async def bigquery():
     global conn

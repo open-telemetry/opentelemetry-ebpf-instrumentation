@@ -4,6 +4,7 @@
 package sqlprune // import "go.opentelemetry.io/obi/pkg/internal/sqlprune"
 
 import (
+	"bytes"
 	"log/slog"
 	"strings"
 	"unicode"
@@ -98,39 +99,108 @@ func SQLQuerySummary(op string, tables []string) string {
 // of a CALL is its stored procedure.
 func SQLParseOperationAndTables(query string) (operation string, tables []string) {
 	defer recoverTokenizer(func() { operation, tables = "", nil })
-	if procedure := parseCalledProcedure(query); procedure != "" {
+	if procedure, _ := parseCalledProcedure(query); procedure != "" {
 		return callOperation, []string{procedure}
 	}
 	return parseOperationAndTables(query)
 }
 
-// parseCalledProcedure requires the name to be followed by arguments or the end
-// of the statement, so that prose starting with "call" is not taken for SQL.
-func parseCalledProcedure(query string) string {
-	tokens := sqlparser.NewStringTokenizer(query)
+// SQLCallHasArguments tells an explicit CALL from text that merely starts with
+// "call" and a word, which MySQL accepts as a call without arguments.
+func SQLCallHasArguments(query string) bool {
+	_, hasArguments := parseCalledProcedure(query)
+	return hasArguments
+}
 
-	// the tokenizer has no dedicated token type for CALL
-	if _, keyword := scanSkippingComments(tokens); !strings.EqualFold(string(keyword), callOperation) {
-		return ""
+func parseCalledProcedure(query string) (procedure string, hasArguments bool) {
+	statement := SQLTrimPreamble([]byte(query))
+	if !SQLHasLeadingKeyword(statement, callOperation) {
+		return "", false
 	}
 
 	var parts []string
+	rest := statement[len(callOperation):]
 	for {
-		tokenType, part := scanSkippingComments(tokens)
-		if tokenType == sqlparser.LEX_ERROR || len(part) == 0 {
-			return ""
+		part, tail := cutProcedureNamePart(string(trimSQLComments(rest)))
+		if part == "" {
+			return "", false
 		}
-		parts = append(parts, string(part))
+		parts = append(parts, part)
 
-		switch tokenType, _ = scanSkippingComments(tokens); tokenType {
+		rest = trimSQLComments([]byte(tail))
+		if len(rest) == 0 {
+			return strings.Join(parts, "."), false
+		}
+
+		switch rest[0] {
 		case '.':
-			continue
-		case '(', ';', 0:
-			return strings.Join(parts, ".")
+			rest = rest[1:]
+		case '(':
+			return strings.Join(parts, "."), true
+		case ';':
+			return strings.Join(parts, "."), false
 		default:
-			return ""
+			return "", false
 		}
 	}
+}
+
+func cutProcedureNamePart(s string) (string, string) {
+	const quote = `"`
+	if !strings.HasPrefix(s, quote) {
+		return cutDatabaseName(s)
+	}
+
+	const escapedQuote = quote + quote
+	for i := len(quote); i < len(s); i++ {
+		switch {
+		case strings.HasPrefix(s[i:], escapedQuote):
+			i++
+		case strings.HasPrefix(s[i:], quote):
+			return strings.ReplaceAll(s[len(quote):i], escapedQuote, quote), s[i+len(quote):]
+		}
+	}
+	return "", ""
+}
+
+// SQLTrimPreamble drops what can precede the statement of interest in a query:
+// whitespace, comments, and the opening of a transaction.
+func SQLTrimPreamble(sql []byte) []byte {
+	for {
+		sql = trimSQLComments(sql)
+		if !SQLHasLeadingKeyword(sql, "BEGIN") && !SQLHasLeadingKeyword(sql, "START") {
+			return sql
+		}
+		_, sql, _ = bytes.Cut(sql, []byte(";"))
+	}
+}
+
+func trimSQLComments(sql []byte) []byte {
+	for {
+		sql = bytes.TrimLeft(sql, " \t\r\n")
+
+		var end string
+		switch {
+		case bytes.HasPrefix(sql, []byte("/*!")): // MySQL executes these
+			return sql
+		case bytes.HasPrefix(sql, []byte("/*")):
+			end = "*/"
+		case bytes.HasPrefix(sql, []byte("--")), bytes.HasPrefix(sql, []byte("#")):
+			end = "\n"
+		default:
+			return sql
+		}
+		_, sql, _ = bytes.Cut(sql, []byte(end))
+	}
+}
+
+func SQLHasLeadingKeyword(sql []byte, keyword string) bool {
+	n := len(keyword)
+	if len(sql) < n || !bytes.EqualFold(sql[:n], []byte(keyword)) {
+		return false
+	}
+	next, size := utf8.DecodeRune(sql[n:])
+	return size == 0 || (!unicode.IsDigit(next) && !isUnquotedIdentifierRune(next, size))
 }
 
 // the tokenizer panics on some MySQL version comments, such as /*!*/, and the query comes from the monitored application
@@ -215,7 +285,7 @@ func SQLParseUseDatabase(query string) (db string, isUse bool) {
 
 	tokens := sqlparser.NewStringTokenizer(query)
 
-	if tokenType, _ := scanSkippingComments(tokens); tokenType != sqlparser.USE {
+	if scanSkippingComments(tokens) != sqlparser.USE {
 		return "", false
 	}
 	isUse = true
@@ -226,9 +296,9 @@ func SQLParseUseDatabase(query string) (db string, isUse bool) {
 	}
 
 	tokens = sqlparser.NewStringTokenizer(rest)
-	tokenType, _ := scanSkippingComments(tokens)
+	tokenType := scanSkippingComments(tokens)
 	if tokenType == ';' {
-		tokenType, _ = scanSkippingComments(tokens)
+		tokenType = scanSkippingComments(tokens)
 	}
 	if tokenType != 0 {
 		return "", true
@@ -297,12 +367,12 @@ func isUnquotedIdentifierRune(r rune, size int) bool {
 	}
 }
 
-func scanSkippingComments(tokens *sqlparser.Tokenizer) (int, []byte) {
-	tokenType, data := tokens.Scan()
+func scanSkippingComments(tokens *sqlparser.Tokenizer) int {
+	tokenType, _ := tokens.Scan()
 	for tokenType == sqlparser.COMMENT {
-		tokenType, data = tokens.Scan()
+		tokenType, _ = tokens.Scan()
 	}
-	return tokenType, data
+	return tokenType
 }
 
 func SQLParseError(kind request.SQLKind, buf []uint8) *request.SQLError {
