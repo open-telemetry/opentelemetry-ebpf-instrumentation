@@ -6,7 +6,7 @@
 # Called by .github/workflows/supervisor_rerun-flaky.yml
 #
 # Required environment variables:
-#   GH_TOKEN       - GitHub token with actions:write
+#   GH_TOKEN       - GitHub token with actions:write and contents:read
 #   RUN_ID         - The workflow run ID that failed
 #   WORKFLOW_ID    - The triggering workflow ID
 #   WORKFLOW_NAME  - The workflow name, independent of the run-name template
@@ -16,6 +16,8 @@
 set -euo pipefail
 
 MAX_ATTEMPTS=2
+# The hosted runner limit is also the default when timeout-minutes is omitted.
+MAX_JOB_MINUTES=360
 # GitHub allows five minutes for cancellation cleanup before forcing termination.
 CANCELLATION_GRACE_SECONDS=$((5 * 60))
 # Bound untrusted API input to the maximum portable signed 32-bit integer.
@@ -92,46 +94,123 @@ if [ "$ATTEMPT" -ge "$MAX_ATTEMPTS" ]; then
   exit 0
 fi
 
-REPO_ROOT="$(dirname "${BASH_SOURCE[0]}")/.."
-if [[ ! "$WORKFLOW_PATH" =~ ^\.github/workflows/[a-zA-Z0-9_-]+\.yml$ ]] ||
-   ! yq -e '.name == strenv(WORKFLOW_NAME)' "$REPO_ROOT/$WORKFLOW_PATH" >/dev/null; then
+if [[ -z "$WORKFLOW_NAME" || ! "$WORKFLOW_PATH" =~ ^\.github/workflows/[a-zA-Z0-9_-]+\.yml$ ]]; then
   echo "Invalid GitHub workflow." >&2
   exit 1
 fi
 
-# PR CI prefixes each reusable job with its caller. Resolve only local calls
-# from the trusted checkout, relative to the repository root.
+RUN_CONTEXT=""
+load_run_context() {
+  [[ -z "$RUN_CONTEXT" ]] || return 0
+  RUN_CONTEXT=$(gh api "repos/${REPO}/actions/runs/${RUN_ID}")
+  if ! RUN_EVENT=$(jq -ser --arg id "$RUN_ID" --arg repo "$REPO" --arg workflow_id "$WORKFLOW_ID" \
+    --arg path "$WORKFLOW_PATH" --argjson attempt "$ATTEMPT" '
+    if length == 1 and (.[0] |
+      (.id | type) == "number" and (.id | tostring) == $id and .repository.full_name == $repo
+      and (.workflow_id | type) == "number" and (.workflow_id | tostring) == $workflow_id
+      and .path == $path
+      and .run_attempt == $attempt and .status == "completed"
+      and (.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled")
+      and (.event == "pull_request" or .event == "push" or .event == "workflow_dispatch"))
+    then .[0].event
+    else error("invalid run event")
+    end
+  ' <<<"$RUN_CONTEXT"); then
+    echo "Invalid GitHub run event response." >&2
+    exit 1
+  fi
+}
+
+# Local calls share the caller's commit. For PRs, head_sha identifies the
+# branch tip checked before retrying and cannot establish the merge revision.
+workflow_revision() {
+  jq -er --arg prefix "$REPO/.github/workflows/" '
+    if .event == "pull_request" then
+      [.referenced_workflows[]?
+        | select(.path | startswith($prefix))
+        | (.path | ltrimstr($prefix) | capture("^[a-zA-Z0-9_-]+\\.yml@(?<rev>.+)\\z").rev) as $rev
+        # GitHub can put the SHA in path and the merge ref in a separate field.
+        | (.ref // $rev) as $ref
+        | select($ref | test("^refs/pull/[0-9]+/merge\\z"))
+        | if $rev == .sha or $rev == $ref then .sha else error("inconsistent workflow revision") end]
+      | unique | select(length == 1) | .[0]
+    else .head_sha end
+    | strings | select(test("^[0-9a-fA-F]{40}\\z"))
+  ' <<<"$RUN_CONTEXT"
+}
+
+# Never check out or execute the run's files. Keep untrusted YAML out of
+# expressions and preserve the type and spelling of timeout-minutes.
+workflow_jobs() {
+  local sha=$1 path=$2 expected_name=${3:-}
+  gh api "repos/${REPO}/contents/${path}?ref=${sha}" -H 'Accept: application/vnd.github.raw+json' |
+    yq -o=json -I=0 '{
+      "name": .name,
+      "keys": keys,
+      "ids": (.jobs | keys),
+      "jobs": [.jobs | select(tag == "!!map") | to_entries[] | {
+        "keys": (.value | keys),
+        "name": (.value.name // .key),
+        "uses": .value.uses,
+        "matrix": (.value.strategy.matrix != null),
+        "integer": (.value.timeout-minutes | tag == "!!int"),
+        "minutes": (.value.timeout-minutes | to_string)
+      }]
+    }' - |
+    jq -cse --arg expected "$expected_name" '
+      def unambiguous: length == (unique | length) and index("<<") == null;
+      if length == 1 and ($expected == "" or .[0].name == $expected)
+        and (.[0].keys | unambiguous) and (.[0].ids | unambiguous)
+        and all(.[0].jobs[];
+          (.keys | unambiguous)
+          and (.name | type == "string" and length > 0 and (test("[[:cntrl:]\\\\]") | not)))
+      then .[0].jobs
+      else error("invalid workflow") end
+    '
+}
+
+# PR CI prefixes reusable jobs with the caller. Only read local definitions
+# for callers represented in this run, at the same revision as the caller.
 read_job_limits() {
-  cd "$REPO_ROOT" || return
-  yq -r '
-    .jobs | to_entries[] |
-    (.value.name // .key) as $prefix |
-    (
-      select(.value.uses == null),
-      (.value.uses | select(. != null and test("^[.$]/\\.github/workflows/[a-zA-Z0-9_-]+\\.yml$")) |
-       load(sub("^[.$]/", "")) | .jobs | to_entries[] |
-       .value.name = ($prefix + " / " + (.value.name // .key)))
-    ) |
-    .name = (.value.name // .key) |
-    (select(.value.strategy.matrix != null and (.name | contains("${{") | not)) | .name) += " (*)" |
-    [(.name | sub("\\$\\{\\{ matrix\\.[a-zA-Z0-9_.-]+ \\}\\}", "*")), .value.timeout-minutes // 360] | @tsv
-  ' "$WORKFLOW_PATH"
+  local sha jobs prefix path called
+  sha=$(workflow_revision) || return 1
+  jobs=$(workflow_jobs "$sha" "$WORKFLOW_PATH" "$WORKFLOW_NAME") || return 1
+  jq -c '.[] | select(.keys | index("uses") == null)' <<<"$jobs"
+  while IFS=$'\t' read -r prefix path; do
+    [[ "$PARSED_RUN" == *$'\n'"$prefix / "* ]] || continue
+    called=$(workflow_jobs "$sha" "$path") || continue
+    jq -c --arg prefix "$prefix / " '
+      .[] | select(.keys | index("uses") == null) | .name = ($prefix + .name)
+    ' <<<"$called"
+  done < <(jq -r '
+    .[] | select(.uses | type == "string" and test("^[.$]/\\.github/workflows/[a-zA-Z0-9_-]+\\.yml\\z"))
+    | [.name, .uses[2:]] | @tsv
+  ' <<<"$jobs")
 }
 
 # GitHub can report a job timeout as a cancellation. Elapsed time establishes
 # that the job reached its configured limit. The cause remains unknown.
 reached_job_limit() {
-  local name=$1 stopped=$2 finished=$3 pattern minutes limit=0 longest=0
-  while IFS=$'\t' read -r pattern minutes; do
-    # Specific build jobs can also match the generic shard pattern.
-    # shellcheck disable=SC2053 # Only the trusted workflow supplies the glob.
-    if [[ "$name" == $pattern && ${#pattern} -gt $longest ]]; then
-      [[ "$minutes" =~ ^[1-9][0-9]*$ ]] || return 1
-      longest=${#pattern}
-      limit=$((minutes * 60))
-    fi
-  done <<<"$JOB_LIMITS"
-  (( limit > 0 && stopped >= limit && finished >= stopped &&
+  local name=$1 stopped=$2 finished=$3 limit
+  limit=$(jq -ser --arg name "$name" --argjson max_minutes "$MAX_JOB_MINUTES" '
+    # Quote literal names. Only matrix substitutions may match arbitrary text.
+    def literal_parts:
+      if .matrix and (.name | contains("${{") | not) then [(.name + " ("), ")"]
+      else [.name | splits("\\$\\{\\{ *matrix\\.[a-zA-Z0-9_.-]+ *\\}\\}")]
+      end;
+
+    # Select the most specific match first. An unknown limit must not fall
+    # back to the generic shard pattern.
+    [.[] | .parts = literal_parts
+      | ("\\A\\Q" + (.parts | join("\\E.*\\Q")) + "\\E\\z") as $regex
+      | select($name | test($regex))]
+    | group_by(.parts | join("*") | length) | last | select(length == 1) | .[0]
+    | if (.keys | index("timeout-minutes") == null) then $max_minutes
+      elif .integer and (.minutes | test("^[1-9][0-9]{0,2}\\z")) then (.minutes | tonumber)
+      else empty end
+    | select(. <= $max_minutes) | . * 60
+  ' <<<"$JOB_LIMITS") || return 1
+  (( stopped >= limit && finished >= stopped &&
      finished <= limit + CANCELLATION_GRACE_SECONDS ))
 }
 
@@ -148,9 +227,12 @@ for ((index = 1; index < ${#RUN_DETAILS[@]}; index++)); do
     continue
   fi
   if [ "$conclusion" = "cancelled" ]; then
-    if [ -z "$JOB_LIMITS" ]; then
-      JOB_LIMITS=$(read_job_limits)
+    (( stopped > 0 && finished >= stopped )) || continue
+    if [ -z "$RUN_CONTEXT" ]; then
+      load_run_context
+      JOB_LIMITS=$(read_job_limits 2>/dev/null) || JOB_LIMITS=""
     fi
+    [[ -n "$JOB_LIMITS" ]] || continue
     reached_job_limit "$job_name" "$stopped" "$finished" || continue
   fi
   FOUND_FAILURE=1
@@ -179,23 +261,7 @@ fi
 
 # --- Take action ---
 if [ "$VERDICT" = "rerun" ]; then
-  RUN_CONTEXT=$(gh api "repos/${REPO}/actions/runs/${RUN_ID}")
-  if ! RUN_EVENT=$(jq -ser --arg id "$RUN_ID" --arg repo "$REPO" --arg workflow_id "$WORKFLOW_ID" \
-    --arg path "$WORKFLOW_PATH" --argjson attempt "$ATTEMPT" '
-    if length == 1 and (.[0] |
-      (.id | type) == "number" and (.id | tostring) == $id and .repository.full_name == $repo
-      and (.workflow_id | type) == "number" and (.workflow_id | tostring) == $workflow_id
-      and .path == $path
-      and .run_attempt == $attempt and .status == "completed"
-      and (.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled")
-      and (.event == "pull_request" or .event == "push" or .event == "workflow_dispatch"))
-    then .[0].event
-    else error("invalid run event")
-    end
-  ' <<<"$RUN_CONTEXT"); then
-    echo "Invalid GitHub run event response." >&2
-    exit 1
-  fi
+  load_run_context
   if [ "$RUN_EVENT" = "pull_request" ] || [ "$RUN_EVENT" = "push" ]; then
     if ! RUN_REF=$(jq -ser '
       if (.[0].head_sha | type) == "string"

@@ -12,8 +12,10 @@ GH_LOG="${TEST_DIR}/gh.log"
 GH_FIXTURE="${TEST_DIR}/run.json"
 GH_METADATA_FIXTURE="${TEST_DIR}/metadata.json"
 GH_REF_FIXTURE="${TEST_DIR}/ref.json"
+WORKFLOW_FIXTURES="${SCRIPT_DIR}/.."
 current_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 old_sha=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+merge_sha=cccccccccccccccccccccccccccccccccccccccc
 default_metadata='{ "event":"pull_request", "head_sha":"'"$current_sha"'", "head_branch":"feature", "head_repository":{"full_name":"fork/obi"}, "pull_requests":[] }'
 default_ref='{ "object":{"type":"commit","sha":"'"$current_sha"'"} }'
 
@@ -41,6 +43,13 @@ case "${1:-} ${2:-}" in
   "api repos/${REPO}/actions/runs/${RUN_ID}")
     expected=(api "$2")
     action=metadata
+    ;;
+  "api repos/${REPO}/contents/.github/workflows/"*)
+    file=${2#repos/"$REPO"/contents/.github/workflows/}
+    file=${file%%\?*}
+    [[ "$file" =~ ^[a-zA-Z0-9_-]+\.yml$ ]] || exit 90
+    expected=(api "repos/${REPO}/contents/.github/workflows/${file}?ref=${GH_WORKFLOW_SHA}" -H 'Accept: application/vnd.github.raw+json')
+    action=workflow
     ;;
   "api ${GH_REF_ENDPOINT:-}")
     expected=(api "$2")
@@ -81,6 +90,9 @@ case "$action" in
   metadata)
     (( GH_METADATA_STATUS == 0 )) || exit "$GH_METADATA_STATUS"
     cat -- "$GH_METADATA_FIXTURE"
+    ;;
+  workflow)
+    cat -- "$GH_WORKFLOW_FIXTURES/.github/workflows/$file"
     ;;
   ref)
     (( GH_REF_STATUS == 0 )) || exit "$GH_REF_STATUS"
@@ -133,6 +145,8 @@ run_case() {
     GH_FIXTURE="$GH_FIXTURE" \
     GH_METADATA_FIXTURE="$GH_METADATA_FIXTURE" \
     GH_REF_FIXTURE="$GH_REF_FIXTURE" \
+    GH_WORKFLOW_FIXTURES="$WORKFLOW_FIXTURES" \
+    GH_WORKFLOW_SHA="${WORKFLOW_SHA:-$current_sha}" \
     GH_METADATA_STATUS="${METADATA_STATUS:-0}" \
     GH_REF_STATUS="${REF_STATUS:-0}" \
     GH_REF_ENDPOINT="${REF_ENDPOINT:-repos/fork/obi/git/ref/heads/feature}" \
@@ -193,6 +207,22 @@ ref_call='gh api repos/fork/obi/git/ref/heads/feature'
 head_calls="${metadata_call}"$'\n'"${ref_call}"
 rerun_command='gh api --method POST repos/open-telemetry/obi/actions/runs/12345/rerun-failed-jobs'
 rerun_call="${view_call}"$'\n'"${head_calls}"$'\n'"${rerun_command}"
+
+workflow_call() {
+  printf 'gh api %q -H %q' "repos/open-telemetry/obi/contents/.github/workflows/$1.yml?ref=${2:-$current_sha}" \
+    'Accept: application/vnd.github.raw+json'
+}
+
+run_calls="$view_call"$'\n'"$metadata_call"
+integration_calls="$run_calls"$'\n'"$(workflow_call pull_request_integration_tests)"
+ci_calls="$run_calls"$'\n'"$(workflow_call pull_request_ci "$merge_sha")"
+unified_calls="$ci_calls"$'\n'"$(workflow_call pull_request_integration_tests "$merge_sha")"
+retry_calls="$ref_call"$'\n'"$rerun_command"
+push_metadata="$(jq '.event = "push" | .head_branch = "main" | .head_repository.full_name = "open-telemetry/obi"' <<<"$default_metadata")"
+push_ref_call='gh api repos/open-telemetry/obi/git/ref/heads/main'
+push_calls="$metadata_call"$'\n'"$push_ref_call"
+push_retry_calls="$push_ref_call"$'\n'"$rerun_command"
+
 # Job 151705160794 reached its 20-minute limit and concluded as cancelled.
 cancelled_job='{"name":"Pre-pull base images (amd64)","databaseId":151705160794,"status":"completed","conclusion":"cancelled","startedAt":"2026-12-14T14:05:20Z","completedAt":"2026-12-14T14:25:35Z"}'
 cancelled_run='{"attempt":1,"name":"Integration tests","jobs":['"$cancelled_job"']}'
@@ -209,40 +239,67 @@ run_case "timeout" "Integration tests" \
 run_case "mixed outcomes" "Integration tests" \
   '{"attempt":1,"name":"Integration tests","jobs":[{"name":"setup","conclusion":"success"},{"name":"test","conclusion":"failure"},{"name":"cleanup","conclusion":"cancelled","databaseId":777}]}' \
   0 "$rerun_call" "Re-running failed jobs"
-RUN_METADATA_FIXTURE="$(jq '.conclusion = "cancelled"' <<<"$default_metadata")" \
-  run_case "job hit its timeout" "Integration tests" "$cancelled_run" \
-  0 "$rerun_call" "Re-running failed jobs"
+
+RUN_METADATA_FIXTURE="$(jq '.conclusion = "cancelled"' <<<"$push_metadata")"
+REF_ENDPOINT=repos/open-telemetry/obi/git/ref/heads/main
+run_case "job hit its timeout" "Integration tests" "$cancelled_run" \
+  0 "$integration_calls"$'\n'"$push_retry_calls" "Re-running failed jobs"
 for change in '.startedAt = null' '.startedAt = "bad"' '.startedAt = "2026-02-30T14:05:20Z"' \
   '.status = "in_progress"' '.completedAt = "2026-12-14T14:05:10Z"' \
-  '.completedAt = "2026-12-14T14:25:19Z"' '.completedAt = "2026-12-14T14:30:21Z"' \
   '.steps = [{conclusion:"cancelled",completedAt:"bad"}]' \
-  '.steps = [{conclusion:"cancelled",completedAt:"2026-12-14T14:25:36Z"}]' \
+  '.steps = [{conclusion:"cancelled",completedAt:"2026-12-14T14:25:36Z"}]'; do
+  run_case "invalid cancellation timing: $change" "Integration tests" \
+    "$(jq ".jobs[0]$change" <<<"$cancelled_run")" \
+    0 "$view_call" "No failed or timed-out jobs found"
+done
+for change in '.completedAt = "2026-12-14T14:25:19Z"' '.completedAt = "2026-12-14T14:30:21Z"' \
   '.name = "unknown"' '.name = "Build matrix"'; do
   run_case "unconfirmed timeout: $change" "Integration tests" \
     "$(jq ".jobs[0]$change" <<<"$cancelled_run")" \
-    0 "$view_call" "No failed or timed-out jobs found"
+    0 "$integration_calls" "No failed or timed-out jobs found"
 done
 run_case "cleanup after early cancellation crosses the job limit" "Integration tests" \
   "$(jq '.jobs[0].steps = [{conclusion:"cancelled",completedAt:"2026-12-14T14:25:19Z"},
     {conclusion:"success",completedAt:"2026-12-14T14:25:34Z"}]' <<<"$cancelled_run")" \
-  0 "$view_call" "No failed or timed-out jobs found"
+  0 "$integration_calls" "No failed or timed-out jobs found"
 run_case "cancelled step reaches the limit before cleanup" "Integration tests" \
   "$(jq '.jobs[0].steps = [{conclusion:"cancelled",completedAt:"2026-12-14T14:25:33Z"}]' <<<"$cancelled_run")" \
-  0 "$rerun_call" "Re-running failed jobs"
+  0 "$integration_calls"$'\n'"$push_retry_calls" "Re-running failed jobs"
 run_case "timeout text is ignored on an early cancellation" "Integration tests" \
   "$(jq '.jobs[0] |= (.completedAt = "2026-12-14T14:06:20Z"
     | .steps = [{name:"The job has exceeded the maximum execution time of 20m0s",conclusion:"cancelled"}])' <<<"$cancelled_run")" \
   0 "$view_call" "No failed or timed-out jobs found"
 (
-  SCRIPT_UNDER_TEST="$TEST_DIR/scripts/rerun-flaky.sh"
-  mkdir -p "$TEST_DIR/scripts" "$TEST_DIR/.github/workflows"
-  cp "$SCRIPT_DIR/rerun-flaky.sh" "$SCRIPT_UNDER_TEST"
-  cp "$SCRIPT_DIR/../.github/workflows/pull_request_integration_tests.yml" "$TEST_DIR/.github/workflows/"
-  printf 'jobs: [\n' >"$TEST_DIR/.github/workflows/unrelated.yml"
+  WORKFLOW_FIXTURES="$TEST_DIR/run"
+  mkdir -p "$WORKFLOW_FIXTURES/.github/workflows"
+  run_case "missing run workflow cannot fall back to supervisor" "Integration tests" "$cancelled_run" \
+    0 "$integration_calls" "No failed or timed-out jobs found"
+  cp "$SCRIPT_DIR/../.github/workflows/pull_request_integration_tests.yml" "$WORKFLOW_FIXTURES/.github/workflows/"
+  printf 'jobs: [\n' >"$WORKFLOW_FIXTURES/.github/workflows/unrelated.yml"
   run_case "unrelated workflow cannot break timeout detection" "Integration tests" "$cancelled_run" \
-    0 "$rerun_call" "Re-running failed jobs"
+    0 "$integration_calls"$'\n'"$push_retry_calls" "Re-running failed jobs"
+  workflow="$WORKFLOW_FIXTURES/.github/workflows/pull_request_integration_tests.yml"
+  yq -i '.name = "Other workflow"' "$workflow"
+  run_case "run workflow name must match the event" "Integration tests" "$cancelled_run" \
+    0 "$integration_calls" "No failed or timed-out jobs found"
+  printf 'name: Integration tests\njobs: {all: {name: "*", timeout-minutes: 20}}\n' >"$workflow"
+  run_case "workflow job names are not shell globs" "Integration tests" "$cancelled_run" \
+    0 "$integration_calls" "No failed or timed-out jobs found"
+  printf 'name: Integration tests\njobs: {prep: {name: "Pre-pull base images (amd64)", timeout-minutes: 361}}\n' >"$workflow"
+  run_case "timeout beyond the hosted runner limit" "Integration tests" \
+    "$(jq '.jobs[0].completedAt = "2026-12-14T20:06:20Z"' <<<"$cancelled_run")" \
+    0 "$integration_calls" "No failed or timed-out jobs found"
 )
-for path in .github/workflows/lint.yml .github/workflows/../workflows/pull_request_integration_tests.yml; do
+for change in '.head_sha = null' '.head_sha = "main"' '.head_sha += "\n"'; do
+  RUN_METADATA_FIXTURE="$(jq "$change" <<<"$push_metadata")" \
+    run_case "no immutable workflow revision: $change" "Integration tests" "$cancelled_run" \
+    0 "$run_calls" "No failed or timed-out jobs found"
+done
+unset RUN_METADATA_FIXTURE REF_ENDPOINT
+
+EVENT_PATH=.github/workflows/lint.yml run_case "event path differs from run" "Integration tests" "$cancelled_run" \
+  1 "$run_calls" "Invalid GitHub run event response"
+for path in .github/workflows/../workflows/pull_request_integration_tests.yml '.github/workflows/lint.yml?ref=main'; do
   EVENT_PATH="$path" run_case "invalid event workflow path: $path" "Integration tests" "$cancelled_run" \
     1 "$view_call" "Invalid GitHub workflow"
 done
@@ -273,11 +330,93 @@ run_case "unified cancellation does not retry the failed aggregate" "PR CI" \
 unified_run=$(jq '.name = "PR CI" | .jobs[0].name = "Integration tests / shard-1 (15 tests) (arm64)"
   | .jobs[0].completedAt = "2026-12-14T14:50:20Z"
   | .jobs += [{"name":"Required checks","conclusion":"failure"}]' <<<"$cancelled_run")
+run_case "missing PR merge revision cannot fall back to the branch head" "PR CI" "$unified_run" \
+  0 "$run_calls" "No failed or timed-out jobs found"
+WORKFLOW_SHA="$merge_sha"
+RUN_METADATA_FIXTURE=$(jq --arg sha "$merge_sha" --arg other "$old_sha" '.referenced_workflows = [
+  {path:"open-telemetry/obi/.github/workflows/pull_request_integration_tests.yml@\($sha)",sha:$sha,ref:"refs/pull/42/merge"},
+  {path:"other/obi/.github/workflows/other.yml@\($other)",sha:$other,ref:"refs/pull/42/merge"},
+  {path:"open-telemetry/obi/.github/workflows/../other.yml@\($other)",sha:$other,ref:"refs/pull/42/merge"}
+]' <<<"$default_metadata")
 run_case "unified timeout still retries" "PR CI" "$unified_run" \
-  0 "$rerun_call" "Re-running failed jobs"
+  0 "$unified_calls"$'\n'"$retry_calls" "Re-running failed jobs"
 run_case "specific Rust budget takes precedence over shard wildcard" "PR CI" \
   "$(jq '.jobs[0].name = "Integration tests / Rust context (stable, arm64)"' <<<"$unified_run")" \
-  0 "$view_call" "No failed or timed-out jobs found"
+  0 "$unified_calls" "No failed or timed-out jobs found"
+(
+  supervisor="$TEST_DIR/supervisor"
+  WORKFLOW_FIXTURES="$TEST_DIR/trigger"
+  SCRIPT_UNDER_TEST="$supervisor/scripts/rerun-flaky.sh"
+  mkdir -p "$supervisor/scripts" "$supervisor/.github/workflows" "$WORKFLOW_FIXTURES/.github/workflows"
+  cp "$SCRIPT_DIR/rerun-flaky.sh" "$SCRIPT_UNDER_TEST"
+  caller=.github/workflows/pull_request_ci.yml
+  integration=.github/workflows/pull_request_integration_tests.yml
+  cat >"$supervisor/$caller" <<'EOF'
+name: PR CI
+jobs:
+  integration:
+    name: Integration tests
+    uses: $/.github/workflows/pull_request_integration_tests.yml
+EOF
+  yq '.jobs.integration.uses = "./.github/workflows/pull_request_integration_tests.yml"' \
+    "$supervisor/$caller" >"$WORKFLOW_FIXTURES/$caller"
+  integration_fixture() {
+    cat <<EOF
+name: Integration tests
+jobs:
+  prep-images:
+    name: Pre-pull base images (\${{ matrix.platform.arch }})
+    timeout-minutes: $1
+    strategy:
+      matrix:
+        platform: [{arch: amd64}]
+EOF
+  }
+  integration_fixture 20 >"$supervisor/$integration"
+  integration_fixture 45 >"$WORKFLOW_FIXTURES/$integration"
+  prep_run=$(jq '.jobs[0].name = "Integration tests / Pre-pull base images (amd64)"' <<<"$unified_run")
+  early_run=$(jq '.jobs[0].completedAt = "2026-12-14T14:25:25Z"' <<<"$prep_run")
+  run_case "PR CI skips cancellation at 20m05s despite the supervisor's 20m limit" "PR CI" "$early_run" \
+    0 "$unified_calls" "No failed or timed-out jobs found"
+  run_case "PR CI retries at the triggering workflow limit of 45m" "PR CI" "$prep_run" \
+    0 "$unified_calls"$'\n'"$retry_calls" "Re-running failed jobs"
+
+  HEAD_REF_FIXTURE="$(jq --arg sha "$old_sha" '.object.sha = $sha' <<<"$default_ref")" \
+    run_case "PR timeout still checks the branch head before retrying" "PR CI" "$prep_run" \
+    0 "$unified_calls"$'\n'"$ref_call" "no longer the head"
+  RUN_METADATA_FIXTURE="$(jq --arg sha "$old_sha" '.referenced_workflows[0].sha = $sha' <<<"$RUN_METADATA_FIXTURE")" \
+    run_case "merge SHA differs from workflow path" "PR CI" "$prep_run" \
+    0 "$run_calls" "No failed or timed-out jobs found"
+  RUN_METADATA_FIXTURE="$(jq --arg sha "$old_sha" '.referenced_workflows += [
+    {path:"open-telemetry/obi/.github/workflows/other.yml@refs/pull/42/merge",sha:$sha}
+  ]' <<<"$RUN_METADATA_FIXTURE")" \
+    run_case "conflicting workflow revisions" "PR CI" "$prep_run" \
+    0 "$run_calls" "No failed or timed-out jobs found"
+
+  for value in '45.0' '"45"' '18446744073709551661' 'null' "\${{ matrix.timeout }}" $'45\n    timeout-minutes: 45'; do
+    integration_fixture "$value" >"$WORKFLOW_FIXTURES/$integration"
+    cat >>"$WORKFLOW_FIXTURES/$integration" <<'EOF'
+  shard:
+    name: ${{ matrix.description }} (${{ matrix.arch }})
+    timeout-minutes: 45
+EOF
+    run_case "invalid timeout cannot use the shard limit: $(printf '%q' "$value")" "PR CI" "$prep_run" \
+      0 "$unified_calls" "No failed or timed-out jobs found"
+  done
+  printf 'jobs: [\n' >"$WORKFLOW_FIXTURES/$integration"
+  run_case "invalid reusable YAML cannot fall back to supervisor" "PR CI" "$early_run" \
+    0 "$unified_calls" "No failed or timed-out jobs found"
+  run_case "unresolved cancellation does not suppress explicit timeout" "PR CI" \
+    "$(jq '.jobs += [{name:"Integration tests / build",conclusion:"timed_out"}]' <<<"$early_run")" \
+    0 "$unified_calls"$'\n'"$retry_calls" "Re-running failed jobs"
+  for uses in './.github/workflows/../outside.yml' '$/.github/workflows/other.yml?ref=main' 'other/obi/.github/workflows/ci.yml@main'; do
+    USES="$uses" yq '.jobs.integration.uses = strenv(USES)' "$supervisor/$caller" >"$WORKFLOW_FIXTURES/$caller"
+    run_case "reject non-local reusable path: $uses" "PR CI" "$prep_run" \
+      0 "$ci_calls" "No failed or timed-out jobs found"
+  done
+)
+unset RUN_METADATA_FIXTURE WORKFLOW_SHA
+
 run_case "unified aggregate failure alone does not retry" "PR CI" \
   '{"attempt":1,"name":"PR CI","jobs":[{"name":"Required checks","conclusion":"failure"}]}' \
   0 "$view_call" "No failed or timed-out jobs found"
@@ -338,8 +477,6 @@ RUN_METADATA_FIXTURE="$(jq --arg sha "$old_sha" '.head_sha = $sha' <<<"$default_
   '{"attempt":1,"name":"Integration tests","jobs":[{"name":"shard-6","conclusion":"failure"},{"name":"shard-11","conclusion":"cancelled","databaseId":777}]}' \
   0 "$view_call"$'\n'"$head_calls" "no longer the head"
 
-push_metadata="$(jq '.event = "push" | .head_branch = "main" | .head_repository.full_name = "open-telemetry/obi"' <<<"$default_metadata")"
-push_calls="$metadata_call"$'\n''gh api repos/open-telemetry/obi/git/ref/heads/main'
 RUN_METADATA_FIXTURE="$push_metadata" REF_ENDPOINT=repos/open-telemetry/obi/git/ref/heads/main \
   run_case "current main push" "Integration tests" "$failed_run" \
   0 "$view_call"$'\n'"$push_calls"$'\n'"$rerun_command" "Re-running failed jobs"

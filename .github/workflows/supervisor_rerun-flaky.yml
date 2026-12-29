@@ -1,6 +1,6 @@
 name: "CI Supervisor: Rerun flaky failures"
 
-on: # zizmor: ignore[dangerous-triggers] only the supervisor script and workflow definitions at the default-branch event SHA are trusted
+on: # zizmor: ignore[dangerous-triggers] the trusted default-branch script reads run workflows only as data
   workflow_run:
     workflows:
       - "PR CI"
@@ -41,9 +41,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-          sparse-checkout: |
-            /scripts/rerun-flaky.sh
-            /.github/workflows/*.yml
+          sparse-checkout: /scripts/rerun-flaky.sh
           sparse-checkout-cone-mode: false
       - name: Evaluate and rerun flaky failures
         env:
