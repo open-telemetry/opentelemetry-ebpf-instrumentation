@@ -87,7 +87,8 @@ flowchart TD
     classDef optional stroke-dasharray: 3 3;
     MT(eBPF<br/>Map Tracer) --> PF
     RT(eBPF<br/>Ringbuf Tracer) --> PF
-    PF(Internet<br/>protocol filter):::optional --> DD
+    PF(Internet<br/>protocol filter):::optional --> NAT
+    NAT(Conntrack<br/>NAT follower):::optional --> DD
     DD(Flow Deduper):::optional --> K8S
     KIN(Kube informer):::optional --> KSTORE
     KSTORE(Kube Store):::optional --> K8S

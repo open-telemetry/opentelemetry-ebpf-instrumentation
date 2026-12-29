@@ -22,6 +22,12 @@ type CommonAttrs struct {
 
 	SrcAddr IPAddr
 	DstAddr IPAddr
+	// the ends of the connection, from conntrack, when the node translated the addresses of this flow.
+	// Zero otherwise.
+	SrcRealAddr IPAddr
+	DstRealAddr IPAddr
+	SrcRealPort uint16
+	DstRealPort uint16
 	// SrcName and DstName might be set from several sources along the processing/decoration pipeline:
 	// - K8s entity
 	// - Host name

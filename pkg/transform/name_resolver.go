@@ -13,11 +13,15 @@ import (
 
 	"github.com/hashicorp/golang-lru/v2/expirable"
 
+	"go.opentelemetry.io/obi/pkg/appolly/app"
 	"go.opentelemetry.io/obi/pkg/appolly/app/request"
 	"go.opentelemetry.io/obi/pkg/appolly/app/svc"
 	"go.opentelemetry.io/obi/pkg/cloud"
+	ebpfcommon "go.opentelemetry.io/obi/pkg/ebpf/common"
 	attr "go.opentelemetry.io/obi/pkg/export/attributes/names"
+	"go.opentelemetry.io/obi/pkg/internal/ebpf/cgroupv2"
 	"go.opentelemetry.io/obi/pkg/internal/helpers/maps"
+	"go.opentelemetry.io/obi/pkg/internal/procs"
 	memorystore "go.opentelemetry.io/obi/pkg/internal/rdns/store"
 	"go.opentelemetry.io/obi/pkg/kube"
 	"go.opentelemetry.io/obi/pkg/metadata"
@@ -30,6 +34,18 @@ import (
 func nrlog() *slog.Logger {
 	return slog.With("component", "transform.NameResolver")
 }
+
+const (
+	pidCgroupCacheLen = 4096
+	// bounds how long a process that moved to another cgroup keeps the previous one
+	pidCgroupCacheTTL = time.Minute
+)
+
+// overridden in tests
+var (
+	cgroupIDForPID   = cgroupv2.IDForPID
+	processStartTime = procs.StartTime
+)
 
 type Source string
 
@@ -111,13 +127,16 @@ type GCENameResolverConfig struct {
 }
 
 type NameResolver struct {
-	cache          *expirable.LRU[string, string]
-	cfg            *NameResolverConfig
-	store          *kube.Store
-	dnsCache       *memorystore.InMemory
-	cloudInventory *cloud.Inventory
-	instanceID     string
-	logger         *slog.Logger
+	cache      *expirable.LRU[string, string]
+	cfg        *NameResolverConfig
+	store      *kube.Store
+	dnsAnswers *memorystore.Answers
+	cgroups    *expirable.LRU[app.PID, processCgroup]
+	// false when the pids of spans may number other processes in /proc
+	pidNamespaceKnown bool
+	cloudInventory    *cloud.Inventory
+	instanceID        string
+	logger            *slog.Logger
 
 	sources maps.Bits
 }
@@ -151,21 +170,17 @@ func nameResolver(ctx context.Context, ctxInfo *global.ContextInfo, cfg *NameRes
 		sources &= ^ResolverK8s
 	}
 
-	logger := slog.With("component", "transform.NameResolver")
-	dnsCache, err := memorystore.NewInMemory(cfg.CacheLen)
-	if err != nil {
-		logger.Warn("failed to create reverse DNS cache", "error", err)
-	}
-
 	nr := NameResolver{
-		cfg:            cfg,
-		store:          store,
-		dnsCache:       dnsCache,
-		cloudInventory: ctxInfo.CloudMetaInventory,
-		instanceID:     localCloudInstanceID(&ctxInfo.NodeMeta, cfg),
-		cache:          expirable.NewLRU[string, string](cfg.CacheLen, nil, cfg.CacheTTL),
-		sources:        sources,
-		logger:         logger,
+		cfg:               cfg,
+		store:             store,
+		dnsAnswers:        dnsAnswers(ctxInfo),
+		cgroups:           expirable.NewLRU[app.PID, processCgroup](pidCgroupCacheLen, nil, pidCgroupCacheTTL),
+		pidNamespaceKnown: ebpfcommon.PIDNamespaceKnown(),
+		cloudInventory:    ctxInfo.CloudMetaInventory,
+		instanceID:        localCloudInstanceID(&ctxInfo.NodeMeta, cfg),
+		cache:             expirable.NewLRU[string, string](cfg.CacheLen, nil, cfg.CacheTTL),
+		sources:           sources,
+		logger:            nrlog(),
 	}
 
 	in := input.Subscribe(msg.SubscriberName("transform.NameResolver"))
@@ -179,6 +194,27 @@ func nameResolver(ctx context.Context, ctxInfo *global.ContextInfo, cfg *NameRes
 			output.SendCtx(ctx, spans)
 		})
 	}, nil
+}
+
+// dnsAnswers shares the answers of the run, so that application spans and network flows get the same names.
+func dnsAnswers(ctxInfo *global.ContextInfo) *memorystore.Answers {
+	if ctxInfo.EBPFReverseDNS != nil {
+		return ctxInfo.EBPFReverseDNS.Answers()
+	}
+	return memorystore.NewAnswers()
+}
+
+type processCgroup struct {
+	id uint64
+	// start time of the process the id was read from, to tell it from a process that reused the pid
+	startTicks uint64
+}
+
+// resolvedBy is the endpoint whose DNS answers name the other: the process of the span, or the
+// remote endpoint, whose process is unknown.
+type resolvedBy struct {
+	pid  app.PID
+	addr string
 }
 
 func trimSuffixIgnoreCase(s, suffix string) string {
@@ -218,19 +254,20 @@ func (nr *NameResolver) resolveNames(span *request.Span) {
 	var hn, pn, ns string
 	nr.resolveLocalCloudInventory(span)
 
-	if span.Type == request.EventTypeDNS && nr.sources.Has(ResolverRDNS) && nr.dnsCache != nil {
+	if span.Type == request.EventTypeDNS && nr.sources.Has(ResolverRDNS) && nr.dnsAnswers != nil {
 		nr.handleRDNS(span)
 	}
 
 	if span.IsClientSpan() {
-		hn, span.OtherNamespace, span.OtherK8SNamespace = nr.resolve(&span.Service, span.Host, span.HostName)
+		self, other := resolvedBy{pid: span.Pid.HostPID, addr: span.Peer}, resolvedBy{addr: span.Host}
+		hn, span.OtherNamespace, span.OtherK8SNamespace = nr.resolve(&span.Service, span.Host, span.HostName, self)
 		if hn == "" || hn == span.Host {
 			hostHeader := request.HostFromSchemeHost(span)
 			if hostHeader != "" {
 				hn, span.OtherNamespace = parseK8sFQDN(request.HostWithoutPort(hostHeader))
 			}
 		}
-		pn, ns, _ = nr.resolve(&span.Service, span.Peer, span.PeerName)
+		pn, ns, _ = nr.resolve(&span.Service, span.Peer, span.PeerName, other)
 		if pn == "" || pn == span.Peer {
 			pn = span.Service.UID.Name
 			if ns == "" {
@@ -238,8 +275,9 @@ func (nr *NameResolver) resolveNames(span *request.Span) {
 			}
 		}
 	} else {
-		pn, span.OtherNamespace, span.OtherK8SNamespace = nr.resolve(&span.Service, span.Peer, span.PeerName)
-		hn, ns, _ = nr.resolve(&span.Service, span.Host, span.HostName)
+		self, other := resolvedBy{pid: span.Pid.HostPID, addr: span.Host}, resolvedBy{addr: span.Peer}
+		pn, span.OtherNamespace, span.OtherK8SNamespace = nr.resolve(&span.Service, span.Peer, span.PeerName, self)
+		hn, ns, _ = nr.resolve(&span.Service, span.Host, span.HostName, other)
 		if hn == "" || hn == span.Host {
 			hn = span.Service.UID.Name
 			if ns == "" {
@@ -288,12 +326,12 @@ func (nr *NameResolver) resolveLocalCloudInventory(span *request.Span) {
 // resolve attempts to resolve an IP address to a hostname using available resolution methods.
 // If resolution fails (no K8s metadata, no DNS/RDNS entry), it returns the fallback value if provided,
 // otherwise it returns the IP itself.
-func (nr *NameResolver) resolve(svc *svc.Attrs, ip string, fallback string) (string, string, string) {
+func (nr *NameResolver) resolve(svc *svc.Attrs, ip string, fallback string, by resolvedBy) (string, string, string) {
 	var name, ns, k8sNs string
 
 	if len(ip) > 0 {
 		var peer string
-		peer, ns, k8sNs = nr.dnsResolve(svc, ip)
+		peer, ns, k8sNs = nr.dnsResolve(svc, ip, by)
 		name = ip
 		if fallback != "" {
 			name = fallback
@@ -324,7 +362,7 @@ func (nr *NameResolver) cleanName(svc *svc.Attrs, ip, n string) string {
 	return n
 }
 
-func (nr *NameResolver) dnsResolve(svc *svc.Attrs, ip string) (string, string, string) {
+func (nr *NameResolver) dnsResolve(svc *svc.Attrs, ip string, by resolvedBy) (string, string, string) {
 	if ip == "" {
 		return "", "", ""
 	}
@@ -347,8 +385,8 @@ func (nr *NameResolver) dnsResolve(svc *svc.Attrs, ip string) (string, string, s
 		}
 	}
 
-	if nr.sources.Has(ResolverRDNS) && nr.dnsCache != nil {
-		if n := nr.resolveRDNS(ip); n != "" {
+	if nr.sources.Has(ResolverRDNS) && nr.dnsAnswers != nil {
+		if n := nr.resolveRDNS(ip, by); n != "" {
 			return nr.cleanName(svc, ip, n), svc.UID.Namespace, ""
 		}
 	}
@@ -391,29 +429,64 @@ func (nr *NameResolver) resolveIP(ip string) string {
 	return ip
 }
 
+// handleRDNS stores the answer for the process and the address that queried, the span's peer.
 func (nr *NameResolver) handleRDNS(span *request.Span) {
-	ips := span.DNSAnswerList()
-	if len(ips) == 0 {
+	var addrs []memorystore.IP
+	for _, ip := range span.DNSAnswerList() {
+		if isValidRDNS(ip) {
+			if addr, ok := parseIP(ip); ok {
+				addrs = append(addrs, addr)
+			}
+		}
+	}
+	if len(addrs) == 0 {
 		return
 	}
 
-	nr.logger.Debug("storing reverse DNS record in cache", "ips", ips, "name", span.Path)
+	name := strings.TrimSuffix(span.Path, ".")
+	nr.logger.Debug("storing reverse DNS record", "ips", len(addrs), "name", name, "client", span.Peer)
 
-	for _, ip := range ips {
-		if isValidRDNS(ip) {
-			nr.dnsCache.StorePair(ip, span.Path)
-		}
-	}
+	client, _ := parseIP(span.Peer)
+	nr.dnsAnswers.Store(nr.cgroupOf(span.Pid.HostPID), client, name, addrs)
 }
 
-func (nr *NameResolver) resolveRDNS(ip string) string {
-	names, err := nr.dnsCache.GetHostnames(ip)
-
-	nr.logger.Debug("reverse DNS lookup", "ip", ip, "names", names)
-
-	if err != nil || len(names) == 0 {
+func (nr *NameResolver) resolveRDNS(ip string, by resolvedBy) string {
+	addr, ok := parseIP(ip)
+	if !ok {
 		return ""
 	}
+	client, _ := parseIP(by.addr)
+	name := nr.dnsAnswers.Name(nr.cgroupOf(by.pid), client, addr)
 
-	return names[0]
+	nr.logger.Debug("reverse DNS lookup", "ip", ip, "name", name)
+
+	return name
+}
+
+// cgroupOf returns 0 for an unknown process, whose answers are looked up by address only.
+func (nr *NameResolver) cgroupOf(pid app.PID) uint64 {
+	if pid == 0 || nr.cgroups == nil || !nr.pidNamespaceKnown {
+		return 0
+	}
+	ticks, err := processStartTime(pid)
+	if err != nil {
+		return 0
+	}
+	if cached, ok := nr.cgroups.Get(pid); ok && cached.startTicks == ticks {
+		return cached.id
+	}
+	id, err := cgroupIDForPID(pid)
+	if err != nil {
+		nr.logger.Debug("can't find the cgroup of the process", "pid", pid, "error", err)
+	}
+	nr.cgroups.Add(pid, processCgroup{id: id, startTicks: ticks})
+	return id
+}
+
+func parseIP(s string) (memorystore.IP, bool) {
+	ip := net.ParseIP(s)
+	if ip == nil {
+		return memorystore.IP{}, false
+	}
+	return memorystore.IP(ip.To16()), true
 }

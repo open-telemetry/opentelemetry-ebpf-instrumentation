@@ -4,6 +4,7 @@
 package flow // import "go.opentelemetry.io/obi/pkg/internal/netolly/flow"
 
 import (
+	"context"
 	"errors"
 	"syscall"
 	"time"
@@ -13,6 +14,8 @@ import (
 	"go.opentelemetry.io/obi/pkg/internal/netolly/ebpf"
 	"go.opentelemetry.io/obi/pkg/internal/netolly/flow/transport"
 	"go.opentelemetry.io/obi/pkg/internal/pipe"
+	"go.opentelemetry.io/obi/pkg/pipe/msg"
+	"go.opentelemetry.io/obi/pkg/pipe/swarm"
 )
 
 const (
@@ -130,7 +133,7 @@ func (f *natFollower) refresh() {
 
 func (f *natFollower) fail(err error) {
 	if errors.Is(err, syscall.EPERM) {
-		dlog().Warn("can't read the conntrack table. Translated flows can be counted twice", "error", err)
+		dlog().Warn("can't read the conntrack table. Translated flows keep the addresses the node gave them", "error", err)
 		f.disabled = true
 		return
 	}
@@ -138,7 +141,7 @@ func (f *natFollower) fail(err error) {
 	if f.failing {
 		dlog().Debug("can't read the conntrack table", "error", err)
 	} else {
-		dlog().Warn("can't read the conntrack table. Translated flows can be counted twice until a retry succeeds",
+		dlog().Warn("can't read the conntrack table. Translated flows keep the addresses the node gave them until a retry succeeds",
 			"error", err, "retryInterval", natRetryInterval)
 	}
 	f.failing = true
@@ -161,19 +164,61 @@ func (f *natFollower) replace(table natTable) {
 	f.table = table
 }
 
-func (f *natFollower) normalize(r *ebpf.Record) {
+// ends returns the real ends of a translated flow.
+func (f *natFollower) ends(r *ebpf.Record) (natTuple, bool) {
 	if f.disabled {
-		return
+		return natTuple{}, false
 	}
 	packet := packetTuple(r)
 	// a live connection wins over a retired one that used the same tuple
-	ends, ok := f.table[packet]
-	if !ok {
-		retired, found := f.retired[packet]
-		if !found || f.batchTime.After(retired.until) {
-			return
-		}
-		ends = retired.ends
+	if ends, ok := f.table[packet]; ok {
+		return ends, true
 	}
-	r.SetEndpoints(ends.src, ends.dst, ends.srcPort, ends.dstPort)
+	retired, found := f.retired[packet]
+	if !found || f.batchTime.After(retired.until) {
+		return natTuple{}, false
+	}
+	return retired.ends, true
+}
+
+// NAT records the real ends of the flows that the node translated, for the deduper to follow
+// them and for reverse DNS to name them as their client resolved them.
+type NAT struct {
+	Enabled bool
+	// how long a translation outlives its conntrack entry, for the flows still on their way
+	Retain             time.Duration
+	CacheActiveTimeout time.Duration
+}
+
+func NATProvider(cfg *NAT, input, output *msg.Queue[[]*ebpf.Record]) swarm.InstanceFunc {
+	return func(_ context.Context) (swarm.RunFunc, error) {
+		if !cfg.Enabled {
+			return swarm.Bypass(input, output)
+		}
+		nat := newNATFollower(conntrackLister, cfg.Retain, cfg.CacheActiveTimeout)
+		in := input.Subscribe(msg.SubscriberName("flow.NAT"))
+		return func(_ context.Context) {
+			defer output.Close()
+			for records := range in {
+				if len(records) > 0 {
+					nat.refresh()
+				}
+				for _, record := range records {
+					if ends, ok := nat.ends(record); ok {
+						a := &record.CommonAttrs
+						a.SrcRealAddr, a.DstRealAddr, a.SrcRealPort, a.DstRealPort = ends.src, ends.dst, ends.srcPort, ends.dstPort
+					}
+				}
+				output.Send(records)
+			}
+		}, nil
+	}
+}
+
+// followNAT rewrites a translated flow to the real ends that the NAT stage recorded.
+func followNAT(r *ebpf.Record) {
+	a := &r.CommonAttrs
+	if a.SrcRealAddr != (pipe.IPAddr{}) {
+		r.SetEndpoints(a.SrcRealAddr, a.DstRealAddr, a.SrcRealPort, a.DstRealPort)
+	}
 }

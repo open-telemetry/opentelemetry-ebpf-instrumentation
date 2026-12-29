@@ -323,12 +323,12 @@
               "type": "integer",
               "minimum": 0,
               "default": 256,
-              "description": "Reverse DNS cache size."
+              "description": "Reverse DNS cache size, for the local mode only."
             },
             "ttl": {
               "type": "string",
               "default": "1h0m0s",
-              "description": "Reverse DNS cache TTL."
+              "description": "Reverse DNS cache TTL, for the local mode only."
             }
           }
         }

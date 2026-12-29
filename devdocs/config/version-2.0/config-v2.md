@@ -919,9 +919,9 @@ The `capture.engine` section controls eBPF engine internals: event batching, PID
 `capture.engine.batching.wakeup_len` counts events in the application capture ring buffer.
 `capture.engine.batching.stats.wakeup_bytes` is a separate byte threshold for the network stats ring buffer; `0` wakes userspace on every event.
 
-`capture.engine.cgroup_filesystem.path` sets the host cgroup v2 mount that context propagation attaches its sockops programs to.
+`capture.engine.cgroup_filesystem.path` sets the host cgroup v2 mount that context propagation attaches its sockops programs to, and that the `ebpf` reverse DNS mode attaches its DNS answer capture to.
 An unprivileged container has its own cgroup namespace, so its `/sys/fs/cgroup` covers only OBI's own cgroup.
-Mount the host hierarchy at another path, for example `/host/sys/fs/cgroup`, and set it here to propagate context for connections from every process on the node without hiding the container's own cgroup.
+Mount the host hierarchy at another path, for example `/host/sys/fs/cgroup`, and set it here to cover every process on the node without hiding the container's own cgroup.
 If omitted, the hierarchy is detected automatically. This field is available through Config v2 only.
 
 **Why `engine`, not `capture.capture`**

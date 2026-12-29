@@ -54,7 +54,7 @@ type ContextInfo struct {
 	// ECSInventory is shared by endpoint resolution and process metadata enrichment.
 	// TODO: add AWS name resolution features to network metrics
 	CloudMetaInventory *cloud.Inventory
-	// EBPFReverseDNS is shared by the network and stats pipelines.
+	// EBPFReverseDNS is shared by the network and stats pipelines and the name resolver of application spans.
 	EBPFReverseDNS *rdns.EBPFLookup
 
 	// GPUProcesses is shared by the application pipeline, which tracks the
@@ -107,6 +107,6 @@ type AppO11y struct {
 	EBPFEventContext *ebpfcommon.EBPFEventContext
 }
 
-func NewEBPFReverseDNS(ctx context.Context, ebpfCfg *config.EBPFTracer, cfgs ...*rdns.ReverseDNS) *rdns.EBPFLookup {
-	return rdns.NewEBPFLookup(ctx, ebpfCfg, cfgs...)
+func NewEBPFReverseDNS(ctx context.Context, ebpfCfg *config.EBPFTracer) *rdns.EBPFLookup {
+	return rdns.NewEBPFLookup(ctx, ebpfCfg)
 }

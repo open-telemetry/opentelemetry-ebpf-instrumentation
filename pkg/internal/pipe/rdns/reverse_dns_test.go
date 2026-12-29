@@ -145,7 +145,7 @@ func TestReverseDNS_EBPFSharedByPipelines(t *testing.T) {
 
 	// Given two pipelines using the eBPF reverse DNS in the same OBI run
 	cfg := &ReverseDNS{Type: ReverseDNSEBPF, CacheLen: 255, CacheTTL: time.Minute}
-	ebpfLookup := NewEBPFLookup(t.Context(), nil, cfg)
+	ebpfLookup := NewEBPFLookup(t.Context(), nil)
 	in1, out1 := startReverseDNS(t.Context(), t, cfg, ebpfLookup)
 	in2, out2 := startReverseDNS(t.Context(), t, cfg, ebpfLookup)
 
@@ -172,7 +172,7 @@ func TestReverseDNS_EBPFAndLocalPipelines(t *testing.T) {
 	// Given a pipeline using the eBPF reverse DNS and another using the local lookup
 	ebpfCfg := &ReverseDNS{Type: ReverseDNSEBPF, CacheLen: 255, CacheTTL: time.Minute}
 	localCfg := &ReverseDNS{Type: ReverseDNSLocalLookup, CacheLen: 255, CacheTTL: time.Minute}
-	ebpfLookup := NewEBPFLookup(t.Context(), nil, ebpfCfg, localCfg)
+	ebpfLookup := NewEBPFLookup(t.Context(), nil)
 	ebpfIn, ebpfOut := startReverseDNS(t.Context(), t, ebpfCfg, ebpfLookup)
 	localIn, localOut := startReverseDNS(t.Context(), t, localCfg, ebpfLookup)
 
@@ -190,13 +190,66 @@ func TestReverseDNS_EBPFAndLocalPipelines(t *testing.T) {
 	assert.Equal(t, "local", decorated[0].SrcName)
 }
 
+func TestReverseDNS_EBPFNamesAsTheOtherEndpointResolvedThem(t *testing.T) {
+	var (
+		podA   = pipe.IPAddr{10: 0xff, 11: 0xff, 12: 10, 15: 1}
+		podB   = pipe.IPAddr{10: 0xff, 11: 0xff, 12: 10, 15: 2}
+		podC   = pipe.IPAddr{10: 0xff, 11: 0xff, 12: 10, 15: 3}
+		node   = pipe.IPAddr{10: 0xff, 11: 0xff, 12: 10, 14: 1, 15: 1}
+		shared = pipe.IPAddr{10: 0xff, 11: 0xff, 12: 192, 14: 2, 15: 10}
+	)
+	start := startDNSPacketInspector
+	t.Cleanup(func() { startDNSPacketInspector = start })
+	startDNSPacketInspector = func(ctx context.Context, answers *store.Answers, _ *config.EBPFTracer) (<-chan struct{}, error) {
+		answers.Store(42, podA, "cgroup.example.com", []store.IP{shared})
+		answers.Store(0, podA, "a.example.com", []store.IP{shared})
+		answers.Store(0, podB, "b.example.com", []store.IP{shared})
+		return ctx.Done(), nil
+	}
+
+	// Given clients that resolved different names to the same address
+	cfg := &ReverseDNS{Type: ReverseDNSEBPF}
+	in, out := startReverseDNS(t.Context(), t, cfg, NewEBPFLookup(t.Context(), nil))
+
+	record := func(src, dst pipe.IPAddr, cgroupID uint64) *testRecord {
+		r := &testRecord{}
+		r.SrcAddr, r.DstAddr, r.SrcCgroupID = src, dst, cgroupID
+		return r
+	}
+	// flows that the node translated with SNAT, as captured at its interface
+	translated := record(node, shared, 0)
+	translated.SrcRealAddr, translated.DstRealAddr = podA, shared
+	translatedReply := record(shared, node, 0)
+	translatedReply.SrcRealAddr, translatedReply.DstRealAddr = shared, podB
+	in.Send([]*testRecord{
+		record(podA, shared, 42),
+		record(podA, shared, 7),
+		record(podB, shared, 0),
+		record(podC, shared, 0),
+		record(shared, podB, 0),
+		translated,
+		translatedReply,
+	})
+
+	// THEN each endpoint is named as the other endpoint resolved it
+	decorated := testutil.ReadChannel(t, out, timeout)
+	require.Len(t, decorated, 7)
+	assert.Equal(t, "cgroup.example.com", decorated[0].DstName, "the cgroup's own answer comes first")
+	assert.Equal(t, "a.example.com", decorated[1].DstName, "a cgroup without answers uses its address")
+	assert.Equal(t, "b.example.com", decorated[2].DstName)
+	assert.Empty(t, decorated[3].DstName, "a client that resolved nothing gets no name")
+	assert.Equal(t, "b.example.com", decorated[4].SrcName)
+	assert.Equal(t, "a.example.com", decorated[5].DstName, "the client before SNAT")
+	assert.Equal(t, "b.example.com", decorated[6].SrcName, "the client before SNAT")
+}
+
 func TestReverseDNS_EBPFRunsWithTheOBIRun(t *testing.T) {
 	started := fakeDNSPacketInspector(t)
 	cfg := &ReverseDNS{Type: ReverseDNSEBPF, CacheLen: 255, CacheTTL: time.Minute}
 
 	// Given the eBPF reverse DNS of an OBI run, used by a pipeline
 	runCtx, stopRun := context.WithCancel(t.Context())
-	ebpfLookup := NewEBPFLookup(runCtx, nil, cfg)
+	ebpfLookup := NewEBPFLookup(runCtx, nil)
 	pipelineCtx, stopPipeline := context.WithCancel(runCtx)
 	startReverseDNS(pipelineCtx, t, cfg, ebpfLookup)
 	require.Len(t, *started, 1)
@@ -218,7 +271,7 @@ func TestEBPFLookup_CloseWaitsForDetach(t *testing.T) {
 	cfg := &ReverseDNS{Type: ReverseDNSEBPF, CacheLen: 255, CacheTTL: time.Minute}
 
 	// Given an OBI run whose graph fails to build after the reverse DNS node
-	ebpfLookup := NewEBPFLookup(t.Context(), nil, cfg)
+	ebpfLookup := NewEBPFLookup(t.Context(), nil)
 	in := msg.NewQueue[[]*testRecord](msg.ChannelBufferLen(10))
 	out := msg.NewQueue[[]*testRecord](msg.ChannelBufferLen(10))
 	swi := &swarm.Instancer{}
@@ -235,20 +288,20 @@ func TestEBPFLookup_CloseWaitsForDetach(t *testing.T) {
 	assert.False(t, attached.Load())
 
 	// AND the next run, with its own context info, can attach it again
-	_, err = instantiateReverseDNS(t, cfg, NewEBPFLookup(t.Context(), nil, cfg))
+	_, err = instantiateReverseDNS(t, cfg, NewEBPFLookup(t.Context(), nil))
 	require.NoError(t, err)
 }
 
 func TestEBPFLookup_CloseTimeout(t *testing.T) {
 	start := startDNSPacketInspector
 	t.Cleanup(func() { startDNSPacketInspector = start })
-	startDNSPacketInspector = func(_ context.Context, _ *store.InMemory, _ *config.EBPFTracer) (<-chan struct{}, error) {
+	startDNSPacketInspector = func(_ context.Context, _ *store.Answers, _ *config.EBPFTracer) (<-chan struct{}, error) {
 		return make(chan struct{}), nil
 	}
 	cfg := &ReverseDNS{Type: ReverseDNSEBPF, CacheLen: 255, CacheTTL: time.Minute}
 
 	// Given an inspector that never detaches
-	ebpfLookup := NewEBPFLookup(t.Context(), nil, cfg)
+	ebpfLookup := NewEBPFLookup(t.Context(), nil)
 	_, err := instantiateReverseDNS(t, cfg, ebpfLookup)
 	require.NoError(t, err)
 
@@ -263,35 +316,25 @@ func TestEBPFLookup_CloseTimeout(t *testing.T) {
 
 func TestEBPFLookup_CloseNotStarted(t *testing.T) {
 	started := fakeDNSPacketInspector(t)
-	cfg := &ReverseDNS{Type: ReverseDNSEBPF, CacheLen: 255, CacheTTL: time.Minute}
 
 	// Given an eBPF reverse DNS that no pipeline has used
-	ebpfLookup := NewEBPFLookup(t.Context(), nil, cfg)
+	ebpfLookup := NewEBPFLookup(t.Context(), nil)
 
 	// THEN Close returns without starting it
 	ebpfLookup.Close(timeout)
 	assert.Empty(t, *started)
 }
 
-func TestNewEBPFLookup_LargestCacheLen(t *testing.T) {
-	ebpfLookup := NewEBPFLookup(t.Context(), nil,
-		&ReverseDNS{Type: ReverseDNSEBPF, CacheLen: 100},
-		&ReverseDNS{Type: ReverseDNSEBPF, CacheLen: 300},
-		&ReverseDNS{Type: ReverseDNSLocalLookup, CacheLen: 999},
-	)
-	assert.Equal(t, 300, ebpfLookup.cacheLen)
-}
-
 func TestReverseDNS_EBPFStartError(t *testing.T) {
 	start := startDNSPacketInspector
 	t.Cleanup(func() { startDNSPacketInspector = start })
 	starts := 0
-	startDNSPacketInspector = func(_ context.Context, _ *store.InMemory, _ *config.EBPFTracer) (<-chan struct{}, error) {
+	startDNSPacketInspector = func(_ context.Context, _ *store.Answers, _ *config.EBPFTracer) (<-chan struct{}, error) {
 		starts++
 		return nil, errors.New("no interfaces found")
 	}
 	cfg := &ReverseDNS{Type: ReverseDNSEBPF, CacheLen: 255, CacheTTL: time.Minute}
-	ebpfLookup := NewEBPFLookup(t.Context(), nil, cfg)
+	ebpfLookup := NewEBPFLookup(t.Context(), nil)
 
 	// THEN both pipelines get the error of the only start attempt
 	for range 2 {
@@ -299,14 +342,6 @@ func TestReverseDNS_EBPFStartError(t *testing.T) {
 		require.ErrorContains(t, err, "starting eBPF-based reverse DNS: no interfaces found")
 	}
 	assert.Equal(t, 1, starts)
-}
-
-func TestReverseDNS_EBPFCacheError(t *testing.T) {
-	fakeDNSPacketInspector(t)
-	cfg := &ReverseDNS{Type: ReverseDNSEBPF, CacheLen: 0, CacheTTL: time.Minute}
-
-	_, err := instantiateReverseDNS(t, cfg, NewEBPFLookup(t.Context(), nil, cfg))
-	require.ErrorContains(t, err, "initializing eBPF-based reverse DNS cache")
 }
 
 func TestReverseDNS_EBPFWithoutLookup(t *testing.T) {
@@ -329,7 +364,7 @@ func lateDetachDNSPacketInspector(t *testing.T) *atomic.Bool {
 	t.Cleanup(func() { startDNSPacketInspector = start })
 
 	attached := &atomic.Bool{}
-	startDNSPacketInspector = func(ctx context.Context, _ *store.InMemory, _ *config.EBPFTracer) (<-chan struct{}, error) {
+	startDNSPacketInspector = func(ctx context.Context, _ *store.Answers, _ *config.EBPFTracer) (<-chan struct{}, error) {
 		if !attached.CompareAndSwap(false, true) {
 			return nil, errors.New("no interfaces found")
 		}
@@ -351,10 +386,10 @@ func fakeDNSPacketInspector(t *testing.T) *[]context.Context {
 	t.Cleanup(func() { startDNSPacketInspector = start })
 
 	var started []context.Context
-	startDNSPacketInspector = func(ctx context.Context, dnsCache *store.InMemory, _ *config.EBPFTracer) (<-chan struct{}, error) {
+	startDNSPacketInspector = func(ctx context.Context, answers *store.Answers, _ *config.EBPFTracer) (<-chan struct{}, error) {
 		started = append(started, ctx)
-		dnsCache.StorePair("140.82.121.4", "ebpf.github.com")
-		dnsCache.StorePair("127.0.0.1", "ebpf.localdomain")
+		answers.Store(0, dstIP, "ebpf.github.com", []store.IP{srcIP})
+		answers.Store(0, srcIP, "ebpf.localdomain", []store.IP{dstIP})
 		return ctx.Done(), nil
 	}
 	return &started

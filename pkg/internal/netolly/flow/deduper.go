@@ -41,8 +41,16 @@ type Deduper struct {
 	Type               string
 	FCTTL              time.Duration
 	CacheActiveTimeout time.Duration
-	// FollowNAT rewrites translated flows to their real ends before comparing them
+	// FollowNAT rewrites translated flows to the real ends that the NAT stage recorded, before comparing them
 	FollowNAT bool
+}
+
+// ExpireTime is how long the deduper remembers a flow without records.
+func (d Deduper) ExpireTime() time.Duration {
+	if d.FCTTL > 0 {
+		return d.FCTTL
+	}
+	return 2 * d.CacheActiveTimeout
 }
 
 func (d Deduper) Enabled() bool {
@@ -75,10 +83,7 @@ type entry struct {
 // (no activity for it during the expiration time)
 // After passing by the deduper, the ebpf.Record instances loose their IfIndex and Direction fields.
 func DeduperProvider(dd *Deduper, input, output *msg.Queue[[]*ebpf.Record]) swarm.InstanceFunc {
-	deduperExpireTime := dd.FCTTL
-	if deduperExpireTime <= 0 {
-		deduperExpireTime = 2 * dd.CacheActiveTimeout
-	}
+	deduperExpireTime := dd.ExpireTime()
 	return func(_ context.Context) (swarm.RunFunc, error) {
 		if !dd.Enabled() {
 			// This node is not going to be instantiated. Bypassing it
@@ -89,24 +94,16 @@ func DeduperProvider(dd *Deduper, input, output *msg.Queue[[]*ebpf.Record]) swar
 			entries: list.New(),
 			ifaces:  map[ebpf.NetFlowId]*list.Element{},
 		}
-		var nat *natFollower
-		if dd.FollowNAT {
-			// as long as the cache remembers a flow, so its late records still match after conntrack drops it
-			nat = newNATFollower(conntrackLister, deduperExpireTime, dd.CacheActiveTimeout)
-		}
 		in := input.Subscribe(msg.SubscriberName("flow.Deduper"))
 		return func(_ context.Context) {
 			defer output.Close()
 			for records := range in {
 				cache.removeExpired()
-				if nat != nil && len(records) > 0 {
-					nat.refresh()
-				}
 				fwd := make([]*ebpf.Record, 0, len(records))
 				for _, record := range records {
 					source := record.FlowID()
-					if nat != nil {
-						nat.normalize(record)
+					if dd.FollowNAT {
+						followNAT(record)
 					}
 					if cache.isDupe(record.FlowID(), source) {
 						continue
