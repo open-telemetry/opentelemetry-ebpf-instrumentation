@@ -17,6 +17,8 @@ import (
 	"go.opentelemetry.io/obi/pkg/config"
 	"go.opentelemetry.io/obi/pkg/export"
 	"go.opentelemetry.io/obi/pkg/export/attributes"
+	attr "go.opentelemetry.io/obi/pkg/export/attributes/names"
+	"go.opentelemetry.io/obi/pkg/filter"
 	"go.opentelemetry.io/obi/pkg/internal/ebpf/logger"
 	"go.opentelemetry.io/obi/pkg/internal/ebpf/tracefs"
 	"go.opentelemetry.io/obi/pkg/internal/statsolly/ebpf"
@@ -112,7 +114,7 @@ func StatsAgent(ctxInfo *global.ContextInfo, cfg *obi.Config) (*Stats, error) {
 		UseV2Selection:          cfg.Attributes.UseV2Selection,
 		ExtraGroupAttributesCfg: cfg.Attributes.ExtraGroupAttributes,
 	}
-	statsFetcher, err = newFetcher(&cfg.EBPF, &cfg.Metrics.Features, selectorCfg)
+	statsFetcher, err = newFetcher(&cfg.EBPF, &cfg.Metrics.Features, selectorCfg, filtersByRole(cfg.Filters.Stats))
 	if err != nil {
 		return nil, err
 	}
@@ -120,8 +122,19 @@ func StatsAgent(ctxInfo *global.ContextInfo, cfg *obi.Config) (*Stats, error) {
 	return statsAgent(ctxInfo, cfg, statsFetcher, agentIP)
 }
 
-func newFetcher(cfg *config.EBPFTracer, features *export.Features, selectorCfg *attributes.SelectorConfig) (ebpFetcher, error) {
-	return ebpf.NewStatsFetcher(cfg, features, selectorCfg)
+func newFetcher(cfg *config.EBPFTracer, features *export.Features, selectorCfg *attributes.SelectorConfig, roleFiltered bool) (ebpFetcher, error) {
+	return ebpf.NewStatsFetcher(cfg, features, selectorCfg, roleFiltered)
+}
+
+// The attribute filter reads the role like the exporters do, so filtering on it needs the role
+// probes even when no metric selects it. Keys are compared like the filter compares them.
+func filtersByRole(filters filter.AttributeFamilyConfig) bool {
+	for name := range filters {
+		if attr.Name(name).Prom() == attr.NetworkTCPHandshakeRole.Prom() {
+			return true
+		}
+	}
+	return false
 }
 
 // statsAgent is a private constructor with injectable dependencies, usable for tests

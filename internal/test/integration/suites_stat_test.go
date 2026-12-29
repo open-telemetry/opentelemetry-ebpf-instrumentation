@@ -68,3 +68,15 @@ func TestStat_GoStatMetricsV2(t *testing.T) {
 	runWeaverValidation(t)
 	require.NoError(t, compose.Close())
 }
+
+// TestStat_GoStatMetricsRoleFilter filters on network.tcp.handshake.role without selecting it,
+// so OBI must read the role for the attribute filter alone.
+func TestStat_GoStatMetricsRoleFilter(t *testing.T) {
+	compose, err := docker.ComposeSuite("docker-compose-go-stat-metrics.yml", path.Join(pathOutput, "test-suite-go-stat-metrics-role-filter.log"))
+	require.NoError(t, err)
+	compose.Env = append(compose.Env, `TEST_SERVICE_PORTS=8381:8080`, `OTEL_EBPF_CONFIG_SUFFIX=-go-stat-metrics-role-filter`, `PROM_CONFIG_SUFFIX=-promscrape-otel`)
+	require.NoError(t, compose.Up())
+	t.Run("Go Stat Metrics role filter tests", testStatMetricsRoleFilterGo)
+	runWeaverValidation(t)
+	require.NoError(t, compose.Close())
+}

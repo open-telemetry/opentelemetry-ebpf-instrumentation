@@ -90,26 +90,40 @@ func tlog() *slog.Logger {
 }
 
 // connRoleUsed reports whether sock_role must be filled. A single shared probe writes it for
-// every consumer, so it is needed if any enabled metric that reads it selects the attribute.
+// every consumer, so it is needed if any enabled metric that reads it uses the attribute.
 // The tcp successful connection probe derives the role from oldstate and never reads sock_role.
-func connRoleUsed(features *export.Features, attrSel *attributes.AttrSelector) bool {
-	return (features.StatsTCPRtt() && roleSelected(attrSel, attributes.StatTCPRtt)) ||
-		(features.StatsTCPFailedConnections() && roleSelected(attrSel, attributes.StatTCPFailedConnections)) ||
-		(features.StatsTCPIo() && roleSelected(attrSel, attributes.StatTCPIo)) ||
-		tcpRetransmitRoleUsed(features, attrSel)
+func connRoleUsed(features *export.Features, attrSel *attributes.AttrSelector, roleFiltered bool) bool {
+	return roleFlags(features, attrSel, roleFiltered) != 0
 }
 
-// tcpRetransmitRoleUsed must match the export side: when false, the retransmit probe skips
-// the role lookup and no exporter reads the role.
-func tcpRetransmitRoleUsed(features *export.Features, attrSel *attributes.AttrSelector) bool {
-	return features.StatsTCPRetransmits() && roleSelected(attrSel, attributes.StatTCPRetransmits)
+// roleFlags must match the readers of the role: when a metric's bit is clear, its probe
+// skips the sock_role lookup, so neither an exporter nor the attribute filter may read the role.
+// The filter applies to every stat metric, so filtering on the role enables all of them.
+// Each metric sets bit 1 << StatType, like stats_role_flags in bpf/statsolly/maps/sock_role.h.
+func roleFlags(features *export.Features, attrSel *attributes.AttrSelector, roleFiltered bool) uint8 {
+	var flags uint8
+	for _, m := range []struct {
+		enabled  bool
+		metric   attributes.Name
+		statType StatType
+	}{
+		{features.StatsTCPRtt(), attributes.StatTCPRtt, StatTypeTCPRtt},
+		{features.StatsTCPFailedConnections(), attributes.StatTCPFailedConnections, StatTypeTCPFailedConnection},
+		{features.StatsTCPIo(), attributes.StatTCPIo, StatTypeTCPIo},
+		{features.StatsTCPRetransmits(), attributes.StatTCPRetransmits, StatTypeTCPRetransmit},
+	} {
+		if m.enabled && (roleFiltered || roleSelected(attrSel, m.metric)) {
+			flags |= 1 << m.statType
+		}
+	}
+	return flags
 }
 
 func roleSelected(attrSel *attributes.AttrSelector, metric attributes.Name) bool {
 	return slices.Contains(attrSel.For(metric), attr.NetworkTCPHandshakeRole)
 }
 
-func NewStatsFetcher(cfg *config.EBPFTracer, features *export.Features, selectorCfg *attributes.SelectorConfig) (*StatsFetcher, error) {
+func NewStatsFetcher(cfg *config.EBPFTracer, features *export.Features, selectorCfg *attributes.SelectorConfig, roleFiltered bool) (*StatsFetcher, error) {
 	tlog := tlog()
 	if err := rlimit.RemoveMemlock(); err != nil {
 		tlog.Warn("can't remove mem lock. The agent could not be able to start eBPF programs",
@@ -128,7 +142,7 @@ func NewStatsFetcher(cfg *config.EBPFTracer, features *export.Features, selector
 	if err != nil {
 		return nil, fmt.Errorf("creating attr selector: %w", err)
 	}
-	roleUsed := connRoleUsed(features, attrSel)
+	roleUsed := connRoleUsed(features, attrSel, roleFiltered)
 
 	var toDisable []string
 	if !features.StatsTCPFailedConnections() {
@@ -158,11 +172,14 @@ func NewStatsFetcher(cfg *config.EBPFTracer, features *export.Features, selector
 	}
 
 	ebpfconvenience.SetupMapSizes(spec, cfg.MapsConfig.GlobalScaleFactor)
+	if !roleUsed {
+		spec.Maps["sock_role"].MaxEntries = ebpfconvenience.MinMapEntries
+	}
 
 	constants := map[string]any{
-		"g_bpf_debug":                       cfg.BpfDebug,
-		"stats_wakeup_data_bytes":           uint32(cfg.StatsWakeupDataBytes),
-		"stats_tcp_retransmit_role_enabled": tcpRetransmitRoleUsed(features, attrSel),
+		"g_bpf_debug":             cfg.BpfDebug,
+		"stats_wakeup_data_bytes": uint32(cfg.StatsWakeupDataBytes),
+		"stats_role_flags":        roleFlags(features, attrSel, roleFiltered),
 	}
 	// tcp_io records the socket's pid in OBI's pid namespace, which these constants describe
 	maps.Copy(constants, ebpfcommon.PIDFilterConstants())

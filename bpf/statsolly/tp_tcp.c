@@ -37,8 +37,6 @@
 #define ENETUNREACH 101
 #endif
 
-volatile const bool stats_tcp_retransmit_role_enabled = false;
-
 static __always_inline enum tcp_fail_reason sk_err_to_reason(const int err) {
     switch (err) {
     case ECONNREFUSED:
@@ -110,7 +108,9 @@ int obi_stats_tp_inet_sock_set_state_conn_role(struct trace_event_raw_inet_sock_
             bpf_map_update_elem(&sock_role, &sk, &role, BPF_ANY);
 
             // Fast Open reads data before the socket is established, so its io entry has no role yet
-            tcp_io_accum_t *accum = bpf_map_lookup_elem(&tcp_io_accum, &sk);
+            tcp_io_accum_t *accum = stats_role_enabled(k_stat_type_tcp_io)
+                                        ? bpf_map_lookup_elem(&tcp_io_accum, &sk)
+                                        : NULL;
             if (accum) {
                 accum->role = role;
             }
@@ -126,6 +126,18 @@ int obi_stats_tp_tcp_destroy_sock(struct trace_event_raw_tcp_event_sk *args) {
     struct sock *const sk = (struct sock *)args->skaddr;
     bpf_map_delete_elem(&sock_role, &sk);
     return 0;
+}
+
+// the state decides the role during the handshake without a lookup; it is kept also when the
+// metric does not use the role, because exporters outside OBI read it from the Stat
+static __always_inline enum tcp_handshake_role
+socket_handshake_role(struct sock *sk, const int state, const enum stat_type type) {
+    const enum tcp_handshake_role state_role = handshake_role(state, k_role_unknown);
+    if (state_role != k_role_unknown) {
+        return state_role;
+    }
+
+    return stored_handshake_role(sk, type);
 }
 
 SEC("tracepoint/sock/inet_sock_set_state")
@@ -173,8 +185,7 @@ int obi_stats_tp_inet_sock_set_state_tcp_failed_connection(
     se->reason = reason;
     se->conn = conn;
 
-    const u8 *role_ptr = bpf_map_lookup_elem(&sock_role, &sk);
-    se->role = handshake_role(args->oldstate, role_ptr ? *role_ptr : k_role_unknown);
+    se->role = socket_handshake_role(sk, args->oldstate, k_stat_type_tcp_failed_connection);
 
     bpf_ringbuf_submit(se, stats_events_flags());
 
@@ -219,19 +230,9 @@ int obi_stats_tp_inet_sock_set_state_tcp_successful_connection(
 }
 
 static __always_inline enum tcp_handshake_role tcp_retransmit_role(struct sock *sk) {
-    if (!stats_tcp_retransmit_role_enabled) {
-        return k_role_unknown;
-    }
-
     // a SYN resend runs before the handshake stores the role
     const u8 state = BPF_CORE_READ(sk, __sk_common.skc_state);
-    const enum tcp_handshake_role state_role = handshake_role(state, k_role_unknown);
-    if (state_role != k_role_unknown) {
-        return state_role;
-    }
-
-    const u8 *role_ptr = bpf_map_lookup_elem(&sock_role, &sk);
-    return role_ptr ? *role_ptr : k_role_unknown;
+    return socket_handshake_role(sk, state, k_stat_type_tcp_retransmit);
 }
 
 SEC("raw_tracepoint/tcp_retransmit_skb")

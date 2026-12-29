@@ -355,32 +355,58 @@ func TestConnRoleUsed(t *testing.T) {
 			if err != nil {
 				t.Fatalf("creating attr selector: %v", err)
 			}
-			if got := connRoleUsed(&tc.features, attrSel); got != tc.want {
+			if got := connRoleUsed(&tc.features, attrSel, false); got != tc.want {
 				t.Errorf("connRoleUsed: got %v, want %v", got, tc.want)
 			}
 		})
 	}
 }
 
-func TestTCPRetransmitRoleUsed(t *testing.T) {
+func TestRoleFlags(t *testing.T) {
+	const (
+		rtt               = StatTypeTCPRtt
+		failedConnections = StatTypeTCPFailedConnection
+		io                = StatTypeTCPIo
+		retransmits       = StatTypeTCPRetransmit
+	)
+	// stats_role_flags is a u8: a stat type of 8 or more would silently lose its bit
+	const maskBits = 8
+	onlyEnabled := func(types ...StatType) uint8 {
+		var want uint8
+		for _, st := range types {
+			if st >= maskBits {
+				t.Fatalf("stat type %d does not fit in stats_role_flags", st)
+			}
+			want |= 1 << st
+		}
+		return want
+	}
+
 	for _, tc := range []struct {
 		name     string
 		features export.Features
 		sel      attributes.Selection
-		want     bool
+		filtered bool
+		want     uint8
 	}{
-		{name: "default selection", features: export.FeatureStatsTCPRetransmits, sel: attributes.Selection{}, want: false},
-		{name: "retransmits", features: export.FeatureStatsTCPRetransmits, sel: selectRole(attributes.StatTCPRetransmits), want: true},
-		{name: "retransmits selected, retransmits disabled", features: export.FeatureStatsTCPRtt, sel: selectRole(attributes.StatTCPRetransmits), want: false},
-		{name: "rtt selected only", features: export.FeatureStatsTCPRtt | export.FeatureStatsTCPRetransmits, sel: selectRole(attributes.StatTCPRtt), want: false},
+		{name: "default selection", features: export.FeatureStats, sel: attributes.Selection{}, want: onlyEnabled()},
+		{name: "filtered, default selection", features: export.FeatureStats, sel: attributes.Selection{}, filtered: true, want: onlyEnabled(rtt, failedConnections, io, retransmits)},
+		{name: "filtered, only rtt enabled", features: export.FeatureStatsTCPRtt, sel: attributes.Selection{}, filtered: true, want: onlyEnabled(rtt)},
+		{name: "rtt", features: export.FeatureStats, sel: selectRole(attributes.StatTCPRtt), want: onlyEnabled(rtt)},
+		{name: "failed connections", features: export.FeatureStats, sel: selectRole(attributes.StatTCPFailedConnections), want: onlyEnabled(failedConnections)},
+		{name: "io", features: export.FeatureStats, sel: selectRole(attributes.StatTCPIo), want: onlyEnabled(io)},
+		{name: "retransmits", features: export.FeatureStats, sel: selectRole(attributes.StatTCPRetransmits), want: onlyEnabled(retransmits)},
+		{name: "rtt and io", features: export.FeatureStats, sel: selectRole(attributes.StatTCPRtt, attributes.StatTCPIo), want: onlyEnabled(rtt, io)},
+		{name: "retransmits selected, retransmits disabled", features: export.FeatureStatsTCPRtt, sel: selectRole(attributes.StatTCPRetransmits), want: onlyEnabled()},
+		{name: "successful connections only", features: export.FeatureStats, sel: selectRole(attributes.StatTCPSuccessfulConnections), want: onlyEnabled()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			attrSel, err := attributes.NewAttrSelector(attributes.UndefinedGroup, &attributes.SelectorConfig{SelectionCfg: tc.sel})
 			if err != nil {
 				t.Fatalf("creating attr selector: %v", err)
 			}
-			if got := tcpRetransmitRoleUsed(&tc.features, attrSel); got != tc.want {
-				t.Errorf("tcpRetransmitRoleUsed: got %v, want %v", got, tc.want)
+			if got := roleFlags(&tc.features, attrSel, tc.filtered); got != tc.want {
+				t.Errorf("roleFlags: got %#b, want %#b", got, tc.want)
 			}
 		})
 	}
