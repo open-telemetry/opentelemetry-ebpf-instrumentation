@@ -5,6 +5,7 @@ package kube // import "go.opentelemetry.io/obi/pkg/kube"
 
 import (
 	"bytes"
+	"context"
 	"iter"
 	"log/slog"
 	gomaps "maps"
@@ -506,12 +507,14 @@ func (s *Store) ServiceNameNamespaceForIP(ip string) (string, string, string) {
 	s.access.RLock()
 	if serviceInfo, ok := s.otelServiceInfoByIP[ip]; ok {
 		s.access.RUnlock()
-		s.log.Debug("service by IP cache hit",
-			"ip", ip,
-			"service_name", serviceInfo.Name,
-			"service_namespace", serviceInfo.Namespace,
-			"k8s_namespace", serviceInfo.K8SNamespace,
-		)
+		if s.log.Enabled(context.TODO(), slog.LevelDebug) {
+			s.log.Debug("service by IP cache hit",
+				"ip", ip,
+				"service_name", serviceInfo.Name,
+				"service_namespace", serviceInfo.Namespace,
+				"k8s_namespace", serviceInfo.K8SNamespace,
+			)
+		}
 		return serviceInfo.Name, serviceInfo.Namespace, serviceInfo.K8SNamespace
 	}
 	s.access.RUnlock()
@@ -592,14 +595,16 @@ func (s *Store) serviceNameNamespaceOwnerID(om *informer.ObjectMeta, containerNa
 		serviceNamespace = nsFromMeta
 	}
 
-	s.log.Debug("resolved service name/namespace",
-		"kind", om.Kind,
-		"name", om.Name,
-		"namespace", om.Namespace,
-		"container", containerName,
-		"service_name", serviceName,
-		"service_namespace", serviceNamespace,
-	)
+	if s.log.Enabled(context.TODO(), slog.LevelDebug) {
+		s.log.Debug("resolved service name/namespace",
+			"kind", om.Kind,
+			"name", om.Name,
+			"namespace", om.Namespace,
+			"container", containerName,
+			"service_name", serviceName,
+			"service_namespace", serviceNamespace,
+		)
+	}
 
 	return serviceName, serviceNamespace
 }

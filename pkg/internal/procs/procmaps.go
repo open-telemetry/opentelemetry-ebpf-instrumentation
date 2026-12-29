@@ -4,6 +4,8 @@
 package procs // import "go.opentelemetry.io/obi/pkg/internal/procs"
 
 import (
+	"bufio"
+	"bytes"
 	"debug/elf"
 	"errors"
 	"fmt"
@@ -23,6 +25,25 @@ func FindLibMaps(pid app.PID) ([]*procfs.ProcMap, error) {
 	}
 
 	return proc.ProcMaps()
+}
+
+// MapsContain reports whether any line of /proc/<pid>/maps contains text, without parsing the mappings.
+func MapsContain(pid app.PID, text string) (bool, error) {
+	file, err := os.Open(fmt.Sprintf("/proc/%d/maps", pid))
+	if err != nil {
+		return false, err
+	}
+	defer file.Close()
+
+	target := []byte(text)
+	lines := bufio.NewScanner(file)
+	for lines.Scan() {
+		if bytes.Contains(lines.Bytes(), target) {
+			return true, nil
+		}
+	}
+
+	return false, lines.Err()
 }
 
 func LibPath(name string, maps []*procfs.ProcMap) *procfs.ProcMap {
