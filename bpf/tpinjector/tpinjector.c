@@ -124,10 +124,13 @@ char __license[] SEC("license") = "Dual MIT/GPL";
 // =============================================================================
 
 // Flags to control what tpinjector should inject
-enum {
+enum inject_flag : u32 {
     k_inject_http_headers = 1 << 0, // Bit 0: inject HTTP headers
     k_inject_tcp_options = 1 << 1,  // Bit 1: inject TCP options
 };
+
+// Force emitting the enum into the ELF so bpf2go generates its Go constants
+const enum inject_flag *unused_1 __attribute__((unused));
 
 volatile const u32 inject_flags =
     k_inject_http_headers | k_inject_tcp_options; // default: both enabled

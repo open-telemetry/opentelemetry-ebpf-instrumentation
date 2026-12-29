@@ -46,7 +46,7 @@ const (
 var scopedEnrollment = map[string]any{
 	"enroll_instrumented_only": true,
 	"filter_pids":              int32(1),
-	"inject_flags":             uint32(1),
+	"inject_flags":             uint32(BpfInjectFlagK_injectHttpHeaders),
 }
 
 // loads every tpinjector program with private, unpinned maps
