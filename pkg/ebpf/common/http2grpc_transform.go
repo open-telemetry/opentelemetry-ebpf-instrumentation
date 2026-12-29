@@ -95,12 +95,19 @@ type h2RequestMeta struct {
 	authority string
 }
 
+// A frame longer than the captured bytes can never be read in full, and
+// Framer.ReadFrame allocates the declared frame length before reading it.
+func capturedFrameSizeLimit(capturedLen int) uint32 {
+	return uint32(max(capturedLen-frameHeaderLen, 0))
+}
+
 func byteFramer(data []uint8) *http2.Framer {
 	fr := http2.NewFramer(
 		// we never write. We can save some resources
 		io.Discard,
 		bytes.NewReader(data),
 	)
+	fr.SetMaxReadFrameSize(capturedFrameSizeLimit(len(data)))
 
 	return fr
 }
@@ -597,7 +604,7 @@ func http2EventToSpan(parseContext *EBPFParseContext, pending *pendingH2Event) (
 			// too large. In this case the frame will be with size bigger than our buffer.
 			// We don't care about what's all in this request, we want to see if we can
 			// find the method and path, so we attempt to adjust the frame size and re-read.
-			if strings.Contains(err.Error(), "unexpected EOF") && bLen > frameHeaderLen {
+			if (errors.Is(err, http2.ErrFrameTooLarge) || strings.Contains(err.Error(), "unexpected EOF")) && bLen > frameHeaderLen {
 				truncated := truncateCapturedFrame(event.Data[:bLen])
 				if len(truncated) == bLen && !bytes.Equal(truncated, event.Data[:bLen]) {
 					framer = byteFramer(truncated)
@@ -1031,6 +1038,7 @@ func isHTTP2(data *largebuf.LargeBuffer, eventLen int) bool {
 	dataReader := data.NewReader()
 
 	framer := http2.NewFramer(io.Discard, &dataReader)
+	framer.SetMaxReadFrameSize(capturedFrameSizeLimit(dataReader.Remaining()))
 
 	for {
 		f, err := framer.ReadFrame()

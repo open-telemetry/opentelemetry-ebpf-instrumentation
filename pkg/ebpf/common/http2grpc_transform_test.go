@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"fmt"
 	"math"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -908,9 +909,9 @@ func TestValidPathRequiresAbsolutePath(t *testing.T) {
 	}
 }
 
-func makeHeadersFrame(t *testing.T, block []byte) []byte {
-	t.Helper()
-	require.Less(t, len(block), 1<<24)
+func makeHeadersFrame(tb testing.TB, block []byte) []byte {
+	tb.Helper()
+	require.Less(tb, len(block), 1<<24)
 	frame := []byte{
 		byte(len(block) >> 16), byte(len(block) >> 8), byte(len(block)),
 		0x1, // HEADERS
@@ -963,13 +964,13 @@ type h2ConnEncoder struct {
 	enc *hpack.Encoder
 }
 
-func (c *h2ConnEncoder) frame(t *testing.T, fields []hpack.HeaderField) []byte {
-	t.Helper()
+func (c *h2ConnEncoder) frame(tb testing.TB, fields []hpack.HeaderField) []byte {
+	tb.Helper()
 	c.buf.Reset()
 	for _, f := range fields {
-		require.NoError(t, c.enc.WriteField(f))
+		require.NoError(tb, c.enc.WriteField(f))
 	}
-	return makeHeadersFrame(t, c.buf.Bytes())
+	return makeHeadersFrame(tb, c.buf.Bytes())
 }
 
 func h2Event(frame, response []byte, connID uint64, streamID uint32) BPFHTTP2Info {
@@ -1399,4 +1400,102 @@ func mustLRU(t *testing.T, size int) *lru.Cache[uint64, *h2Connection] {
 	cache, err := lru.New[uint64, *h2Connection](size)
 	require.NoError(t, err)
 	return cache
+}
+
+func TestByteFramerRejectsFrameLongerThanCapture(t *testing.T) {
+	garbage := make([]byte, 64)
+	garbage[0], garbage[1], garbage[2] = 0xff, 0xff, 0xff
+	garbage[3] = byte(http2.FrameHeaders)
+
+	_, err := byteFramer(garbage).ReadFrame()
+	require.ErrorIs(t, err, http2.ErrFrameTooLarge)
+}
+
+func TestByteFramerReadsFrameFillingCapture(t *testing.T) {
+	frame := makeHeadersFrame(t, bytes.Repeat([]byte{0x82}, 55))
+
+	f, err := byteFramer(frame).ReadFrame()
+	require.NoError(t, err)
+	require.IsType(t, &http2.HeadersFrame{}, f)
+}
+
+// headersFrameClaiming returns a plausible HEADERS frame header that declares
+// claimedLen payload bytes, padded to capturedLen captured bytes.
+func headersFrameClaiming(claimedLen uint32, capturedLen int) []byte {
+	buf := make([]byte, capturedLen)
+	buf[0], buf[1], buf[2] = byte(claimedLen>>16), byte(claimedLen>>8), byte(claimedLen)
+	buf[3] = byte(http2.FrameHeaders)
+	buf[4] = byte(http2.FlagHeadersEndHeaders)
+	buf[8] = 1 // stream ID
+	return buf
+}
+
+func bytesAllocatedBy(f func()) uint64 {
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	f()
+	runtime.ReadMemStats(&after)
+	return after.TotalAlloc - before.TotalAlloc
+}
+
+func TestIsHTTP2DoesNotAllocateClaimedFrameLength(t *testing.T) {
+	const claimedLen = maxPlausibleHTTP2FrameLen
+	capture := headersFrameClaiming(claimedLen, 256)
+	require.True(t, isLikelyHTTP2(capture, len(capture)))
+
+	allocated := bytesAllocatedBy(func() {
+		isHTTP2(largebuf.NewLargeBufferFrom(capture), len(capture))
+	})
+	require.Less(t, allocated, uint64(claimedLen/2))
+}
+
+func TestExtractHTTP2DoesNotAllocateClaimedFrameLength(t *testing.T) {
+	const claimedLen = maxHTTP2ReadFrameSize
+	capture := headersFrameClaiming(claimedLen, 256)
+
+	allocated := bytesAllocatedBy(func() {
+		extractHTTP2(largebuf.NewLargeBufferFrom(capture))
+	})
+	require.Less(t, allocated, uint64(claimedLen/2))
+}
+
+func BenchmarkHTTP2HeaderEvent(b *testing.B) {
+	const traceparent = "00-06f46c3e09e28ec908c07d784c0bd10c-de2edfcb452449bf-01"
+
+	enc := &h2ConnEncoder{}
+	enc.enc = hpack.NewEncoder(&enc.buf)
+	normal := h2Event(enc.frame(b, requestFields(pathA, traceparent)), nil, 1, 1)
+
+	oversized := append(requestFields(pathA, traceparent), hpack.HeaderField{Name: "x-envoy-peer-metadata", Value: strings.Repeat("m", 1200)})
+	enc.enc = hpack.NewEncoder(&enc.buf)
+	truncated := h2Event(enc.frame(b, oversized), nil, 1, 1)
+
+	const maxFrameLen = 1<<24 - 1 // the frame header length field is 24 bits
+	garbage := h2Event(headersFrameClaiming(maxFrameLen, len(BPFHTTP2Info{}.Data)), nil, 1, 1)
+
+	events := []struct {
+		name  string
+		event BPFHTTP2Info
+	}{
+		{"normal", normal},
+		{"truncated", truncated},
+		{"garbage", garbage},
+	}
+	for _, tt := range events {
+		b.Run(tt.name, func(b *testing.B) {
+			parseContext := NewEBPFParseContext(nil, nil, nil)
+			var connID uint64
+			b.ReportAllocs()
+			for b.Loop() {
+				connID++
+				event := tt.event
+				event.NewConnId = connID
+				event.Flags = EventTypeKHTTP2RequestHeaders
+				event.Len = int32(len(event.Data))
+				_ = readHTTP2HeaderEvent(parseContext, &event)
+				event.Flags = EventTypeKHTTP2
+				_, _, _ = http2FromBuffers(parseContext, &event)
+			}
+		})
+	}
 }

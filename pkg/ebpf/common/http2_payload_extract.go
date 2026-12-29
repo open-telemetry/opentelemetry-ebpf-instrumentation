@@ -127,7 +127,7 @@ func extractHTTP2(buffer *largebuf.LargeBuffer) ([]byte, http.Header, bool) {
 	}
 
 	framer := http2.NewFramer(io.Discard, &reader)
-	framer.SetMaxReadFrameSize(maxHTTP2ReadFrameSize)
+	framer.SetMaxReadFrameSize(min(capturedFrameSizeLimit(reader.Remaining()), maxHTTP2ReadFrameSize))
 
 	header := http.Header{}
 	dec := bhpack.NewDecoder(initialHeaderTableSize, nil)
