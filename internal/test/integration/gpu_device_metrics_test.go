@@ -28,9 +28,12 @@ var gpuDeviceMetricsExpected = []string{
 	"hw_gpu_memory_limit_bytes",
 	"hw_gpu_memory_remapped_rows",
 	"hw_gpu_memory_reserved_bytes",
+	"hw_gpu_memory_retired_pages",
 	"hw_gpu_memory_usage_bytes",
 	"hw_gpu_memory_utilization_ratio",
 	"hw_gpu_speed_hertz",
+	"hw_gpu_uninstrumented_memory_usage_bytes",
+	"hw_gpu_uninstrumented_utilization_ratio",
 	"hw_gpu_utilization_ratio",
 	"hw_gpu_xid_errors_total",
 	"hw_power_watts",
@@ -40,6 +43,10 @@ var gpuDeviceMetricsExpected = []string{
 	"hw_temperature_limit_celsius",
 	"process_gpu_memory_usage_bytes",
 	"process_gpu_utilization_ratio",
+	// The MIG device of the second GPU of the fixture.
+	`hw_gpu_memory_usage_bytes{hw_id="MIG-fixture",hw_parent="GPU-fixture-mig"}`,
+	`hw_gpu_xid_errors_total{hw_id="MIG-fixture",hw_gpu_xid_code="43"}`,
+	`process_gpu_memory_usage_bytes{hw_id="MIG-fixture"}`,
 }
 
 // TestGPUDeviceMetrics reports the GPU device metrics without a GPU. OBI shares

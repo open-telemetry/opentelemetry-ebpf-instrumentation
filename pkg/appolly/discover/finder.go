@@ -181,6 +181,7 @@ func (pf *ProcessFinder) Start(ctx context.Context, opts ...ProcessFinderStartOp
 
 		InputInstrumentables: storedExecutableTypes,
 		EbpfEventContext:     pf.ebpfEventContext,
+		GPUOf:                pf.ctxInfo.GPUProcesses.GPU,
 	}), swarm.WithID("traceAttacher"))
 
 	pipeline, err := swi.Instance(ctx)
@@ -201,7 +202,7 @@ func (pf *ProcessFinder) Done() <-chan error {
 // discovery pipeline
 
 // the common tracer group should get loaded for any tracer group, only once
-func newCommonTracersGroup(cfg *obi.Config, metrics imetrics.Reporter, pidFilter ebpfcommon.ServiceFilter) []ebpf.Tracer {
+func newCommonTracersGroup(cfg *obi.Config, metrics imetrics.Reporter, pidFilter ebpfcommon.ServiceFilter, gpuOf func(hostPID uint32) string) []ebpf.Tracer {
 	var tracers []ebpf.Tracer
 
 	// Add tracers based on configuration
@@ -221,7 +222,7 @@ func newCommonTracersGroup(cfg *obi.Config, metrics imetrics.Reporter, pidFilter
 
 	// Enables GPU tracer
 	if cfg.EBPF.CudaInstrumentationEnabled() {
-		tracers = append(tracers, gpuevent.New(pidFilter, cfg, metrics))
+		tracers = append(tracers, gpuevent.New(pidFilter, cfg, metrics, gpuOf))
 	}
 
 	return tracers

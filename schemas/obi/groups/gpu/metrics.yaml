@@ -293,6 +293,7 @@ metrics:
     attributes:
       - {ref: hw.id, requirement_level: required}
       - {ref: hw.name, requirement_level: recommended}
+      - {ref: hw.parent, requirement_level: recommended}
       - {ref: hw.vendor, requirement_level: recommended}
       - {ref: hw.model, requirement_level: opt_in}
       - {ref: hw.driver_version, requirement_level: opt_in}
@@ -309,6 +310,7 @@ metrics:
     attributes:
       - {ref: hw.id, requirement_level: required}
       - {ref: hw.name, requirement_level: recommended}
+      - {ref: hw.parent, requirement_level: recommended}
       - {ref: hw.vendor, requirement_level: recommended}
       - {ref: hw.model, requirement_level: opt_in}
       - {ref: hw.driver_version, requirement_level: opt_in}
@@ -324,6 +326,7 @@ metrics:
     attributes:
       - {ref: hw.id, requirement_level: required}
       - {ref: hw.name, requirement_level: recommended}
+      - {ref: hw.parent, requirement_level: recommended}
       - {ref: hw.vendor, requirement_level: recommended}
       - {ref: hw.model, requirement_level: opt_in}
       - {ref: hw.driver_version, requirement_level: opt_in}
@@ -340,6 +343,24 @@ metrics:
     attributes:
       - {ref: hw.id, requirement_level: required}
       - {ref: hw.name, requirement_level: recommended}
+      - {ref: hw.parent, requirement_level: recommended}
+      - {ref: hw.vendor, requirement_level: recommended}
+      - {ref: hw.model, requirement_level: opt_in}
+      - {ref: hw.driver_version, requirement_level: opt_in}
+      - {ref: error.type, requirement_level: recommended}
+
+  - name: hw.gpu.memory.retired_pages
+    annotations: *no_gpu_device_metric
+    instrument: gauge
+    unit: "{page}"
+    stability: development
+    requirement_level: recommended
+    brief: >
+      Memory pages that the GPU retired, by the kind of memory error that caused it.
+    attributes:
+      - {ref: hw.id, requirement_level: required}
+      - {ref: hw.name, requirement_level: recommended}
+      - {ref: hw.parent, requirement_level: recommended}
       - {ref: hw.vendor, requirement_level: recommended}
       - {ref: hw.model, requirement_level: opt_in}
       - {ref: hw.driver_version, requirement_level: opt_in}
@@ -356,6 +377,7 @@ metrics:
     attributes:
       - {ref: hw.id, requirement_level: required}
       - {ref: hw.name, requirement_level: recommended}
+      - {ref: hw.parent, requirement_level: recommended}
       - {ref: hw.vendor, requirement_level: recommended}
       - {ref: hw.model, requirement_level: opt_in}
       - {ref: hw.driver_version, requirement_level: opt_in}
@@ -371,10 +393,44 @@ metrics:
     attributes:
       - {ref: hw.id, requirement_level: required}
       - {ref: hw.name, requirement_level: recommended}
+      - {ref: hw.parent, requirement_level: recommended}
       - {ref: hw.vendor, requirement_level: recommended}
       - {ref: hw.model, requirement_level: opt_in}
       - {ref: hw.driver_version, requirement_level: opt_in}
       - {ref: hw.gpu.xid.code, requirement_level: recommended}
+
+  - name: hw.gpu.uninstrumented.utilization
+    annotations: *no_gpu_device_metric
+    instrument: gauge
+    unit: "1"
+    stability: development
+    requirement_level: recommended
+    brief: >
+      Fraction of time the GPU spent on a task of the processes that OBI reports no process metrics for.
+    attributes:
+      - {ref: hw.id, requirement_level: required}
+      - {ref: hw.name, requirement_level: recommended}
+      - {ref: hw.parent, requirement_level: recommended}
+      - {ref: hw.vendor, requirement_level: recommended}
+      - {ref: hw.model, requirement_level: opt_in}
+      - {ref: hw.driver_version, requirement_level: opt_in}
+      - {ref: hw.gpu.task, requirement_level: recommended}
+
+  - name: hw.gpu.uninstrumented.memory.usage
+    annotations: *no_gpu_device_metric
+    instrument: updowncounter
+    unit: "By"
+    stability: development
+    requirement_level: recommended
+    brief: >
+      GPU memory that the processes OBI reports no process metrics for are using.
+    attributes:
+      - {ref: hw.id, requirement_level: required}
+      - {ref: hw.name, requirement_level: recommended}
+      - {ref: hw.parent, requirement_level: recommended}
+      - {ref: hw.vendor, requirement_level: recommended}
+      - {ref: hw.model, requirement_level: opt_in}
+      - {ref: hw.driver_version, requirement_level: opt_in}
 
   - name: process.gpu.memory.usage
     annotations: *no_gpu_device_metric
@@ -387,6 +443,7 @@ metrics:
     attributes:
       - {ref: hw.id, requirement_level: required}
       - {ref: hw.name, requirement_level: recommended}
+      - {ref: hw.parent, requirement_level: recommended}
       - {ref: hw.vendor, requirement_level: recommended}
       - {ref: hw.model, requirement_level: opt_in}
       - {ref: hw.driver_version, requirement_level: opt_in}
@@ -422,6 +479,7 @@ metrics:
     attributes:
       - {ref: hw.id, requirement_level: required}
       - {ref: hw.name, requirement_level: recommended}
+      - {ref: hw.parent, requirement_level: recommended}
       - {ref: hw.vendor, requirement_level: recommended}
       - {ref: hw.model, requirement_level: opt_in}
       - {ref: hw.driver_version, requirement_level: opt_in}

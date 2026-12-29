@@ -81,6 +81,7 @@ func Run(ctx context.Context, ctxInfo *global.ContextInfo, cfg *obi.Config) erro
 		runner := nvml.RunnerConfig{Interval: cfg.GPUDevices.Interval, HostRoot: hostRoot, DriverRoot: cfg.GPUDevices.DriverRoot}
 		monotonic := gpuolly.NewMonotonic()
 		handle := func(s sample.Sample) {
+			ctxInfo.GPUProcesses.UpdateGPUs(&s)
 			snapshot.Store(gpuolly.SourceNVML, monotonic.Apply(gpuolly.Convert(&s, ctxInfo.GPUProcesses.Get)))
 		}
 		nvml.Run(ctx, runner, handle, func() {

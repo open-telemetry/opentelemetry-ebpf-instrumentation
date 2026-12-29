@@ -82,6 +82,9 @@ type traceAttacher struct {
 	// EbpfEventContext allows to set the common PID filter that's used to filter out events we don't need
 	EbpfEventContext *ebpfcommon.EBPFEventContext
 
+	// GPUOf returns the UUID of the only GPU that NVML lists a host PID on, for the CUDA tracer.
+	GPUOf func(hostPID uint32) string
+
 	// Extracts HTTP routes from executables
 	routeHarvester *harvest.RouteHarvester
 
@@ -451,7 +454,7 @@ func (ta *traceAttacher) withCommonTracersGroup(tracers []ebpf.Tracer) []ebpf.Tr
 		return tracers
 	}
 
-	ta.commonTracers = newCommonTracersGroup(ta.Cfg, ta.Metrics, ta.EbpfEventContext.CommonPIDsFilter)
+	ta.commonTracers = newCommonTracersGroup(ta.Cfg, ta.Metrics, ta.EbpfEventContext.CommonPIDsFilter, ta.GPUOf)
 
 	return append(tracers, ta.commonTracers...)
 }

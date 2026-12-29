@@ -32,10 +32,19 @@ const (
 	memoryInfoV2Version = 2
 	structVersionShift  = 24
 
-	// NVML_FI_DEV_MEMORY_TEMP, read through the field values call.
+	// NVML_FI_DEV_MEMORY_TEMP, NVML_FI_DEV_RETIRED_SBE, NVML_FI_DEV_RETIRED_DBE
+	// and NVML_FI_DEV_RETIRED_PENDING, read through the field values call.
 	fieldMemoryTemperature = 82
+	fieldRetiredSingleBit  = 29
+	fieldRetiredDoubleBit  = 30
+	fieldRetiredPending    = 31
 
 	eventTypeXidCriticalError = 0x8
+
+	// NVML_DEVICE_MIG_ENABLE
+	migModeEnabled = 1
+	// The instance ID of an event that NVML cannot attribute to an instance.
+	instanceNotAttributable = 0xFFFFFFFF
 )
 
 // NVML enumeration values used as call arguments, and the nvmlValueType_t values the helper reads.
@@ -98,10 +107,25 @@ type device struct {
 	handle uintptr
 	uuid   string
 	name   string
+
+	// MIG devices can be created and destroyed while the GPU runs, so every
+	// sample lists them again.
+	migMode    bool
+	migDevices []migDevice
 }
 
+// migDevice is a MIG device of a GPU in MIG mode, which NVML treats as a GPU of its own.
+type migDevice struct {
+	handle   uintptr
+	uuid     string
+	name     string
+	instance migInstance
+}
+
+// xidKey holds the UUID of the device rather than its handle, so that the
+// errors of a destroyed MIG device do not move to its GPU.
 type xidKey struct {
-	device uintptr
+	device string
 	code   uint64
 }
 
@@ -269,11 +293,17 @@ func (c *collector) openDevice(index uint32) (device, error) {
 
 func (c *collector) sample() sample.Sample {
 	c.pollUtilization()
+	for i := range c.devices {
+		c.devices[i].migDevices, c.devices[i].migMode = c.migDevices(c.devices[i].handle)
+	}
 	c.countXidErrors()
 
 	out := sample.Sample{DriverVersion: c.driverVersion, DeviceErrors: slices.Clone(c.deviceErrors)}
 	for _, dev := range c.devices {
 		out.Devices = append(out.Devices, c.sampleDevice(dev))
+		for _, mig := range dev.migDevices {
+			out.Devices = append(out.Devices, c.sampleMIGDevice(dev, mig))
+		}
 	}
 
 	clear(c.usage)
@@ -289,6 +319,8 @@ func (c *collector) sample() sample.Sample {
 	return out
 }
 
+// sampleDevice reports a GPU. In MIG mode, its processes are reported on the
+// MIG devices they run on instead.
 func (c *collector) sampleDevice(dev device) sample.Device {
 	lib, h := c.lib, dev.handle
 	out := sample.Device{UUID: dev.uuid, Name: dev.name}
@@ -314,15 +346,11 @@ func (c *collector) sampleDevice(dev device) sample.Device {
 	decoderUtilization := cmp.Or(w.average(samplingDecoderUtilization), scaled(lib.DecoderUtilization(h, &decoder, &period), &decoder, fromPercent))
 	add("hw.gpu.utilization", "decoder", decoderUtilization)
 
-	out.Processes = c.processes(h, encoderUtilization != nil, decoderUtilization != nil)
-
-	used, reserved, total := c.memory(h)
-	add("hw.gpu.memory.usage", "", used)
-	add("hw.gpu.memory.reserved", "", reserved)
-	add("hw.gpu.memory.limit", "", total)
-	if used != nil && total != nil && *total > 0 {
-		add("hw.gpu.memory.utilization", "", new(*used / *total))
+	if !dev.migMode {
+		out.Processes = c.processes(h, encoderUtilization != nil, decoderUtilization != nil)
 	}
+
+	c.addMemory(add, h)
 
 	powerCode := lib.PowerUsage(h, &power)
 	add("hw.power", "", scaled(powerCode, &power, fromMilli))
@@ -358,24 +386,105 @@ func (c *collector) sampleDevice(dev device) sample.Device {
 	add("hw.gpu.memory.remapped_rows", "corrected", scaled(rows, &rowsCorrected, unchanged))
 	add("hw.gpu.memory.remapped_rows", "uncorrected", scaled(rows, &rowsUncorrected, unchanged))
 
+	// GPUs older than Ampere retire memory pages instead of remapping rows.
+	retiredSingleBit, retiredDoubleBit, retirementPending := c.retiredPages(h)
+	add("hw.gpu.memory.retired_pages", "corrected", retiredSingleBit)
+	add("hw.gpu.memory.retired_pages", "uncorrected", retiredDoubleBit)
+
 	// A GPU that does not remap rows has no known memory fault, so it is
 	// reported as healthy. One that failed to answer reports no health at all,
 	// rather than a healthy state that nothing confirms. NVML reports that a
 	// GPU does not remap rows without asking it, on GPUs older than Ampere and
 	// with drivers that lack the call, so only one that answered is healthy.
-	if rows == nvmlSuccess || (rows == nvmlNotSupported && answered) {
+	// In MIG mode, NVML reports that a GPU that remaps rows does not, so it
+	// reports no health either.
+	// A row remapping or a page retirement takes effect when the GPU is reset.
+	if rows == nvmlSuccess || (rows == nvmlNotSupported && answered && !dev.migMode) {
+		pending := pending != 0 || (retirementPending != nil && *retirementPending != 0)
 		add("hw.status", "failed", state(failed != 0))
-		add("hw.status", "predicted_failure", state(pending != 0 && failed == 0))
-		add("hw.status", "ok", state(pending == 0 && failed == 0))
+		add("hw.status", "predicted_failure", state(pending && failed == 0))
+		add("hw.status", "ok", state(!pending && failed == 0))
 	}
 
+	c.addXidErrors(add, dev.uuid)
+
+	return out
+}
+
+// sampleMIGDevice reports a MIG device as a GPU of its own, with its parent
+// GPU. NVML reports no utilization in MIG mode, neither for the device nor
+// for its processes.
+func (c *collector) sampleMIGDevice(parent device, mig migDevice) sample.Device {
+	out := sample.Device{UUID: mig.uuid, Name: mig.name, Parent: parent.uuid}
+	add := appender(&out.Values)
+
+	c.addMemory(add, mig.handle)
+
+	for _, info := range c.processInfos(mig.handle) {
+		process := sample.Process{PID: info.pid}
+		if info.usedGPUMemory != valueNotAvailable {
+			appender(&process.Values)("process.gpu.memory.usage", "", new(float64(info.usedGPUMemory)))
+		}
+		out.Processes = append(out.Processes, process)
+	}
+
+	c.addXidErrors(add, mig.uuid)
+
+	return out
+}
+
+func (c *collector) migDevices(h uintptr) (devices []migDevice, migMode bool) {
+	lib := c.lib
+
+	var current, pending uint32
+	if lib.MIGMode(h, &current, &pending) != nvmlSuccess || current != migModeEnabled {
+		return nil, false
+	}
+
+	var count uint32
+	if lib.MaxMIGDeviceCount(h, &count) != nvmlSuccess {
+		return nil, true
+	}
+
+	for index := range count {
+		// The indexes without a MIG device fail.
+		var handle uintptr
+		if lib.MIGDeviceHandle(h, index, &handle) != nvmlSuccess {
+			continue
+		}
+
+		mig := migDevice{
+			handle: handle,
+			uuid:   readString(identityBufferSize, func(b *byte, n uint32) int32 { return lib.DeviceUUID(handle, b, n) }),
+			name:   readString(identityBufferSize, func(b *byte, n uint32) int32 { return lib.DeviceName(handle, b, n) }),
+		}
+		if mig.uuid == "" ||
+			lib.GPUInstanceID(handle, &mig.instance.gpu) != nvmlSuccess ||
+			lib.ComputeInstanceID(handle, &mig.instance.compute) != nvmlSuccess {
+			continue
+		}
+		devices = append(devices, mig)
+	}
+
+	return devices, true
+}
+
+func (c *collector) addMemory(add func(metric, kind string, value *float64), h uintptr) {
+	used, reserved, total := c.memory(h)
+	add("hw.gpu.memory.usage", "", used)
+	add("hw.gpu.memory.reserved", "", reserved)
+	add("hw.gpu.memory.limit", "", total)
+	if used != nil && total != nil && *total > 0 {
+		add("hw.gpu.memory.utilization", "", new(*used / *total))
+	}
+}
+
+func (c *collector) addXidErrors(add func(metric, kind string, value *float64), uuid string) {
 	for key, count := range c.xidErrors {
-		if key.device == h {
+		if key.device == uuid {
 			add("hw.gpu.xid.errors", strconv.FormatUint(key.code, 10), new(float64(count)))
 		}
 	}
-
-	return out
 }
 
 // memory prefers the newer call because the older one counts the memory the
@@ -395,7 +504,28 @@ func (c *collector) memory(h uintptr) (used, reserved, total *float64) {
 // memoryTemperature returns nil for GPUs that do not report it, such as most GPUs with GDDR memory.
 func (c *collector) memoryTemperature(h uintptr) *float64 {
 	field := nvmlFieldValue{fieldID: fieldMemoryTemperature}
-	if c.lib.FieldValues(h, 1, &field) != nvmlSuccess || field.nvmlReturn != nvmlSuccess {
+	if c.lib.FieldValues(h, 1, &field) != nvmlSuccess {
+		return nil
+	}
+
+	return fieldValue(&field)
+}
+
+// retiredPages returns the memory pages that a GPU retired because of single
+// and double bit errors, and whether a page waits for the GPU to be reset to
+// be retired.
+func (c *collector) retiredPages(h uintptr) (singleBit, doubleBit, pending *float64) {
+	fields := [...]nvmlFieldValue{{fieldID: fieldRetiredSingleBit}, {fieldID: fieldRetiredDoubleBit}, {fieldID: fieldRetiredPending}}
+	if c.lib.FieldValues(h, int32(len(fields)), &fields[0]) != nvmlSuccess {
+		return nil, nil, nil
+	}
+
+	return fieldValue(&fields[0]), fieldValue(&fields[1]), fieldValue(&fields[2])
+}
+
+// fieldValue returns nil for a field that the GPU does not report.
+func fieldValue(field *nvmlFieldValue) *float64 {
+	if field.nvmlReturn != nvmlSuccess {
 		return nil
 	}
 
@@ -632,10 +762,55 @@ func (c *collector) countXidErrors() {
 			return
 		}
 
-		if data.eventType&eventTypeXidCriticalError != 0 {
-			c.xidErrors[xidKey{device: data.device, code: data.eventData}]++
+		if data.eventType&eventTypeXidCriticalError == 0 {
+			continue
+		}
+		if uuid := c.eventDevice(&data); uuid != "" {
+			c.xidErrors[xidKey{device: uuid, code: data.eventData}]++
 		}
 	}
+}
+
+// eventDevice returns the UUID of the GPU or MIG device that an event belongs to.
+func (c *collector) eventDevice(data *nvmlEventData) string {
+	for _, dev := range c.devices {
+		if uuid := eventMIGDevice(dev, data); uuid != "" {
+			return uuid
+		}
+
+		if data.device == dev.handle {
+			return dev.uuid
+		}
+	}
+
+	return ""
+}
+
+// eventMIGDevice returns the MIG device of a GPU that an event belongs to, or
+// "" for none. NVML gives the events of a MIG device the handle of its GPU and
+// the instance IDs of the MIG device.
+func eventMIGDevice(dev device, data *nvmlEventData) string {
+	if data.device != dev.handle {
+		return ""
+	}
+
+	var inGPUInstance []migDevice
+	for _, mig := range dev.migDevices {
+		if data.instance == mig.instance {
+			return mig.uuid
+		}
+
+		if data.instance.gpu == mig.instance.gpu {
+			inGPUInstance = append(inGPUInstance, mig)
+		}
+	}
+
+	// An event of a GPU instance that holds several MIG devices stays on the GPU.
+	if data.instance.compute == instanceNotAttributable && len(inGPUInstance) == 1 {
+		return inGPUInstance[0].uuid
+	}
+
+	return ""
 }
 
 // appender returns a function that adds a value to values, unless it is nil.

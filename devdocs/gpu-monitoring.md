@@ -106,7 +106,7 @@ when that binding was observed:
 | Attribute           | Meaning |
 |:--------------------|:--------|
 | `cuda.device.index` | Process-local device index. Present when the thread selected or queried a device through `cudaSetDevice` or `cudaGetDevice`; omitted when no binding was observed. |
-| `cuda.device.uuid`  | Bare device UUID, the `uuid` column of `nvidia-smi` with its `GPU-` prefix removed. Omitted until the process asked CUDA about the device. |
+| `cuda.device.uuid`  | Bare device UUID, the `uuid` column of `nvidia-smi` with its `GPU-` prefix removed. Until the process asks CUDA about the device, it is the UUID of the only GPU or MIG device that NVML lists the process on, when [device metrics](#device-metrics) are enabled. Omitted when neither source knows the device. |
 | `cuda.device.model` | Device name, for example `NVIDIA H20-3e`. Omitted until observed. |
 
 The thread-to-device binding is learned from `cudaSetDevice` and `cudaGetDevice`
@@ -119,6 +119,19 @@ other part.
 Because `CUDA_VISIBLE_DEVICES` remaps indices, the same index can refer to
 different physical GPUs in different processes; the UUID identifies the
 physical device.
+
+A process that has a CUDA context on a single GPU runs its calls there, so
+the GPU that NVML lists it on is the device of its calls. A CUDA process can
+use one MIG device at most, so one that NVML lists on a MIG device gets the
+UUID of that MIG device, without its `MIG-` prefix. A process that NVML lists
+on several devices, or whose threads were seen on two device indexes through
+`cudaSetDevice` or `cudaGetDevice`, gets no UUID from NVML, as nothing tells
+which device a call ran on. The list comes from the latest reading of the
+device metrics, so the calls of a new process carry no UUID until the
+first reading that lists it. Until the next reading, a process that starts
+using a second GPU without binding a thread to it reports the first GPU, and a
+new process that reuses the PID of one that exited reports the GPU of that
+one.
 
 ## Runtime and driver deduplication
 
@@ -386,6 +399,7 @@ conventions and move to the upstream definition once there is one.
 | `hw.gpu.memory.controller.utilization` | gauge         | 1       | | NVIDIA, AMD |
 | `hw.gpu.memory.reserved`               | updowncounter | By      | | NVIDIA |
 | `hw.gpu.memory.remapped_rows`          | gauge         | {row}   | `error.type`: `corrected`, `uncorrected` | NVIDIA |
+| `hw.gpu.memory.retired_pages`          | gauge         | {page}  | `error.type`: `corrected`, `uncorrected` | NVIDIA |
 | `hw.gpu.speed`                         | gauge         | Hz      | `hw.gpu.clock_domain`: `graphics`, `sm`, `memory` | NVIDIA, AMD (`graphics`, `memory`), Intel (`graphics`) |
 | `hw.gpu.clock.throttled`               | updowncounter | 1       | `hw.gpu.clock.throttle.reason` | NVIDIA |
 | `hw.gpu.xid.errors`                    | counter       | {error} | `hw.gpu.xid.code` | NVIDIA |
@@ -398,6 +412,8 @@ conventions and move to the upstream definition once there is one.
 | `hw.temperature.limit`                 | gauge         | Cel     | `hw.limit_type`: `high.degraded` (slowdown), `high.critical` (shutdown) | NVIDIA |
 | `hw.errors`                            | counter       | {error} | `error.type`: `corrected`, `uncorrected`, `pcie_replay` | NVIDIA, AMD (`corrected`, `uncorrected`) |
 | `hw.status`                            | updowncounter | 1       | `hw.state`: `ok`, `predicted_failure`, `failed` | NVIDIA |
+| `hw.gpu.uninstrumented.memory.usage`   | updowncounter | By      | | NVIDIA |
+| `hw.gpu.uninstrumented.utilization`    | gauge         | 1       | `hw.gpu.task`: `general`, `encoder`, `decoder` | NVIDIA |
 | `process.gpu.memory.usage`             | updowncounter | By      | process, service and Kubernetes attributes | NVIDIA |
 | `process.gpu.utilization`              | gauge         | 1       | `hw.gpu.task`: `general`, `encoder`, `decoder`; process, service and Kubernetes attributes | NVIDIA |
 
@@ -426,12 +442,16 @@ Notes on what the values mean:
   Intel drivers in revolutions per minute.
 - `hw.gpu.xid.errors` counts the Xid errors, the error reports of the NVIDIA
   driver, since OBI started reading the GPU.
+- The GPUs from Ampere on remap a memory row to replace a faulty one, and the
+  older ones retire a memory page instead, which `hw.gpu.memory.remapped_rows`
+  and `hw.gpu.memory.retired_pages` count.
 - `hw.status` reports `1` for the state the GPU is in and `0` for the others. A
-  GPU is `predicted_failure` while a memory row remapping is pending, and
-  `failed` when it ran out of spare rows. A GPU that the driver stopped
-  answering for reports no state at all, rather than a healthy one that
-  nothing confirms. This includes a GPU older than Ampere, which does not
-  remap rows, when it answers nothing else.
+  GPU is `predicted_failure` while a memory row remapping or a page retirement
+  waits for the GPU to be reset, and `failed` when it ran out of spare rows.
+  A GPU that the driver stopped answering for reports no state at all, rather
+  than a healthy one that nothing confirms. This includes a GPU older than
+  Ampere, which does not remap rows, when it answers nothing else, and a GPU
+  in MIG mode, whose remapped rows NVML does not report.
 - `hw.gpu.clock.throttled` reports `1` for each reason that currently limits
   the clocks of the GPU and `0` for the others.
 - `process.gpu.utilization` is the average utilization of the process since
@@ -444,20 +464,29 @@ Notes on what the values mean:
   `process.gpu.utilization` is omitted and the GPU reports its current
   utilization. The other utilization metrics are what the GPU reports when it
   is read.
+- `hw.gpu.uninstrumented.utilization` and `hw.gpu.uninstrumented.memory.usage`
+  add up `process.gpu.utilization` and `process.gpu.memory.usage` over the
+  processes that NVML lists on the GPU and that the process metrics leave out:
+  those that OBI does not instrument, those of a service whose metrics are not
+  exported, and those that exited before the reading. They are `0` when the
+  process metrics cover every process, and omitted when NVML reports the
+  metric for no process.
 
 Every metric carries `hw.id` and `hw.name`. For NVIDIA, `hw.id` is the NVML
 identifier of the GPU, such as `GPU-4dd8a2f9-1c57-6a0b-9d3e-2f5b7c8e9a10`. It
 is the `uuid` column of `nvidia-smi` and the identifier DCGM uses; the
 `cuda.device.uuid` attribute of the CUDA metrics is the same value without the
-`GPU-` prefix. For AMD it is the `unique_id` that the driver reports, and for
-Intel, or when the AMD driver reports none, the PCI address of the GPU.
+`GPU-` prefix. The identifier of a MIG device starts with `MIG-` instead. For
+AMD it is the `unique_id` that the driver reports, and for Intel, or when the
+AMD driver reports none, the PCI address of the GPU.
 `hw.name` is the product name of the GPU, or its vendor and PCI ID when the
 driver reports no name.
 
 The `hw.gpu.*` and `process.gpu.*` metrics also carry `hw.vendor`
 (`nvidia`, `amd` or `intel`), and optionally `hw.model` and
-`hw.driver_version`. The metrics that the semantic conventions define for any
-hardware component (`hw.power`, `hw.energy`, `hw.errors`, `hw.status`), and
+`hw.driver_version`. Those of a MIG device carry `hw.parent`, the `hw.id` of
+its GPU; the other devices omit it. The metrics that the semantic conventions
+define for any hardware component (`hw.power`, `hw.energy`, `hw.errors`, `hw.status`), and
 `hw.power.limit`, carry `hw.type="gpu"` instead.
 
 The process metrics are reported for the processes that OBI instruments and
@@ -466,7 +495,8 @@ exports application metrics for. They carry `process.pid`,
 optionally `service.instance.id`. In Kubernetes they also carry the same
 Kubernetes attributes as the application metrics, such as the namespace, pod,
 container and owner of the process, which makes it possible to tell how much
-of a shared GPU each pod uses.
+of a shared GPU each pod uses. The other processes are only reported added
+up, per GPU, in the `hw.gpu.uninstrumented.*` metrics.
 
 The OpenTelemetry resource of the GPU metrics carries `host.id` and, in
 Kubernetes, `k8s.cluster.name` and `k8s.node.name`. The pods of a node share
@@ -489,7 +519,8 @@ up-down counters, and keeps the highest value of gauges.
   `process.gpu.utilization` is omitted.
 - OBI stops reporting a process once it exits, so the GPU utilization of a
   process that exits between two readings is not reported for the time since
-  the previous one.
+  the previous one. It is added to the `hw.gpu.uninstrumented.*` metrics
+  instead.
 - The NVIDIA GPUs are listed when the helper starts. A GPU added later is
   reported after the helper restarts. A listed GPU that cannot be opened,
   such as one that fell off the bus, is logged and tried again at every
@@ -504,11 +535,18 @@ OBI reports the devices the drivers expose and attributes the work it sees to
 the processes it instruments. It does not know how a GPU was divided among
 workloads, so no way of sharing a GPU is reported as such.
 
-- **MIG.** OBI lists the parent devices, so a GPU split into instances is
-  reported as one device and the instances are invisible. NVML reports no
-  utilization at all while MIG is enabled, neither for the device nor per
-  process, so only memory, power, temperature and the error counters are left,
-  and they cover the whole GPU.
+- **MIG.** OBI reports each MIG device of a GPU in MIG mode as a device of its
+  own, with `hw.parent` set to the GPU. A MIG device reports its memory, the
+  memory of its processes, and the Xid errors that NVML attributes to it. The
+  processes are reported on the MIG devices they run on, not on the GPU. The
+  power, temperature, clocks and other error counters belong to the whole GPU
+  and are reported on it, with its memory, which includes that of its MIG
+  devices: a sum of the memory over all the devices of a host counts the
+  memory of the MIG devices twice. The MIG devices of one GPU instance share
+  its memory, so each of them reports all of it. NVML reports no utilization
+  while MIG is enabled, neither for the GPU, nor for its MIG devices, nor per
+  process, and it does not report the remapped rows of the GPU, so no
+  utilization, remapped rows or `hw.status` is reported.
 - **Time-slicing.** The processes that share a time-sliced GPU are still
   reported one by one, but the device metrics belong to the whole GPU and
   cannot be divided among them, and nothing says how many replicas the device
@@ -548,7 +586,8 @@ The device metrics are tested without a GPU too. The tests in
 a temporary directory. The tests in `pkg/internal/nvml/helper` run the helper
 code against an NVML library whose functions are Go functions, and
 `fixture_linux_test.go` loads a real shared library, built from
-`testdata/nvml.c`, the way the helper does on a host.
+`testdata/nvml.c`, the way the helper does on a host. The second GPU of that
+library is in MIG mode, with one MIG device.
 
 `TestGPUDeviceMetrics` in `internal/test/integration/gpu_device_metrics_test.go`
 runs the device metrics through the whole pipeline and weaver.

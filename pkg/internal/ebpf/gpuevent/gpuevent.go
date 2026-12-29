@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"strings"
 	"sync"
 
 	"github.com/cilium/ebpf"
@@ -71,12 +72,16 @@ type Tracer struct {
 	instrumentedLibs ebpfcommon.InstrumentedLibsT
 	libsMux          sync.Mutex
 	pidMap           map[pidKey]uint64
-	deviceModelsMux  sync.RWMutex
+	devicesMux       sync.RWMutex
 	// deviceModels maps host PIDs to their process-local CUDA device model names.
 	deviceModels map[app.PID]map[uint32]string
+	// boundDevices holds the CUDA device indexes that each host PID bound its threads to.
+	boundDevices map[app.PID]deviceIndexes
+	// gpuOf returns the UUID of the only GPU or MIG device that NVML lists a host PID on, or "".
+	gpuOf func(hostPID uint32) string
 }
 
-func New(pidFilter ebpfcommon.ServiceFilter, cfg *obi.Config, metrics imetrics.Reporter) *Tracer {
+func New(pidFilter ebpfcommon.ServiceFilter, cfg *obi.Config, metrics imetrics.Reporter, gpuOf func(hostPID uint32) string) *Tracer {
 	log := slog.With("component", "gpuevent.Tracer")
 
 	log.Info("enabling CUDA kernel instrumentation")
@@ -90,7 +95,14 @@ func New(pidFilter ebpfcommon.ServiceFilter, cfg *obi.Config, metrics imetrics.R
 		libsMux:          sync.Mutex{},
 		pidMap:           map[pidKey]uint64{},
 		deviceModels:     map[app.PID]map[uint32]string{},
+		boundDevices:     map[app.PID]deviceIndexes{},
+		gpuOf:            gpuOf,
 	}
+}
+
+type deviceIndexes struct {
+	first   uint32
+	several bool
 }
 
 func (p *Tracer) AllowPID(pid app.PID, ns uint32, fi *exec.FileInfo) {
@@ -100,9 +112,10 @@ func (p *Tracer) AllowPID(pid app.PID, ns uint32, fi *exec.FileInfo) {
 func (p *Tracer) BlockPID(pid app.PID, ns uint32) {
 	p.pidsFilter.BlockPID(pid, ns)
 
-	p.deviceModelsMux.Lock()
+	p.devicesMux.Lock()
 	delete(p.deviceModels, pid)
-	p.deviceModelsMux.Unlock()
+	delete(p.boundDevices, pid)
+	p.devicesMux.Unlock()
 }
 
 func (p *Tracer) LoadSpecs() ([]*ebpfcommon.SpecBundle, error) {
@@ -515,31 +528,77 @@ func (p *Tracer) readGPUCudaDeviceEventIntoSpan(record *ringbuf.Record) (request
 	if model != "" {
 		pid := app.PID(event.PidInfo.HostPid)
 
-		p.deviceModelsMux.Lock()
+		p.devicesMux.Lock()
 		models := p.deviceModels[pid]
 		if models == nil {
 			models = map[uint32]string{}
 			p.deviceModels[pid] = models
 		}
 		models[event.Index] = model
-		p.deviceModelsMux.Unlock()
+		p.devicesMux.Unlock()
 	}
 
 	return request.Span{}, true, nil
 }
 
 func (p *Tracer) applyDeviceIdentity(span *request.Span, device BpfCudaDeviceT) {
-	if device.Known == 0 {
+	pid := span.Pid.HostPID
+	if device.Known != 0 {
+		span.CudaDeviceKnown = true
+		span.CudaDeviceIndex = device.Index
+		span.CudaDeviceUUID = cudaUUIDString(device.Uuid)
+
+		p.devicesMux.RLock()
+		span.CudaDeviceModel = p.deviceModels[pid][device.Index]
+		p.devicesMux.RUnlock()
+
+		p.bindDevice(pid, device.Index)
+	}
+
+	// A process that NVML lists on one GPU has a CUDA context only there, so its
+	// calls run on it. One that binds a thread to a second device gets none, and
+	// one that uses a second GPU otherwise gets the first until the next NVML sample.
+	if span.CudaDeviceUUID == "" && p.gpuOf != nil && !p.boundSeveralDevices(pid) {
+		span.CudaDeviceUUID = bareUUID(p.gpuOf(uint32(pid)))
+	}
+}
+
+func (p *Tracer) bindDevice(pid app.PID, index uint32) {
+	p.devicesMux.RLock()
+	bound, seen := p.boundDevices[pid]
+	p.devicesMux.RUnlock()
+	if seen && (bound.several || bound.first == index) {
 		return
 	}
 
-	span.CudaDeviceKnown = true
-	span.CudaDeviceIndex = device.Index
-	span.CudaDeviceUUID = cudaUUIDString(device.Uuid)
+	p.devicesMux.Lock()
+	defer p.devicesMux.Unlock()
 
-	p.deviceModelsMux.RLock()
-	span.CudaDeviceModel = p.deviceModels[span.Pid.HostPID][device.Index]
-	p.deviceModelsMux.RUnlock()
+	bound, seen = p.boundDevices[pid]
+	if !seen {
+		bound.first = index
+	}
+	bound.several = bound.several || bound.first != index
+	p.boundDevices[pid] = bound
+}
+
+func (p *Tracer) boundSeveralDevices(pid app.PID) bool {
+	p.devicesMux.RLock()
+	defer p.devicesMux.RUnlock()
+
+	return p.boundDevices[pid].several
+}
+
+// bareUUID strips the prefix that NVML gives the UUID of a GPU or a MIG
+// device, which CUDA does not.
+func bareUUID(nvmlUUID string) string {
+	for _, prefix := range []string{"GPU-", "MIG-"} {
+		if uuid, ok := strings.CutPrefix(nvmlUUID, prefix); ok {
+			return uuid
+		}
+	}
+
+	return nvmlUUID
 }
 
 // cudaUUIDString renders the raw bytes of a device UUID the way nvidia-smi

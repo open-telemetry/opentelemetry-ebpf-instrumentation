@@ -436,7 +436,7 @@ Count of CUDA device synchronizations observed (cudaDeviceSynchronize).
 | --- | --- | --- | --- | --- | --- |
 | `cuda.device.index` | int | `recommended` | development | Index of the CUDA device the call ran on, as the process sees it. The attribute is only present after the calling thread has selected or queried a device through `cudaSetDevice` or `cudaGetDevice`; it is omitted when no device binding was observed. `CUDA_VISIBLE_DEVICES` remaps the index, which is why it may repeat across processes; `cuda.device.uuid` identifies the physical GPU. |  |
 | `cuda.device.model` | string | `recommended` | development | Model name of the CUDA device the call ran on, as reported by the CUDA introspection APIs. Omitted when the process never asked CUDA about the device. | NVIDIA H20-3e |
-| `cuda.device.uuid` | string | `recommended` | development | UUID of the CUDA device the call ran on, as reported by the CUDA introspection APIs. It is the bare UUID, which is the uuid column of `nvidia-smi` with its `GPU-` prefix removed. Omitted when the process never asked CUDA about the device. | bed26f36-a0eb-994e-a0a6-a8437e7ca751 |
+| `cuda.device.uuid` | string | `recommended` | development | UUID of the CUDA device the call ran on, as reported by the CUDA introspection APIs. It is the bare UUID, which is the uuid column of `nvidia-smi` with its `GPU-` prefix removed. When the process never asked CUDA about the device, it is the UUID of the only GPU or MIG device that NVML lists the process on, which needs `capture.instrumentation.gpu.device_metrics`. Omitted when neither source knows the device. | bed26f36-a0eb-994e-a0a6-a8437e7ca751 |
 
 ## `gpu.cuda.event.record.calls`
 
@@ -450,7 +450,7 @@ Count of CUDA event records observed (cudaEventRecord).
 | --- | --- | --- | --- | --- | --- |
 | `cuda.device.index` | int | `recommended` | development | Index of the CUDA device the call ran on, as the process sees it. The attribute is only present after the calling thread has selected or queried a device through `cudaSetDevice` or `cudaGetDevice`; it is omitted when no device binding was observed. `CUDA_VISIBLE_DEVICES` remaps the index, which is why it may repeat across processes; `cuda.device.uuid` identifies the physical GPU. |  |
 | `cuda.device.model` | string | `recommended` | development | Model name of the CUDA device the call ran on, as reported by the CUDA introspection APIs. Omitted when the process never asked CUDA about the device. | NVIDIA H20-3e |
-| `cuda.device.uuid` | string | `recommended` | development | UUID of the CUDA device the call ran on, as reported by the CUDA introspection APIs. It is the bare UUID, which is the uuid column of `nvidia-smi` with its `GPU-` prefix removed. Omitted when the process never asked CUDA about the device. | bed26f36-a0eb-994e-a0a6-a8437e7ca751 |
+| `cuda.device.uuid` | string | `recommended` | development | UUID of the CUDA device the call ran on, as reported by the CUDA introspection APIs. It is the bare UUID, which is the uuid column of `nvidia-smi` with its `GPU-` prefix removed. When the process never asked CUDA about the device, it is the UUID of the only GPU or MIG device that NVML lists the process on, which needs `capture.instrumentation.gpu.device_metrics`. Omitted when neither source knows the device. | bed26f36-a0eb-994e-a0a6-a8437e7ca751 |
 
 ## `gpu.cuda.event.synchronize.calls`
 
@@ -464,7 +464,7 @@ Count of CUDA event synchronizations observed (cudaEventSynchronize).
 | --- | --- | --- | --- | --- | --- |
 | `cuda.device.index` | int | `recommended` | development | Index of the CUDA device the call ran on, as the process sees it. The attribute is only present after the calling thread has selected or queried a device through `cudaSetDevice` or `cudaGetDevice`; it is omitted when no device binding was observed. `CUDA_VISIBLE_DEVICES` remaps the index, which is why it may repeat across processes; `cuda.device.uuid` identifies the physical GPU. |  |
 | `cuda.device.model` | string | `recommended` | development | Model name of the CUDA device the call ran on, as reported by the CUDA introspection APIs. Omitted when the process never asked CUDA about the device. | NVIDIA H20-3e |
-| `cuda.device.uuid` | string | `recommended` | development | UUID of the CUDA device the call ran on, as reported by the CUDA introspection APIs. It is the bare UUID, which is the uuid column of `nvidia-smi` with its `GPU-` prefix removed. Omitted when the process never asked CUDA about the device. | bed26f36-a0eb-994e-a0a6-a8437e7ca751 |
+| `cuda.device.uuid` | string | `recommended` | development | UUID of the CUDA device the call ran on, as reported by the CUDA introspection APIs. It is the bare UUID, which is the uuid column of `nvidia-smi` with its `GPU-` prefix removed. When the process never asked CUDA about the device, it is the UUID of the only GPU or MIG device that NVML lists the process on, which needs `capture.instrumentation.gpu.device_metrics`. Omitted when neither source knows the device. | bed26f36-a0eb-994e-a0a6-a8437e7ca751 |
 
 ## `gpu.cuda.graph.launch.calls`
 
@@ -478,7 +478,7 @@ Count of CUDA graph launches observed (cudaGraphLaunch).
 | --- | --- | --- | --- | --- | --- |
 | `cuda.device.index` | int | `recommended` | development | Index of the CUDA device the call ran on, as the process sees it. The attribute is only present after the calling thread has selected or queried a device through `cudaSetDevice` or `cudaGetDevice`; it is omitted when no device binding was observed. `CUDA_VISIBLE_DEVICES` remaps the index, which is why it may repeat across processes; `cuda.device.uuid` identifies the physical GPU. |  |
 | `cuda.device.model` | string | `recommended` | development | Model name of the CUDA device the call ran on, as reported by the CUDA introspection APIs. Omitted when the process never asked CUDA about the device. | NVIDIA H20-3e |
-| `cuda.device.uuid` | string | `recommended` | development | UUID of the CUDA device the call ran on, as reported by the CUDA introspection APIs. It is the bare UUID, which is the uuid column of `nvidia-smi` with its `GPU-` prefix removed. Omitted when the process never asked CUDA about the device. | bed26f36-a0eb-994e-a0a6-a8437e7ca751 |
+| `cuda.device.uuid` | string | `recommended` | development | UUID of the CUDA device the call ran on, as reported by the CUDA introspection APIs. It is the bare UUID, which is the uuid column of `nvidia-smi` with its `GPU-` prefix removed. When the process never asked CUDA about the device, it is the UUID of the only GPU or MIG device that NVML lists the process on, which needs `capture.instrumentation.gpu.device_metrics`. Omitted when neither source knows the device. | bed26f36-a0eb-994e-a0a6-a8437e7ca751 |
 
 ## `gpu.cuda.host.register.bytes`
 
@@ -492,7 +492,7 @@ Bytes registered through CUDA host memory registration (cudaHostRegister).
 | --- | --- | --- | --- | --- | --- |
 | `cuda.device.index` | int | `recommended` | development | Index of the CUDA device the call ran on, as the process sees it. The attribute is only present after the calling thread has selected or queried a device through `cudaSetDevice` or `cudaGetDevice`; it is omitted when no device binding was observed. `CUDA_VISIBLE_DEVICES` remaps the index, which is why it may repeat across processes; `cuda.device.uuid` identifies the physical GPU. |  |
 | `cuda.device.model` | string | `recommended` | development | Model name of the CUDA device the call ran on, as reported by the CUDA introspection APIs. Omitted when the process never asked CUDA about the device. | NVIDIA H20-3e |
-| `cuda.device.uuid` | string | `recommended` | development | UUID of the CUDA device the call ran on, as reported by the CUDA introspection APIs. It is the bare UUID, which is the uuid column of `nvidia-smi` with its `GPU-` prefix removed. Omitted when the process never asked CUDA about the device. | bed26f36-a0eb-994e-a0a6-a8437e7ca751 |
+| `cuda.device.uuid` | string | `recommended` | development | UUID of the CUDA device the call ran on, as reported by the CUDA introspection APIs. It is the bare UUID, which is the uuid column of `nvidia-smi` with its `GPU-` prefix removed. When the process never asked CUDA about the device, it is the UUID of the only GPU or MIG device that NVML lists the process on, which needs `capture.instrumentation.gpu.device_metrics`. Omitted when neither source knows the device. | bed26f36-a0eb-994e-a0a6-a8437e7ca751 |
 
 ## `gpu.cuda.kernel.block.size`
 
@@ -506,7 +506,7 @@ Distribution of CUDA kernel launch block sizes (block.x * block.y * block.z).
 | --- | --- | --- | --- | --- | --- |
 | `cuda.device.index` | int | `recommended` | development | Index of the CUDA device the call ran on, as the process sees it. The attribute is only present after the calling thread has selected or queried a device through `cudaSetDevice` or `cudaGetDevice`; it is omitted when no device binding was observed. `CUDA_VISIBLE_DEVICES` remaps the index, which is why it may repeat across processes; `cuda.device.uuid` identifies the physical GPU. |  |
 | `cuda.device.model` | string | `recommended` | development | Model name of the CUDA device the call ran on, as reported by the CUDA introspection APIs. Omitted when the process never asked CUDA about the device. | NVIDIA H20-3e |
-| `cuda.device.uuid` | string | `recommended` | development | UUID of the CUDA device the call ran on, as reported by the CUDA introspection APIs. It is the bare UUID, which is the uuid column of `nvidia-smi` with its `GPU-` prefix removed. Omitted when the process never asked CUDA about the device. | bed26f36-a0eb-994e-a0a6-a8437e7ca751 |
+| `cuda.device.uuid` | string | `recommended` | development | UUID of the CUDA device the call ran on, as reported by the CUDA introspection APIs. It is the bare UUID, which is the uuid column of `nvidia-smi` with its `GPU-` prefix removed. When the process never asked CUDA about the device, it is the UUID of the only GPU or MIG device that NVML lists the process on, which needs `capture.instrumentation.gpu.device_metrics`. Omitted when neither source knows the device. | bed26f36-a0eb-994e-a0a6-a8437e7ca751 |
 
 ## `gpu.cuda.kernel.grid.size`
 
@@ -520,7 +520,7 @@ Distribution of CUDA kernel launch grid sizes (grid.x * grid.y * grid.z).
 | --- | --- | --- | --- | --- | --- |
 | `cuda.device.index` | int | `recommended` | development | Index of the CUDA device the call ran on, as the process sees it. The attribute is only present after the calling thread has selected or queried a device through `cudaSetDevice` or `cudaGetDevice`; it is omitted when no device binding was observed. `CUDA_VISIBLE_DEVICES` remaps the index, which is why it may repeat across processes; `cuda.device.uuid` identifies the physical GPU. |  |
 | `cuda.device.model` | string | `recommended` | development | Model name of the CUDA device the call ran on, as reported by the CUDA introspection APIs. Omitted when the process never asked CUDA about the device. | NVIDIA H20-3e |
-| `cuda.device.uuid` | string | `recommended` | development | UUID of the CUDA device the call ran on, as reported by the CUDA introspection APIs. It is the bare UUID, which is the uuid column of `nvidia-smi` with its `GPU-` prefix removed. Omitted when the process never asked CUDA about the device. | bed26f36-a0eb-994e-a0a6-a8437e7ca751 |
+| `cuda.device.uuid` | string | `recommended` | development | UUID of the CUDA device the call ran on, as reported by the CUDA introspection APIs. It is the bare UUID, which is the uuid column of `nvidia-smi` with its `GPU-` prefix removed. When the process never asked CUDA about the device, it is the UUID of the only GPU or MIG device that NVML lists the process on, which needs `capture.instrumentation.gpu.device_metrics`. Omitted when neither source knows the device. | bed26f36-a0eb-994e-a0a6-a8437e7ca751 |
 
 ## `gpu.cuda.kernel.launch.calls`
 
@@ -534,7 +534,7 @@ Count of CUDA kernel launches observed (cudaLaunchKernel).
 | --- | --- | --- | --- | --- | --- |
 | `cuda.device.index` | int | `recommended` | development | Index of the CUDA device the call ran on, as the process sees it. The attribute is only present after the calling thread has selected or queried a device through `cudaSetDevice` or `cudaGetDevice`; it is omitted when no device binding was observed. `CUDA_VISIBLE_DEVICES` remaps the index, which is why it may repeat across processes; `cuda.device.uuid` identifies the physical GPU. |  |
 | `cuda.device.model` | string | `recommended` | development | Model name of the CUDA device the call ran on, as reported by the CUDA introspection APIs. Omitted when the process never asked CUDA about the device. | NVIDIA H20-3e |
-| `cuda.device.uuid` | string | `recommended` | development | UUID of the CUDA device the call ran on, as reported by the CUDA introspection APIs. It is the bare UUID, which is the uuid column of `nvidia-smi` with its `GPU-` prefix removed. Omitted when the process never asked CUDA about the device. | bed26f36-a0eb-994e-a0a6-a8437e7ca751 |
+| `cuda.device.uuid` | string | `recommended` | development | UUID of the CUDA device the call ran on, as reported by the CUDA introspection APIs. It is the bare UUID, which is the uuid column of `nvidia-smi` with its `GPU-` prefix removed. When the process never asked CUDA about the device, it is the UUID of the only GPU or MIG device that NVML lists the process on, which needs `capture.instrumentation.gpu.device_metrics`. Omitted when neither source knows the device. | bed26f36-a0eb-994e-a0a6-a8437e7ca751 |
 
 ## `gpu.cuda.memory.allocations`
 
@@ -548,7 +548,7 @@ Bytes requested through CUDA device memory allocations (cudaMalloc).
 | --- | --- | --- | --- | --- | --- |
 | `cuda.device.index` | int | `recommended` | development | Index of the CUDA device the call ran on, as the process sees it. The attribute is only present after the calling thread has selected or queried a device through `cudaSetDevice` or `cudaGetDevice`; it is omitted when no device binding was observed. `CUDA_VISIBLE_DEVICES` remaps the index, which is why it may repeat across processes; `cuda.device.uuid` identifies the physical GPU. |  |
 | `cuda.device.model` | string | `recommended` | development | Model name of the CUDA device the call ran on, as reported by the CUDA introspection APIs. Omitted when the process never asked CUDA about the device. | NVIDIA H20-3e |
-| `cuda.device.uuid` | string | `recommended` | development | UUID of the CUDA device the call ran on, as reported by the CUDA introspection APIs. It is the bare UUID, which is the uuid column of `nvidia-smi` with its `GPU-` prefix removed. Omitted when the process never asked CUDA about the device. | bed26f36-a0eb-994e-a0a6-a8437e7ca751 |
+| `cuda.device.uuid` | string | `recommended` | development | UUID of the CUDA device the call ran on, as reported by the CUDA introspection APIs. It is the bare UUID, which is the uuid column of `nvidia-smi` with its `GPU-` prefix removed. When the process never asked CUDA about the device, it is the UUID of the only GPU or MIG device that NVML lists the process on, which needs `capture.instrumentation.gpu.device_metrics`. Omitted when neither source knows the device. | bed26f36-a0eb-994e-a0a6-a8437e7ca751 |
 
 ## `gpu.cuda.memory.copies`
 
@@ -562,7 +562,7 @@ Distribution of CUDA memory copy sizes (cudaMemcpy / cudaMemcpyAsync), broken do
 | --- | --- | --- | --- | --- | --- |
 | `cuda.device.index` | int | `recommended` | development | Index of the CUDA device the call ran on, as the process sees it. The attribute is only present after the calling thread has selected or queried a device through `cudaSetDevice` or `cudaGetDevice`; it is omitted when no device binding was observed. `CUDA_VISIBLE_DEVICES` remaps the index, which is why it may repeat across processes; `cuda.device.uuid` identifies the physical GPU. |  |
 | `cuda.device.model` | string | `recommended` | development | Model name of the CUDA device the call ran on, as reported by the CUDA introspection APIs. Omitted when the process never asked CUDA about the device. | NVIDIA H20-3e |
-| `cuda.device.uuid` | string | `recommended` | development | UUID of the CUDA device the call ran on, as reported by the CUDA introspection APIs. It is the bare UUID, which is the uuid column of `nvidia-smi` with its `GPU-` prefix removed. Omitted when the process never asked CUDA about the device. | bed26f36-a0eb-994e-a0a6-a8437e7ca751 |
+| `cuda.device.uuid` | string | `recommended` | development | UUID of the CUDA device the call ran on, as reported by the CUDA introspection APIs. It is the bare UUID, which is the uuid column of `nvidia-smi` with its `GPU-` prefix removed. When the process never asked CUDA about the device, it is the UUID of the only GPU or MIG device that NVML lists the process on, which needs `capture.instrumentation.gpu.device_metrics`. Omitted when neither source knows the device. | bed26f36-a0eb-994e-a0a6-a8437e7ca751 |
 | `cuda.memcpy.kind` | enum | `recommended` | development | Direction of a CUDA memory copy, mirroring the `cudaMemcpyKind` enum of the CUDA Runtime API. | MemcpyHostToHost; MemcpyHostToDevice; MemcpyDeviceToHost; MemcpyDeviceToDevice; MemcpyDefault |
 
 ## `gpu.cuda.memory.free.bytes`
@@ -577,7 +577,7 @@ Bytes released through CUDA device memory frees (cudaFree).
 | --- | --- | --- | --- | --- | --- |
 | `cuda.device.index` | int | `recommended` | development | Index of the CUDA device the call ran on, as the process sees it. The attribute is only present after the calling thread has selected or queried a device through `cudaSetDevice` or `cudaGetDevice`; it is omitted when no device binding was observed. `CUDA_VISIBLE_DEVICES` remaps the index, which is why it may repeat across processes; `cuda.device.uuid` identifies the physical GPU. |  |
 | `cuda.device.model` | string | `recommended` | development | Model name of the CUDA device the call ran on, as reported by the CUDA introspection APIs. Omitted when the process never asked CUDA about the device. | NVIDIA H20-3e |
-| `cuda.device.uuid` | string | `recommended` | development | UUID of the CUDA device the call ran on, as reported by the CUDA introspection APIs. It is the bare UUID, which is the uuid column of `nvidia-smi` with its `GPU-` prefix removed. Omitted when the process never asked CUDA about the device. | bed26f36-a0eb-994e-a0a6-a8437e7ca751 |
+| `cuda.device.uuid` | string | `recommended` | development | UUID of the CUDA device the call ran on, as reported by the CUDA introspection APIs. It is the bare UUID, which is the uuid column of `nvidia-smi` with its `GPU-` prefix removed. When the process never asked CUDA about the device, it is the UUID of the only GPU or MIG device that NVML lists the process on, which needs `capture.instrumentation.gpu.device_metrics`. Omitted when neither source knows the device. | bed26f36-a0eb-994e-a0a6-a8437e7ca751 |
 
 ## `gpu.cuda.memset.bytes`
 
@@ -591,7 +591,7 @@ Bytes set through CUDA memory set operations (cudaMemset).
 | --- | --- | --- | --- | --- | --- |
 | `cuda.device.index` | int | `recommended` | development | Index of the CUDA device the call ran on, as the process sees it. The attribute is only present after the calling thread has selected or queried a device through `cudaSetDevice` or `cudaGetDevice`; it is omitted when no device binding was observed. `CUDA_VISIBLE_DEVICES` remaps the index, which is why it may repeat across processes; `cuda.device.uuid` identifies the physical GPU. |  |
 | `cuda.device.model` | string | `recommended` | development | Model name of the CUDA device the call ran on, as reported by the CUDA introspection APIs. Omitted when the process never asked CUDA about the device. | NVIDIA H20-3e |
-| `cuda.device.uuid` | string | `recommended` | development | UUID of the CUDA device the call ran on, as reported by the CUDA introspection APIs. It is the bare UUID, which is the uuid column of `nvidia-smi` with its `GPU-` prefix removed. Omitted when the process never asked CUDA about the device. | bed26f36-a0eb-994e-a0a6-a8437e7ca751 |
+| `cuda.device.uuid` | string | `recommended` | development | UUID of the CUDA device the call ran on, as reported by the CUDA introspection APIs. It is the bare UUID, which is the uuid column of `nvidia-smi` with its `GPU-` prefix removed. When the process never asked CUDA about the device, it is the UUID of the only GPU or MIG device that NVML lists the process on, which needs `capture.instrumentation.gpu.device_metrics`. Omitted when neither source knows the device. | bed26f36-a0eb-994e-a0a6-a8437e7ca751 |
 
 ## `gpu.cuda.stream.create.calls`
 
@@ -605,7 +605,7 @@ Count of CUDA stream creations observed (cudaStreamCreate).
 | --- | --- | --- | --- | --- | --- |
 | `cuda.device.index` | int | `recommended` | development | Index of the CUDA device the call ran on, as the process sees it. The attribute is only present after the calling thread has selected or queried a device through `cudaSetDevice` or `cudaGetDevice`; it is omitted when no device binding was observed. `CUDA_VISIBLE_DEVICES` remaps the index, which is why it may repeat across processes; `cuda.device.uuid` identifies the physical GPU. |  |
 | `cuda.device.model` | string | `recommended` | development | Model name of the CUDA device the call ran on, as reported by the CUDA introspection APIs. Omitted when the process never asked CUDA about the device. | NVIDIA H20-3e |
-| `cuda.device.uuid` | string | `recommended` | development | UUID of the CUDA device the call ran on, as reported by the CUDA introspection APIs. It is the bare UUID, which is the uuid column of `nvidia-smi` with its `GPU-` prefix removed. Omitted when the process never asked CUDA about the device. | bed26f36-a0eb-994e-a0a6-a8437e7ca751 |
+| `cuda.device.uuid` | string | `recommended` | development | UUID of the CUDA device the call ran on, as reported by the CUDA introspection APIs. It is the bare UUID, which is the uuid column of `nvidia-smi` with its `GPU-` prefix removed. When the process never asked CUDA about the device, it is the UUID of the only GPU or MIG device that NVML lists the process on, which needs `capture.instrumentation.gpu.device_metrics`. Omitted when neither source knows the device. | bed26f36-a0eb-994e-a0a6-a8437e7ca751 |
 
 ## `gpu.cuda.stream.destroy.calls`
 
@@ -619,7 +619,7 @@ Count of CUDA stream destructions observed (cudaStreamDestroy).
 | --- | --- | --- | --- | --- | --- |
 | `cuda.device.index` | int | `recommended` | development | Index of the CUDA device the call ran on, as the process sees it. The attribute is only present after the calling thread has selected or queried a device through `cudaSetDevice` or `cudaGetDevice`; it is omitted when no device binding was observed. `CUDA_VISIBLE_DEVICES` remaps the index, which is why it may repeat across processes; `cuda.device.uuid` identifies the physical GPU. |  |
 | `cuda.device.model` | string | `recommended` | development | Model name of the CUDA device the call ran on, as reported by the CUDA introspection APIs. Omitted when the process never asked CUDA about the device. | NVIDIA H20-3e |
-| `cuda.device.uuid` | string | `recommended` | development | UUID of the CUDA device the call ran on, as reported by the CUDA introspection APIs. It is the bare UUID, which is the uuid column of `nvidia-smi` with its `GPU-` prefix removed. Omitted when the process never asked CUDA about the device. | bed26f36-a0eb-994e-a0a6-a8437e7ca751 |
+| `cuda.device.uuid` | string | `recommended` | development | UUID of the CUDA device the call ran on, as reported by the CUDA introspection APIs. It is the bare UUID, which is the uuid column of `nvidia-smi` with its `GPU-` prefix removed. When the process never asked CUDA about the device, it is the UUID of the only GPU or MIG device that NVML lists the process on, which needs `capture.instrumentation.gpu.device_metrics`. Omitted when neither source knows the device. | bed26f36-a0eb-994e-a0a6-a8437e7ca751 |
 
 ## `gpu.cuda.stream.synchronize.calls`
 
@@ -633,7 +633,7 @@ Count of CUDA stream synchronizations observed (cudaStreamSynchronize).
 | --- | --- | --- | --- | --- | --- |
 | `cuda.device.index` | int | `recommended` | development | Index of the CUDA device the call ran on, as the process sees it. The attribute is only present after the calling thread has selected or queried a device through `cudaSetDevice` or `cudaGetDevice`; it is omitted when no device binding was observed. `CUDA_VISIBLE_DEVICES` remaps the index, which is why it may repeat across processes; `cuda.device.uuid` identifies the physical GPU. |  |
 | `cuda.device.model` | string | `recommended` | development | Model name of the CUDA device the call ran on, as reported by the CUDA introspection APIs. Omitted when the process never asked CUDA about the device. | NVIDIA H20-3e |
-| `cuda.device.uuid` | string | `recommended` | development | UUID of the CUDA device the call ran on, as reported by the CUDA introspection APIs. It is the bare UUID, which is the uuid column of `nvidia-smi` with its `GPU-` prefix removed. Omitted when the process never asked CUDA about the device. | bed26f36-a0eb-994e-a0a6-a8437e7ca751 |
+| `cuda.device.uuid` | string | `recommended` | development | UUID of the CUDA device the call ran on, as reported by the CUDA introspection APIs. It is the bare UUID, which is the uuid column of `nvidia-smi` with its `GPU-` prefix removed. When the process never asked CUDA about the device, it is the UUID of the only GPU or MIG device that NVML lists the process on, which needs `capture.instrumentation.gpu.device_metrics`. Omitted when neither source knows the device. | bed26f36-a0eb-994e-a0a6-a8437e7ca751 |
 
 ## `http.client.request.body.size`
 
@@ -782,6 +782,7 @@ Whether a reason is currently limiting the clocks of the GPU: `1` (true) or `0` 
 | `hw.id` | string | `required` | development | An identifier for the hardware component, unique within the monitored host | win32battery_battery_testsysa33_1 |
 | `hw.model` | string | `opt_in` | development | Descriptive model name of the hardware component | PERC H740P; Intel(R) Core(TM) i7-10700K; Dell XPS 15 Battery |
 | `hw.name` | string | `recommended` | development | An easily-recognizable name for the hardware component | eth0 |
+| `hw.parent` | string | `recommended` | development | Unique identifier of the parent component (typically the `hw.id` attribute of the enclosure, or disk controller) | dellStorage_perc_0 |
 | `hw.vendor` | string | `recommended` | development | Vendor name of the hardware component | Dell; HP; Intel; AMD; LSI; Lenovo |
 
 ## `hw.gpu.memory.controller.utilization`
@@ -798,6 +799,7 @@ Fraction of time that the GPU memory was being read or written.
 | `hw.id` | string | `required` | development | An identifier for the hardware component, unique within the monitored host | win32battery_battery_testsysa33_1 |
 | `hw.model` | string | `opt_in` | development | Descriptive model name of the hardware component | PERC H740P; Intel(R) Core(TM) i7-10700K; Dell XPS 15 Battery |
 | `hw.name` | string | `recommended` | development | An easily-recognizable name for the hardware component | eth0 |
+| `hw.parent` | string | `recommended` | development | Unique identifier of the parent component (typically the `hw.id` attribute of the enclosure, or disk controller) | dellStorage_perc_0 |
 | `hw.vendor` | string | `recommended` | development | Vendor name of the hardware component | Dell; HP; Intel; AMD; LSI; Lenovo |
 
 ## `hw.gpu.memory.remapped_rows`
@@ -815,6 +817,7 @@ Memory rows that the GPU replaced with spare ones, by the kind of memory error t
 | `hw.id` | string | `required` | development | An identifier for the hardware component, unique within the monitored host | win32battery_battery_testsysa33_1 |
 | `hw.model` | string | `opt_in` | development | Descriptive model name of the hardware component | PERC H740P; Intel(R) Core(TM) i7-10700K; Dell XPS 15 Battery |
 | `hw.name` | string | `recommended` | development | An easily-recognizable name for the hardware component | eth0 |
+| `hw.parent` | string | `recommended` | development | Unique identifier of the parent component (typically the `hw.id` attribute of the enclosure, or disk controller) | dellStorage_perc_0 |
 | `hw.vendor` | string | `recommended` | development | Vendor name of the hardware component | Dell; HP; Intel; AMD; LSI; Lenovo |
 
 ## `hw.gpu.memory.reserved`
@@ -831,6 +834,25 @@ GPU memory that the driver reserves for itself.
 | `hw.id` | string | `required` | development | An identifier for the hardware component, unique within the monitored host | win32battery_battery_testsysa33_1 |
 | `hw.model` | string | `opt_in` | development | Descriptive model name of the hardware component | PERC H740P; Intel(R) Core(TM) i7-10700K; Dell XPS 15 Battery |
 | `hw.name` | string | `recommended` | development | An easily-recognizable name for the hardware component | eth0 |
+| `hw.parent` | string | `recommended` | development | Unique identifier of the parent component (typically the `hw.id` attribute of the enclosure, or disk controller) | dellStorage_perc_0 |
+| `hw.vendor` | string | `recommended` | development | Vendor name of the hardware component | Dell; HP; Intel; AMD; LSI; Lenovo |
+
+## `hw.gpu.memory.retired_pages`
+
+Memory pages that the GPU retired, by the kind of memory error that caused it.
+
+| Instrument | Unit | Stability |
+| --- | --- | --- |
+| gauge | {page} | development |
+
+| Attribute | Type | Requirement level | Stability | Description | Examples |
+| --- | --- | --- | --- | --- | --- |
+| `error.type` | string | `recommended` | stable | Describes a class of error the operation ended with. | timeout; java.net.UnknownHostException; server_certificate_invalid; 500 |
+| `hw.driver_version` | string | `opt_in` | development | Driver version for the hardware component | 10.2.1-3 |
+| `hw.id` | string | `required` | development | An identifier for the hardware component, unique within the monitored host | win32battery_battery_testsysa33_1 |
+| `hw.model` | string | `opt_in` | development | Descriptive model name of the hardware component | PERC H740P; Intel(R) Core(TM) i7-10700K; Dell XPS 15 Battery |
+| `hw.name` | string | `recommended` | development | An easily-recognizable name for the hardware component | eth0 |
+| `hw.parent` | string | `recommended` | development | Unique identifier of the parent component (typically the `hw.id` attribute of the enclosure, or disk controller) | dellStorage_perc_0 |
 | `hw.vendor` | string | `recommended` | development | Vendor name of the hardware component | Dell; HP; Intel; AMD; LSI; Lenovo |
 
 ## `hw.gpu.speed`
@@ -848,6 +870,42 @@ Frequency of a clock of the GPU.
 | `hw.id` | string | `required` | development | An identifier for the hardware component, unique within the monitored host | win32battery_battery_testsysa33_1 |
 | `hw.model` | string | `opt_in` | development | Descriptive model name of the hardware component | PERC H740P; Intel(R) Core(TM) i7-10700K; Dell XPS 15 Battery |
 | `hw.name` | string | `recommended` | development | An easily-recognizable name for the hardware component | eth0 |
+| `hw.parent` | string | `recommended` | development | Unique identifier of the parent component (typically the `hw.id` attribute of the enclosure, or disk controller) | dellStorage_perc_0 |
+| `hw.vendor` | string | `recommended` | development | Vendor name of the hardware component | Dell; HP; Intel; AMD; LSI; Lenovo |
+
+## `hw.gpu.uninstrumented.memory.usage`
+
+GPU memory that the processes OBI reports no process metrics for are using.
+
+| Instrument | Unit | Stability |
+| --- | --- | --- |
+| updowncounter | By | development |
+
+| Attribute | Type | Requirement level | Stability | Description | Examples |
+| --- | --- | --- | --- | --- | --- |
+| `hw.driver_version` | string | `opt_in` | development | Driver version for the hardware component | 10.2.1-3 |
+| `hw.id` | string | `required` | development | An identifier for the hardware component, unique within the monitored host | win32battery_battery_testsysa33_1 |
+| `hw.model` | string | `opt_in` | development | Descriptive model name of the hardware component | PERC H740P; Intel(R) Core(TM) i7-10700K; Dell XPS 15 Battery |
+| `hw.name` | string | `recommended` | development | An easily-recognizable name for the hardware component | eth0 |
+| `hw.parent` | string | `recommended` | development | Unique identifier of the parent component (typically the `hw.id` attribute of the enclosure, or disk controller) | dellStorage_perc_0 |
+| `hw.vendor` | string | `recommended` | development | Vendor name of the hardware component | Dell; HP; Intel; AMD; LSI; Lenovo |
+
+## `hw.gpu.uninstrumented.utilization`
+
+Fraction of time the GPU spent on a task of the processes that OBI reports no process metrics for.
+
+| Instrument | Unit | Stability |
+| --- | --- | --- |
+| gauge | 1 | development |
+
+| Attribute | Type | Requirement level | Stability | Description | Examples |
+| --- | --- | --- | --- | --- | --- |
+| `hw.driver_version` | string | `opt_in` | development | Driver version for the hardware component | 10.2.1-3 |
+| `hw.gpu.task` | enum | `recommended` | development | Type of task the GPU is performing | decoder; encoder; general |
+| `hw.id` | string | `required` | development | An identifier for the hardware component, unique within the monitored host | win32battery_battery_testsysa33_1 |
+| `hw.model` | string | `opt_in` | development | Descriptive model name of the hardware component | PERC H740P; Intel(R) Core(TM) i7-10700K; Dell XPS 15 Battery |
+| `hw.name` | string | `recommended` | development | An easily-recognizable name for the hardware component | eth0 |
+| `hw.parent` | string | `recommended` | development | Unique identifier of the parent component (typically the `hw.id` attribute of the enclosure, or disk controller) | dellStorage_perc_0 |
 | `hw.vendor` | string | `recommended` | development | Vendor name of the hardware component | Dell; HP; Intel; AMD; LSI; Lenovo |
 
 ## `hw.gpu.xid.errors`
@@ -865,6 +923,7 @@ Xid errors that the GPU driver reported since OBI started reading the GPU.
 | `hw.id` | string | `required` | development | An identifier for the hardware component, unique within the monitored host | win32battery_battery_testsysa33_1 |
 | `hw.model` | string | `opt_in` | development | Descriptive model name of the hardware component | PERC H740P; Intel(R) Core(TM) i7-10700K; Dell XPS 15 Battery |
 | `hw.name` | string | `recommended` | development | An easily-recognizable name for the hardware component | eth0 |
+| `hw.parent` | string | `recommended` | development | Unique identifier of the parent component (typically the `hw.id` attribute of the enclosure, or disk controller) | dellStorage_perc_0 |
 | `hw.vendor` | string | `recommended` | development | Vendor name of the hardware component | Dell; HP; Intel; AMD; LSI; Lenovo |
 
 ## `hw.power.limit`
@@ -1822,6 +1881,7 @@ GPU memory that an instrumented process is using.
 | `hw.id` | string | `required` | development | An identifier for the hardware component, unique within the monitored host | win32battery_battery_testsysa33_1 |
 | `hw.model` | string | `opt_in` | development | Descriptive model name of the hardware component | PERC H740P; Intel(R) Core(TM) i7-10700K; Dell XPS 15 Battery |
 | `hw.name` | string | `recommended` | development | An easily-recognizable name for the hardware component | eth0 |
+| `hw.parent` | string | `recommended` | development | Unique identifier of the parent component (typically the `hw.id` attribute of the enclosure, or disk controller) | dellStorage_perc_0 |
 | `hw.vendor` | string | `recommended` | development | Vendor name of the hardware component | Dell; HP; Intel; AMD; LSI; Lenovo |
 | `k8s.cluster.name` | string | `recommended` | stable | The name of the cluster. | opentelemetry-cluster |
 | `k8s.container.name` | string | `recommended` | stable | The name of the Container from Pod specification, must be unique within a Pod. Container runtime usually uses different globally unique name (`container.name`). | redis |
@@ -1859,6 +1919,7 @@ Fraction of time the GPU spent on a task of an instrumented process.
 | `hw.id` | string | `required` | development | An identifier for the hardware component, unique within the monitored host | win32battery_battery_testsysa33_1 |
 | `hw.model` | string | `opt_in` | development | Descriptive model name of the hardware component | PERC H740P; Intel(R) Core(TM) i7-10700K; Dell XPS 15 Battery |
 | `hw.name` | string | `recommended` | development | An easily-recognizable name for the hardware component | eth0 |
+| `hw.parent` | string | `recommended` | development | Unique identifier of the parent component (typically the `hw.id` attribute of the enclosure, or disk controller) | dellStorage_perc_0 |
 | `hw.vendor` | string | `recommended` | development | Vendor name of the hardware component | Dell; HP; Intel; AMD; LSI; Lenovo |
 | `k8s.cluster.name` | string | `recommended` | stable | The name of the cluster. | opentelemetry-cluster |
 | `k8s.container.name` | string | `recommended` | stable | The name of the Container from Pod specification, must be unique within a Pod. Container runtime usually uses different globally unique name (`container.name`). | redis |

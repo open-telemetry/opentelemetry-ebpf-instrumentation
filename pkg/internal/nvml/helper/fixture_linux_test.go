@@ -45,7 +45,7 @@ func TestSampleFromFixtureLibrary(t *testing.T) {
 	require.NoError(t, err)
 
 	s := c.sample()
-	require.Len(t, s.Devices, 1)
+	require.Len(t, s.Devices, 3)
 	assert.Equal(t, "GPU-fixture", s.Devices[0].UUID)
 	assert.Equal(t, "Fixture GPU", s.Devices[0].Name)
 
@@ -78,6 +78,8 @@ func TestSampleFromFixtureLibrary(t *testing.T) {
 		"hw.errors/uncorrected":                          0,
 		"hw.gpu.memory.remapped_rows/corrected":          1,
 		"hw.gpu.memory.remapped_rows/uncorrected":        0,
+		"hw.gpu.memory.retired_pages/corrected":          2,
+		"hw.gpu.memory.retired_pages/uncorrected":        0,
 		"hw.status/ok":                                   1,
 		"hw.status/predicted_failure":                    0,
 		"hw.status/failed":                               0,
@@ -93,6 +95,47 @@ func TestSampleFromFixtureLibrary(t *testing.T) {
 	}, valuesOf(process.Values), 1e-9)
 }
 
+// The second GPU of the fixture is in MIG mode with one MIG device.
+func TestSampleMIGDeviceFromFixtureLibrary(t *testing.T) {
+	lib, err := openLibrary(fixtureDriverRoot(t))
+	require.NoError(t, err)
+	require.NoError(t, lib.check("initializing NVML", lib.Init()))
+	defer lib.Shutdown()
+
+	c, err := newCollector(lib)
+	require.NoError(t, err)
+
+	s := c.sample()
+	require.Len(t, s.Devices, 3)
+	parent, mig := s.Devices[1], s.Devices[2]
+
+	assert.Equal(t, "GPU-fixture-mig", parent.UUID)
+	assert.Empty(t, parent.Parent)
+	assert.Empty(t, parent.Processes)
+	parentValues := valuesOf(parent.Values)
+	assert.NotContains(t, parentValues, "hw.gpu.utilization/general")
+	assert.NotContains(t, parentValues, "hw.gpu.xid.errors/43")
+	assert.NotContains(t, parentValues, "hw.status/ok")
+	assert.InDelta(t, 125, parentValues["hw.power/"], 1e-9)
+
+	assert.Equal(t, "MIG-fixture", mig.UUID)
+	assert.Equal(t, "GPU-fixture-mig", mig.Parent)
+	assert.Equal(t, "Fixture GPU MIG 1g.10gb", mig.Name)
+	assert.InDeltaMapValues(t, map[string]float64{
+		"hw.gpu.memory.limit/":       1024,
+		"hw.gpu.memory.usage/":       128,
+		"hw.gpu.memory.reserved/":    0,
+		"hw.gpu.memory.utilization/": 0.125,
+		"hw.gpu.xid.errors/43":       1,
+	}, valuesOf(mig.Values), 1e-9)
+
+	require.Len(t, mig.Processes, 1)
+	assert.Equal(t, uint32(1), mig.Processes[0].PID)
+	assert.InDeltaMapValues(t, map[string]float64{
+		"process.gpu.memory.usage/": 128,
+	}, valuesOf(mig.Processes[0].Values), 1e-9)
+}
+
 // Drivers older than the newer memory call report the memory through the older one.
 func TestSampleMemoryFromFixtureLibraryWithoutV2(t *testing.T) {
 	lib, err := openLibrary(fixtureDriverRoot(t))
@@ -106,7 +149,7 @@ func TestSampleMemoryFromFixtureLibraryWithoutV2(t *testing.T) {
 	require.NoError(t, err)
 
 	s := c.sample()
-	require.Len(t, s.Devices, 1)
+	require.Len(t, s.Devices, 3)
 	values := valuesOf(s.Devices[0].Values)
 	assert.InDelta(t, 4096, values["hw.gpu.memory.limit/"], 1e-9)
 	assert.InDelta(t, 1536, values["hw.gpu.memory.usage/"], 1e-9)

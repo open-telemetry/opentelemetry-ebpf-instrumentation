@@ -266,8 +266,11 @@ var (
 	HWStatus                         = metric(Name{Section: "hw.status", OTEL: "hw.status", Unit: "1", Type: InstrumentUpDownCounter})
 	HWGPUClockThrottled              = metric(Name{Section: "hw.gpu.clock.throttled", OTEL: "hw.gpu.clock.throttled", Unit: "1", Type: InstrumentUpDownCounter})
 	HWGPUMemoryRemappedRows          = metric(Name{Section: "hw.gpu.memory.remapped_rows", OTEL: "hw.gpu.memory.remapped_rows", Unit: "{row}", Type: InstrumentGauge})
+	HWGPUMemoryRetiredPages          = metric(Name{Section: "hw.gpu.memory.retired_pages", OTEL: "hw.gpu.memory.retired_pages", Unit: "{page}", Type: InstrumentGauge})
 	HWGPUMemoryReserved              = metric(Name{Section: "hw.gpu.memory.reserved", OTEL: "hw.gpu.memory.reserved", Unit: "By", Type: InstrumentUpDownCounter})
 	HWGPUXidErrors                   = metric(Name{Section: "hw.gpu.xid.errors", OTEL: "hw.gpu.xid.errors", Unit: "{error}", Type: InstrumentCounter})
+	HWGPUUninstrumentedUtilization   = metric(Name{Section: "hw.gpu.uninstrumented.utilization", OTEL: "hw.gpu.uninstrumented.utilization", Unit: "1", Type: InstrumentGauge})
+	HWGPUUninstrumentedMemoryUsage   = metric(Name{Section: "hw.gpu.uninstrumented.memory.usage", OTEL: "hw.gpu.uninstrumented.memory.usage", Unit: "By", Type: InstrumentUpDownCounter})
 	ProcessGPUMemoryUsage            = metric(Name{Section: "process.gpu.memory.usage", OTEL: "process.gpu.memory.usage", Unit: "By", Type: InstrumentUpDownCounter})
 	ProcessGPUUtilization            = metric(Name{Section: "process.gpu.utilization", OTEL: "process.gpu.utilization", Unit: "1", Type: InstrumentGauge})
 

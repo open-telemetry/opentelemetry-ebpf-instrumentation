@@ -57,8 +57,17 @@ func fakeLibrary() *library {
 		return nvmlSuccess
 	}
 	lib.PCIeReplays = func(_ uintptr, count *uint32) int32 { *count = 4; return nvmlSuccess }
-	lib.FieldValues = func(_ uintptr, _ int32, field *nvmlFieldValue) int32 {
-		field.valueType, field.value = valueTypeUnsignedInt, 70
+	lib.FieldValues = func(_ uintptr, count int32, values *nvmlFieldValue) int32 {
+		fields := unsafe.Slice(values, count)
+		for i := range fields {
+			fields[i].valueType = valueTypeUnsignedInt
+			fields[i].value = map[uint32]uint64{
+				fieldMemoryTemperature: 70,
+				fieldRetiredSingleBit:  5,
+				fieldRetiredDoubleBit:  2,
+				fieldRetiredPending:    0,
+			}[fields[i].fieldID]
+		}
 		return nvmlSuccess
 	}
 	lib.PowerUsage = func(_ uintptr, mw *uint32) int32 { *mw = 68500; return nvmlSuccess }
@@ -184,6 +193,8 @@ func TestSample(t *testing.T) {
 		"hw.errors/pcie_replay":                      4,
 		"hw.gpu.memory.remapped_rows/corrected":      2,
 		"hw.gpu.memory.remapped_rows/uncorrected":    1,
+		"hw.gpu.memory.retired_pages/corrected":      5,
+		"hw.gpu.memory.retired_pages/uncorrected":    2,
 		"hw.status/ok":                               0,
 		"hw.status/predicted_failure":                1,
 		"hw.status/failed":                           0,
@@ -213,7 +224,8 @@ func TestSample(t *testing.T) {
 
 // Every metric that the helper writes is one that OBI reports. The other way
 // around, OBI reports a metric that NVML lacks: the fan speed in revolutions
-// per minute, which the AMD and Intel drivers report.
+// per minute, which the AMD and Intel drivers report, and the metrics that OBI
+// adds up from the process metrics.
 func TestSampleWritesEveryMetric(t *testing.T) {
 	c, err := newCollector(fakeLibrary())
 	require.NoError(t, err)
@@ -232,7 +244,176 @@ func TestSampleWritesEveryMetric(t *testing.T) {
 		reported[m.Name.OTEL] = true
 	}
 	delete(reported, attributes.HWFanSpeed.OTEL)
+	delete(reported, attributes.HWGPUUninstrumentedUtilization.OTEL)
+	delete(reported, attributes.HWGPUUninstrumentedMemoryUsage.OTEL)
 	assert.Equal(t, reported, written)
+}
+
+// A GPU older than Ampere retires memory pages instead of remapping rows, and
+// is predicted to fail while a page waits for a reset to be retired.
+func TestSampleReportsThePendingPageRetirements(t *testing.T) {
+	for _, pending := range []uint64{0, 1} {
+		lib := requiredOnly()
+		lib.PowerUsage = func(_ uintptr, mw *uint32) int32 { *mw = 68500; return nvmlSuccess }
+		lib.FieldValues = func(_ uintptr, count int32, values *nvmlFieldValue) int32 {
+			fields := unsafe.Slice(values, count)
+			for i := range fields {
+				fields[i].valueType = valueTypeUnsignedLongLong
+				fields[i].value = map[uint32]uint64{fieldRetiredSingleBit: 3, fieldRetiredDoubleBit: 1, fieldRetiredPending: pending}[fields[i].fieldID]
+			}
+			return nvmlSuccess
+		}
+
+		c, err := newCollector(lib)
+		require.NoError(t, err)
+
+		values := valuesOf(c.sample().Devices[0].Values)
+		for metric, expected := range map[string]float64{
+			"hw.gpu.memory.retired_pages/corrected":   3,
+			"hw.gpu.memory.retired_pages/uncorrected": 1,
+			"hw.status/ok":                float64(1 - pending),
+			"hw.status/predicted_failure": float64(pending),
+			"hw.status/failed":            0,
+		} {
+			assert.InDelta(t, expected, values[metric], 1e-9, "%s with %d pending", metric, pending)
+		}
+		assert.NotContains(t, values, "hw.gpu.memory.remapped_rows/corrected")
+	}
+}
+
+// A GPU in MIG mode reports its MIG devices as GPUs of their own, with their
+// memory, their processes and their Xid errors.
+func TestSampleReportsTheMIGDevices(t *testing.T) {
+	const gpu, first, second = uintptr(1), uintptr(101), uintptr(102)
+	const xidGPU, xidMIG, xidGPUInstance = 79, 43, 31
+
+	lib := requiredOnly()
+	lib.DeviceUUID = func(device uintptr, buf *byte, length uint32) int32 {
+		write(buf, length, map[uintptr]string{gpu: "GPU-a100", first: "MIG-first", second: "MIG-second"}[device])
+		return nvmlSuccess
+	}
+	lib.DeviceName = func(device uintptr, buf *byte, length uint32) int32 {
+		write(buf, length, map[uintptr]string{gpu: "A100", first: "A100 MIG 1g.10gb", second: "A100 MIG 2g.20gb"}[device])
+		return nvmlSuccess
+	}
+	lib.MIGMode = func(_ uintptr, current, _ *uint32) int32 { *current = migModeEnabled; return nvmlSuccess }
+	lib.MaxMIGDeviceCount = func(_ uintptr, count *uint32) int32 { *count = 3; return nvmlSuccess }
+	lib.MIGDeviceHandle = func(_ uintptr, index uint32, migDevice *uintptr) int32 {
+		const notFound = 6 // the index has no MIG device
+		handle, ok := map[uint32]uintptr{0: first, 2: second}[index]
+		if !ok {
+			return notFound
+		}
+		*migDevice = handle
+		return nvmlSuccess
+	}
+	lib.GPUInstanceID = func(migDevice uintptr, id *uint32) int32 {
+		*id = map[uintptr]uint32{first: 3, second: 5}[migDevice]
+		return nvmlSuccess
+	}
+	lib.ComputeInstanceID = func(_ uintptr, id *uint32) int32 { *id = 0; return nvmlSuccess }
+	lib.PowerUsage = func(_ uintptr, milliwatts *uint32) int32 { *milliwatts = 100000; return nvmlSuccess }
+	lib.RemappedRows = func(uintptr, *uint32, *uint32, *uint32, *uint32) int32 { return nvmlNotSupported }
+	memory := map[uintptr]struct{ used, total uint64 }{gpu: {3 * gib, 40 * gib}, first: {gib, 10 * gib}, second: {2 * gib, 20 * gib}}
+	lib.MemoryInfoV2 = func(device uintptr, m *nvmlMemoryV2) int32 {
+		m.used, m.total = memory[device].used, memory[device].total
+		return nvmlSuccess
+	}
+	lib.ComputeProcesses = func(device uintptr, count *uint32, infos *nvmlProcessInfo) int32 {
+		listed := map[uintptr][]nvmlProcessInfo{
+			gpu:    {{pid: 10, usedGPUMemory: gib}, {pid: 20, usedGPUMemory: 2 * gib}},
+			first:  {{pid: 10, usedGPUMemory: gib}},
+			second: {{pid: 20, usedGPUMemory: 2 * gib}},
+		}[device]
+		if infos == nil || int(*count) < len(listed) {
+			*count = uint32(len(listed))
+			return nvmlInsufficientSize
+		}
+		copy(unsafe.Slice(infos, *count), listed)
+		*count = uint32(len(listed))
+		return nvmlSuccess
+	}
+	events := []nvmlEventData{
+		{device: gpu, eventType: eventTypeXidCriticalError, eventData: xidGPU, instance: migInstance{gpu: math.MaxUint32, compute: math.MaxUint32}},
+		{device: gpu, eventType: eventTypeXidCriticalError, eventData: xidMIG, instance: migInstance{gpu: 5, compute: 0}},
+		{device: gpu, eventType: eventTypeXidCriticalError, eventData: xidGPUInstance, instance: migInstance{gpu: 3, compute: math.MaxUint32}},
+	}
+	lib.EventSetCreate = func(set *uintptr) int32 { *set = 1; return nvmlSuccess }
+	lib.RegisterEvents = func(uintptr, uint64, uintptr) int32 { return nvmlSuccess }
+	lib.EventSetWait = func(_ uintptr, data *nvmlEventData, _ uint32) int32 {
+		if len(events) == 0 {
+			return nvmlNotFound
+		}
+		*data, events = events[0], events[1:]
+		return nvmlSuccess
+	}
+
+	c, err := newCollector(lib)
+	require.NoError(t, err)
+
+	s := c.sample()
+	require.Len(t, s.Devices, 3)
+	parent, one, two := s.Devices[0], s.Devices[1], s.Devices[2]
+
+	assert.Equal(t, "GPU-a100", parent.UUID)
+	assert.Empty(t, parent.Parent)
+	// The processes are reported on the MIG devices they run on.
+	assert.Empty(t, parent.Processes)
+	assert.Equal(t, map[string]float64{
+		"hw.gpu.memory.usage/":       3 * gib,
+		"hw.gpu.memory.limit/":       40 * gib,
+		"hw.gpu.memory.reserved/":    0,
+		"hw.gpu.memory.utilization/": 0.075,
+		"hw.power/":                  100,
+		"hw.gpu.xid.errors/79":       1,
+	}, valuesOf(parent.Values), "a GPU in MIG mode reports no health, as NVML hides its remapped rows")
+
+	assert.Equal(t, sample.Device{
+		UUID: "MIG-first", Parent: "GPU-a100", Name: "A100 MIG 1g.10gb",
+		Values: []sample.Value{
+			{Metric: "hw.gpu.memory.usage", Value: gib},
+			{Metric: "hw.gpu.memory.reserved", Value: 0},
+			{Metric: "hw.gpu.memory.limit", Value: 10 * gib},
+			{Metric: "hw.gpu.memory.utilization", Value: 0.1},
+			{Metric: "hw.gpu.xid.errors", Kind: "31", Value: 1},
+		},
+		Processes: []sample.Process{{PID: 10, Values: []sample.Value{{Metric: "process.gpu.memory.usage", Value: gib}}}},
+	}, one)
+
+	assert.Equal(t, "MIG-second", two.UUID)
+	assert.Equal(t, "GPU-a100", two.Parent)
+	assert.InDelta(t, 1.0, valuesOf(two.Values)["hw.gpu.xid.errors/43"], 1e-9)
+	require.Len(t, two.Processes, 1)
+	assert.Equal(t, uint32(20), two.Processes[0].PID)
+
+	// The errors of a destroyed MIG device do not move to its GPU.
+	lib.MaxMIGDeviceCount = func(_ uintptr, count *uint32) int32 { *count = 1; return nvmlSuccess }
+	s = c.sample()
+	require.Len(t, s.Devices, 2)
+	assert.NotContains(t, valuesOf(s.Devices[0].Values), "hw.gpu.xid.errors/43")
+}
+
+func TestEventMIGDevice(t *testing.T) {
+	const gpu, first, second, third = uintptr(1), uintptr(101), uintptr(102), uintptr(103)
+	dev := device{handle: gpu, migDevices: []migDevice{
+		{handle: first, uuid: "MIG-first", instance: migInstance{gpu: 1, compute: 0}},
+		{handle: second, uuid: "MIG-second", instance: migInstance{gpu: 2, compute: 0}},
+		{handle: third, uuid: "MIG-third", instance: migInstance{gpu: 2, compute: 1}},
+	}}
+
+	for _, tc := range []struct {
+		name string
+		data nvmlEventData
+		uuid string
+	}{
+		{name: "compute instance", data: nvmlEventData{device: gpu, instance: migInstance{gpu: 2, compute: 1}}, uuid: "MIG-third"},
+		{name: "GPU instance of one MIG device", data: nvmlEventData{device: gpu, instance: migInstance{gpu: 1, compute: math.MaxUint32}}, uuid: "MIG-first"},
+		{name: "GPU instance of two MIG devices", data: nvmlEventData{device: gpu, instance: migInstance{gpu: 2, compute: math.MaxUint32}}},
+		{name: "no instance", data: nvmlEventData{device: gpu, instance: migInstance{gpu: math.MaxUint32, compute: math.MaxUint32}}},
+		{name: "another GPU", data: nvmlEventData{device: 2, instance: migInstance{gpu: 1, compute: 0}}},
+	} {
+		assert.Equal(t, tc.uuid, eventMIGDevice(dev, &tc.data), tc.name)
+	}
 }
 
 func TestSampleWithoutOptionalFunctions(t *testing.T) {

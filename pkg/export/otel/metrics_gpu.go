@@ -94,7 +94,9 @@ func observeGPUMetrics(meter metric2.Meter, attrProv *attributes.AttrSelector, s
 		fields := instruments[r.Metric.Section].attrs
 		keyValues := make([]attribute.KeyValue, 0, len(fields))
 		for _, field := range fields {
-			keyValues = append(keyValues, field.Get(r))
+			if kv := field.Get(r); kv.Valid() {
+				keyValues = append(keyValues, kv)
+			}
 		}
 		return attribute.NewSet(keyValues...)
 	}

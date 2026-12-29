@@ -52,15 +52,54 @@ func testResolve(pid uint32) *Process {
 func TestConvert(t *testing.T) {
 	readings := Convert(testSample(), testResolve)
 
-	// A metric that OBI does not know and a process that OBI does not instrument are dropped.
-	require.Len(t, readings, 3)
+	// A metric that OBI does not know is dropped, and a process that OBI does
+	// not instrument is only reported added up with the others like it.
+	require.Len(t, readings, 4)
 
 	device := &Device{ID: "GPU-aaaa", Name: "Tesla T4", Vendor: VendorNVIDIA, DriverVersion: "570.86.15"}
 	assert.Equal(t, Reading{Metric: attributes.HWPower, Value: 68.5, Device: device}, readings[0])
 	assert.Equal(t, Reading{Metric: attributes.HWGPUUtilization, Value: 0.75, Device: device, Kind: "general"}, readings[1])
 	assert.Equal(t, Reading{Metric: attributes.ProcessGPUMemoryUsage, Value: 1024, Device: device, Process: testResolve(4242)}, readings[2])
+	assert.Equal(t, Reading{Metric: attributes.HWGPUUninstrumentedMemoryUsage, Value: 2048, Device: device}, readings[3])
 
 	assert.Empty(t, Convert(&sample.Sample{}, testResolve))
+}
+
+// The GPU usage of the uninstrumented processes adds up per GPU and task, and
+// is 0 on a GPU whose processes are all instrumented. A GPU without processes
+// reports none.
+func TestConvertAddsUpTheUninstrumentedProcesses(t *testing.T) {
+	utilization := func(pid uint32, kind string, value float64) sample.Process {
+		return sample.Process{PID: pid, Values: []sample.Value{{Metric: "process.gpu.utilization", Kind: kind, Value: value}}}
+	}
+	s := &sample.Sample{Devices: []sample.Device{
+		{UUID: "GPU-shared", Processes: []sample.Process{
+			utilization(4242, "general", 0.5),
+			utilization(notInstrumentedPID, "general", 0.2),
+			utilization(notInstrumentedPID+1, "general", 0.1),
+			utilization(notInstrumentedPID+1, "encoder", 0.3),
+		}},
+		{UUID: "GPU-instrumented", Processes: []sample.Process{utilization(4242, "general", 0.9)}},
+		{UUID: "GPU-idle"},
+	}}
+
+	uninstrumented := map[string]float64{}
+	for _, r := range Convert(s, func(pid uint32) *Process {
+		if pid >= notInstrumentedPID {
+			return nil
+		}
+		return testResolve(pid)
+	}) {
+		if r.Metric == attributes.HWGPUUninstrumentedUtilization {
+			uninstrumented[r.Device.ID+" "+r.Kind] = r.Value
+		}
+	}
+
+	assert.InDeltaMapValues(t, map[string]float64{
+		"GPU-shared general":       0.3,
+		"GPU-shared encoder":       0.3,
+		"GPU-instrumented general": 0,
+	}, uninstrumented, 1e-9)
 }
 
 func TestGroup(t *testing.T) {
@@ -139,4 +178,11 @@ func TestGetters(t *testing.T) {
 	pid, ok := Getters(attr.ProcessPID)
 	require.True(t, ok)
 	assert.Equal(t, int64(4242), pid(process).Value.AsInt64())
+
+	// Only a MIG device has a parent: the others omit it in OpenTelemetry.
+	parent, ok := Getters(attr.HWParent)
+	require.True(t, ok)
+	assert.False(t, parent(device).Valid())
+	mig := &Reading{Device: &Device{ID: "MIG-bbbb", Parent: "GPU-aaaa"}}
+	assert.Equal(t, "GPU-aaaa", parent(mig).Value.AsString())
 }

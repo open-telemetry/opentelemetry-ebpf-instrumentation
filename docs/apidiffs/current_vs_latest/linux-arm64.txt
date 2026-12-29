@@ -355,12 +355,18 @@ Compatible changes:
   candidate: var HWGPUMemoryRemappedRows Name
 - go.opentelemetry.io/obi/pkg/export/attributes: HWGPUMemoryReserved: added
   candidate: var HWGPUMemoryReserved Name
+- go.opentelemetry.io/obi/pkg/export/attributes: HWGPUMemoryRetiredPages: added
+  candidate: var HWGPUMemoryRetiredPages Name
 - go.opentelemetry.io/obi/pkg/export/attributes: HWGPUMemoryUsage: added
   candidate: var HWGPUMemoryUsage Name
 - go.opentelemetry.io/obi/pkg/export/attributes: HWGPUMemoryUtilization: added
   candidate: var HWGPUMemoryUtilization Name
 - go.opentelemetry.io/obi/pkg/export/attributes: HWGPUSpeed: added
   candidate: var HWGPUSpeed Name
+- go.opentelemetry.io/obi/pkg/export/attributes: HWGPUUninstrumentedMemoryUsage: added
+  candidate: var HWGPUUninstrumentedMemoryUsage Name
+- go.opentelemetry.io/obi/pkg/export/attributes: HWGPUUninstrumentedUtilization: added
+  candidate: var HWGPUUninstrumentedUtilization Name
 - go.opentelemetry.io/obi/pkg/export/attributes: HWGPUUtilization: added
   candidate: var HWGPUUtilization Name
 - go.opentelemetry.io/obi/pkg/export/attributes: HWGPUXidErrors: added
@@ -421,6 +427,8 @@ Compatible changes:
   candidate: const HWModel Name = "hw.model"
 - go.opentelemetry.io/obi/pkg/export/attributes/names: HWName: added
   candidate: const HWName Name = "hw.name"
+- go.opentelemetry.io/obi/pkg/export/attributes/names: HWParent: added
+  candidate: const HWParent Name = "hw.parent"
 - go.opentelemetry.io/obi/pkg/export/attributes/names: HWSensorLocation: added
   candidate: const HWSensorLocation Name = "hw.sensor_location"
 - go.opentelemetry.io/obi/pkg/export/attributes/names: HWState: added
