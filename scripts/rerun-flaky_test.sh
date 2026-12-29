@@ -50,11 +50,6 @@ case "${1:-} ${2:-}" in
     expected=(api --method POST "repos/${REPO}/actions/runs/${RUN_ID}/rerun-failed-jobs")
     action=rerun
     ;;
-  "api repos/${REPO}/check-runs/"*)
-    expected=(api "$2" --jq '.[].message')
-    [[ "$2" =~ ^repos/${REPO}/check-runs/[1-9][0-9]*/annotations$ ]] || expected=()
-    action=annotations
-    ;;
   *)
     printf 'Unexpected gh arguments: %s\n' "$*" >&2
     exit 90
@@ -91,9 +86,6 @@ case "$action" in
     (( GH_REF_STATUS == 0 )) || exit "$GH_REF_STATUS"
     cat -- "$GH_REF_FIXTURE"
     ;;
-  annotations)
-    printf '%s\n' "$GH_ANNOTATION"
-    ;;
 esac
 EOF
 chmod +x "${FAKE_BIN}/gh"
@@ -112,13 +104,25 @@ run_case() {
   local expected_output="$6"
   local view_status="${7:-0}"
   local rerun_status="${8:-0}"
-  local annotation="${9:-}"
   local output=""
   local status=0
   local calls=""
+  local file
 
   printf '%s\n' "$fixture" >"$GH_FIXTURE"
-  printf '%s\n' "${RUN_METADATA_FIXTURE:-$default_metadata}" >"$GH_METADATA_FIXTURE"
+  case "$workflow" in
+    "PR CI") file=pull_request_ci.yml ;;
+    "PR checks") file=pull_request.yml ;;
+    "Unit tests") file=unit_tests.yml ;;
+    "Integration tests") file=pull_request_integration_tests.yml ;;
+    "BPF verifier") file=bpf_verifier.yml ;;
+    "Lint") file=lint.yml ;;
+    *) file=unexpected.yml ;;
+  esac
+  jq --arg workflow "$workflow" --arg file "$file" '
+    {id:12345, workflow_id:6789, repository:{full_name:"open-telemetry/obi"}, name:$workflow,
+     path:(".github/workflows/" + $file), status:"completed", conclusion:"failure", run_attempt:1}
+    + .' <<<"${RUN_METADATA_FIXTURE:-$default_metadata}" >"$GH_METADATA_FIXTURE"
   printf '%s\n' "${HEAD_REF_FIXTURE:-$default_ref}" >"$GH_REF_FIXTURE"
   : >"$GH_LOG"
 
@@ -134,10 +138,11 @@ run_case() {
     GH_REF_ENDPOINT="${REF_ENDPOINT:-repos/fork/obi/git/ref/heads/feature}" \
     GH_VIEW_STATUS="$view_status" \
     GH_RERUN_STATUS="$rerun_status" \
-    GH_ANNOTATION="$annotation" \
     GH_TOKEN=test-token \
     RUN_ID=12345 \
+    WORKFLOW_ID=6789 \
     WORKFLOW_NAME="$workflow" \
+    WORKFLOW_PATH="${EVENT_PATH:-.github/workflows/$file}" \
     REPO=open-telemetry/obi \
     bash "$SCRIPT_UNDER_TEST" 2>&1)
   status=$?
@@ -188,8 +193,9 @@ ref_call='gh api repos/fork/obi/git/ref/heads/feature'
 head_calls="${metadata_call}"$'\n'"${ref_call}"
 rerun_command='gh api --method POST repos/open-telemetry/obi/actions/runs/12345/rerun-failed-jobs'
 rerun_call="${view_call}"$'\n'"${head_calls}"$'\n'"${rerun_command}"
-annotations_call="${view_call}"$'\n''gh api repos/open-telemetry/obi/check-runs/777/annotations --jq .\[\].message'
-timeout_annotation='The job has exceeded the maximum execution time of 45m0s'
+# Job 151705160794 reached its 20-minute limit and concluded as cancelled.
+cancelled_job='{"name":"Pre-pull base images (amd64)","databaseId":151705160794,"status":"completed","conclusion":"cancelled","startedAt":"2026-12-14T14:05:20Z","completedAt":"2026-12-14T14:25:35Z"}'
+cancelled_run='{"attempt":1,"name":"Integration tests","jobs":['"$cancelled_job"']}'
 
 run_case "clean success" "Unit tests" \
   '{"attempt":1,"name":"Unit tests","jobs":[{"name":"unit","conclusion":"success"}]}' \
@@ -202,10 +208,47 @@ run_case "timeout" "Integration tests" \
   0 "$rerun_call" "Re-running failed jobs"
 run_case "mixed outcomes" "Integration tests" \
   '{"attempt":1,"name":"Integration tests","jobs":[{"name":"setup","conclusion":"success"},{"name":"test","conclusion":"failure"},{"name":"cleanup","conclusion":"cancelled","databaseId":777}]}' \
-  0 "$annotations_call"$'\n'"${head_calls}"$'\n'"${rerun_command}" "Re-running failed jobs"
-run_case "job hit its timeout" "Integration tests" \
-  '{"attempt":1,"name":"Integration tests","jobs":[{"name":"shard-1","conclusion":"cancelled","databaseId":777},{"name":"shard-2","conclusion":"success"}]}' \
-  0 "$annotations_call"$'\n'"${head_calls}"$'\n'"${rerun_command}" "Re-running failed jobs" 0 0 "$timeout_annotation"
+  0 "$rerun_call" "Re-running failed jobs"
+RUN_METADATA_FIXTURE="$(jq '.conclusion = "cancelled"' <<<"$default_metadata")" \
+  run_case "job hit its timeout" "Integration tests" "$cancelled_run" \
+  0 "$rerun_call" "Re-running failed jobs"
+for change in '.startedAt = null' '.startedAt = "bad"' '.startedAt = "2026-02-30T14:05:20Z"' \
+  '.status = "in_progress"' '.completedAt = "2026-12-14T14:05:10Z"' \
+  '.completedAt = "2026-12-14T14:25:19Z"' '.completedAt = "2026-12-14T14:30:21Z"' \
+  '.steps = [{conclusion:"cancelled",completedAt:"bad"}]' \
+  '.steps = [{conclusion:"cancelled",completedAt:"2026-12-14T14:25:36Z"}]' \
+  '.name = "unknown"' '.name = "Build matrix"'; do
+  run_case "unconfirmed timeout: $change" "Integration tests" \
+    "$(jq ".jobs[0]$change" <<<"$cancelled_run")" \
+    0 "$view_call" "No failed or timed-out jobs found"
+done
+run_case "cleanup after early cancellation crosses the job limit" "Integration tests" \
+  "$(jq '.jobs[0].steps = [{conclusion:"cancelled",completedAt:"2026-12-14T14:25:19Z"},
+    {conclusion:"success",completedAt:"2026-12-14T14:25:34Z"}]' <<<"$cancelled_run")" \
+  0 "$view_call" "No failed or timed-out jobs found"
+run_case "cancelled step reaches the limit before cleanup" "Integration tests" \
+  "$(jq '.jobs[0].steps = [{conclusion:"cancelled",completedAt:"2026-12-14T14:25:33Z"}]' <<<"$cancelled_run")" \
+  0 "$rerun_call" "Re-running failed jobs"
+run_case "timeout text is ignored on an early cancellation" "Integration tests" \
+  "$(jq '.jobs[0] |= (.completedAt = "2026-12-14T14:06:20Z"
+    | .steps = [{name:"The job has exceeded the maximum execution time of 20m0s",conclusion:"cancelled"}])' <<<"$cancelled_run")" \
+  0 "$view_call" "No failed or timed-out jobs found"
+(
+  SCRIPT_UNDER_TEST="$TEST_DIR/scripts/rerun-flaky.sh"
+  mkdir -p "$TEST_DIR/scripts" "$TEST_DIR/.github/workflows"
+  cp "$SCRIPT_DIR/rerun-flaky.sh" "$SCRIPT_UNDER_TEST"
+  cp "$SCRIPT_DIR/../.github/workflows/pull_request_integration_tests.yml" "$TEST_DIR/.github/workflows/"
+  printf 'jobs: [\n' >"$TEST_DIR/.github/workflows/unrelated.yml"
+  run_case "unrelated workflow cannot break timeout detection" "Integration tests" "$cancelled_run" \
+    0 "$rerun_call" "Re-running failed jobs"
+)
+for path in .github/workflows/lint.yml .github/workflows/../workflows/pull_request_integration_tests.yml; do
+  EVENT_PATH="$path" run_case "invalid event workflow path: $path" "Integration tests" "$cancelled_run" \
+    1 "$view_call" "Invalid GitHub workflow"
+done
+run_case "retry cap for cancellations" "Integration tests" \
+  "$(jq '.attempt = 2' <<<"$cancelled_run")" \
+  0 "$view_call" "Maximum re-run attempts reached"
 run_case "cancelled job without id" "Integration tests" \
   '{"attempt":1,"name":"Integration tests","jobs":[{"name":"shard-1","conclusion":"cancelled"}]}' \
   1 "$view_call" "Invalid GitHub run response"
@@ -226,10 +269,15 @@ run_case "unified integration failure" "PR CI" \
   0 "$rerun_call" "Re-running failed jobs"
 run_case "unified cancellation does not retry the failed aggregate" "PR CI" \
   '{"attempt":1,"name":"PR CI","jobs":[{"name":"Integration tests / test","conclusion":"cancelled","databaseId":777},{"name":"Required checks","conclusion":"failure"}]}' \
-  0 "$annotations_call" "No failed or timed-out jobs found" 0 0 "Canceling since a higher priority waiting request exists"
-run_case "unified timeout still retries" "PR CI" \
-  '{"attempt":1,"name":"PR CI","jobs":[{"name":"Integration tests / test","conclusion":"cancelled","databaseId":777},{"name":"Required checks","conclusion":"failure"}]}' \
-  0 "$annotations_call"$'\n'"${head_calls}"$'\n'"${rerun_command}" "Re-running failed jobs" 0 0 "$timeout_annotation"
+  0 "$view_call" "No failed or timed-out jobs found"
+unified_run=$(jq '.name = "PR CI" | .jobs[0].name = "Integration tests / shard-1 (15 tests) (arm64)"
+  | .jobs[0].completedAt = "2026-12-14T14:50:20Z"
+  | .jobs += [{"name":"Required checks","conclusion":"failure"}]' <<<"$cancelled_run")
+run_case "unified timeout still retries" "PR CI" "$unified_run" \
+  0 "$rerun_call" "Re-running failed jobs"
+run_case "specific Rust budget takes precedence over shard wildcard" "PR CI" \
+  "$(jq '.jobs[0].name = "Integration tests / Rust context (stable, arm64)"' <<<"$unified_run")" \
+  0 "$view_call" "No failed or timed-out jobs found"
 run_case "unified aggregate failure alone does not retry" "PR CI" \
   '{"attempt":1,"name":"PR CI","jobs":[{"name":"Required checks","conclusion":"failure"}]}' \
   0 "$view_call" "No failed or timed-out jobs found"
@@ -247,7 +295,7 @@ run_case "retry cap" "Unit tests" \
   0 "$view_call" "Maximum re-run attempts reached"
 run_case "irrelevant conclusions" "Unit tests" \
   '{"attempt":1,"name":"Unit tests","jobs":[{"name":"unit","conclusion":"cancelled","databaseId":777},{"name":"queued","conclusion":"skipped"}]}' \
-  0 "$annotations_call" "No failed or timed-out jobs found" 0 0 "Canceling since a higher priority waiting request exists"
+  0 "$view_call" "No failed or timed-out jobs found"
 run_case "multiple run documents" "Unit tests" \
   $'{"attempt":1,"name":"Unit tests","jobs":[]}\n{"attempt":1,"name":"Unit tests","jobs":[]}' \
   1 "$view_call" "Invalid GitHub run response"
@@ -288,7 +336,7 @@ RUN_METADATA_FIXTURE="$(jq --arg sha "$old_sha" '.head_sha = $sha' <<<"$default_
 RUN_METADATA_FIXTURE="$(jq --arg sha "$old_sha" '.head_sha = $sha' <<<"$default_metadata")" \
   run_case "stale run with failed and cancelled shards" "Integration tests" \
   '{"attempt":1,"name":"Integration tests","jobs":[{"name":"shard-6","conclusion":"failure"},{"name":"shard-11","conclusion":"cancelled","databaseId":777}]}' \
-  0 "$annotations_call"$'\n'"$head_calls" "no longer the head"
+  0 "$view_call"$'\n'"$head_calls" "no longer the head"
 
 push_metadata="$(jq '.event = "push" | .head_branch = "main" | .head_repository.full_name = "open-telemetry/obi"' <<<"$default_metadata")"
 push_calls="$metadata_call"$'\n''gh api repos/open-telemetry/obi/git/ref/heads/main'
@@ -305,6 +353,17 @@ RUN_METADATA_FIXTURE="$(jq '.event = "workflow_dispatch"' <<<"$default_metadata"
 RUN_METADATA_FIXTURE='{"event":"workflow_dispatch","head_branch":null,"head_repository":null,"head_sha":null}' \
   run_case "manual workflow without branch metadata" "Integration tests" "$failed_run" \
   0 "$view_call"$'\n'"$metadata_call"$'\n'"$rerun_command" "Re-running failed jobs"
+RUN_METADATA_FIXTURE='{"event":"workflow_dispatch","name":"BPF verifier @ feature"}' \
+  run_case "manual verifier with a custom run name" "BPF verifier" \
+  '{"attempt":1,"name":"BPF verifier @ feature","jobs":[{"name":"Kernel 6.12","conclusion":"failure"}]}' \
+  0 "$view_call"$'\n'"$metadata_call"$'\n'"$rerun_command" "Re-running failed jobs"
+for change in '.id = 54321' '.repository.full_name = "other/obi"' '.workflow_id = 9876' \
+  '.path = ".github/workflows/lint.yml"' '.run_attempt = 2' '.status = "queued"' \
+  '.conclusion = "action_required"' '.event = "unknown"'; do
+  RUN_METADATA_FIXTURE="$(jq "$change" <<<"$default_metadata")" \
+    run_case "unexpected metadata: $change" "Integration tests" "$failed_run" \
+    1 "$view_call"$'\n'"$metadata_call" "Invalid GitHub run event response"
+done
 for invalid_event in '{}' '{"event":null}' '{"event":1}' '{"event":""}' \
   "$default_metadata"$'\n'"$default_metadata"; do
   RUN_METADATA_FIXTURE="$invalid_event" \
