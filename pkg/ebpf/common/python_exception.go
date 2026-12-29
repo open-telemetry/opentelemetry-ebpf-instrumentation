@@ -23,6 +23,7 @@ import (
 	"go.opentelemetry.io/ebpf-profiler/remotememory"
 
 	"go.opentelemetry.io/obi/pkg/exceptions"
+	ebpfconvenience "go.opentelemetry.io/obi/pkg/internal/ebpf/convenience"
 )
 
 func init() {
@@ -32,11 +33,7 @@ func init() {
 // ShrinkPythonExceptionMaps avoids allocating capture state nobody uses. The
 // generic and Go tracers share these internal maps, so both must call it.
 func ShrinkPythonExceptionMaps(spec *ebpf.CollectionSpec) {
-	for _, name := range []string{"python_exception_procs", "python_exception_pending"} {
-		if m := spec.Maps[name]; m != nil {
-			m.MaxEntries = 1
-		}
-	}
+	ebpfconvenience.ShrinkMaps(spec, "python_exception_procs", "python_exception_pending")
 }
 
 // ABI-stable CPython object offsets on 64-bit builds.
