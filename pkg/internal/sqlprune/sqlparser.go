@@ -105,7 +105,7 @@ func parseOperationAndTables(query string) (string, []string) {
 	var lastType int
 	var tables []string
 
-	tokens := sqlparser.NewTokenizer(strings.NewReader(query))
+	tokens := sqlparser.NewStringTokenizer(query)
 	addedTable := false
 	addMoreTables := false
 	for tokenType, data := tokens.Scan(); tokenType != 0; tokenType, data = tokens.Scan() {
