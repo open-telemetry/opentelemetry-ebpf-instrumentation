@@ -8,7 +8,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
-	"math"
 	"net"
 	"regexp"
 	"strconv"
@@ -99,7 +98,7 @@ type h2RequestMeta struct {
 // A frame longer than the captured bytes can never be read in full, and
 // Framer.ReadFrame allocates the declared frame length before reading it.
 func capturedFrameSizeLimit(capturedLen int) uint32 {
-	return uint32(min(max(capturedLen-frameHeaderLen, 0), math.MaxUint32))
+	return uint32(max(capturedLen-frameHeaderLen, 0))
 }
 
 func byteFramer(data []uint8) *http2.Framer {
