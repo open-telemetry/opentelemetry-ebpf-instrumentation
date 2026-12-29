@@ -14,7 +14,7 @@
 // function restarts from its first instruction. Entry probes sit on that branch, so
 // they would run twice for one call. The flags in ctx tell if the branch is taken
 
-#if defined(__TARGET_ARCH_x86)
+#ifdef __TARGET_ARCH_x86
 
 enum {
     k_x86_flag_carry = 1 << 0,
