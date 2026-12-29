@@ -18,7 +18,9 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app"
+	"go.opentelemetry.io/obi/pkg/appolly/discover/exec"
 	"go.opentelemetry.io/obi/pkg/appolly/services"
+	attr "go.opentelemetry.io/obi/pkg/export/attributes/names"
 	"go.opentelemetry.io/obi/pkg/export/imetrics"
 	"go.opentelemetry.io/obi/pkg/internal/helpers/container"
 	"go.opentelemetry.io/obi/pkg/internal/testutil"
@@ -28,6 +30,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/obi"
 	"go.opentelemetry.io/obi/pkg/pipe/msg"
 	"go.opentelemetry.io/obi/pkg/pipe/swarm"
+	"go.opentelemetry.io/obi/pkg/transform"
 )
 
 const (
@@ -51,6 +54,41 @@ func testKubeMatch(t *testing.T, m Event[ProcessMatch], name string, pid app.PID
 	require.Len(t, m.Obj.Criteria, 1)
 	assert.Equal(t, name, m.Obj.Criteria[0].GetName())
 	assert.Equal(t, pid, m.Obj.Process.Pid)
+}
+
+func TestProcessEventTargetRegistersKubernetesMetadata(t *testing.T) {
+	mockProcessEventNamespace(t)
+	previous := kube.InfoForPID
+	kube.InfoForPID = func(app.PID) (container.Info, error) {
+		return container.Info{ContainerID: containerID, PIDNamespace: 777}, nil
+	}
+	t.Cleanup(func() { kube.InfoForPID = previous })
+	notifier := meta.NewBaseNotifier(slog.Default())
+	store := kube.NewStore(&notifier, kube.ResourceLabels{}, nil, imetrics.NoopReporter{})
+	deployPod(&notifier, podName, containerID, containerName, nil)
+	cfg := obi.DefaultConfig
+	cfg.ProcessEvents.Enabled = true
+	target, ok := processEventTarget(&typer{cfg: &cfg}, Event[ProcessMatch]{Type: EventCreated, Obj: ProcessMatch{
+		Process: &services.ProcessInfo{Pid: containerPID, ExePath: "/bin/worker"}, StartTime: 123,
+	}})
+	require.True(t, ok)
+	input := msg.NewQueue[exec.ProcessEvent](msg.ChannelBufferLen(1))
+	output := msg.NewQueue[exec.ProcessEvent](msg.ChannelBufferLen(1))
+	subscription := output.Subscribe()
+	run, err := processEventRegistrationProvider(&fakeMetadataProvider{store: store}, input, output)(t.Context())
+	require.NoError(t, err)
+	input.Send(target)
+	input.Close()
+	run(t.Context())
+	target = testutil.ReadChannel(t, subscription, timeout)
+	pod, name := store.PodContainerByPIDNs(target.File.Ns(), target.File.Pid())
+	require.NotNil(t, pod)
+	require.Equal(t, containerName, name)
+	transform.AppendKubeMetadata(store, target.File, pod, "the-cluster", name)
+	service := target.File.ServiceAttrs()
+	require.Equal(t, podName, service.Metadata[attr.K8sPodName])
+	require.Equal(t, namespace, service.Metadata[attr.K8sNamespaceName])
+	require.Equal(t, containerName, service.Metadata[attr.K8sContainerName])
 }
 
 func TestWatcherKubeEnricher(t *testing.T) {

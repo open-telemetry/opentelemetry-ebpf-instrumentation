@@ -1055,7 +1055,19 @@
         },
         "exceptions": {
           "$ref": "#/$defs/Exceptions"
+        },
+        "process_events": {
+          "$ref": "#/$defs/ProcessEvents"
         }
+      }
+    },
+    "ProcessEvents": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Configure process exec/exit capture for workloads selected by existing capture rules; requires a logs exporter or a Collector logs pipeline.",
+      "properties": {
+        "enabled": {"type": "boolean", "default": false},
+        "include_arguments": {"type": "boolean", "default": false}
       }
     },
     "Daemon": {

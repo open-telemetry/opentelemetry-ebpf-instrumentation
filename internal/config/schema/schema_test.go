@@ -13,6 +13,90 @@ import (
 	otelconfx "go.opentelemetry.io/contrib/otelconf/x"
 )
 
+func TestProcessEventsGlobalYAML(t *testing.T) {
+	_, cfg, err := ParseStandaloneYAML([]byte(`
+file_format: "1.0"
+extensions:
+  obi:
+    version: "2.0"
+    capture:
+      process_events:
+        enabled: true
+        include_arguments: true
+      rules:
+        - action: include
+          match:
+            process:
+              exe_path_glob: ["/usr/bin/worker"]
+`))
+	require.NoError(t, err)
+	require.True(t, cfg.Capture.ProcessEvents.Enabled)
+	require.True(t, cfg.Capture.ProcessEvents.IncludeArguments)
+	merged, _, err := cfg.WithDefaults(&Extension{Version: SupportedVersion})
+	require.NoError(t, err)
+	require.Equal(t, cfg.Capture.Rules, merged.Capture.Rules)
+	require.Equal(t, cfg.Capture.ProcessEvents, merged.Capture.ProcessEvents)
+	for _, oldField := range []string{"application: false", "match: []"} {
+		_, _, err := ParseStandaloneYAML([]byte("file_format: \"1.0\"\nextensions:\n  obi:\n    version: \"2.0\"\n    capture:\n      process_events:\n        " + oldField + "\n"))
+		require.Error(t, err)
+	}
+}
+
+func TestProcessEventsRejectsRuleRefinement(t *testing.T) {
+	for _, field := range []string{"application", "process_events"} {
+		t.Run(field, func(t *testing.T) {
+			_, _, err := ParseStandaloneYAML([]byte(`
+file_format: "1.0"
+extensions:
+  obi:
+    version: "2.0"
+    capture:
+      rules:
+        - action: include
+          match:
+            process:
+              exe_path_glob: ["/usr/bin/worker"]
+          refine:
+            ` + field + `: true
+`))
+			require.ErrorContains(t, err, field)
+			_, err = ParseReceiverYAML([]byte(`
+version: "2.0"
+rules:
+  - action: include
+    match:
+      process:
+        exe_path_glob: ["/usr/bin/worker"]
+    refine:
+      ` + field + `: true
+`))
+			require.ErrorContains(t, err, field)
+		})
+	}
+}
+
+func TestProcessEventsReceiverYAML(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		settings string
+		want     ProcessEvents
+	}{
+		{name: "omitted"},
+		{name: "disabled", settings: "process_events: {enabled: false, include_arguments: false}"},
+		{name: "enabled", settings: "process_events: {enabled: true}", want: ProcessEvents{Enabled: true}},
+		{name: "arguments", settings: "process_events: {include_arguments: true}", want: ProcessEvents{IncludeArguments: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := ParseReceiverYAML([]byte("version: \"2.0\"\n" + tc.settings + "\n"))
+			require.NoError(t, err)
+			require.Equal(t, tc.want, cfg.Capture.ProcessEvents)
+			_, standalone, err := ParseStandaloneYAML([]byte("file_format: \"1.0\"\nextensions:\n  obi:\n    version: \"2.0\"\n    capture:\n      " + tc.settings + "\n"))
+			require.NoError(t, err)
+			require.Equal(t, tc.want, standalone.Capture.ProcessEvents)
+		})
+	}
+}
+
 func TestDocumentMarshalYAMLOmitsNullAdditionalProperties(t *testing.T) {
 	t.Parallel()
 

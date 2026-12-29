@@ -80,6 +80,9 @@ extensions:
     # A receiver component flattens every child of this block beside version;
     # it does not retain the capture wrapper.
     capture:
+      process_events:
+        enabled: false
+        include_arguments: false
       exceptions:
         enabled: false
         go:

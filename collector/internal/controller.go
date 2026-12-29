@@ -61,6 +61,9 @@ func NewController(id component.ID, cfg *obi.Config, v2 bool, signal pipeline.Si
 	// Create or reuse the shared controller for this component ID
 	shared, exists := sharedControllers[id]
 	if !exists {
+		if cfg.ProcessEvents.Enabled {
+			cfg = receiverSignalConfig(cfg, signal)
+		}
 		shared = &sharedController{
 			config: cfg,
 			v2:     v2,
@@ -99,6 +102,20 @@ func NewController(id component.ID, cfg *obi.Config, v2 bool, signal pipeline.Si
 		id:     id,
 		shared: shared,
 	}, nil
+}
+
+func receiverSignalConfig(cfg *obi.Config, signal pipeline.Signal) *obi.Config {
+	runtime := *cfg
+	if signal != pipeline.SignalTraces {
+		runtime.Traces.TracesExport = nil
+	}
+	if signal != pipeline.SignalMetrics {
+		runtime.OTELMetrics.MetricsExport = nil
+	}
+	if signal != pipeline.SignalLogs {
+		runtime.Logs.LogsExport = nil
+	}
+	return &runtime
 }
 
 // Start starts the receiver. Only the first call actually starts OBI;

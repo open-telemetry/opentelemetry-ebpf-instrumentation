@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.opentelemetry.io/collector/consumer/consumertest"
+	"go.opentelemetry.io/collector/pdata/plog"
 	"go.opentelemetry.io/collector/pdata/pmetric"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 )
@@ -21,6 +22,14 @@ func TestTracesExport(t *testing.T) {
 	sink := &consumertest.TracesSink{}
 	require.NoError(t, tracesExport(sink)(t.Context(), traces))
 	require.Equal(t, "test-span", sink.AllTraces()[0].ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Name())
+}
+
+func TestLogsExport(t *testing.T) {
+	logs := plog.NewLogs()
+	logs.ResourceLogs().AppendEmpty().ScopeLogs().AppendEmpty().LogRecords().AppendEmpty().SetEventName("obi.process.exec")
+	sink := &consumertest.LogsSink{}
+	require.NoError(t, logsExport(sink)(t.Context(), logs))
+	require.Equal(t, "obi.process.exec", sink.AllLogs()[0].ResourceLogs().At(0).ScopeLogs().At(0).LogRecords().At(0).EventName())
 }
 
 func TestMetricsExport(t *testing.T) {

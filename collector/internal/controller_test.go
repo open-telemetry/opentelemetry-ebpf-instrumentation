@@ -11,9 +11,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/collector/component/componenttest"
+	"go.opentelemetry.io/collector/pdata/plog"
+	"go.opentelemetry.io/collector/pdata/pmetric"
+	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pipeline"
+	"go.opentelemetry.io/obi/pkg/appolly/services"
 
 	"go.opentelemetry.io/obi/pkg/export/instrumentations"
 	"go.opentelemetry.io/obi/pkg/instrumenter"
@@ -22,6 +27,46 @@ import (
 	"go.opentelemetry.io/obi/pkg/obi"
 	"go.opentelemetry.io/obi/pkg/pipe/global"
 )
+
+func TestProcessEventsReceiverUsesRegisteredSignals(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		signals     []pipeline.Signal
+		application bool
+	}{
+		{name: "logs-only", signals: []pipeline.Signal{pipeline.SignalLogs}},
+		{name: "logs-first", signals: []pipeline.Signal{pipeline.SignalLogs, pipeline.SignalTraces, pipeline.SignalMetrics}, application: true},
+		{name: "logs-last", signals: []pipeline.Signal{pipeline.SignalMetrics, pipeline.SignalTraces, pipeline.SignalLogs}, application: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := obi.DefaultConfig
+			cfg.ProcessEvents.Enabled = true
+			cfg.Discovery.Instrument = services.GlobDefinitionCriteria{{Path: services.NewGlob("/bin/worker")}}
+			cfg.Traces.TracesExport = func(context.Context, ptrace.Traces) error { return nil }
+			cfg.OTELMetrics.MetricsExport = func(context.Context, pmetric.Metrics) error { return nil }
+			cfg.Logs.LogsExport = func(context.Context, plog.Logs) error { return nil }
+			id := component.MustNewIDWithName("obi", tc.name)
+			t.Cleanup(func() {
+				sharedControllersMu.Lock()
+				delete(sharedControllers, id)
+				sharedControllersMu.Unlock()
+			})
+			var shared *sharedController
+			for _, signal := range tc.signals {
+				controller, err := NewController(id, &cfg, true, signal)
+				require.NoError(t, err)
+				if shared != nil {
+					require.Same(t, shared, controller.shared)
+				}
+				shared = controller.shared
+			}
+			require.Equal(t, tc.application, shared.config.ApplicationPipelineEnabled(false))
+			require.True(t, shared.config.Logs.Enabled())
+			require.NotNil(t, cfg.Traces.TracesExport)
+			require.NotNil(t, cfg.OTELMetrics.MetricsExport)
+		})
+	}
+}
 
 func TestShutdownAfterStartFailureCleansSharedController(t *testing.T) {
 	id := component.MustNewIDWithName("obi", "start-failure")

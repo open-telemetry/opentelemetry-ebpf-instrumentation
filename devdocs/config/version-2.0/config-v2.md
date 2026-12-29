@@ -303,6 +303,16 @@ The `capture` grouping was introduced for two reasons:
 - `policy`: global rule evaluation behavior (default action, match order, timing).
 - `rules`: ordered workload selection rules (include/exclude by process identity, Kubernetes metadata, etc.).
 - `instrumentation`: protocol-specific capture controls (HTTP, gRPC, SQL, Redis, Kafka, MongoDB, Couchbase, DNS, GPU, Aerospike, ISO 8583).
+- `process_events`: enables exec/exit capture for workloads selected by existing
+  `rules`. Both `enabled` and `include_arguments` default to `false`. Events are
+  exported through `logger_provider`, subject to `refine.exports.logs`. With
+  only process events and a logs exporter configured, request instrumentation is
+  skipped automatically. Existing trace and application-metric exporters,
+  exception capture, and log enrichment continue to work when configured.
+  Descendants inherit selection on subsequent forks. `include_arguments`
+  defaults to `false`; enabling it captures at most 16 arguments of up to 127
+  bytes each, with truncation flags. Arguments may contain credentials; confirm
+  data collection permissions before enabling it.
 - `exceptions`: runtime exception capture enablement; records use the logs pipeline.
   For Go, `exceptions.go.panics` defaults to `true` and
   `exceptions.go.formatted_errors` defaults to `false`. Formatted-error capture
@@ -332,6 +342,51 @@ destination names are reported as `~other`. Each exporter counts the names it
 reports, and a name stops counting when that exporter has not reported it for
 twice its metrics TTL, by which time the exporter has removed its series. The
 default, `0`, disables the limit. It only matters when `dst.name` is selected.
+
+#### Process events: `capture.process_events`
+
+Enable process events for the workloads selected by the existing rules; no additional selectors or per-rule capture switch are required.
+Rule exclusions and `min_process_age` apply to root selection.
+Descendants inherit selection on subsequent forks; their individual exclusions cannot be guaranteed before discovery.
+
+Standalone configuration (also requires a `logger_provider`):
+
+```yaml
+extensions:
+  obi:
+    version: "2.0"
+    capture:
+      process_events:
+        enabled: true
+        include_arguments: false
+      policy:
+        default_action: exclude
+      rules:
+        - action: include
+          match:
+            process:
+              exe_path_glob: ["/usr/bin/worker"]
+```
+
+Receiver configuration places the same controls directly under `receivers.obi`:
+
+```yaml
+receivers:
+  obi:
+    version: "2.0"
+    process_events:
+      enabled: true
+      include_arguments: false
+    policy:
+      default_action: exclude
+    rules:
+      - action: include
+        match:
+          process:
+            exe_path_glob: ["/usr/bin/worker"]
+```
+
+Connect the receiver to the Collector's `service.pipelines.logs`; configure processing and export in that pipeline instead of an OBI `logger_provider`.
 
 #### Workload selection: `capture.policy` and `capture.rules`
 

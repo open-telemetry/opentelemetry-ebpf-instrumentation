@@ -305,7 +305,9 @@ func (t *pidContainerTracker) info(containerID string) (map[app.PID]*exec.Proces
 	return m, ok
 }
 
-func (md *procEventMetadataDecorator) ID() string { return "unique-proc-event-metadata-decorator-id" }
+func (md *procEventMetadataDecorator) ID() string {
+	return fmt.Sprintf("proc-event-metadata-decorator-%p", md)
+}
 
 func (md *procEventMetadataDecorator) On(event *informer.Event) error {
 	select {

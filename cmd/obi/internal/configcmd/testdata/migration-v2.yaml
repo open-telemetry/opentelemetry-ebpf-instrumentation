@@ -45,6 +45,9 @@ extensions:
                 enabled: false
                 go:
                     formatted_errors: false
+            process_events:
+                enabled: false
+                include_arguments: false
             policy:
                 default_action: exclude
                 match_order: first_match_wins

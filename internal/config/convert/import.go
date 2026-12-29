@@ -344,6 +344,10 @@ func runtimeConfigDefaults() obi.Config {
 
 func applyV2Capture(cfg *obi.Config, src *schema.Extension, policy schema.CapturePolicy, complete bool) {
 	cfg.Exceptions = src.Capture.Exceptions
+	cfg.ProcessEvents = obiconfig.ProcessEventsConfig{
+		Enabled:          src.Capture.ProcessEvents.Enabled,
+		IncludeArguments: src.Capture.ProcessEvents.IncludeArguments,
+	}
 	applyV2Policy(cfg, policy, complete || completePolicy(policy))
 	hasRuleRoutePolicies := applyV2Rules(cfg, src.Capture.Rules, policy)
 	applyV2Limits(cfg, src.Capture.Limits, complete || completeLimits(src.Capture.Limits))

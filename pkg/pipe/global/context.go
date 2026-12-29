@@ -9,6 +9,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app/request"
+	"go.opentelemetry.io/obi/pkg/appolly/discover/exec"
 	"go.opentelemetry.io/obi/pkg/appolly/services"
 	"go.opentelemetry.io/obi/pkg/cloud"
 	"go.opentelemetry.io/obi/pkg/config"
@@ -74,6 +75,9 @@ type ContextInfo struct {
 
 	// ExceptionInput carries capture-time events independently of span sampling.
 	ExceptionInput *msg.Queue[[]exceptions.Event]
+
+	ProcessEventTargets      *msg.Queue[exec.ProcessEvent]
+	ProcessEventTargetsInput <-chan exec.ProcessEvent
 
 	// OverrideNetExportQueue allows overriding the output queue of the network exporter
 	// to connect your own network exporters outside the OBI code base. If left unset, OBI will

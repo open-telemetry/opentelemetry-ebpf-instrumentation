@@ -100,6 +100,20 @@ receiver deployments. Omitted settings preserve the built-in protection.
 See [HTTP query-parameter redaction](config/version-2.0/config-v2.md#http-query-parameter-redaction)
 for replacement semantics and migration from Config v1.
 
+## Process lifecycle events
+
+Config v2 can capture `obi.process.exec` and `obi.process.exit` as structured
+OTel logs for workloads selected by existing capture rules and descendants
+forked after selection. Capture and argument collection are disabled by default.
+
+Enable `capture.process_events.enabled` in standalone mode or
+`process_events.enabled` in receiver mode. Standalone export uses a
+`logger_provider`; receiver export uses the Collector logs pipeline. This
+feature is Development and observe-only. See the
+[process event configuration](config/version-2.0/config-v2.md#process-events-captureprocess_events)
+and [support matrix](../SUPPORT_MATRIX.md#process-lifecycle-events) for selection,
+argument privacy, and capture limitations.
+
 ## Go Instrumentation
 
 Specifically for Go applications, OBI chooses to instrument libraries directly using Uprobes, instead of instrumenting

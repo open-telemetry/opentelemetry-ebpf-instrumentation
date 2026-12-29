@@ -32,6 +32,78 @@ import (
 	"go.opentelemetry.io/obi/pkg/transform"
 )
 
+func TestApplicationPipelineEnabled(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		process  bool
+		updater  bool
+		dynamic  bool
+		external bool
+		traces   bool
+		empty    bool
+		want     bool
+	}{
+		{name: "process-only", process: true},
+		{name: "process-only-updater", process: true, updater: true},
+		{name: "process-with-traces-updater", process: true, updater: true, traces: true, want: true},
+		{name: "process-with-external-consumer", process: true, updater: true, external: true, want: true},
+		{name: "legacy-updater-empty-selection", updater: true, empty: true, want: true},
+		{name: "legacy-selection", want: true},
+		{name: "dynamic-empty-selection", process: true, dynamic: true, empty: true, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := obi.DefaultConfig
+			cfg.ProcessEvents.Enabled = tc.process
+			if !tc.empty {
+				cfg.Discovery.Instrument = services.GlobDefinitionCriteria{{Path: services.NewGlob("/bin/worker")}}
+			}
+			if tc.traces {
+				cfg.Traces.TracesEndpoint = "http://localhost:4317"
+			}
+			info := &global.ContextInfo{ExternalSpanExport: tc.external}
+			if tc.updater {
+				WithCriteriaUpdater(discover.NewCriteriaUpdater(&cfg))(info)
+			}
+			if tc.dynamic {
+				WithDynamicSelector(discover.NewDynamicSelector())(info)
+			}
+			require.Equal(t, tc.want, applicationPipelineEnabled(&cfg, info))
+		})
+	}
+}
+
+func TestProcessOnlyUpdaterStopsWithoutRequestPipeline(t *testing.T) {
+	cfg := obi.DefaultConfig
+	cfg.ProcessEvents.Enabled = true
+	cfg.Discovery.Instrument = services.GlobDefinitionCriteria{{Path: services.NewGlob("/bin/worker")}}
+	updater := discover.NewCriteriaUpdater(&cfg)
+	info := &global.ContextInfo{}
+	// A missing logs sink fails before probe loading, allowing request pipeline isolation to be checked.
+	err := RunWithContextInfo(t.Context(), &cfg, info, WithCriteriaUpdater(updater))
+	require.ErrorContains(t, err, "process events require a logs exporter")
+	require.Nil(t, info.AppO11y.EBPFEventContext)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	require.ErrorContains(t, updater.Update(ctx, &cfg), "criteria matcher stopped")
+}
+
+func TestRejectedSelectionDoesNotStopCriteriaUpdater(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		cfg := obi.DefaultConfig
+		cfg.ProcessEvents.Enabled = enabled
+		updater := discover.NewCriteriaUpdater(&cfg)
+		info := &global.ContextInfo{}
+		err := RunWithContextInfo(t.Context(), &cfg, info,
+			WithCriteriaUpdater(updater), WithDynamicSelector(discover.NewDynamicSelector()))
+		require.ErrorContains(t, err, "criteria updates cannot be combined with a dynamic PID selector")
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		err = updater.Update(ctx, &cfg)
+		cancel()
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		updater.Updates().Stop()
+	}
+}
+
 func TestServiceNameTemplate(t *testing.T) {
 	cfg := &obi.Config{
 		Attributes: obi.Attributes{

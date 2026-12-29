@@ -17,6 +17,7 @@ import (
 type Capture struct {
 	Attributes      *CaptureAttributes        `yaml:"attributes,omitempty"`
 	Exceptions      services.ExceptionsConfig `yaml:"exceptions"`
+	ProcessEvents   ProcessEvents             `yaml:"process_events"`
 	Policy          CapturePolicy             `yaml:"policy"`
 	Rules           []Rule                    `yaml:"rules"`
 	Instrumentation Instrumentation           `yaml:"instrumentation"`

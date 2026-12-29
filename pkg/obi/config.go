@@ -412,6 +412,8 @@ type Config struct {
 	Exceptions services.ExceptionsConfig `yaml:"-" env:"-"`
 	Logs       otelcfg.LogsConfig        `yaml:"-" env:"-"`
 
+	ProcessEvents config.ProcessEventsConfig `yaml:"-" env:"-"`
+
 	// GPUDevices is set only by config v2.
 	GPUDevices config.GPUDeviceMetrics `yaml:"-" env:"-"`
 
@@ -918,9 +920,9 @@ func (c *Config) validate(context validationContext) error {
 	}
 
 	networkEnabled := c.enabledForValidation(FeatureNetO11y, context)
-	applicationEnabled := context.applicationPipelineInitialized || c.enabledForValidation(FeatureAppO11y, context)
+	applicationEnabled := context.applicationPipelineInitialized || c.ApplicationPipelineEnabled(context.hostTracesSink || context.hostMetricsSink)
 	statsEnabled := c.enabledForValidation(FeatureStatsO11y, context)
-	if !networkEnabled && !applicationEnabled && !statsEnabled && !c.GPUDevices.Enabled {
+	if !networkEnabled && !applicationEnabled && !statsEnabled && !c.GPUDevices.Enabled && !c.ProcessEvents.Enabled {
 		return ConfigError("at least one of 'network', 'application' or 'stats' features must be enabled. " +
 			"Enable an OpenTelemetry or Prometheus metrics export, then enable any of the network*, application* or stats*" +
 			"features using the 'OTEL_EBPF_METRICS_FEATURES=network,application,stats' environment variable " +
@@ -938,6 +940,9 @@ func (c *Config) validate(context validationContext) error {
 	}
 	if c.ExceptionsEnabled() && !c.Logs.Enabled() {
 		return ConfigError("exception capture requires a logger_provider exporter or a logs consumer")
+	}
+	if c.ProcessEvents.Enabled && !c.Logs.Enabled() {
+		return ConfigError("process event capture requires a logger_provider exporter or a logs consumer")
 	}
 	otelMetricsEnabled := context.hostMetricsSink || c.OTELMetrics.EndpointEnabled()
 	tracesEnabled := context.hostTracesSink || c.Traces.Enabled()
@@ -1150,13 +1155,27 @@ func (c *Config) Enabled(feature Feature) bool {
 	return false
 }
 
+// ApplicationPipelineEnabled skips request instrumentation for process-event-only
+// configurations while preserving existing exporters and external span consumers.
+func (c *Config) ApplicationPipelineEnabled(externalSpanExport bool) bool {
+	if !c.Enabled(FeatureAppO11y) {
+		return false
+	}
+	if !c.ProcessEvents.Enabled || externalSpanExport {
+		return true
+	}
+	return c.Traces.Enabled() || c.TracePrinter.Enabled() || c.PopulateTraceContext() ||
+		c.EBPF.ContextPropagation.IsEnabled() || c.ExceptionsEnabled() && c.Logs.Enabled() ||
+		(c.OTELMetrics.EndpointEnabled() || c.Prometheus.EndpointEnabled()) && c.JoinMetricsConfig().Features.AnyAppO11yMetric()
+}
+
 // EBPFPipelinesEnabled reports whether a feature that loads eBPF programs is
 // enabled. The GPU device metrics are the only feature that does not. The
 // selected metrics are taken into account as well, as the pipeline they
 // describe can be enabled by whatever consumes them, such as a Collector.
 func (c *Config) EBPFPipelinesEnabled() bool {
 	return c.Enabled(FeatureAppO11y) || c.Enabled(FeatureNetO11y) || c.Enabled(FeatureStatsO11y) ||
-		c.Metrics.Features.AnyNetwork() || c.Metrics.Features.StatMetrics()
+		c.ProcessEvents.Enabled || c.Metrics.Features.AnyNetwork() || c.Metrics.Features.StatMetrics()
 }
 
 func (c *Config) SpanMetricsEnabledForTraces() bool {
