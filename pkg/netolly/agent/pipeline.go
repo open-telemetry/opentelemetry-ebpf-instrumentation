@@ -66,13 +66,23 @@ func (f *Flows) buildPipeline(ctx context.Context) (*swarm.Runner, error) {
 	swi.Add(flow.ProtocolFilterProvider(f.cfg.NetworkFlows.Protocols, f.cfg.NetworkFlows.ExcludeProtocols,
 		ebpfFlows, protocolFilteredEbpfFlows), swarm.WithID("ProtocolFilter"))
 
-	dedupedEBPFFlows := msgh.QueueFromConfig[[]*ebpf.Record](f.cfg, f.ctxInfo.Metrics, "dedupedEBPFFlows")
-	swi.Add(flow.DeduperProvider(&flow.Deduper{
+	deduper := flow.Deduper{
 		Type:               f.cfg.NetworkFlows.Deduper,
 		FCTTL:              f.cfg.NetworkFlows.DeduperFCTTL,
 		CacheActiveTimeout: f.cfg.NetworkFlows.CacheActiveTimeout,
 		FollowNAT:          f.cfg.NetworkFlows.DeduperFollowNAT,
-	}, protocolFilteredEbpfFlows, dedupedEBPFFlows), swarm.WithID("FlowDeduper"))
+	}
+
+	natFlows := msgh.QueueFromConfig[[]*ebpf.Record](f.cfg, f.ctxInfo.Metrics, "natFlows")
+	swi.Add(flow.NATProvider(&flow.NAT{
+		Enabled: deduper.FollowNAT || f.cfg.NetworkFlows.ReverseDNS.Type == rdns.ReverseDNSEBPF,
+		// as long as the deduper remembers a flow, so its late records still match after conntrack drops it
+		Retain:             deduper.ExpireTime(),
+		CacheActiveTimeout: f.cfg.NetworkFlows.CacheActiveTimeout,
+	}, protocolFilteredEbpfFlows, natFlows), swarm.WithID("FlowNAT"))
+
+	dedupedEBPFFlows := msgh.QueueFromConfig[[]*ebpf.Record](f.cfg, f.ctxInfo.Metrics, "dedupedEBPFFlows")
+	swi.Add(flow.DeduperProvider(&deduper, natFlows, dedupedEBPFFlows), swarm.WithID("FlowDeduper"))
 
 	kubeDecoratedFlows := msgh.QueueFromConfig[[]*ebpf.Record](f.cfg, f.ctxInfo.Metrics, "kubeDecoratedFlows")
 	swi.Add(k8s.MetadataDecoratorProvider(ctx, &f.cfg.Attributes.Kubernetes,

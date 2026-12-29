@@ -3,8 +3,8 @@ version: "3.8"
 services:
   curler:
     image: alpine/curl@sha256:e62df00da54d9b51ae83ecdf4ad84a4fc4bca3a91189f1d6eae84d5f46d3a9cc
-    # an external resolver is queried from this container, so every answer reaches the host
-    # interface OBI inspects; the host's caching resolver would only answer there once per TTL
+    # Docker's DNS forwards to an external resolver from this container's network namespace, so
+    # answers are received on the address its flows report, not on a loopback address
     dns:
       - 8.8.8.8
     command:
@@ -25,6 +25,8 @@ services:
     image: hatest-obi
     privileged: true
     network_mode: host
+    # the DNS answer capture attaches at OBI's cgroup root, which must be the host's to see other containers
+    cgroup: host
     environment:
       OTEL_EBPF_CONFIG_PATH: /configs/obi-config-netolly.yml
       GOCOVERDIR: "/coverage"

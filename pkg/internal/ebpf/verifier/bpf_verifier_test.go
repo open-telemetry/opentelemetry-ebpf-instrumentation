@@ -30,7 +30,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/internal/ebpf/uprobe"
 	watcherbpf "go.opentelemetry.io/obi/pkg/internal/ebpf/watcher"
 	netollybpf "go.opentelemetry.io/obi/pkg/internal/netolly/ebpf"
-	rdnsxdpbpf "go.opentelemetry.io/obi/pkg/internal/rdns/ebpf/xdp"
+	rdnscgroupskbbpf "go.opentelemetry.io/obi/pkg/internal/rdns/ebpf/cgroupskb"
 	statsolly "go.opentelemetry.io/obi/pkg/internal/statsolly/ebpf"
 )
 
@@ -392,8 +392,8 @@ func TestBPFVerifierWithConstants(t *testing.T) {
 		{"ringbuf_metrics_enabled", []any{true, false}},
 	})
 
-	// rdns xdp
-	forEachCombination(t, "rdns/xdp/Bpf", rdnsxdpbpf.LoadBpf, []constOption{
+	// rdns cgroup_skb
+	forEachCombination(t, "rdns/cgroupskb/Bpf", rdnscgroupskbbpf.LoadBpf, []constOption{
 		{"g_bpf_debug", []any{true, false}},
 	})
 

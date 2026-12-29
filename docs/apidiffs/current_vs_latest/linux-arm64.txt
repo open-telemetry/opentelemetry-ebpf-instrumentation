@@ -630,7 +630,7 @@ Compatible changes:
 - go.opentelemetry.io/obi/pkg/pipe/global: ContextInfo.GPUProcesses: added
   candidate: field GPUProcesses *go.opentelemetry.io/obi/pkg/internal/gpuolly.Processes
 - go.opentelemetry.io/obi/pkg/pipe/global: NewEBPFReverseDNS: added
-  candidate: func NewEBPFReverseDNS(ctx context.Context, ebpfCfg *go.opentelemetry.io/obi/pkg/config.EBPFTracer, cfgs ...*go.opentelemetry.io/obi/pkg/internal/pipe/rdns.ReverseDNS) *go.opentelemetry.io/obi/pkg/internal/pipe/rdns.EBPFLookup
+  candidate: func NewEBPFReverseDNS(ctx context.Context, ebpfCfg *go.opentelemetry.io/obi/pkg/config.EBPFTracer) *go.opentelemetry.io/obi/pkg/internal/pipe/rdns.EBPFLookup
 - go.opentelemetry.io/obi/pkg/runtimemetrics: DotnetRuntimeMetricSnapshot.GCHeapFragmentation: added
   candidate: field GCHeapFragmentation [5]*int64
 - go.opentelemetry.io/obi/pkg/runtimemetrics: RuntimeMetricSnapshot.DotnetExceptions: added

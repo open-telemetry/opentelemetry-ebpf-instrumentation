@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.opentelemetry.io/obi/pkg/appolly/app"
 	"go.opentelemetry.io/obi/pkg/appolly/app/request"
 	"go.opentelemetry.io/obi/pkg/appolly/app/svc"
 	attr "go.opentelemetry.io/obi/pkg/export/attributes/names"
@@ -589,7 +590,7 @@ func TestResolver(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			name, ns, _ := nr.resolve(&svcAttrs, tt.ip, tt.fallback)
+			name, ns, _ := nr.resolve(&svcAttrs, tt.ip, tt.fallback, resolvedBy{})
 			assert.Equal(t, tt.expectedName, name)
 			assert.Equal(t, tt.expectedNamespace, ns)
 		})
@@ -597,24 +598,74 @@ func TestResolver(t *testing.T) {
 }
 
 func TestRDNSMissFallsThroughToDNS(t *testing.T) {
-	dnsCache, err := memorystore.NewInMemory(10)
-	require.NoError(t, err)
-	dnsCache.StorePair("10.0.0.1", "redis.example.internal")
+	client := resolvedBy{addr: "10.0.0.5"}
+	answers := memorystore.NewAnswers()
+	answers.Store(0, mustParseIP(t, client.addr), "redis.example.internal", []memorystore.IP{mustParseIP(t, "10.0.0.1")})
 
 	nr := NameResolver{
-		dnsCache: dnsCache,
-		cache:    expirable.NewLRU[string, string](10, nil, 5*time.Hour),
-		sources:  resolverSources([]Source{SourceRDNS, SourceDNS}),
-		logger:   nrlog(),
+		dnsAnswers: answers,
+		cache:      expirable.NewLRU[string, string](10, nil, 5*time.Hour),
+		sources:    resolverSources([]Source{SourceRDNS, SourceDNS}),
+		logger:     nrlog(),
 	}
 	svcAttrs := svc.Attrs{UID: svc.UID{Name: "test-service", Namespace: "default"}}
 
-	name, ns, _ := nr.dnsResolve(&svcAttrs, "10.0.0.1")
+	name, ns, _ := nr.dnsResolve(&svcAttrs, "10.0.0.1", client)
 	assert.Equal(t, "redis.example.internal", name)
 	assert.Equal(t, "default", ns)
 
 	// rdns cache miss must reach the dns source, which returns the IP on PTR failure
-	name, ns, _ = nr.dnsResolve(&svcAttrs, "10.0.0.99")
+	name, ns, _ = nr.dnsResolve(&svcAttrs, "10.0.0.99", client)
 	assert.Equal(t, "10.0.0.99", name)
 	assert.Equal(t, "default", ns)
+}
+
+func mustParseIP(t *testing.T, s string) memorystore.IP {
+	t.Helper()
+	ip, ok := parseIP(s)
+	require.True(t, ok, s)
+	return ip
+}
+
+func TestRDNSNamesAsTheProcessResolvedThem(t *testing.T) {
+	cgroups := map[app.PID]uint64{100: 42, 200: 7}
+	startTicks := map[app.PID]uint64{100: 1, 200: 1}
+	previousCgroup, previousStart := cgroupIDForPID, processStartTime
+	cgroupIDForPID = func(pid app.PID) (uint64, error) { return cgroups[pid], nil }
+	processStartTime = func(pid app.PID) (uint64, error) { return startTicks[pid], nil }
+	t.Cleanup(func() { cgroupIDForPID, processStartTime = previousCgroup, previousStart })
+
+	nr := NameResolver{
+		dnsAnswers:        memorystore.NewAnswers(),
+		cgroups:           expirable.NewLRU[app.PID, processCgroup](10, nil, time.Hour),
+		pidNamespaceKnown: true,
+		cache:             expirable.NewLRU[string, string](10, nil, time.Hour),
+		sources:           resolverSources([]Source{SourceRDNS}),
+		logger:            nrlog(),
+	}
+	clientSpan := func(pid app.PID, peer, host string) request.Span {
+		return request.Span{Type: request.EventTypeHTTPClient, Pid: request.PidInfo{HostPID: pid}, Peer: peer, Host: host}
+	}
+
+	// Given a process that resolved a name through a stub resolver on the loopback address
+	nr.resolveNames(&request.Span{
+		Type: request.EventTypeDNS, Pid: request.PidInfo{HostPID: 100}, Peer: "127.0.0.1", Host: "127.0.0.53",
+		Path: "redis.example.internal.", Statement: "10.0.0.1",
+	})
+
+	// THEN its own spans get the name, also from another local address
+	same := clientSpan(100, "10.0.0.5", "10.0.0.1")
+	nr.resolveNames(&same)
+	assert.Equal(t, "redis.example.internal", same.HostName)
+
+	// AND another process does not
+	other := clientSpan(200, "10.0.0.6", "10.0.0.1")
+	nr.resolveNames(&other)
+	assert.Equal(t, "10.0.0.1", other.HostName)
+
+	// AND neither does a process in another cgroup that reused the pid
+	cgroups[100], startTicks[100] = 7, 2
+	reused := clientSpan(100, "10.0.0.7", "10.0.0.1")
+	nr.resolveNames(&reused)
+	assert.Equal(t, "10.0.0.1", reused.HostName)
 }

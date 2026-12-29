@@ -71,9 +71,10 @@ func fakeClock(t *testing.T) *time.Time {
 }
 
 func normalized(f *natFollower, packet natTuple) natTuple {
-	r := record(packet, 1, 100)
-	f.normalize(r)
-	return packetTuple(r)
+	if ends, ok := f.ends(record(packet, 1, 100)); ok {
+		return ends
+	}
+	return packet
 }
 
 // listing lists what entries holds at each read.
@@ -112,14 +113,56 @@ func TestNATTable(t *testing.T) {
 	assert.NotContains(t, f.table, plain.orig, "untranslated connections are not stored")
 }
 
+func runNAT(t *testing.T, input, output *msg.Queue[[]*ebpf.Record]) {
+	run, err := NATProvider(&NAT{Enabled: true, Retain: time.Minute, CacheActiveTimeout: time.Second}, input, output)(t.Context())
+	require.NoError(t, err)
+	go run(t.Context())
+}
+
 func runDeduper(t *testing.T) (*msg.Queue[[]*ebpf.Record], <-chan []*ebpf.Record) {
 	input := msg.NewQueue[[]*ebpf.Record](msg.ChannelBufferLen(10))
+	natQueue := msg.NewQueue[[]*ebpf.Record](msg.ChannelBufferLen(10))
 	outputQueue := msg.NewQueue[[]*ebpf.Record](msg.ChannelBufferLen(10))
 	output := outputQueue.Subscribe()
-	dedupe, err := DeduperProvider(&Deduper{Type: flowdef.DeduperFirstCome, FCTTL: time.Minute, FollowNAT: true}, input, outputQueue)(t.Context())
+	runNAT(t, input, natQueue)
+	dedupe, err := DeduperProvider(&Deduper{Type: flowdef.DeduperFirstCome, FCTTL: time.Minute, FollowNAT: true}, natQueue, outputQueue)(t.Context())
 	require.NoError(t, err)
 	go dedupe(t.Context())
 	return input, output
+}
+
+func TestNATRecordsRealEnds(t *testing.T) {
+	previous := conntrackLister
+	t.Cleanup(func() { conntrackLister = previous })
+	conntrackLister = listing(&[]conntrackEntry{snat, plain})
+
+	input := msg.NewQueue[[]*ebpf.Record](msg.ChannelBufferLen(10))
+	outputQueue := msg.NewQueue[[]*ebpf.Record](msg.ChannelBufferLen(10))
+	output := outputQueue.Subscribe()
+	runNAT(t, input, outputQueue)
+
+	input.Send([]*ebpf.Record{
+		record(snat.reply.reversed(), 2, 1000),
+		record(snat.reply, 2, 1000),
+		record(plain.orig, 1, 500),
+	})
+
+	records := testutil.ReadChannel(t, output, time.Second)
+	require.Len(t, records, 3, "every flow is still counted")
+
+	// THEN the node-side copies of the SNAT connection keep their addresses, and record the pod's
+	assert.Equal(t, snat.reply.reversed(), packetTuple(records[0]))
+	assert.Equal(t, snat.orig, realEnds(records[0]))
+	assert.Equal(t, snat.reply, packetTuple(records[1]))
+	assert.Equal(t, snat.orig.reversed(), realEnds(records[1]))
+
+	// AND untranslated flows have none
+	assert.Equal(t, natTuple{proto: plain.orig.proto}, realEnds(records[2]))
+}
+
+func realEnds(r *ebpf.Record) natTuple {
+	a := &r.CommonAttrs
+	return natTuple{proto: r.NetAttrs.TransportProtocol, src: a.SrcRealAddr, dst: a.DstRealAddr, srcPort: a.SrcRealPort, dstPort: a.DstRealPort}
 }
 
 func TestDedupeFollowNAT(t *testing.T) {

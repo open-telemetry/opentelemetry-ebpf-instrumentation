@@ -193,7 +193,7 @@ type EBPFTracer struct {
 	// BPF path used to pin eBPF maps
 	BPFFSPath string `yaml:"bpf_fs_path" env:"OTEL_EBPF_BPF_FS_PATH"`
 
-	// CgroupFSPath is the host cgroup v2 mount used to attach sockops programs.
+	// CgroupFSPath is the host cgroup v2 mount used to attach sockops programs and the DNS answer capture.
 	// Empty auto-detects it. Loaded from Config v2 only.
 	CgroupFSPath string `yaml:"-" env:"-"`
 

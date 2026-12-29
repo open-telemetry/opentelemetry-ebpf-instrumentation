@@ -31,7 +31,7 @@ var unusedMapsAllowed = map[string]map[string]string{
 	"pkg/internal/ebpf/gotracer/bpf": {
 		"jump_table_um": "the uprobe_multi loader retargets tail calls to it (pkg/internal/ebpf/uprobe/uprobe.go)",
 	},
-	"pkg/internal/rdns/ebpf/xdp/bpf": {
+	"pkg/internal/rdns/ebpf/cgroupskb/bpf": {
 		"debug_events": "known leak: bpf_d_printk does not use it, but logger/bpf_dbg.h defines it; a private ring buffer",
 	},
 	"pkg/internal/statsolly/ebpf/stats": {

@@ -17,7 +17,7 @@ import (
 
 	"go.opentelemetry.io/obi/pkg/config"
 	"go.opentelemetry.io/obi/pkg/internal/pipe"
-	"go.opentelemetry.io/obi/pkg/internal/rdns/ebpf/xdp"
+	"go.opentelemetry.io/obi/pkg/internal/rdns/ebpf/cgroupskb"
 	"go.opentelemetry.io/obi/pkg/internal/rdns/store"
 	"go.opentelemetry.io/obi/pkg/pipe/msg"
 	"go.opentelemetry.io/obi/pkg/pipe/swarm"
@@ -35,52 +35,41 @@ func rdlog() *slog.Logger {
 
 var netLookupAddr = net.LookupAddr
 
-var startDNSPacketInspector = func(ctx context.Context, dnsCache *store.InMemory, ebpfCfg *config.EBPFTracer) (<-chan struct{}, error) {
-	return xdp.StartDNSPacketInspector(ctx, dnsCache, ebpfCfg)
-}
+var startDNSPacketInspector = cgroupskb.StartDNSPacketInspector
 
-// EBPFLookup shares the eBPF-based reverse DNS between the pipelines of an OBI run,
-// as an XDP program can be attached only once per interface.
+// EBPFLookup holds the DNS answers of an OBI run, shared by its pipelines, and the eBPF
+// capture that adds the answers every socket receives, which the first pipeline in the
+// ebpf mode starts.
 type EBPFLookup struct {
-	ctx      context.Context
-	cancel   context.CancelFunc
-	ebpfCfg  *config.EBPFTracer
-	cacheLen int
+	ctx     context.Context
+	cancel  context.CancelFunc
+	ebpfCfg *config.EBPFTracer
+	answers *store.Answers
 
-	once       sync.Once
-	lookupAddr func(string) ([]string, error)
-	stopped    <-chan struct{}
-	err        error
+	once    sync.Once
+	stopped <-chan struct{}
+	err     error
 }
 
-// NewEBPFLookup sizes the shared cache with the largest CacheLen of the provided configs
-// eBPF-based reverse DNS configurations.
-func NewEBPFLookup(ctx context.Context, ebpfCfg *config.EBPFTracer, cfgs ...*ReverseDNS) *EBPFLookup {
+func NewEBPFLookup(ctx context.Context, ebpfCfg *config.EBPFTracer) *EBPFLookup {
 	ctx, cancel := context.WithCancel(ctx)
-	l := &EBPFLookup{ctx: ctx, cancel: cancel, ebpfCfg: ebpfCfg}
-	for _, cfg := range cfgs {
-		if cfg.Type == ReverseDNSEBPF {
-			l.cacheLen = max(l.cacheLen, cfg.CacheLen)
-		}
-	}
-	return l
+	return &EBPFLookup{ctx: ctx, cancel: cancel, ebpfCfg: ebpfCfg, answers: store.NewAnswers()}
 }
 
-func (l *EBPFLookup) start() (func(string) ([]string, error), error) {
+// Answers also holds the answers of DNS spans, which the name resolver of application spans adds.
+func (l *EBPFLookup) Answers() *store.Answers {
+	return l.answers
+}
+
+func (l *EBPFLookup) start() error {
 	l.once.Do(func() {
-		dnsCache, err := store.NewInMemory(l.cacheLen)
-		if err != nil {
-			l.err = fmt.Errorf("initializing eBPF-based reverse DNS cache: %w", err)
-			return
-		}
-		l.stopped, err = startDNSPacketInspector(l.ctx, dnsCache, l.ebpfCfg)
+		var err error
+		l.stopped, err = startDNSPacketInspector(l.ctx, l.answers, l.ebpfCfg)
 		if err != nil {
 			l.err = fmt.Errorf("starting eBPF-based reverse DNS: %w", err)
-			return
 		}
-		l.lookupAddr = dnsCache.GetHostnames
 	})
-	return l.lookupAddr, l.err
+	return l.err
 }
 
 // Close stops the DNS packet inspector and waits until it is detached, or until timeout.
@@ -103,13 +92,13 @@ type ReverseDNS struct {
 	// It also accepts OTEL_EBPF_NETWORK_REVERSE_DNS_TYPE for backwards-compatibility
 	Type string `yaml:"type" env:"OTEL_EBPF_REVERSE_DNS_TYPE,expand" envDefault:"${OTEL_EBPF_NETWORK_REVERSE_DNS_TYPE}" validate:"oneof=none local ebpf" jsonschema:"type=string,enum=none,enum=local,enum=ebpf"`
 
-	// CacheLen only applies to the "local" and "ebpf" ReverseDNS type. It
+	// CacheLen only applies to the "local" ReverseDNS type. It
 	// specifies the max size of the LRU cache that is checked before
 	// performing the name lookup. Default: 256
 	// It also accepts OTEL_EBPF_NETWORK_REVERSE_DNS_CACHE_LEN for backwards-compatibility
 	CacheLen int `yaml:"cache_len" env:"OTEL_EBPF_REVERSE_DNS_CACHE_LEN,expand" envDefault:"${OTEL_EBPF_NETWORK_REVERSE_DNS_CACHE_LEN}" validate:"gte=0"`
 
-	// CacheTTL only applies to the "local" and "ebpf" ReverseDNS type. It
+	// CacheTTL only applies to the "local" ReverseDNS type. It
 	// specifies the time-to-live of a cached IP->hostname entry. After the
 	// cached entry becomes older than this time, the IP->hostname entry will be looked
 	// up again.
@@ -128,14 +117,12 @@ func ReverseDNSProvider[T any](cfg *ReverseDNS, attrs func(T) *pipe.CommonAttrs,
 			return swarm.Bypass(input, output)
 		}
 
-		lookupAddr, err := lookupAddrFunc(cfg, ebpfLookup)
+		log := rdlog()
+		resolve, err := resolverFor(log, cfg, ebpfLookup)
 		if err != nil {
 			return nil, err
 		}
-		// TODO: replace by a cache with fuzzy expiration time to avoid cache stampede
-		cache := expirable.NewLRU[pipe.IPAddr, string](cfg.CacheLen, nil, cfg.CacheTTL)
 
-		log := rdlog()
 		in := input.Subscribe(msg.SubscriberName("rdns.ReverseDNS"))
 		return func(_ context.Context) {
 			defer output.Close()
@@ -143,11 +130,13 @@ func ReverseDNSProvider[T any](cfg *ReverseDNS, attrs func(T) *pipe.CommonAttrs,
 			for items := range in {
 				for _, item := range items {
 					a := attrs(item)
+					// each endpoint is named as the other endpoint resolved it, before translation
+					srcClient, dstClient := realEnds(a)
 					if a.SrcName == "" {
-						a.SrcName = optGetName(log, cache, lookupAddr, a.SrcAddr)
+						a.SrcName = resolve(dstClient, 0, a.SrcAddr)
 					}
 					if a.DstName == "" {
-						a.DstName = optGetName(log, cache, lookupAddr, a.DstAddr)
+						a.DstName = resolve(srcClient, a.SrcCgroupID, a.DstAddr)
 					}
 				}
 				output.Send(items)
@@ -156,15 +145,34 @@ func ReverseDNSProvider[T any](cfg *ReverseDNS, attrs func(T) *pipe.CommonAttrs,
 	}
 }
 
-// returns the reverse DNS method according to the provided configuration
-func lookupAddrFunc(cfg *ReverseDNS, ebpfLookup *EBPFLookup) (func(string) ([]string, error), error) {
+func realEnds(a *pipe.CommonAttrs) (pipe.IPAddr, pipe.IPAddr) {
+	if a.SrcRealAddr == (pipe.IPAddr{}) {
+		return a.SrcAddr, a.DstAddr
+	}
+	return a.SrcRealAddr, a.DstRealAddr
+}
+
+// resolver returns the name of addr as known by the endpoint at client, in cgroupID when not zero.
+type resolver func(client pipe.IPAddr, cgroupID uint64, addr pipe.IPAddr) string
+
+func resolverFor(log *slog.Logger, cfg *ReverseDNS, ebpfLookup *EBPFLookup) (resolver, error) {
 	if cfg.Type != ReverseDNSEBPF {
-		return netLookupAddr, nil
+		// TODO: replace by a cache with fuzzy expiration time to avoid cache stampede
+		cache := expirable.NewLRU[pipe.IPAddr, string](cfg.CacheLen, nil, cfg.CacheTTL)
+		return func(_ pipe.IPAddr, _ uint64, addr pipe.IPAddr) string {
+			return optGetName(log, cache, netLookupAddr, addr)
+		}, nil
 	}
 	if ebpfLookup == nil {
 		return nil, errors.New("eBPF-based reverse DNS is not available")
 	}
-	return ebpfLookup.start()
+	if err := ebpfLookup.start(); err != nil {
+		return nil, err
+	}
+	answers := ebpfLookup.Answers()
+	return func(client pipe.IPAddr, cgroupID uint64, addr pipe.IPAddr) string {
+		return answers.Name(cgroupID, client, addr)
+	}, nil
 }
 
 func optGetName(
