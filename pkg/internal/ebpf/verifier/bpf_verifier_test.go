@@ -416,6 +416,7 @@ func statsRoleFlagCombinations() []any {
 		statsolly.StatTypeTCPFailedConnection,
 		statsolly.StatTypeTCPIo,
 		statsolly.StatTypeTCPRetransmit,
+		statsolly.StatTypeTCPReset,
 	}
 	combinations := make([]any, 0, 1<<len(roleTypes))
 	for combination := range 1 << len(roleTypes) {

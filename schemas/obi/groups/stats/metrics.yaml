@@ -520,6 +520,8 @@ metrics:
         requirement_level: recommended
       - ref: network.tcp.reset.cause
         requirement_level: opt_in
+      - ref: network.tcp.handshake.role
+        requirement_level: opt_in
       - ref: k8s.cluster.name
         requirement_level:
           recommended: if Kubernetes decoration is enabled

@@ -52,6 +52,7 @@ const (
 	wireTCPIoPIDOffset       = 76
 	wireResetDirectionOffset = 1
 	wireResetCauseOffset     = 2
+	wireResetRoleOffset      = 3
 	wireResetConnOffset      = 4
 	wireConnSrcAddrOffset    = 0
 	wireConnDstAddrOffset    = 16
@@ -126,7 +127,7 @@ func TestParseStatDecodesEveryEventType(t *testing.T) {
 	resetRaw := newWireStat(ebpf.StatTypeTCPReset, wireSizeTCPReset, wireResetConnOffset, ipv6Conn)
 	resetRaw[wireResetDirectionOffset] = uint8(ebpf.CodeDirectionTransmit)
 	resetRaw[wireResetCauseOffset] = uint8(ebpf.CodeResetCauseApplication)
-	resetRaw[3] = 0xf1
+	resetRaw[wireResetRoleOffset] = uint8(ebpf.CodeRoleServer)
 
 	tests := []struct {
 		name string
@@ -199,6 +200,7 @@ func TestParseStatDecodesEveryEventType(t *testing.T) {
 				TCPReset: &ebpf.TCPReset{
 					Direction: uint8(ebpf.CodeDirectionTransmit),
 					Cause:     uint8(ebpf.CodeResetCauseApplication),
+					Role:      uint8(ebpf.CodeRoleServer),
 				},
 				CommonAttrs: commonAttrs(ipv6Conn),
 			},
