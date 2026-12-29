@@ -168,8 +168,12 @@ OBI can capture full request and response payloads for some protocols and forwar
 
 Each limit is applied **per request and per direction independently**: the configured value caps the total bytes captured
 for the request direction and, separately, the total bytes captured for the response direction. For example,
-`OTEL_EBPF_BPF_BUFFER_SIZE_HTTP=4096` captures up to 4096 bytes of request body and up to 4096 bytes of response body.
+`OTEL_EBPF_BPF_BUFFER_SIZE_HTTP=4096` captures up to 4096 bytes in each direction, including HTTP headers.
 Large payloads are streamed to userspace across multiple ring-buffer events and reassembled there.
+
+With a nonzero HTTP buffer size, the generic HTTP/1 tracer captures requests so it can read long paths and Host
+headers. It captures responses only when at least one HTTP payload extractor is enabled, such as GraphQL or HTTP
+enrichment.
 
 The HTTP buffer size currently covers **HTTP/1** (plaintext and TLS) on both the generic and Go tracers. HTTP/2 payload
 capture exists only for **Go clients** (`go_http2_client_connections`). Generic HTTP/2 never emits large buffers, and
