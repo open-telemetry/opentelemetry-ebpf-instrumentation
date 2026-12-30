@@ -172,8 +172,13 @@ static __always_inline void handle_unknown_tcp_connection(void *ctx, call_protoc
     const u32 netns = task_netns();
     u64 previous_record = 0;
     if (existing) {
-        if (existing->direction == direction && existing->end_monotime_ns != 0) {
+        if (existing->direction == direction && tcp_req_answered(existing)) {
             previous_record = existing->start_monotime_ns;
+            bpf_map_delete_elem(&ongoing_tcp_req, pid_conn);
+            existing = 0;
+        } else if (existing->direction == direction &&
+                   tcp_req_holds_tls_handshake(existing, args)) {
+            cleanup_tcp_trace_info_if_needed(pid_conn);
             bpf_map_delete_elem(&ongoing_tcp_req, pid_conn);
             existing = 0;
         }
