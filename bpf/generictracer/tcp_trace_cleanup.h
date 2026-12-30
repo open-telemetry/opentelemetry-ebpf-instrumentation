@@ -19,12 +19,18 @@ static __always_inline void cleanup_trace_info(tcp_req_t *tcp, pid_connection_in
     if (tcp->direction == TCP_RECV) {
         trace_key_t t_key = {0};
         task_tid(&t_key.p_key);
+        if (tcp->pid.ns) {
+            t_key.p_key.ns = tcp->pid.ns;
+        }
+        if (tcp->pid.user_pid) {
+            t_key.p_key.pid = tcp->pid.user_pid;
+        }
         if (tcp->task_tid) {
             t_key.p_key.tid = tcp->task_tid;
         }
         t_key.extra_id = tcp->extra_id;
 
-        delete_server_trace(pid_conn, &t_key);
+        delete_server_trace(pid_conn, &t_key, &tcp->tp);
     } else {
         delete_client_trace_info(pid_conn);
     }

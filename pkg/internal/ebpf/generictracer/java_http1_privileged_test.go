@@ -65,6 +65,7 @@ type javaHTTP1TestObjects struct {
 	RustH2Streams  *ebpf.Map     `ebpf:"rust_h2_streams"`
 	ServerIndex    *ebpf.Map     `ebpf:"http_server_trace_index"`
 	Servers        *ebpf.Map     `ebpf:"server_traces"`
+	ServerSpans    *ebpf.Map     `ebpf:"server_trace_spans"`
 	HTTP2          *ebpf.Map     `ebpf:"ongoing_http2_grpc"`
 	HTTP2Conns     *ebpf.Map     `ebpf:"ongoing_http2_connections"`
 	Ioctl          *ebpf.Program `ebpf:"obi_kprobe_sys_ioctl"`
@@ -73,6 +74,7 @@ type javaHTTP1TestObjects struct {
 	Sequence       *ebpf.Map     `ebpf:"java_http1_sequence"`
 	Jumps          *ebpf.Map     `ebpf:"jump_table"`
 	HTTP           *ebpf.Map     `ebpf:"ongoing_http"`
+	OngoingTCP     *ebpf.Map     `ebpf:"ongoing_tcp_req"`
 	HeaderScans    *ebpf.Map     `ebpf:"http1_header_scans"`
 	ThreadContexts *ebpf.Map     `ebpf:"traces_ctx_v1"`
 	ServerAux      *ebpf.Map     `ebpf:"server_traces_aux"`
@@ -95,6 +97,11 @@ func loadJavaHTTP1Reservations(t *testing.T, enabled bool) *javaHTTP1TestObjects
 
 func loadJavaHTTP1ReservationsWithLoops(t *testing.T, enabled, useBPFLoop bool) *javaHTTP1TestObjects {
 	t.Helper()
+	return loadJavaHTTP1ReservationsWithConfig(t, enabled, useBPFLoop, time.Minute, 0)
+}
+
+func loadJavaHTTP1ReservationsWithConfig(t *testing.T, enabled, useBPFLoop bool, maxTransactionTime time.Duration, serverSpanEntries uint32) *javaHTTP1TestObjects {
+	t.Helper()
 	require.NoError(t, rlimit.RemoveMemlock())
 	spec, err := LoadBpf()
 	require.NoError(t, err)
@@ -107,6 +114,9 @@ func loadJavaHTTP1ReservationsWithLoops(t *testing.T, enabled, useBPFLoop bool) 
 	}
 	spec.Maps["java_http1_requests"].MaxEntries = 1
 	spec.Maps["java_http1_connections"].MaxEntries = 1
+	if serverSpanEntries > 0 {
+		spec.Maps["server_trace_spans"].MaxEntries = serverSpanEntries
+	}
 	require.Zero(t, spec.Maps["java_http1_requests"].Flags)
 	require.Zero(t, spec.Maps["java_http1_connections"].Flags)
 	if !enabled || !ebpfcommon.SupportsJavaHTTP1ReservationCleanup() {
@@ -122,7 +132,7 @@ func loadJavaHTTP1ReservationsWithLoops(t *testing.T, enabled, useBPFLoop bool) 
 		"g_bpf_loop_enabled":             useBPFLoop,
 		"g_traces_ctx_v1_enabled":        useBPFLoop,
 		"capture_header_buffer":          int32(1),
-		"max_transaction_time":           uint64(time.Minute),
+		"max_transaction_time":           uint64(maxTransactionTime),
 	}))
 	var objs javaHTTP1TestObjects
 	require.NoError(t, spec.LoadAndAssign(&objs, nil))
@@ -134,6 +144,7 @@ func loadJavaHTTP1ReservationsWithLoops(t *testing.T, enabled, useBPFLoop bool) 
 		objs.RustH2Streams.Close()
 		objs.ServerIndex.Close()
 		objs.Servers.Close()
+		objs.ServerSpans.Close()
 		objs.HTTP2.Close()
 		objs.HTTP2Conns.Close()
 		objs.SysConnect.Close()
@@ -149,6 +160,7 @@ func loadJavaHTTP1ReservationsWithLoops(t *testing.T, enabled, useBPFLoop bool) 
 		objs.Sequence.Close()
 		objs.Jumps.Close()
 		objs.HTTP.Close()
+		objs.OngoingTCP.Close()
 		objs.HeaderScans.Close()
 		objs.ThreadContexts.Close()
 		objs.ServerAux.Close()

@@ -52,9 +52,16 @@ static __always_inline void set_tcp_trace_info(u32 type,
     }
 
     tp_p->tp = *tp;
+    tp_p->last_ts = 0;
+    tp_p->owner_pid_tgid = 0;
+    tp_p->in_flight = 0;
     tp_p->valid = 1;
+    tp_p->written = 0;
     tp_p->pid = pid; // used for avoiding finding stale server requests with client port reuse
     tp_p->req_type = k_event_type_tcp_request;
+    tp_p->response_sent = 0;
+    tp_p->parent_status = 0;
+    __builtin_memset(tp_p->_pad, 0, sizeof(tp_p->_pad));
 
     set_trace_info_for_connection(conn, type, tp_p);
     dbg_print_http_connection_info(conn);

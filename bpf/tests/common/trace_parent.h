@@ -7,6 +7,10 @@
 
 #pragma once
 
+#ifdef OBI_TEST_REAL_TRACE_PARENT
+#include "../../common/trace_parent.h"
+#else
+
 #include <bpfcore/vmlinux.h>
 #include <bpfcore/bpf_helpers.h>
 
@@ -23,3 +27,5 @@ static __always_inline u8 find_trace_for_client_request_with_t_key(
     const void *p_conn, u16 orig_dport, const void *t_key, u64 id, u8 lw_thread, void *tp) {
     return 0;
 }
+
+#endif

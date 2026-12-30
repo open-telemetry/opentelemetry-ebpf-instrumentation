@@ -111,10 +111,13 @@ static __always_inline void cleanup_http_info(pid_connection_info_t *pid_conn) {
 
 static __always_inline void cleanup_http_server_response_data(pid_connection_info_t *pid_conn,
                                                               http_info_t *info) {
-    delete_trace_info_for_connection(&pid_conn->conn, TRACE_TYPE_SERVER);
+    const tp_info_pid_t *conn_tp = trace_info_for_connection(&pid_conn->conn, TRACE_TYPE_SERVER);
+    if (trace_info_matches_owner(conn_tp, &info->tp)) {
+        delete_trace_info_for_connection(&pid_conn->conn, TRACE_TYPE_SERVER);
+    }
     // Virtual-thread requests do not own the carrier thread's obi_ctx.
     if (!(info->task_tid & JAVA_VT_TID_FLAG)) {
-        obi_ctx__del(bpf_get_current_pid_tgid());
+        obi_ctx__del_if_owner(bpf_get_current_pid_tgid(), &info->tp);
     }
 }
 
@@ -133,24 +136,14 @@ static __always_inline void cleanup_http_server_thread_trace(http_info_t *info,
 
 static __always_inline void
 cleanup_incomplete_http_server_thread_trace(http_info_t *info, const trace_key_t *current_key) {
-    if (info->type == k_event_type_http_request && !http_info_complete(info)) {
-        cleanup_http_server_thread_trace(info, current_key);
-    }
-}
-
-static __always_inline void mark_http_server_thread_trace_response_sent(http_info_t *info) {
-    trace_key_t t_key = {0};
-    tp_info_pid_t *existing = http_server_thread_trace(info, &t_key);
-    if (!existing) {
+    if (info->type != k_event_type_http_request || http_info_complete(info)) {
         return;
     }
-
-    if (existing->valid) {
-        existing->response_sent = 1;
-    } else {
-        // Invalid traces cannot parent late children.
-        bpf_map_delete_elem(&server_traces, &t_key);
+    if (still_reading(info)) {
+        release_http_server_thread_trace(info, false);
+        return;
     }
+    cleanup_http_server_thread_trace(info, current_key);
 }
 
 static __always_inline void
@@ -299,7 +292,11 @@ static __always_inline void terminate_http_request_if_needed(pid_connection_info
     if (info) {
         if (info->type == k_event_type_http_request) {
             cleanup_http_server_response_data(pid_conn, info);
-            cleanup_http_server_thread_trace(info, current_key);
+            if (still_reading(info)) {
+                release_http_server_thread_trace(info, false);
+            } else {
+                cleanup_http_server_thread_trace(info, current_key);
+            }
         } else {
             delete_client_trace_info(pid_conn);
         }
@@ -388,7 +385,6 @@ static __always_inline void process_http_response(http_info_t *info, const unsig
     }
 
     info->status = status;
-    exception_on_server_response(info);
 }
 
 static __always_inline void handle_http_response(unsigned char *small_buf,
@@ -400,9 +396,11 @@ static __always_inline void handle_http_response(unsigned char *small_buf,
     if (info->type == k_event_type_http_request) {
         // 100 and 103 leave the status unset: the request is still running.
         if (info->status) {
+            exception_on_server_response(info);
             rust_end_server_span(&info->tp);
+            cleanup_http_server_response_data(pid_conn, info);
+            release_http_server_thread_trace(info, lw_thread == k_lw_thread_none);
         }
-        cleanup_http_server_response_data(pid_conn, info);
     } else {
         delete_client_trace_info(pid_conn);
     }
@@ -419,7 +417,6 @@ static __always_inline void handle_http_response(unsigned char *small_buf,
 
     if (info->type == k_event_type_http_request) {
         info->delayed = 1;
-        mark_http_server_thread_trace_response_sent(info);
         if (high_request_volume && !info->ssl) {
             submit_http_event(info);
         }
@@ -724,9 +721,8 @@ static __always_inline void set_http1_connection_trace(const call_protocol_args_
 // still carry the trace the request started with.
 static __always_inline void inherit_http1_server_traceparent(const call_protocol_args_t *args,
                                                              http_info_t *info,
-                                                             unsigned char *header) {
-    trace_key_t owner_key = {};
-    tp_info_pid_t *owner = http_server_thread_trace(info, &owner_key);
+                                                             unsigned char *header,
+                                                             tp_info_pid_t *owner) {
     tp_info_pid_t *aux = http1_server_aux_trace(args, info);
     tp_info_t *goroutine_tp = http1_server_goroutine_trace(args, info);
     tp_info_pid_t *rust_task = http1_server_rust_trace(info);
@@ -739,7 +735,7 @@ static __always_inline void inherit_http1_server_traceparent(const call_protocol
                  aux != NULL,
                  goroutine_tp != NULL);
 
-    if (owner) {
+    if (owner && owner->valid) {
         owner->tp = info->tp;
     }
 
@@ -771,15 +767,23 @@ update_http1_request_context(call_protocol_args_t *args, http_info_t *info, unsi
     const obi_ctx_info_t *context = obi_ctx__get(id);
     const bool owns_context =
         context && same_http1_span(context->trace_id, context->span_id, &info->tp);
+    trace_key_t owner_key = {};
+    tp_info_pid_t *owner = http_server_thread_trace(info, &owner_key);
+    const u64 owner_ctx_id = owner && owner->valid ? owner->owner_pid_tgid : 0;
+    const bool update_owner_ctx = owner_ctx_id && owner_ctx_id != id &&
+                                  obi_ctx_matches_owner(obi_ctx__get(owner_ctx_id), &info->tp);
     unsigned char previous_trace_id[TRACE_ID_SIZE_BYTES];
     unsigned char previous_span_id[SPAN_ID_SIZE_BYTES];
     __builtin_memcpy(previous_trace_id, info->tp.trace_id, sizeof(previous_trace_id));
     __builtin_memcpy(previous_span_id, info->tp.span_id, sizeof(previous_span_id));
 
-    inherit_http1_server_traceparent(args, info, header);
+    inherit_http1_server_traceparent(args, info, header, owner);
 
     if (owns_context) {
         obi_ctx__set(id, &info->tp);
+    }
+    if (update_owner_ctx) {
+        obi_ctx__set(owner_ctx_id, &info->tp);
     }
 
     http_rekey_request_large_buffer(info, args->direction, previous_trace_id, previous_span_id);
@@ -891,9 +895,15 @@ static __always_inline int __obi_continue_protocol_http_tp(struct pt_regs *ctx,
         if (!capture_header_buffer) {
             if (meta) {
                 tp_p->tp.ts = bpf_ktime_get_ns();
+                tp_p->last_ts = 0;
+                tp_p->owner_pid_tgid = 0;
+                tp_p->in_flight = 0;
                 tp_p->valid = 1;
                 tp_p->pid = args->pid_conn.pid;
                 tp_p->req_type = meta->type;
+                tp_p->response_sent = 0;
+                tp_p->parent_status = 0;
+                __builtin_memset(tp_p->_pad, 0, sizeof(tp_p->_pad));
                 const u32 type = trace_type_from_meta(meta);
                 set_trace_info_for_connection(&args->pid_conn.conn, type, tp_p);
                 server_or_client_trace(meta->type,
@@ -1068,6 +1078,7 @@ static __always_inline int __obi_continue_protocol_http(struct pt_regs *ctx,
         bpf_dbg_printk("found tp info previously set by sock msg");
         // we've already got a tp_info_pid_t setup by the sockmsg program, use
         // that instead
+        info->parent_status = tp_p->parent_status;
         set_trace_info_for_connection(&args->pid_conn.conn, TRACE_TYPE_CLIENT, tp_p);
         // clean up so that TC does not pick it up
         bpf_map_delete_elem(&outgoing_trace_map, &e_key);
@@ -1082,11 +1093,17 @@ static __always_inline int __obi_continue_protocol_http(struct pt_regs *ctx,
 
     tp_p->tp.ts = bpf_ktime_get_ns();
     tp_p->tp.flags = 1;
+    tp_p->last_ts = 0;
+    tp_p->owner_pid_tgid = 0;
+    tp_p->in_flight = 0;
     tp_p->valid = 1;
     tp_p->written = 0;
     tp_p->pid = args->pid_conn
                     .pid; // used for avoiding finding stale server requests with client port reuse
     tp_p->req_type = (meta) ? meta->type : 0;
+    tp_p->response_sent = 0;
+    tp_p->parent_status = 0;
+    __builtin_memset(tp_p->_pad, 0, sizeof(tp_p->_pad));
 
     urand_bytes(tp_p->tp.span_id, SPAN_ID_SIZE_BYTES);
 

@@ -49,6 +49,18 @@ static __always_inline enum parent_status parent_kind(const tp_info_pid_t *serve
     return k_parent_status_live;
 }
 
+// Drained conflicts and cleared HTTP requests remain in server_traces as inert
+// {valid=0, in_flight=0} tombstones to avoid zero-to-delete races. Treat them as
+// absent so fallback lookups are shadowed only by active conflicts (in_flight > 0).
+static __always_inline tp_info_pid_t *lookup_server_trace(const trace_key_t *t_key) {
+    tp_info_pid_t *server_tp = bpf_map_lookup_elem(&server_traces, t_key);
+    if (!server_tp || (!server_tp->valid && server_tp->in_flight == 0)) {
+        return NULL;
+    }
+
+    return server_tp;
+}
+
 // Wire information is an explicit constraint of what should be the trace parent
 static __always_inline bool parent_trace_matches(const tp_info_pid_t *parent_tp,
                                                  const tp_info_t *wire_tp) {
@@ -165,7 +177,7 @@ static __always_inline tp_info_pid_t *find_parent_process_trace(trace_key_t *t_k
     enum { k_max_depth = 5 };
 
     for (u8 i = 0; i < k_max_depth; ++i) {
-        tp_info_pid_t *server_tp = bpf_map_lookup_elem(&server_traces, t_key);
+        tp_info_pid_t *server_tp = lookup_server_trace(t_key);
 
         if (parent_trace_matches(server_tp, wire_tp)) {
             bpf_dbg_printk("Found parent trace for pid=%d, ns=%lx, extra_id=%llx",
@@ -267,7 +279,7 @@ static __always_inline tp_info_pid_t *find_parent_java_trace(trace_key_t *t_key,
     enum { k_max_depth = 3 };
 
     for (u8 i = 0; i < k_max_depth; ++i) {
-        tp_info_pid_t *server_tp = bpf_map_lookup_elem(&server_traces, t_key);
+        tp_info_pid_t *server_tp = lookup_server_trace(t_key);
 
         if (parent_trace_matches(server_tp, wire_tp)) {
             bpf_dbg_printk("Found parent trace for pid=%d, ns=%lx, extra_id=%llx",
@@ -325,11 +337,17 @@ static __always_inline tp_info_pid_t *find_go_parent_trace(const lw_thread_t lw_
             }
 
             tp_p->tp = *p_inv;
+            tp_p->last_ts = 0;
+            tp_p->owner_pid_tgid = 0;
+            tp_p->in_flight = 0;
             tp_p->valid = 1;
             tp_p->written = 0;
             tp_p->pid = pid;
             // if we found it in the go_trace_map, it's always a server request
             tp_p->req_type = k_event_type_http_request;
+            tp_p->response_sent = 0;
+            tp_p->parent_status = 0;
+            __builtin_memset(tp_p->_pad, 0, sizeof(tp_p->_pad));
 
             return tp_p;
         }
@@ -367,7 +385,12 @@ static __always_inline tp_info_pid_t *find_parent_trace(const pid_connection_inf
                                                         lw_thread_t lw_thread,
                                                         trace_key_t *t_key,
                                                         u16 orig_dport,
-                                                        const tp_info_t *wire_tp) {
+                                                        const tp_info_t *wire_tp,
+                                                        bool *from_thread_trace) {
+    if (from_thread_trace) {
+        *from_thread_trace = false;
+    }
+
     const u32 rust_pid = obi_pid(pid_tgid);
     const rust_capabilities_t *rust = rust_process_capabilities(rust_pid);
     const rust_thread_state_t *rust_thread =
@@ -448,8 +471,11 @@ static __always_inline tp_info_pid_t *find_parent_trace(const pid_connection_inf
     }
 
     // the thread's own request, then its own job, before what an ancestor thread runs
-    tp_info_pid_t *own_parent = bpf_map_lookup_elem(&server_traces, t_key);
+    tp_info_pid_t *own_parent = lookup_server_trace(t_key);
     if (parent_trace_matches(own_parent, wire_tp)) {
+        if (from_thread_trace) {
+            *from_thread_trace = true;
+        }
         return own_parent;
     }
 
@@ -460,6 +486,9 @@ static __always_inline tp_info_pid_t *find_parent_trace(const pid_connection_inf
 
     tp_info_pid_t *java_parent = find_parent_java_trace(t_key, wire_tp);
     if (java_parent) {
+        if (from_thread_trace) {
+            *from_thread_trace = true;
+        }
         return java_parent;
     }
 
@@ -473,6 +502,9 @@ static __always_inline tp_info_pid_t *find_parent_trace(const pid_connection_inf
     tp_info_pid_t *proc_parent = find_parent_process_trace(t_key, wire_tp);
 
     if (proc_parent) {
+        if (from_thread_trace) {
+            *from_thread_trace = true;
+        }
         return proc_parent;
     }
 
@@ -480,8 +512,11 @@ static __always_inline tp_info_pid_t *find_parent_trace(const pid_connection_inf
 
     if (conn_t_key) {
         bpf_dbg_printk("Found parent trace for connection through connection lookup");
-        tp_info_pid_t *parent = bpf_map_lookup_elem(&server_traces, &conn_t_key->t_key);
+        tp_info_pid_t *parent = lookup_server_trace(&conn_t_key->t_key);
         if (parent_trace_matches(parent, wire_tp)) {
+            if (from_thread_trace) {
+                *from_thread_trace = true;
+            }
             return parent;
         }
     }
@@ -516,7 +551,7 @@ find_trace_for_client_request_with_t_key(const pid_connection_info_t *p_conn,
                                          lw_thread_t lw_thread,
                                          tp_info_t *tp) {
     tp_info_pid_t *server_tp =
-        find_parent_trace(p_conn, pid_tgid, lw_thread, t_key, orig_dport, NULL);
+        find_parent_trace(p_conn, pid_tgid, lw_thread, t_key, orig_dport, NULL, NULL);
 
     if (server_tp && server_tp->valid && valid_trace(server_tp->tp.trace_id)) {
         bpf_dbg_printk("Found existing server tp for client call");
@@ -564,11 +599,18 @@ find_parent_trace_for_client_request_with_t_key(const pid_connection_info_t *p_c
                                                 u64 pid_tgid,
                                                 lw_thread_t lw_thread,
                                                 tp_info_t *tp,
-                                                const tp_info_t *wire_tp) {
-    tp_info_pid_t *server_tp =
-        find_parent_trace(p_conn, pid_tgid, lw_thread, t_key, orig_dport, wire_tp);
+                                                const tp_info_t *wire_tp,
+                                                bool reject_responded_thread_trace) {
+    bool from_thread_trace = false;
+    tp_info_pid_t *server_tp = find_parent_trace(
+        p_conn, pid_tgid, lw_thread, t_key, orig_dport, wire_tp, &from_thread_trace);
 
     if (server_tp && server_tp->valid && valid_trace(server_tp->tp.trace_id)) {
+        if (reject_responded_thread_trace && !wire_tp && from_thread_trace &&
+            server_tp->response_sent) {
+            bpf_dbg_printk("Discarding responded thread server trace for wire injection");
+            return k_parent_status_none;
+        }
         bpf_dbg_printk("Found existing server tp for client call");
 
         if (!should_be_in_same_transaction(&server_tp->tp, tp)) {
@@ -596,14 +638,21 @@ static __always_inline u8 find_parent_trace_for_client_request(const pid_connect
                                                                u16 orig_dport,
                                                                lw_thread_t lw_thread,
                                                                tp_info_t *tp,
-                                                               const tp_info_t *wire_tp) {
+                                                               const tp_info_t *wire_tp,
+                                                               bool reject_responded_thread_trace) {
 
     trace_key_t t_key = {0};
     trace_key_from_pid_tid(&t_key);
     const u64 pid_tgid = bpf_get_current_pid_tgid();
 
-    return find_parent_trace_for_client_request_with_t_key(
-        p_conn, orig_dport, &t_key, pid_tgid, lw_thread, tp, wire_tp);
+    return find_parent_trace_for_client_request_with_t_key(p_conn,
+                                                           orig_dport,
+                                                           &t_key,
+                                                           pid_tgid,
+                                                           lw_thread,
+                                                           tp,
+                                                           wire_tp,
+                                                           reject_responded_thread_trace);
 }
 
 // Adopt only the parent: the library already chose the client's identity and flags,
@@ -624,7 +673,8 @@ static __always_inline u8 find_trace_for_wire_client_request(const pid_connectio
     trace_key_t key = {};
     trace_key_from_pid_tid(&key);
     const u64 id = bpf_get_current_pid_tgid();
-    tp_info_pid_t *parent = find_parent_trace(p_conn, id, lw_thread, &key, orig_dport, wire_tp);
+    tp_info_pid_t *parent =
+        find_parent_trace(p_conn, id, lw_thread, &key, orig_dport, wire_tp, NULL);
 
     if (!parent) {
         return k_parent_status_none;
