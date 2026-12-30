@@ -14,9 +14,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A request starts when its connection was accepted or connected. That time is kept under the
-// sorted connection, larger port first, which is not the client to server order user space gets
-// when the server has the larger port.
+// The first request starts when its connection is accepted or connected. That time is kept
+// under the sorted connection, larger port first. When the server has the larger port,
+// this is the reverse of the client-to-server order reported to user space.
 func TestHTTP1RequestStartsWhenConnectionOpened(t *testing.T) {
 	const opened = uint64(1234)
 	for _, isServer := range []bool{true, false} {
@@ -51,6 +51,10 @@ func TestHTTP1RequestStartsWhenConnectionOpened(t *testing.T) {
 				require.Equal(t, opened, info.ReqMonotimeNs)
 				require.Equal(t, ports.client, info.ConnInfo.S_port)
 				require.Equal(t, ports.server, info.ConnInfo.D_port)
+
+				var tracked BpfTrackedConnectionT
+				require.NoError(t, objects.Connections.Lookup(sorted, &tracked))
+				require.Zero(t, tracked.Time, "the first request consumes the open time")
 			})
 		}
 	}
