@@ -73,3 +73,37 @@ service EventStreamService {
   // Subscribe allows clients to subscribe to a stream of events.
   rpc Subscribe(SubscribeMessage) returns (stream Event);
 }
+
+// NodeDevicesRequest selects the node whose devices the client needs.
+message NodeDevicesRequest {
+  string node_name = 1;
+}
+
+message NodeDevices {
+  repeated Device devices = 1;
+}
+
+// Device is offered to containers by a driver of dynamic resource allocation, through a ResourceSlice.
+message Device {
+  // The driver, the pool and the name identify a device in the cluster.
+  string driver = 1;
+  string pool = 2;
+  string name = 3;
+
+  // Attributes that tell which hardware is behind the device. Drivers only set some of them.
+  string type = 4;
+  string uuid = 5;
+  string parent_uuid = 6;
+  string pci_address = 7;
+
+  // False for a device that is unhealthy, that many claims can share, or that is only one of the ways
+  // to divide its hardware.
+  bool allocatable = 8;
+}
+
+// NodeDeviceService is separate from EventStreamService because its clients only need the devices of their
+// node, while the events of the cluster reach every subscriber.
+service NodeDeviceService {
+  // GetNodeDevices fails if the service can't tell which devices the node has.
+  rpc GetNodeDevices(NodeDevicesRequest) returns (NodeDevices);
+}

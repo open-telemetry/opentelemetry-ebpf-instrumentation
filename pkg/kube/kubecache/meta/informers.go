@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"slices"
 
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/cache"
 
 	"go.opentelemetry.io/obi/pkg/kube/kubecache/informer"
@@ -34,6 +35,11 @@ type Informers struct {
 type timestamped interface {
 	// FromEpoch returns a timestamp in Unix seconds.
 	FromEpoch() int64
+}
+
+// KubeClient returns the client that the informers use.
+func (inf *Informers) KubeClient() kubernetes.Interface {
+	return inf.config.kubeClient
 }
 
 func (inf *Informers) Subscribe(observer Observer) {

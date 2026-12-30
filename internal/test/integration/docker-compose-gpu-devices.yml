@@ -6,9 +6,20 @@ services:
       context: ../../..
       dockerfile: ./internal/test/integration/components/gpu-cuda-tester/Dockerfile
     image: hatest-testserver-gpu-cuda-tester
+    volumes:
+      # OBI looks for the kubelet in the filesystem of PID 1, which is this target.
+      - kubelet-pod-resources:/var/lib/kubelet/pod-resources
     depends_on:
       otelcol:
         condition: service_started
+
+  fakekubelet:
+    build:
+      context: ../../..
+      dockerfile: ./internal/test/integration/components/fakekubelet/Dockerfile
+    image: hatest-fakekubelet
+    volumes:
+      - kubelet-pod-resources:/var/lib/kubelet/pod-resources
 
   obi:
     build:
@@ -33,6 +44,8 @@ services:
       OTEL_EBPF_BPF_WAKEUP_LEN: "1"
     depends_on:
       testserver:
+        condition: service_started
+      fakekubelet:
         condition: service_started
 
   prometheus:
@@ -77,3 +90,6 @@ services:
       service: weaver
     volumes:
       - ../../../schemas/obi:/obi-registry:ro
+
+volumes:
+  kubelet-pod-resources:

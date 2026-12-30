@@ -86,8 +86,8 @@ func TestDiscover(t *testing.T) {
 
 	// NVIDIA GPUs are read through NVML.
 	assert.ElementsMatch(t, []gpuolly.Device{
-		{ID: "a1b2c3d4", Name: "Radeon RX 7900 XTX", Vendor: gpuolly.VendorAMD},
-		{ID: "0000:00:02.0", Name: "Intel GPU 8086:A7A0", Vendor: gpuolly.VendorIntel},
+		{ID: "a1b2c3d4", Name: "Radeon RX 7900 XTX", Vendor: gpuolly.VendorAMD, PCIAddress: "0000:03:00.0", Card: "card0"},
+		{ID: "0000:00:02.0", Name: "Intel GPU 8086:A7A0", Vendor: gpuolly.VendorIntel, PCIAddress: "0000:00:02.0", Card: "card1"},
 	}, infos)
 }
 
@@ -206,4 +206,17 @@ func TestSamplerLooksForDevicesUntilItFindsOne(t *testing.T) {
 	dev := sys.card("card0", "0000:03:00.0", "1002:744C", "amdgpu")
 	sys.write(map[string]string{filepath.Join(dev, "gpu_busy_percent"): "42"})
 	assert.Len(t, sampler.Sample(), 1)
+}
+
+// The xe driver exposes neither clocks nor sensors for a virtual function.
+func TestSamplerReportsDevicesWithoutValues(t *testing.T) {
+	sys := newFakeSys(t)
+	sys.card("card1", "0000:03:00.1", "8086:E20B", "xe")
+	sampler := NewSampler(sys.root)
+
+	assert.Empty(t, sampler.Sample())
+
+	devices := sampler.Devices()
+	require.Len(t, devices, 1)
+	assert.Equal(t, "card1", devices[0].Card)
 }

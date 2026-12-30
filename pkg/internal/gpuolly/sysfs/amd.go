@@ -31,7 +31,7 @@ func newAMDDevice(card drmCard) *amdDevice {
 		id = card.pciAddress
 	}
 
-	return &amdDevice{info: &gpuolly.Device{ID: id, Name: name, Vendor: gpuolly.VendorAMD}, card: card}
+	return &amdDevice{info: card.info(id, name, gpuolly.VendorAMD), card: card}
 }
 
 func (d *amdDevice) Info() *gpuolly.Device { return d.info }

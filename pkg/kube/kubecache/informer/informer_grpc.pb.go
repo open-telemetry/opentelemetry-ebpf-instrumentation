@@ -128,3 +128,113 @@ var EventStreamService_ServiceDesc = grpc.ServiceDesc{
 	},
 	Metadata: "proto/informer.proto",
 }
+
+const (
+	NodeDeviceService_GetNodeDevices_FullMethodName = "/informer.NodeDeviceService/GetNodeDevices"
+)
+
+// NodeDeviceServiceClient is the client API for NodeDeviceService service.
+//
+// For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
+//
+// NodeDeviceService is separate from EventStreamService because its clients only need the devices of their
+// node, while the events of the cluster reach every subscriber.
+type NodeDeviceServiceClient interface {
+	// GetNodeDevices fails if the service can't tell which devices the node has.
+	GetNodeDevices(ctx context.Context, in *NodeDevicesRequest, opts ...grpc.CallOption) (*NodeDevices, error)
+}
+
+type nodeDeviceServiceClient struct {
+	cc grpc.ClientConnInterface
+}
+
+func NewNodeDeviceServiceClient(cc grpc.ClientConnInterface) NodeDeviceServiceClient {
+	return &nodeDeviceServiceClient{cc}
+}
+
+func (c *nodeDeviceServiceClient) GetNodeDevices(ctx context.Context, in *NodeDevicesRequest, opts ...grpc.CallOption) (*NodeDevices, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(NodeDevices)
+	err := c.cc.Invoke(ctx, NodeDeviceService_GetNodeDevices_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// NodeDeviceServiceServer is the server API for NodeDeviceService service.
+// All implementations must embed UnimplementedNodeDeviceServiceServer
+// for forward compatibility.
+//
+// NodeDeviceService is separate from EventStreamService because its clients only need the devices of their
+// node, while the events of the cluster reach every subscriber.
+type NodeDeviceServiceServer interface {
+	// GetNodeDevices fails if the service can't tell which devices the node has.
+	GetNodeDevices(context.Context, *NodeDevicesRequest) (*NodeDevices, error)
+	mustEmbedUnimplementedNodeDeviceServiceServer()
+}
+
+// UnimplementedNodeDeviceServiceServer must be embedded to have
+// forward compatible implementations.
+//
+// NOTE: this should be embedded by value instead of pointer to avoid a nil
+// pointer dereference when methods are called.
+type UnimplementedNodeDeviceServiceServer struct{}
+
+func (UnimplementedNodeDeviceServiceServer) GetNodeDevices(context.Context, *NodeDevicesRequest) (*NodeDevices, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetNodeDevices not implemented")
+}
+func (UnimplementedNodeDeviceServiceServer) mustEmbedUnimplementedNodeDeviceServiceServer() {}
+func (UnimplementedNodeDeviceServiceServer) testEmbeddedByValue()                           {}
+
+// UnsafeNodeDeviceServiceServer may be embedded to opt out of forward compatibility for this service.
+// Use of this interface is not recommended, as added methods to NodeDeviceServiceServer will
+// result in compilation errors.
+type UnsafeNodeDeviceServiceServer interface {
+	mustEmbedUnimplementedNodeDeviceServiceServer()
+}
+
+func RegisterNodeDeviceServiceServer(s grpc.ServiceRegistrar, srv NodeDeviceServiceServer) {
+	// If the following call panics, it indicates UnimplementedNodeDeviceServiceServer was
+	// embedded by pointer and is nil.  This will cause panics if an
+	// unimplemented method is ever invoked, so we test this at initialization
+	// time to prevent it from happening at runtime later due to I/O.
+	if t, ok := srv.(interface{ testEmbeddedByValue() }); ok {
+		t.testEmbeddedByValue()
+	}
+	s.RegisterService(&NodeDeviceService_ServiceDesc, srv)
+}
+
+func _NodeDeviceService_GetNodeDevices_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(NodeDevicesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeDeviceServiceServer).GetNodeDevices(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeDeviceService_GetNodeDevices_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeDeviceServiceServer).GetNodeDevices(ctx, req.(*NodeDevicesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+// NodeDeviceService_ServiceDesc is the grpc.ServiceDesc for NodeDeviceService service.
+// It's only intended for direct use with grpc.RegisterService,
+// and not to be introspected or modified (even as a copy)
+var NodeDeviceService_ServiceDesc = grpc.ServiceDesc{
+	ServiceName: "informer.NodeDeviceService",
+	HandlerType: (*NodeDeviceServiceServer)(nil),
+	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "GetNodeDevices",
+			Handler:    _NodeDeviceService_GetNodeDevices_Handler,
+		},
+	},
+	Streams:  []grpc.StreamDesc{},
+	Metadata: "proto/informer.proto",
+}

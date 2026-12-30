@@ -50,6 +50,8 @@ var Metrics = []Metric{
 	{attributes.HWGPUXidErrors, "Xid errors that the GPU driver reported since OBI started reading the GPU"},
 	{attributes.ProcessGPUMemoryUsage, "GPU memory that an instrumented process is using"},
 	{attributes.ProcessGPUUtilization, "Fraction of time the GPU spent on a task of an instrumented process"},
+	{attributes.K8sContainerGPUAllocated, "Devices of the GPU that Kubernetes allocated to a container"},
+	{attributes.K8sNodeGPUAllocatable, "Devices of the GPU that the Kubernetes node can allocate to containers"},
 }
 
 var metricsByName = func() map[string]attributes.Name {
@@ -70,6 +72,8 @@ type Reading struct {
 	Kind string
 	// Process is nil for the readings that describe a whole GPU.
 	Process *Process
+	// Container holds the Kubernetes attributes of the container that holds the GPU, if any.
+	Container map[attr.Name]string
 }
 
 // Device identifies the GPU that a reading belongs to.
@@ -81,6 +85,9 @@ type Device struct {
 	Name          string
 	Vendor        string
 	DriverVersion string
+	// PCIAddress and Card, such as "0000:03:00.0" and "card0", are only known for the GPUs of sysfs.
+	PCIAddress string
+	Card       string
 }
 
 // Process identifies the instrumented process that a reading belongs to.
@@ -98,7 +105,7 @@ type Process struct {
 func Convert(s *sample.Sample, resolve func(pid uint32) *Process) []Reading {
 	var readings []Reading
 	for _, dev := range s.Devices {
-		device := &Device{ID: dev.UUID, Name: dev.Name, Vendor: VendorNVIDIA, DriverVersion: s.DriverVersion}
+		device := newNVIDIADevice(s, &dev)
 		readings = appendReadings(readings, dev.Values, device, nil)
 		for _, p := range dev.Processes {
 			if process := resolve(p.PID); process != nil {
@@ -107,6 +114,19 @@ func Convert(s *sample.Sample, resolve func(pid uint32) *Process) []Reading {
 		}
 	}
 	return readings
+}
+
+// Devices returns the GPUs of a sample of the NVML helper, also the ones without values.
+func Devices(s *sample.Sample) []*Device {
+	var devices []*Device
+	for i := range s.Devices {
+		devices = append(devices, newNVIDIADevice(s, &s.Devices[i]))
+	}
+	return devices
+}
+
+func newNVIDIADevice(s *sample.Sample, dev *sample.Device) *Device {
+	return &Device{ID: dev.UUID, Name: dev.Name, Vendor: VendorNVIDIA, DriverVersion: s.DriverVersion}
 }
 
 func appendReadings(readings []Reading, values []sample.Value, device *Device, process *Process) []Reading {
@@ -162,6 +182,8 @@ const (
 	SourceNVML Source = iota
 	// SourceSysfs is the kernel sysfs, where OBI reads the AMD and Intel GPUs.
 	SourceSysfs
+	// SourceKubelet is the kubelet, which knows the containers that hold the GPUs.
+	SourceKubelet
 
 	sourceCount
 )
@@ -170,6 +192,7 @@ const (
 // can report them whenever they are collected.
 type Snapshot struct {
 	readings [sourceCount]atomic.Pointer[[]Reading]
+	devices  [sourceCount]atomic.Pointer[[]*Device]
 }
 
 func (s *Snapshot) Store(source Source, readings []Reading) {
@@ -177,10 +200,23 @@ func (s *Snapshot) Store(source Source, readings []Reading) {
 }
 
 func (s *Snapshot) Load() []Reading {
-	var all []Reading
-	for i := range s.readings {
-		if readings := s.readings[i].Load(); readings != nil {
-			all = append(all, *readings...)
+	return loadAll(&s.readings)
+}
+
+// StoreDevices keeps the GPUs that a source found, also the ones without readings.
+func (s *Snapshot) StoreDevices(source Source, devices []*Device) {
+	s.devices[source].Store(&devices)
+}
+
+func (s *Snapshot) LoadDevices() []*Device {
+	return loadAll(&s.devices)
+}
+
+func loadAll[T any](sources *[sourceCount]atomic.Pointer[[]T]) []T {
+	var all []T
+	for source := range sources {
+		if values := sources[source].Load(); values != nil {
+			all = append(all, *values...)
 		}
 	}
 	return all

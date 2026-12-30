@@ -35,6 +35,8 @@ func storelog() *slog.Logger {
 const (
 	serviceNameKey      = "service.name"
 	serviceNamespaceKey = "service.namespace"
+
+	podKind = "Pod"
 )
 
 type otelServiceNamePair struct {
@@ -406,6 +408,13 @@ func (s *Store) PodByContainerID(cid string) *kube.CachedObjMeta {
 	return s.podsByContainer[cid]
 }
 
+// PodByName returns nil when the store holds no such pod.
+func (s *Store) PodByName(namespace, name string) *kube.CachedObjMeta {
+	s.access.RLock()
+	defer s.access.RUnlock()
+	return s.objectMetaByQName[qualifiedName{name: name, namespace: namespace, kind: podKind}]
+}
+
 func (s *Store) PodContainerByContainerID(cid string) (*kube.CachedObjMeta, string) {
 	s.access.RLock()
 	defer s.access.RUnlock()
@@ -716,7 +725,7 @@ func (s *Store) PodIPsForWorkloads(owners []WorkloadOwner) map[WorkloadOwner][]s
 		if meta == nil || meta.Pod == nil {
 			continue
 		}
-		podOwner := WorkloadOwner{Namespace: meta.Namespace, Kind: "Pod", Name: meta.Name}
+		podOwner := WorkloadOwner{Namespace: meta.Namespace, Kind: podKind, Name: meta.Name}
 		if _, ok := wanted[podOwner]; ok {
 			for _, ip := range meta.Ips {
 				addIP(podOwner, ip)

@@ -342,6 +342,45 @@ the sysfs of the host, so this needs no helper and no extra permission. OBI
 looks for these GPUs again while it finds none, because a driver can be loaded
 after OBI starts.
 
+### How OBI reads the Kubernetes allocations
+
+The kubelet knows which containers hold the GPUs of its node. OBI asks it every
+`interval` through the
+[pod resources API](https://kubernetes.io/docs/concepts/extend-kubernetes/compute-storage-net/device-plugins/#monitoring-device-plugin-resources),
+which the kubelet serves on `/var/lib/kubelet/pod-resources/kubelet.sock`. OBI
+reaches that socket through the filesystem of the host, `/proc/1/root`, so it
+needs no volume. Without a socket there is nothing to report.
+
+Kubernetes does not allow the request of a GPU to differ from its limit, and
+starts a container only once it holds the GPUs it requests. For a running
+container, the allocation is therefore what the pod specification requests.
+The names of the container, the pod and the namespace come from the kubelet, and
+the other Kubernetes attributes from the Kubernetes API, as those of the
+application metrics do. OBI only starts to watch that API for the allocations
+once a container of the node holds a GPU.
+
+OBI reports the allocations with the `hw.id` that the other metrics of the same
+GPU carry, so they can be joined. How it finds the GPU depends on who offers the
+device:
+
+| Offered by                               | How OBI finds the GPU |
+|:-----------------------------------------|:----------------------|
+| NVIDIA device plugin (`nvidia.com/*`)    | The device is named after the NVML identifier. |
+| AMD device plugin (`amd.com/*`)          | The device is named after the PCI address, which OBI looks for among the GPUs it reads from sysfs. |
+| Intel device plugin (`gpu.intel.com/i915`, `gpu.intel.com/xe`) | The device is named after the DRM card, which OBI looks for among the GPUs it reads from sysfs. |
+| Dynamic resource allocation, DRA (`gpu.nvidia.com`, `gpu.amd.com` and `gpu.intel.com` drivers) | The driver publishes the NVML identifier, or the PCI address for AMD, Intel and VFIO devices, in a `ResourceSlice`. |
+
+A GPU that is offered as several devices, as time-slicing and `shared-dev-num`
+do, counts once for each of them.
+
+The kubelet only knows the names of the devices that a container claimed through
+DRA, so OBI also needs the `ResourceSlice` objects of its node. It gets them from
+the [k8s-cache service](k8s-cache.md#devices-of-the-nodes) when OBI is configured
+to use it, so only that service watches them in the Kubernetes API. Otherwise
+OBI watches the API itself, like it does for the pods. In both cases it starts
+once it finds a GPU on the node, whether the cluster uses DRA or not: without a
+claim, OBI only logs a failure at debug level.
+
 ### Requirements
 
 The AMD and Intel GPUs only need read access to `/sys`. The NVIDIA GPUs need:
@@ -357,6 +396,24 @@ The AMD and Intel GPUs only need read access to `/sys`. The NVIDIA GPUs need:
   a container that is not privileged needs the `unconfined` AppArmor profile
   (`appArmorProfile: {type: Unconfined}` in Kubernetes).
 
+The Kubernetes allocations need the same access to the filesystem of the host
+for the GPUs of every vendor, and Kubernetes 1.23 or later.
+
+The GPUs that are allocated through DRA also need Kubernetes 1.34 or later, the
+Kubernetes metadata of OBI to be enabled, and this rule in the cluster role of
+the k8s-cache service, or of OBI if it does not use that service:
+
+```yaml
+- apiGroups: ["resource.k8s.io"]
+  resources: ["resourceslices"]
+  verbs: ["list", "watch"]
+```
+
+Without it, or with a k8s-cache service that is older than this feature, OBI logs
+a warning when a container holds such a GPU, and reports the other allocations.
+In both cases, OBI itself needs its usual permission to list pods and nodes, to
+find the name of its node.
+
 ### Where the code lives
 
 | Piece                                  | Location                          |
@@ -364,6 +421,8 @@ The AMD and Intel GPUs only need read access to `/sys`. The NVIDIA GPUs need:
 | NVML helper program                    | `pkg/internal/nvml/helper/`       |
 | Record the helper sends, and launcher  | `pkg/internal/nvml/`              |
 | AMD and Intel backends                 | `pkg/internal/gpuolly/sysfs/`     |
+| Kubernetes allocations                 | `pkg/internal/gpuolly/kubelet/`, `pkg/internal/gpuolly/dra/` |
+| Devices of the `ResourceSlice` objects | `pkg/internal/kube/resourceslices/`, `pkg/kube/node_devices.go` |
 | Metrics, readings and attributes       | `pkg/internal/gpuolly/`           |
 | OTLP and Prometheus metric emitters    | `pkg/export/{otel,prom}/*_gpu.go` |
 | Schema registry                        | `schemas/obi/groups/gpu/`         |
@@ -400,6 +459,8 @@ conventions and move to the upstream definition once there is one.
 | `hw.status`                            | updowncounter | 1       | `hw.state`: `ok`, `predicted_failure`, `failed` | NVIDIA |
 | `process.gpu.memory.usage`             | updowncounter | By      | process, service and Kubernetes attributes | NVIDIA |
 | `process.gpu.utilization`              | gauge         | 1       | `hw.gpu.task`: `general`, `encoder`, `decoder`; process, service and Kubernetes attributes | NVIDIA |
+| `k8s.container.gpu.allocated`          | updowncounter | {device} | Kubernetes attributes | NVIDIA, AMD, Intel |
+| `k8s.node.gpu.allocatable`             | updowncounter | {device} | | NVIDIA, AMD, Intel |
 
 Notes on what the values mean:
 
@@ -444,6 +505,20 @@ Notes on what the values mean:
   `process.gpu.utilization` is omitted and the GPU reports its current
   utilization. The other utilization metrics are what the GPU reports when it
   is read.
+- `k8s.container.gpu.allocated` and `k8s.node.gpu.allocatable` count the devices
+  that Kubernetes schedules, not physical GPUs. A GPU with a
+  `k8s.node.gpu.allocatable` above `1` is shared or partitioned. Without
+  partitions, the number of different `hw.id` is the number of GPUs.
+- `k8s.node.gpu.allocatable` leaves out the devices that the device plugin
+  reports as unhealthy, or that a DRA driver taints. `k8s.container.gpu.allocated`
+  keeps the ones that a container still holds.
+- `k8s.node.gpu.allocatable` also leaves out the GPUs that a DRA driver offers in
+  several ways, because how many containers fit depends on what they claim:
+  dynamic MIG, the partitions that the AMD driver creates, the GPUs that several
+  claims can share, and every GPU when the NVIDIA driver runs with
+  `PassthroughSupport`. Their allocations are reported.
+- A resource claim that several containers use counts once for each of them, so
+  the containers of a node can hold more devices than it offers.
 
 Every metric carries `hw.id` and `hw.name`. For NVIDIA, `hw.id` is the NVML
 identifier of the GPU, such as `GPU-4dd8a2f9-1c57-6a0b-9d3e-2f5b7c8e9a10`. It
@@ -452,9 +527,10 @@ is the `uuid` column of `nvidia-smi` and the identifier DCGM uses; the
 `GPU-` prefix. For AMD it is the `unique_id` that the driver reports, and for
 Intel, or when the AMD driver reports none, the PCI address of the GPU.
 `hw.name` is the product name of the GPU, or its vendor and PCI ID when the
-driver reports no name.
+driver reports no name. In the `k8s.*` metrics it is empty until NVML reports the
+GPU, and for the GPUs and partitions that no other metric has.
 
-The `hw.gpu.*` and `process.gpu.*` metrics also carry `hw.vendor`
+The `hw.gpu.*`, `process.gpu.*` and `k8s.*` metrics also carry `hw.vendor`
 (`nvidia`, `amd` or `intel`), and optionally `hw.model` and
 `hw.driver_version`. The metrics that the semantic conventions define for any
 hardware component (`hw.power`, `hw.energy`, `hw.errors`, `hw.status`), and
@@ -468,10 +544,15 @@ Kubernetes attributes as the application metrics, such as the namespace, pod,
 container and owner of the process, which makes it possible to tell how much
 of a shared GPU each pod uses.
 
+`k8s.container.gpu.allocated` carries the same Kubernetes attributes, for every
+container that holds a GPU, whether OBI instruments it or not. When OBI does not
+know the pod, or its Kubernetes metadata is disabled, the names of the container,
+the pod and the namespace are the only ones with a value.
+
 The OpenTelemetry resource of the GPU metrics carries `host.id` and, in
 Kubernetes, `k8s.cluster.name` and `k8s.node.name`. The pods of a node share
 its GPUs, so the device metrics carry no namespace, pod or service; the process
-metrics do. A resource selection, `enrich.attributes.select.resource`, can
+and container metrics do. A resource selection, `enrich.attributes.select.resource`, can
 remove the Kubernetes attributes, but not `host.id`. The Prometheus exporter
 adds none of these: the scrape configuration labels the series with their
 target, and with the cluster if it sets one.
@@ -480,6 +561,33 @@ The attributes of every metric can be changed through
 `capture.attributes.select`. When a selection removes the attribute that tells
 two readings apart, OBI reports them as one series: it adds up counters and
 up-down counters, and keeps the highest value of gauges.
+
+### Comparing the requested GPUs with their usage
+
+These PromQL queries use the names that the Prometheus exporter gives to the
+metrics:
+
+```promql
+# Devices that each container requested
+sum by (k8s_namespace_name, k8s_pod_name, k8s_container_name) (k8s_container_gpu_allocated)
+
+# Healthy devices that no container requested
+sum(k8s_node_gpu_allocatable)
+  - (sum(k8s_container_gpu_allocated and on (instance, hw_id) k8s_node_gpu_allocatable) or vector(0))
+
+# Containers that hold a GPU that is doing nothing
+k8s_container_gpu_allocated
+  and on (instance, hw_id) (hw_gpu_utilization_ratio{hw_gpu_task="general"} == 0)
+
+# Containers that hold an NVIDIA GPU without using its memory
+k8s_container_gpu_allocated{hw_vendor="nvidia",hw_id!~"MIG-.*"}
+  unless on (hw_id, k8s_namespace_name, k8s_pod_name, k8s_container_name) process_gpu_memory_usage_bytes
+```
+
+`instance` is the scrape target, which stands for the node: the GPUs of two nodes
+can have the same `hw.id` when it is a PCI address. The last query needs the
+process metrics, which only cover the processes that OBI instruments: a container
+that OBI does not instrument is also listed.
 
 ### Limitations
 
@@ -501,18 +609,21 @@ up-down counters, and keeps the highest value of gauges.
 #### Shared GPUs
 
 OBI reports the devices the drivers expose and attributes the work it sees to
-the processes it instruments. It does not know how a GPU was divided among
-workloads, so no way of sharing a GPU is reported as such.
+the processes it instruments. Of the ways to divide a GPU among workloads, it
+only reports the devices that Kubernetes allocates.
 
 - **MIG.** OBI lists the parent devices, so a GPU split into instances is
   reported as one device and the instances are invisible. NVML reports no
   utilization at all while MIG is enabled, neither for the device nor per
   process, so only memory, power, temperature and the error counters are left,
-  and they cover the whole GPU.
+  and they cover the whole GPU. The allocations carry the identifier of the
+  instance, `MIG-...`, as `hw.id`, which no other metric has. Dynamic MIG through
+  DRA is the exception: the instances have no identifier until they are claimed,
+  so the allocations carry the one of their GPU.
 - **Time-slicing.** The processes that share a time-sliced GPU are still
   reported one by one, but the device metrics belong to the whole GPU and
-  cannot be divided among them, and nothing says how many replicas the device
-  was advertised as, or which share a pod was promised.
+  cannot be divided among them. Time-slicing does not limit how much of the GPU
+  a container uses, so the number of devices it holds is not a share of the GPU.
 - **MPS.** The MPS server owns the CUDA context and runs the work of its
   clients, so NVML attributes the memory and the utilization to
   `nvidia-cuda-mps-server` rather than to the client processes. OBI does not
@@ -524,15 +635,30 @@ workloads, so no way of sharing a GPU is reported as such.
 - **Fractional schedulers**, such as KAI Scheduler and HAMi. The fraction a
   pod was given lives in the scheduler and in the annotations it writes, which
   OBI does not read, so the usage of a process has nothing to be compared
-  against.
-- **Kubernetes allocations.** OBI does not report the GPU requests and limits
-  of a container (`nvidia.com/gpu`, `amd.com/gpu`, `gpu.intel.com/i915`), nor
-  the resource claims of dynamic resource allocation, so usage cannot be
-  compared with what was allocated.
+  against. HAMi also chooses the GPU on its own, whichever device the kubelet
+  allocates, so OBI does not report its allocations.
+- **Kubernetes allocations.** OBI does not report the pods that wait for a
+  GPU, because no kubelet knows them yet. The kubelet does not list the init
+  containers, except for sidecars, so a GPU that only an init container requested
+  is missing. OBI logs and leaves out the devices whose GPU it cannot find, such
+  as those of the device plugin of GKE, and those of the AMD and Intel plugins that
+  it does not find in sysfs. It does not find a kubelet whose root directory is not
+  `/var/lib/kubelet`, or is an absolute symbolic link.
+- **DRA claims.** The kubelet does not tell which devices of a claim each
+  container uses when their requests differ, so OBI reports all the devices of the
+  claim for each container. It does not tell either which claims have admin
+  access, so the GPUs that a monitoring agent claims that way are reported as
+  allocated to it. When a driver stops offering a GPU that a container still
+  holds, OBI only reports it if it saw the GPU before. OBI finds no claimed GPU
+  if it logs that it `could not get any node name`, which can happen when it uses
+  the host network of a node whose hostname is not the name of the node.
 - **AMD and Intel partitioning.** Compute and memory partitions, such as the
   SPX, CPX and NPS modes of AMD, and SR-IOV virtual functions are reported as
   the devices the driver exposes, without saying which partition or function a
-  device is.
+  device is. The AMD device plugin names the first partition of a GPU after its
+  PCI address, so its allocations carry the `hw.id` of the GPU. The ones of the
+  other partitions carry the name of their kernel device, `amdgpu_xcp_...`, which
+  no other metric has.
 
 ## Testing without a GPU
 
@@ -557,8 +683,10 @@ target, whose image holds the same `testdata/nvml.c` library under
 `/nvml-fixture`. The NVML helper runs against the filesystem of PID 1, so it
 loads that library, which reports the target as the process using the GPU.
 `hw.fan.speed`, which only the AMD and Intel drivers report, comes from a fake
-`amdgpu` card that compose mounts at `/sys/class/drm`. The suite relies on the
+`amdgpu` card that compose mounts at `/sys/class/drm`, and the Kubernetes
+allocations from `internal/test/integration/components/fakekubelet`, which
+serves its socket in the filesystem of the target. The suite relies on the
 agent reading the target filesystem through `/proc/1/root` (`hostRoot` in
 `pkg/internal/gpuolly/agent/agent.go`), so a change to that path must change the
-suite too. A new metric must also be reported by the fixture library, or the
+suite too. A new metric must also be reported by one of the fixtures, or the
 weaver coverage check reports it as never observed.

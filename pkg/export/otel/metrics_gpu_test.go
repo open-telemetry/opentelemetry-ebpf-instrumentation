@@ -37,6 +37,9 @@ func gpuTestReadings() []gpuolly.Reading {
 		{Metric: attributes.HWEnergy, Value: 50, Device: second},
 		{Metric: attributes.HWGPUMemoryUsage, Value: 2048, Device: first},
 		{Metric: attributes.ProcessGPUMemoryUsage, Value: 1024, Device: first, Process: process},
+		{Metric: attributes.K8sContainerGPUAllocated, Value: 1, Device: first, Container: map[attr.Name]string{
+			attr.K8sPodName: "trainer-0", attr.K8sOwnerName: "trainer",
+		}},
 	}
 }
 
@@ -117,6 +120,14 @@ func TestGPUMetricsReportReadings(t *testing.T) {
 	assert.Equal(t, "training", gpuAttr(t, processMemory.DataPoints[0], "service.name").AsString())
 	assert.Equal(t, "ml", gpuAttr(t, processMemory.DataPoints[0], "service.namespace").AsString())
 	assert.Equal(t, "trainer-0", gpuAttr(t, processMemory.DataPoints[0], "k8s.pod.name").AsString())
+
+	allocated, ok := metrics["k8s.container.gpu.allocated"].Data.(metricdata.Sum[float64])
+	require.True(t, ok)
+	assert.False(t, allocated.IsMonotonic)
+	require.Len(t, allocated.DataPoints, 1)
+	assert.Equal(t, "GPU-aaaa", gpuAttr(t, allocated.DataPoints[0], "hw.id").AsString())
+	assert.Equal(t, "trainer-0", gpuAttr(t, allocated.DataPoints[0], "k8s.pod.name").AsString())
+	assert.Equal(t, "trainer", gpuAttr(t, allocated.DataPoints[0], "k8s.owner.name").AsString())
 }
 
 // Removing the attribute that identifies the GPU leaves two readings with the

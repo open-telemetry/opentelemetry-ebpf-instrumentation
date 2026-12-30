@@ -1785,3 +1785,21 @@ func TestStore_PercentEncodedResourceAttrs(t *testing.T) {
 		"team":              "payments core",
 	}, oMeta.OTELResourceMeta)
 }
+
+func TestStore_PodByName(t *testing.T) {
+	store := NewStore(&fakeInformer{}, ResourceLabels{}, nil, imetrics.NoopReporter{})
+	pod := &informer.ObjectMeta{Name: "trainer", Namespace: "ml", Kind: "Pod", Pod: &informer.PodInfo{NodeName: "node-1"}}
+	service := &informer.ObjectMeta{Name: "trainer-svc", Namespace: "ml", Kind: "Service"}
+	for _, object := range []*informer.ObjectMeta{pod, service} {
+		require.NoError(t, store.On(&informer.Event{Type: informer.EventType_CREATED, Resource: object}))
+	}
+
+	found := store.PodByName("ml", "trainer")
+	require.NotNil(t, found)
+	assert.Same(t, pod, found.Meta)
+	assert.Nil(t, store.PodByName("other", "trainer"))
+	assert.Nil(t, store.PodByName("ml", "trainer-svc"))
+
+	require.NoError(t, store.On(&informer.Event{Type: informer.EventType_DELETED, Resource: pod}))
+	assert.Nil(t, store.PodByName("ml", "trainer"))
+}

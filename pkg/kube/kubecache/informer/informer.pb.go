@@ -500,6 +500,200 @@ func (x *SubscribeMessage) GetFromTimestampEpoch() int64 {
 	return 0
 }
 
+// NodeDevicesRequest selects the node whose devices the client needs.
+type NodeDevicesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	NodeName      string                 `protobuf:"bytes,1,opt,name=node_name,json=nodeName,proto3" json:"node_name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *NodeDevicesRequest) Reset() {
+	*x = NodeDevicesRequest{}
+	mi := &file_proto_informer_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NodeDevicesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NodeDevicesRequest) ProtoMessage() {}
+
+func (x *NodeDevicesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_informer_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NodeDevicesRequest.ProtoReflect.Descriptor instead.
+func (*NodeDevicesRequest) Descriptor() ([]byte, []int) {
+	return file_proto_informer_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *NodeDevicesRequest) GetNodeName() string {
+	if x != nil {
+		return x.NodeName
+	}
+	return ""
+}
+
+type NodeDevices struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Devices       []*Device              `protobuf:"bytes,1,rep,name=devices,proto3" json:"devices,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *NodeDevices) Reset() {
+	*x = NodeDevices{}
+	mi := &file_proto_informer_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NodeDevices) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NodeDevices) ProtoMessage() {}
+
+func (x *NodeDevices) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_informer_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NodeDevices.ProtoReflect.Descriptor instead.
+func (*NodeDevices) Descriptor() ([]byte, []int) {
+	return file_proto_informer_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *NodeDevices) GetDevices() []*Device {
+	if x != nil {
+		return x.Devices
+	}
+	return nil
+}
+
+// Device is offered to containers by a driver of dynamic resource allocation, through a ResourceSlice.
+type Device struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The driver, the pool and the name identify a device in the cluster.
+	Driver string `protobuf:"bytes,1,opt,name=driver,proto3" json:"driver,omitempty"`
+	Pool   string `protobuf:"bytes,2,opt,name=pool,proto3" json:"pool,omitempty"`
+	Name   string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	// Attributes that tell which hardware is behind the device. Drivers only set some of them.
+	Type       string `protobuf:"bytes,4,opt,name=type,proto3" json:"type,omitempty"`
+	Uuid       string `protobuf:"bytes,5,opt,name=uuid,proto3" json:"uuid,omitempty"`
+	ParentUuid string `protobuf:"bytes,6,opt,name=parent_uuid,json=parentUuid,proto3" json:"parent_uuid,omitempty"`
+	PciAddress string `protobuf:"bytes,7,opt,name=pci_address,json=pciAddress,proto3" json:"pci_address,omitempty"`
+	// False for a device that is unhealthy, that many claims can share, or that is only one of the ways
+	// to divide its hardware.
+	Allocatable   bool `protobuf:"varint,8,opt,name=allocatable,proto3" json:"allocatable,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Device) Reset() {
+	*x = Device{}
+	mi := &file_proto_informer_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Device) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Device) ProtoMessage() {}
+
+func (x *Device) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_informer_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Device.ProtoReflect.Descriptor instead.
+func (*Device) Descriptor() ([]byte, []int) {
+	return file_proto_informer_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *Device) GetDriver() string {
+	if x != nil {
+		return x.Driver
+	}
+	return ""
+}
+
+func (x *Device) GetPool() string {
+	if x != nil {
+		return x.Pool
+	}
+	return ""
+}
+
+func (x *Device) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Device) GetType() string {
+	if x != nil {
+		return x.Type
+	}
+	return ""
+}
+
+func (x *Device) GetUuid() string {
+	if x != nil {
+		return x.Uuid
+	}
+	return ""
+}
+
+func (x *Device) GetParentUuid() string {
+	if x != nil {
+		return x.ParentUuid
+	}
+	return ""
+}
+
+func (x *Device) GetPciAddress() string {
+	if x != nil {
+		return x.PciAddress
+	}
+	return ""
+}
+
+func (x *Device) GetAllocatable() bool {
+	if x != nil {
+		return x.Allocatable
+	}
+	return false
+}
+
 var File_proto_informer_proto protoreflect.FileDescriptor
 
 const file_proto_informer_proto_rawDesc = "" +
@@ -552,14 +746,31 @@ const file_proto_informer_proto_rawDesc = "" +
 	"\bresource\x18\x02 \x01(\v2\x14.informer.ObjectMetaH\x00R\bresource\x88\x01\x01B\v\n" +
 	"\t_resource\"B\n" +
 	"\x10SubscribeMessage\x12.\n" +
-	"\x12fromTimestampEpoch\x18\x01 \x01(\x03R\x12fromTimestampEpoch*E\n" +
+	"\x12fromTimestampEpoch\x18\x01 \x01(\x03R\x12fromTimestampEpoch\"1\n" +
+	"\x12NodeDevicesRequest\x12\x1b\n" +
+	"\tnode_name\x18\x01 \x01(\tR\bnodeName\"9\n" +
+	"\vNodeDevices\x12*\n" +
+	"\adevices\x18\x01 \x03(\v2\x10.informer.DeviceR\adevices\"\xd4\x01\n" +
+	"\x06Device\x12\x16\n" +
+	"\x06driver\x18\x01 \x01(\tR\x06driver\x12\x12\n" +
+	"\x04pool\x18\x02 \x01(\tR\x04pool\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\x12\x12\n" +
+	"\x04type\x18\x04 \x01(\tR\x04type\x12\x12\n" +
+	"\x04uuid\x18\x05 \x01(\tR\x04uuid\x12\x1f\n" +
+	"\vparent_uuid\x18\x06 \x01(\tR\n" +
+	"parentUuid\x12\x1f\n" +
+	"\vpci_address\x18\a \x01(\tR\n" +
+	"pciAddress\x12 \n" +
+	"\vallocatable\x18\b \x01(\bR\vallocatable*E\n" +
 	"\tEventType\x12\v\n" +
 	"\aCREATED\x10\x00\x12\v\n" +
 	"\aUPDATED\x10\x01\x12\v\n" +
 	"\aDELETED\x10\x02\x12\x11\n" +
 	"\rSYNC_FINISHED\x10\x032P\n" +
 	"\x12EventStreamService\x12:\n" +
-	"\tSubscribe\x12\x1a.informer.SubscribeMessage\x1a\x0f.informer.Event0\x01B\fZ\n" +
+	"\tSubscribe\x12\x1a.informer.SubscribeMessage\x1a\x0f.informer.Event0\x012Z\n" +
+	"\x11NodeDeviceService\x12E\n" +
+	"\x0eGetNodeDevices\x12\x1c.informer.NodeDevicesRequest\x1a\x15.informer.NodeDevicesB\fZ\n" +
 	"./informerb\x06proto3"
 
 var (
@@ -575,37 +786,43 @@ func file_proto_informer_proto_rawDescGZIP() []byte {
 }
 
 var file_proto_informer_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_proto_informer_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
+var file_proto_informer_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_proto_informer_proto_goTypes = []any{
-	(EventType)(0),           // 0: informer.EventType
-	(*ObjectMeta)(nil),       // 1: informer.ObjectMeta
-	(*PodInfo)(nil),          // 2: informer.PodInfo
-	(*ContainerInfo)(nil),    // 3: informer.ContainerInfo
-	(*Owner)(nil),            // 4: informer.Owner
-	(*Event)(nil),            // 5: informer.Event
-	(*SubscribeMessage)(nil), // 6: informer.SubscribeMessage
-	nil,                      // 7: informer.ObjectMeta.LabelsEntry
-	nil,                      // 8: informer.ObjectMeta.AnnotationsEntry
-	nil,                      // 9: informer.ObjectMeta.SelectorEntry
-	nil,                      // 10: informer.ContainerInfo.EnvEntry
+	(EventType)(0),             // 0: informer.EventType
+	(*ObjectMeta)(nil),         // 1: informer.ObjectMeta
+	(*PodInfo)(nil),            // 2: informer.PodInfo
+	(*ContainerInfo)(nil),      // 3: informer.ContainerInfo
+	(*Owner)(nil),              // 4: informer.Owner
+	(*Event)(nil),              // 5: informer.Event
+	(*SubscribeMessage)(nil),   // 6: informer.SubscribeMessage
+	(*NodeDevicesRequest)(nil), // 7: informer.NodeDevicesRequest
+	(*NodeDevices)(nil),        // 8: informer.NodeDevices
+	(*Device)(nil),             // 9: informer.Device
+	nil,                        // 10: informer.ObjectMeta.LabelsEntry
+	nil,                        // 11: informer.ObjectMeta.AnnotationsEntry
+	nil,                        // 12: informer.ObjectMeta.SelectorEntry
+	nil,                        // 13: informer.ContainerInfo.EnvEntry
 }
 var file_proto_informer_proto_depIdxs = []int32{
-	7,  // 0: informer.ObjectMeta.labels:type_name -> informer.ObjectMeta.LabelsEntry
-	8,  // 1: informer.ObjectMeta.annotations:type_name -> informer.ObjectMeta.AnnotationsEntry
+	10, // 0: informer.ObjectMeta.labels:type_name -> informer.ObjectMeta.LabelsEntry
+	11, // 1: informer.ObjectMeta.annotations:type_name -> informer.ObjectMeta.AnnotationsEntry
 	2,  // 2: informer.ObjectMeta.pod:type_name -> informer.PodInfo
-	9,  // 3: informer.ObjectMeta.selector:type_name -> informer.ObjectMeta.SelectorEntry
+	12, // 3: informer.ObjectMeta.selector:type_name -> informer.ObjectMeta.SelectorEntry
 	3,  // 4: informer.PodInfo.containers:type_name -> informer.ContainerInfo
 	4,  // 5: informer.PodInfo.owners:type_name -> informer.Owner
-	10, // 6: informer.ContainerInfo.env:type_name -> informer.ContainerInfo.EnvEntry
+	13, // 6: informer.ContainerInfo.env:type_name -> informer.ContainerInfo.EnvEntry
 	0,  // 7: informer.Event.type:type_name -> informer.EventType
 	1,  // 8: informer.Event.resource:type_name -> informer.ObjectMeta
-	6,  // 9: informer.EventStreamService.Subscribe:input_type -> informer.SubscribeMessage
-	5,  // 10: informer.EventStreamService.Subscribe:output_type -> informer.Event
-	10, // [10:11] is the sub-list for method output_type
-	9,  // [9:10] is the sub-list for method input_type
-	9,  // [9:9] is the sub-list for extension type_name
-	9,  // [9:9] is the sub-list for extension extendee
-	0,  // [0:9] is the sub-list for field type_name
+	9,  // 9: informer.NodeDevices.devices:type_name -> informer.Device
+	6,  // 10: informer.EventStreamService.Subscribe:input_type -> informer.SubscribeMessage
+	7,  // 11: informer.NodeDeviceService.GetNodeDevices:input_type -> informer.NodeDevicesRequest
+	5,  // 12: informer.EventStreamService.Subscribe:output_type -> informer.Event
+	8,  // 13: informer.NodeDeviceService.GetNodeDevices:output_type -> informer.NodeDevices
+	12, // [12:14] is the sub-list for method output_type
+	10, // [10:12] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_proto_informer_proto_init() }
@@ -621,9 +838,9 @@ func file_proto_informer_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_informer_proto_rawDesc), len(file_proto_informer_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   10,
+			NumMessages:   13,
 			NumExtensions: 0,
-			NumServices:   1,
+			NumServices:   2,
 		},
 		GoTypes:           file_proto_informer_proto_goTypes,
 		DependencyIndexes: file_proto_informer_proto_depIdxs,

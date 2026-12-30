@@ -95,15 +95,23 @@ func normalizeReconnectInitialInterval(interval time.Duration) time.Duration {
 	return interval
 }
 
-func (sc *cacheSvcClient) connect(ctx context.Context) error {
-	creds, err := sc.tls.Credentials()
+func newCacheSvcConn(address string, tls kubecache.ClientTLSConfig) (*grpc.ClientConn, error) {
+	creds, err := tls.Credentials()
 	if err != nil {
-		return fmt.Errorf("configuring TLS: %w", err)
+		return nil, fmt.Errorf("configuring TLS: %w", err)
 	}
-	// Set up a connection to the server.
-	conn, err := grpc.NewClient(sc.address, grpc.WithTransportCredentials(creds))
+	conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(creds))
 	if err != nil {
-		return fmt.Errorf("did not connect: %w", err)
+		return nil, fmt.Errorf("did not connect: %w", err)
+	}
+
+	return conn, nil
+}
+
+func (sc *cacheSvcClient) connect(ctx context.Context) error {
+	conn, err := newCacheSvcConn(sc.address, sc.tls)
+	if err != nil {
+		return err
 	}
 	defer conn.Close()
 

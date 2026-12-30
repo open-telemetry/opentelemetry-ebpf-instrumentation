@@ -26,7 +26,7 @@ type intelDevice struct {
 
 func newIntelDevice(card drmCard) *intelDevice {
 	return &intelDevice{
-		info: &gpuolly.Device{ID: card.pciAddress, Name: "Intel GPU " + card.pciID, Vendor: gpuolly.VendorIntel},
+		info: card.info(card.pciAddress, "Intel GPU "+card.pciID, gpuolly.VendorIntel),
 		card: card,
 		now:  time.Now,
 	}

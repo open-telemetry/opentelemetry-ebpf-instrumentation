@@ -33,6 +33,9 @@ func gpuTestReadings() []gpuolly.Reading {
 		{Metric: attributes.HWEnergy, Value: 100, Device: first},
 		{Metric: attributes.HWEnergy, Value: 50, Device: second},
 		{Metric: attributes.ProcessGPUMemoryUsage, Value: 1024, Device: first, Process: process},
+		{Metric: attributes.K8sContainerGPUAllocated, Value: 1, Device: first, Container: map[attr.Name]string{
+			attr.K8sPodName: "trainer-0", attr.K8sOwnerName: "trainer",
+		}},
 	}
 }
 
@@ -115,6 +118,14 @@ func TestGPUCollectorOmitsKubernetesLabelsOutsideKubernetes(t *testing.T) {
 	require.NotNil(t, memory)
 	require.Len(t, memory.GetMetric(), 1)
 	assert.NotContains(t, gpuLabels(memory.GetMetric()[0]), "k8s_pod_name")
+
+	// The kubelet names the pod of an allocation even without the Kubernetes metadata.
+	allocated := families["k8s_container_gpu_allocated"]
+	require.NotNil(t, allocated)
+	require.Len(t, allocated.GetMetric(), 1)
+	labels := gpuLabels(allocated.GetMetric()[0])
+	assert.Equal(t, "trainer-0", labels["k8s_pod_name"])
+	assert.NotContains(t, labels, "k8s_owner_name")
 }
 
 // Removing the label that identifies the GPU leaves two readings with the same

@@ -270,6 +270,8 @@ var (
 	HWGPUXidErrors                   = metric(Name{Section: "hw.gpu.xid.errors", OTEL: "hw.gpu.xid.errors", Unit: "{error}", Type: InstrumentCounter})
 	ProcessGPUMemoryUsage            = metric(Name{Section: "process.gpu.memory.usage", OTEL: "process.gpu.memory.usage", Unit: "By", Type: InstrumentUpDownCounter})
 	ProcessGPUUtilization            = metric(Name{Section: "process.gpu.utilization", OTEL: "process.gpu.utilization", Unit: "1", Type: InstrumentGauge})
+	K8sContainerGPUAllocated         = metric(Name{Section: "k8s.container.gpu.allocated", OTEL: "k8s.container.gpu.allocated", Unit: "{device}", Type: InstrumentUpDownCounter})
+	K8sNodeGPUAllocatable            = metric(Name{Section: "k8s.node.gpu.allocatable", OTEL: "k8s.node.gpu.allocatable", Unit: "{device}", Type: InstrumentUpDownCounter})
 
 	DNSLookupDuration = metric(Name{
 		Section: "dns.lookup.duration",

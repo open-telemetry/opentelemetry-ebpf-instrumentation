@@ -219,7 +219,8 @@ instrumentation when `nvidia-smi` is on the `PATH` of the OBI process. Spans and
 index, UUID, and model. See [gpu-monitoring.md](gpu-monitoring.md) for the emitted metrics and the full design.
 
 GPU device metrics, such as utilization, memory, power and temperature, are a separate opt-in feature that reads the
-NVIDIA Management Library (NVML) for NVIDIA GPUs and sysfs for AMD and Intel GPUs. It is enabled through
+NVIDIA Management Library (NVML) for NVIDIA GPUs and sysfs for AMD and Intel GPUs. In Kubernetes, it also reports the
+containers that the GPUs are allocated to. It is enabled through
 `capture.instrumentation.gpu.device_metrics` in Config v2 only.
 See [gpu-monitoring.md](gpu-monitoring.md#device-metrics).
 

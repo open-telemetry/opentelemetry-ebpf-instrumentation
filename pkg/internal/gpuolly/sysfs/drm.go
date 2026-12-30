@@ -43,6 +43,10 @@ type drmCard struct {
 	hwmonPath string
 }
 
+func (c *drmCard) info(id, name, vendor string) *gpuolly.Device {
+	return &gpuolly.Device{ID: id, Name: name, Vendor: vendor, PCIAddress: c.pciAddress, Card: filepath.Base(c.cardPath)}
+}
+
 func drmCards(root string) []drmCard {
 	drmClass := filepath.Join(root, "class", "drm")
 	entries, err := os.ReadDir(drmClass)

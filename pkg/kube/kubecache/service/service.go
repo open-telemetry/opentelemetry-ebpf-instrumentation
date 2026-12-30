@@ -68,6 +68,7 @@ func (ic *InformersCache) Run(ctx context.Context, opts ...meta.InformerOption) 
 		grpc.MaxConcurrentStreams(uint32(ic.Config.MaxConnections)),
 	)
 	informer.RegisterEventStreamServiceServer(s, ic)
+	informer.RegisterNodeDeviceServiceServer(s, newNodeDeviceServer(ctx, ic.log, informers.KubeClient()))
 
 	ic.log.Info("server listening", "port", ic.Config.Port)
 

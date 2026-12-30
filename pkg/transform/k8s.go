@@ -474,7 +474,6 @@ func applyKubeMetadata(store *kube.Store, s *svc.Attrs, meta *ikube.CachedObjMet
 		klog().Debug("pod metadata for is nil. Ignoring decoration", "meta", meta)
 		return false
 	}
-	topOwner := ikube.TopOwner(meta.Meta.Pod)
 	name, namespace := store.ServiceNameNamespaceForMetadata(meta.Meta, containerName)
 	if s.AutoName() {
 		s.UID.Name = name
@@ -495,31 +494,7 @@ func applyKubeMetadata(store *kube.Store, s *svc.Attrs, meta *ikube.CachedObjMet
 	if m == nil {
 		m = make(map[attr.Name]string)
 	}
-	m[attr.K8sNamespaceName] = meta.Meta.Namespace
-	m[attr.K8sPodName] = meta.Meta.Name
-	m[attr.K8sContainerName] = containerName
-	m[attr.K8sNodeName] = meta.Meta.Pod.NodeName
-	m[attr.K8sPodUID] = meta.Meta.Pod.Uid
-	m[attr.K8sPodStartTime] = meta.Meta.Pod.StartTimeStr
-	m[attr.K8sClusterName] = clusterName
-
-	// ownerKind could be also "Pod", but we won't insert it as "owner" label to avoid
-	// growing cardinality
-	if topOwner != nil {
-		m[attr.K8sOwnerName] = topOwner.Name
-		m[attr.K8sKind] = topOwner.Kind
-	}
-
-	for _, owner := range meta.Meta.Pod.Owners {
-		if _, ok := m[attr.K8sKind]; !ok {
-			m[attr.K8sKind] = owner.Kind
-		}
-		if kindLabel := OwnerLabelName(owner.Kind); kindLabel != "" {
-			m[kindLabel] = owner.Name
-		}
-	}
-
-	maps.Copy(m, meta.OTELResourceMeta)
+	meta.SetContainerAttributes(m, clusterName, containerName)
 
 	s.Metadata = m
 	s.HostName = meta.Meta.Name
@@ -527,22 +502,7 @@ func applyKubeMetadata(store *kube.Store, s *svc.Attrs, meta *ikube.CachedObjMet
 }
 
 func OwnerLabelName(kind string) attr.Name {
-	switch kind {
-	case "Deployment":
-		return attr.K8sDeploymentName
-	case "StatefulSet":
-		return attr.K8sStatefulSetName
-	case "DaemonSet":
-		return attr.K8sDaemonSetName
-	case "ReplicaSet":
-		return attr.K8sReplicaSetName
-	case "Job":
-		return attr.K8sJobName
-	case "CronJob":
-		return attr.K8sCronJobName
-	default:
-		return ""
-	}
+	return ikube.OwnerLabelName(kind)
 }
 
 func KubeClusterName(ctx context.Context, cfg *KubernetesDecorator, k8sInformer *kube.MetadataProvider) string {

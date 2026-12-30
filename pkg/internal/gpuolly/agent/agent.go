@@ -3,7 +3,8 @@
 
 // Package agent reports the metrics of the GPUs of the host: the NVIDIA ones,
 // which it reads through the embedded NVML helper, and the AMD and Intel ones,
-// which it reads from sysfs.
+// which it reads from sysfs. In Kubernetes it also reports the containers that
+// they are allocated to, which it reads from the kubelet.
 package agent // import "go.opentelemetry.io/obi/pkg/internal/gpuolly/agent"
 
 import (
@@ -82,6 +83,7 @@ func Run(ctx context.Context, ctxInfo *global.ContextInfo, cfg *obi.Config) erro
 		monotonic := gpuolly.NewMonotonic()
 		handle := func(s sample.Sample) {
 			snapshot.Store(gpuolly.SourceNVML, monotonic.Apply(gpuolly.Convert(&s, ctxInfo.GPUProcesses.Get)))
+			snapshot.StoreDevices(gpuolly.SourceNVML, gpuolly.Devices(&s))
 		}
 		nvml.Run(ctx, runner, handle, func() {
 			// The helper counts the Xid errors since it started, so a restart starts them over.
@@ -94,6 +96,11 @@ func Run(ctx context.Context, ctxInfo *global.ContextInfo, cfg *obi.Config) erro
 
 	g.Go(func() error {
 		sampleSysfs(ctx, cfg.GPUDevices.Interval, snapshot)
+		return nil
+	})
+
+	g.Go(func() error {
+		newAllocationSampler(ctxInfo, cfg, snapshot).run(ctx, cfg.GPUDevices.Interval)
 		return nil
 	})
 
@@ -135,6 +142,7 @@ func sampleSysfs(ctx context.Context, interval time.Duration, snapshot *gpuolly.
 
 	for {
 		snapshot.Store(gpuolly.SourceSysfs, monotonic.Apply(sampler.Sample()))
+		snapshot.StoreDevices(gpuolly.SourceSysfs, sampler.Devices())
 
 		select {
 		case <-ctx.Done():

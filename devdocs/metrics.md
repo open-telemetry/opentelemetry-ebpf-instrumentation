@@ -244,7 +244,8 @@ The user can then filter the metrics in userspace using appropriate filters or e
 ## GPU device metrics
 
 The GPU device metrics do not come from eBPF: a helper process reads the
-NVIDIA GPUs through NVML, and OBI reads the AMD and Intel GPUs from sysfs.
+NVIDIA GPUs through NVML, and OBI reads the AMD and Intel GPUs from sysfs and
+the Kubernetes allocations from the kubelet.
 [gpu-monitoring.md](gpu-monitoring.md#device-metrics) describes how. To add
 one:
 

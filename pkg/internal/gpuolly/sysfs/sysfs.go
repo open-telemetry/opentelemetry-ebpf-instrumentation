@@ -44,6 +44,16 @@ func (s *Sampler) Sample() []gpuolly.Reading {
 	return readings
 }
 
+// Devices returns the GPUs that the last Sample read, also the ones without values.
+func (s *Sampler) Devices() []*gpuolly.Device {
+	var devices []*gpuolly.Device
+	for _, dev := range s.devices {
+		devices = append(devices, dev.Info())
+	}
+
+	return devices
+}
+
 func discover(root string) []Device {
 	var devices []Device
 	for _, card := range drmCards(root) {

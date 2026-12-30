@@ -1076,8 +1076,8 @@ func getDefinitions(
 	return defs
 }
 
-// addGPUDefinitions adds the GPU device metrics. Their process metrics carry
-// the same Kubernetes attributes as the application metrics.
+// addGPUDefinitions adds the GPU device metrics. Their process and container
+// metrics carry the same Kubernetes attributes as the application metrics.
 func addGPUDefinitions(defs map[Section]AttrReportGroup, kubeAttributes *AttrReportGroup) {
 	// the attributes that the semantic conventions define for any hardware
 	// component, and for a sensor or a fan of one
@@ -1089,6 +1089,10 @@ func addGPUDefinitions(defs map[Section]AttrReportGroup, kubeAttributes *AttrRep
 	process := NewAttrReportGroup(false, []*AttrReportGroup{&device, kubeAttributes}, map[attr.Name]Default{
 		attr.ProcessPID: true, attr.ProcessExecutableName: true,
 		attr.ServiceName: true, attr.ServiceNamespace: true, attr.ServiceInstanceID: false,
+	}, nil)
+	// the kubelet identifies the container even without the Kubernetes metadata
+	container := NewAttrReportGroup(false, []*AttrReportGroup{&device, kubeAttributes}, map[attr.Name]Default{
+		attr.K8sNamespaceName: true, attr.K8sPodName: true, attr.K8sContainerName: true,
 	}, nil)
 
 	// kind is the attribute that tells apart the readings of one metric
@@ -1117,6 +1121,8 @@ func addGPUDefinitions(defs map[Section]AttrReportGroup, kubeAttributes *AttrRep
 		HWGPUXidErrors.Section:                   {&device, attr.HWGPUXidCode},
 		ProcessGPUMemoryUsage.Section:            {&process, ""},
 		ProcessGPUUtilization.Section:            {&process, attr.HWGPUTask},
+		K8sContainerGPUAllocated.Section:         {&container, ""},
+		K8sNodeGPUAllocatable.Section:            {&device, ""},
 	} {
 		attrs := map[attr.Name]Default{}
 		if m.kind != "" {

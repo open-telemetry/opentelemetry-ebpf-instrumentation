@@ -379,6 +379,10 @@ Compatible changes:
   candidate: var ISO8583RequestDuration Name
 - go.opentelemetry.io/obi/pkg/export/attributes: IsGlob: added
   candidate: func IsGlob(entry string) bool
+- go.opentelemetry.io/obi/pkg/export/attributes: K8sContainerGPUAllocated: added
+  candidate: var K8sContainerGPUAllocated Name
+- go.opentelemetry.io/obi/pkg/export/attributes: K8sNodeGPUAllocatable: added
+  candidate: var K8sNodeGPUAllocatable Name
 - go.opentelemetry.io/obi/pkg/export/attributes: ProcessGPUMemoryUsage: added
   candidate: var ProcessGPUMemoryUsage Name
 - go.opentelemetry.io/obi/pkg/export/attributes: ProcessGPUUtilization: added
@@ -517,6 +521,8 @@ Compatible changes:
   candidate: func WithCriteriaUpdater(updater *go.opentelemetry.io/obi/pkg/appolly/discover.CriteriaUpdater) Option
 - go.opentelemetry.io/obi/pkg/internal/goexec: Offsets.ITypeHashes: added
   candidate: field ITypeHashes map[string]uint32
+- go.opentelemetry.io/obi/pkg/internal/kube: (*go.opentelemetry.io/obi/pkg/internal/kube.CachedObjMeta).SetContainerAttributes: added
+  candidate: func (*CachedObjMeta).SetContainerAttributes(attrs map[go.opentelemetry.io/obi/pkg/export/attributes/names.Name]string, clusterName string, containerName string)
 - go.opentelemetry.io/obi/pkg/internal/netolly/ebpf: (*go.opentelemetry.io/obi/pkg/internal/netolly/ebpf.Record).CrossesZones: added
   candidate: func (*Record).CrossesZones() bool
 - go.opentelemetry.io/obi/pkg/internal/netolly/ebpf: (*go.opentelemetry.io/obi/pkg/internal/netolly/ebpf.Record).SetEndpoints: added
@@ -533,6 +539,10 @@ Compatible changes:
   candidate: field TCPRetransmitRole uint8
 - go.opentelemetry.io/obi/pkg/internal/statsolly/ebpf: TCPIo.Role: added
   candidate: field Role uint8
+- go.opentelemetry.io/obi/pkg/kube: (*go.opentelemetry.io/obi/pkg/kube.MetadataProvider).NodeDevices: added
+  candidate: func (*MetadataProvider).NodeDevices(ctx context.Context) ([]*go.opentelemetry.io/obi/pkg/kube/kubecache/informer.Device, error)
+- go.opentelemetry.io/obi/pkg/kube: (*go.opentelemetry.io/obi/pkg/kube.Store).PodByName: added
+  candidate: func (*Store).PodByName(namespace string, name string) *go.opentelemetry.io/obi/pkg/internal/kube.CachedObjMeta
 - go.opentelemetry.io/obi/pkg/kube: (*go.opentelemetry.io/obi/pkg/kube.Store).PodContainerByContainerID: added
   candidate: func (*Store).PodContainerByContainerID(cid string) (*go.opentelemetry.io/obi/pkg/internal/kube.CachedObjMeta, string)
 - go.opentelemetry.io/obi/pkg/kube: MetadataConfig.MetaCacheTLS: added
@@ -549,12 +559,36 @@ Compatible changes:
   candidate: func (*PodInfo).GetFinished() bool
 - go.opentelemetry.io/obi/pkg/kube/kubecache/informer: (*go.opentelemetry.io/obi/pkg/kube/kubecache/informer.PodInfo).GetHostNetwork: added
   candidate: func (*PodInfo).GetHostNetwork() bool
+- go.opentelemetry.io/obi/pkg/kube/kubecache/informer: Device: added
+  candidate: type Device struct{state google.golang.org/protobuf/runtime/protoimpl.MessageState "protogen:\"open.v1\""; Driver string "protobuf:\"bytes,1,opt,name=driver,proto3\" json:\"driver,omitempty\""; Pool string "protobuf:\"bytes,2,opt,name=pool,proto3\" json:\"pool,omitempty\""; Name string "protobuf:\"bytes,3,opt,name=name,proto3\" json:\"name,omitempty\""; Type string "protobuf:\"bytes,4,opt,name=type,proto3\" json:\"type,omitempty\""; Uuid string "protobuf:\"bytes,5,opt,name=uuid,proto3\" json:\"uuid,omitempty\""; ParentUuid string "protobuf:\"bytes,6,opt,name=parent_uuid,json=parentUuid,proto3\" json:\"parent_uuid,omitempty\""; PciAddress string "protobuf:\"bytes,7,opt,name=pci_address,json=pciAddress,proto3\" json:\"pci_address,omitempty\""; Allocatable bool "protobuf:\"varint,8,opt,name=allocatable,proto3\" json:\"allocatable,omitempty\""; unknownFields google.golang.org/protobuf/runtime/protoimpl.UnknownFields; sizeCache google.golang.org/protobuf/runtime/protoimpl.SizeCache}
+- go.opentelemetry.io/obi/pkg/kube/kubecache/informer: NewNodeDeviceServiceClient: added
+  candidate: func NewNodeDeviceServiceClient(cc google.golang.org/grpc.ClientConnInterface) NodeDeviceServiceClient
+- go.opentelemetry.io/obi/pkg/kube/kubecache/informer: NodeDeviceServiceClient: added
+  candidate: type NodeDeviceServiceClient interface{GetNodeDevices(ctx context.Context, in *NodeDevicesRequest, opts ...google.golang.org/grpc.CallOption) (*NodeDevices, error)}
+- go.opentelemetry.io/obi/pkg/kube/kubecache/informer: NodeDeviceServiceServer: added
+  candidate: type NodeDeviceServiceServer interface{GetNodeDevices(context.Context, *NodeDevicesRequest) (*NodeDevices, error); mustEmbedUnimplementedNodeDeviceServiceServer()}
+- go.opentelemetry.io/obi/pkg/kube/kubecache/informer: NodeDeviceService_GetNodeDevices_FullMethodName: added
+  candidate: const NodeDeviceService_GetNodeDevices_FullMethodName untyped string = "/informer.NodeDeviceService/GetNodeDevices"
+- go.opentelemetry.io/obi/pkg/kube/kubecache/informer: NodeDeviceService_ServiceDesc: added
+  candidate: var NodeDeviceService_ServiceDesc google.golang.org/grpc.ServiceDesc
+- go.opentelemetry.io/obi/pkg/kube/kubecache/informer: NodeDevices: added
+  candidate: type NodeDevices struct{state google.golang.org/protobuf/runtime/protoimpl.MessageState "protogen:\"open.v1\""; Devices []*Device "protobuf:\"bytes,1,rep,name=devices,proto3\" json:\"devices,omitempty\""; unknownFields google.golang.org/protobuf/runtime/protoimpl.UnknownFields; sizeCache google.golang.org/protobuf/runtime/protoimpl.SizeCache}
+- go.opentelemetry.io/obi/pkg/kube/kubecache/informer: NodeDevicesRequest: added
+  candidate: type NodeDevicesRequest struct{state google.golang.org/protobuf/runtime/protoimpl.MessageState "protogen:\"open.v1\""; NodeName string "protobuf:\"bytes,1,opt,name=node_name,json=nodeName,proto3\" json:\"node_name,omitempty\""; unknownFields google.golang.org/protobuf/runtime/protoimpl.UnknownFields; sizeCache google.golang.org/protobuf/runtime/protoimpl.SizeCache}
 - go.opentelemetry.io/obi/pkg/kube/kubecache/informer: ObjectMeta.Selector: added
   candidate: field Selector map[string]string
 - go.opentelemetry.io/obi/pkg/kube/kubecache/informer: PodInfo.Finished: added
   candidate: field Finished bool
 - go.opentelemetry.io/obi/pkg/kube/kubecache/informer: PodInfo.HostNetwork: added
   candidate: field HostNetwork bool
+- go.opentelemetry.io/obi/pkg/kube/kubecache/informer: RegisterNodeDeviceServiceServer: added
+  candidate: func RegisterNodeDeviceServiceServer(s google.golang.org/grpc.ServiceRegistrar, srv NodeDeviceServiceServer)
+- go.opentelemetry.io/obi/pkg/kube/kubecache/informer: UnimplementedNodeDeviceServiceServer: added
+  candidate: type UnimplementedNodeDeviceServiceServer struct{}
+- go.opentelemetry.io/obi/pkg/kube/kubecache/informer: UnsafeNodeDeviceServiceServer: added
+  candidate: type UnsafeNodeDeviceServiceServer interface{mustEmbedUnimplementedNodeDeviceServiceServer()}
+- go.opentelemetry.io/obi/pkg/kube/kubecache/meta: (*go.opentelemetry.io/obi/pkg/kube/kubecache/meta.Informers).KubeClient: added
+  candidate: func (*Informers).KubeClient() k8s.io/client-go/kubernetes.Interface
 - go.opentelemetry.io/obi/pkg/metadata: CloudMetadataConfig: added
   candidate: type CloudMetadataConfig struct{ClusterName string "yaml:\"cluster_name\" env:\"OTEL_EBPF_CLUSTER_NAME\""; Region string "yaml:\"region\" env:\"OTEL_EBPF_CLOUD_REGION\""; RefreshInterval time.Duration "yaml:\"refresh_interval\" env:\"OTEL_EBPF_CLOUD_META_REFRESH_INTERVAL\" validate:\"gt=0\""; Route53 Route53MetadataConfig "yaml:\"route53\""}
 - go.opentelemetry.io/obi/pkg/metadata: NewNodeMetaWithDetectors: added

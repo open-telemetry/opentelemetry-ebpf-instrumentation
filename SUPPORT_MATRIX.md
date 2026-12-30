@@ -331,6 +331,9 @@ The opt-in GPU device metrics are `development` stability:
 | Host C library (NVIDIA only) | GNU C library |
 | Deployment (NVIDIA only) | OBI runs as root, shares the PID namespace of the host, and has the `SYS_CHROOT` and `SYS_PTRACE` capabilities; on hosts that use AppArmor, it runs with the `unconfined` profile |
 | Deployment (AMD and Intel) | Read access to `/sys` |
+| Kubernetes allocations | The deployment requirements of NVIDIA, for every vendor, and a kubelet with the default root directory, `/var/lib/kubelet` |
+| Kubernetes allocations, device plugins | Kubernetes 1.23 or later, with the device plugin of NVIDIA, AMD or Intel |
+| Kubernetes allocations, dynamic resource allocation | Kubernetes 1.34 or later, with the DRA driver of NVIDIA, AMD or Intel, and permission to list and watch `resourceslices` for OBI, or for `k8s-cache` when OBI uses it |
 | Configuration | Config v2 only, `capture.instrumentation.gpu.device_metrics` |
 
 See [devdocs/gpu-monitoring.md](devdocs/gpu-monitoring.md#device-metrics) for the metrics and their limitations.

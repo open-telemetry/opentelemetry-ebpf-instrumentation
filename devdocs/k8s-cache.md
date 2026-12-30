@@ -23,6 +23,7 @@ The source lives under:
 - [Summary](#summary)
 - [When to use](#when-to-use)
 - [How OBI communicates with the k8s-cache](#how-obi-communicates-with-the-k8s-cache)
+- [Devices of the nodes](#devices-of-the-nodes)
 - [How to deploy](#how-to-deploy)
 - [Configuration reference](#configuration-reference)
 - [Minimum RBAC permissions](#minimum-rbac-permissions)
@@ -30,7 +31,7 @@ The source lives under:
 
 ## Summary
 
-`k8s-cache` A tiny Go binary that does two things:
+`k8s-cache` A tiny Go binary that does three things:
 
 1. Runs Kubernetes informers (`Pod`, `Node`, `Service`) against the Kube API,
    keeping an in-memory view of the cluster metadata.
@@ -40,6 +41,8 @@ The source lives under:
    pushing add/update/delete events in real time. An explicit
    `SYNC_FINISHED` event marks the end of the initial replay, so the client
    knows when it is safe to start decorating telemetry.
+3. Serves the [devices of a node](#devices-of-the-nodes) to the OBI instances
+   that report GPU allocations.
 
 By default the service listens for gRPC on port `50055` and can optionally
 expose a pprof listener and a Prometheus `/metrics` endpoint for internal
@@ -53,7 +56,8 @@ Centralizing the k8s metadata collection to a single source (k8s-cache) can help
 
 - **Less load on the Kube API server.** Only the cache opens the long-running
   `LIST`/`WATCH` connections; OBI pods open a single gRPC stream each, which
-  does not hit the API server at all.
+  does not hit the API server at all. The pods that report GPU allocations also
+  make a short call for the [devices of their node](#devices-of-the-nodes).
 - **Lower per-OBI memory footprint.** The cluster metadata snapshot is held
   once in the cache, not replicated on every node.
 - **Faster OBI cold starts on big clusters.** OBI subscribes and receives the
@@ -91,6 +95,25 @@ The wire types are defined in
 [proto/informer.proto](../proto/informer.proto). Any change to
 the event schema must stay backwards-compatible with already-deployed OBI
 instances that connect to a newer cache (and vice versa).
+
+## Devices of the nodes
+
+To report the [GPU allocations](gpu-monitoring.md#how-obi-reads-the-kubernetes-allocations)
+of dynamic resource allocation, an OBI instance that finds a GPU on its node also
+calls `informer.NodeDeviceService/GetNodeDevices` with the name of that node,
+each time that it reads the GPUs. The service answers from memory, with all the
+devices that the `ResourceSlice` objects of the node offer.
+
+This is not part of the `Subscribe` stream because that one sends every event of
+the cluster to every client, and each client only needs the devices of its node.
+
+The service watches the `ResourceSlice` objects of the cluster from the first of
+these calls. If no OBI instance reports GPU metrics, it never requests them. If
+it can't list them, it answers with the error of the Kubernetes API.
+
+OBI does not fall back to the Kubernetes API when the call fails, nor when the
+service is too old to know it. Until the call succeeds, OBI does not report the
+GPUs that can be allocated that way, only the ones that it already saw in use.
 
 ## How to deploy
 
@@ -310,6 +333,15 @@ rules:
 `services` and `nodes` are required for NetO11y and for cluster-name
 discovery. If you disable those in your OBI config you can drop the
 corresponding rules too.
+
+The GPU allocations of dynamic resource allocation, in Kubernetes 1.34 or later,
+require an additional rule:
+
+```yaml
+  - apiGroups: ["resource.k8s.io"]
+    resources: ["resourceslices"]
+    verbs: ["list", "watch"]
+```
 
 On OpenShift, OBI can auto-detect the cluster name from the Infrastructure CR.
 This requires an additional rule:

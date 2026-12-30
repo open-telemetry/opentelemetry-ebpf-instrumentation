@@ -49,7 +49,7 @@ func stringGetter(name attr.Name) attributes.Getter[*Reading, string] {
 	case attr.ServiceInstanceID:
 		return func(r *Reading) string { return r.process().Service.Instance }
 	default:
-		return func(r *Reading) string { return r.process().Metadata[name] }
+		return func(r *Reading) string { return r.kubeAttributes()[name] }
 	}
 }
 
@@ -75,4 +75,12 @@ func (r *Reading) process() *Process {
 	}
 
 	return r.Process
+}
+
+func (r *Reading) kubeAttributes() map[attr.Name]string {
+	if r.Process != nil {
+		return r.Process.Metadata
+	}
+
+	return r.Container
 }

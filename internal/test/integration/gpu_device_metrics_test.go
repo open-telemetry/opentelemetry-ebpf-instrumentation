@@ -17,7 +17,8 @@ import (
 
 // gpuDeviceMetricsExpected are the GPU device and process series, in the
 // Prometheus form the collector exports. The fixture NVML library reports all
-// but hw.fan.speed, which only the fake amdgpu card in sysfs reports.
+// but hw.fan.speed, which only the fake amdgpu card in sysfs reports, and the
+// allocations, which the fake kubelet reports.
 var gpuDeviceMetricsExpected = []string{
 	"hw_energy_joules_total",
 	"hw_errors_total",
@@ -38,6 +39,8 @@ var gpuDeviceMetricsExpected = []string{
 	"hw_status",
 	"hw_temperature_celsius",
 	"hw_temperature_limit_celsius",
+	"k8s_container_gpu_allocated",
+	"k8s_node_gpu_allocatable",
 	"process_gpu_memory_usage_bytes",
 	"process_gpu_utilization_ratio",
 }
@@ -67,4 +70,16 @@ func TestGPUDeviceMetrics(t *testing.T) {
 			assert.NotEmptyf(ct, results, "GPU device metric %s should be present", name)
 		}
 	}, testTimeout, 500*time.Millisecond)
+
+	results, err := pq.Query(`k8s_container_gpu_allocated{k8s_namespace_name="ml",k8s_pod_name="trainer-0",k8s_container_name="trainer"}`)
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	assert.Equal(t, "1", results[0].Value[1])
+
+	for vendor, devices := range map[string]string{"nvidia": "2", "amd": "1"} {
+		results, err = pq.Query(`k8s_node_gpu_allocatable{hw_name!="",hw_vendor="` + vendor + `"}`)
+		require.NoError(t, err)
+		require.Len(t, results, 1, vendor)
+		assert.Equal(t, devices, results[0].Value[1], vendor)
+	}
 }

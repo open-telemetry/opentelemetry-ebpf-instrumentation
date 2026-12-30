@@ -1050,6 +1050,53 @@ OBI-emitted jvm.thread.count
 | --- | --- | --- | --- | --- | --- |
 | `jvm.thread.daemon` | boolean | `recommended` | stable | Whether the thread is daemon or not. |  |
 
+## `k8s.container.gpu.allocated`
+
+Devices of the GPU that Kubernetes allocated to a container.
+
+| Instrument | Unit | Stability |
+| --- | --- | --- |
+| updowncounter | {device} | development |
+
+| Attribute | Type | Requirement level | Stability | Description | Examples |
+| --- | --- | --- | --- | --- | --- |
+| `hw.driver_version` | string | `opt_in` | development | Driver version for the hardware component | 10.2.1-3 |
+| `hw.id` | string | `required` | development | An identifier for the hardware component, unique within the monitored host | win32battery_battery_testsysa33_1 |
+| `hw.model` | string | `opt_in` | development | Descriptive model name of the hardware component | PERC H740P; Intel(R) Core(TM) i7-10700K; Dell XPS 15 Battery |
+| `hw.name` | string | `recommended` | development | An easily-recognizable name for the hardware component | eth0 |
+| `hw.vendor` | string | `recommended` | development | Vendor name of the hardware component | Dell; HP; Intel; AMD; LSI; Lenovo |
+| `k8s.cluster.name` | string | `recommended` | stable | The name of the cluster. | opentelemetry-cluster |
+| `k8s.container.name` | string | `recommended` | stable | The name of the Container from Pod specification, must be unique within a Pod. Container runtime usually uses different globally unique name (`container.name`). | redis |
+| `k8s.cronjob.name` | string | `recommended` | stable | The name of the CronJob. | opentelemetry |
+| `k8s.daemonset.name` | string | `recommended` | stable | The name of the DaemonSet. | opentelemetry |
+| `k8s.deployment.name` | string | `recommended` | stable | The name of the Deployment. | opentelemetry |
+| `k8s.job.name` | string | `recommended` | stable | The name of the Job. | opentelemetry |
+| `k8s.kind` | string | `recommended` | development | Kind of the top-level Kubernetes owner of the decorated Pod (falls back to the direct owner's kind when no top-level owner is resolved). Deliberately never `Pod`, to bound label cardinality. | Deployment; StatefulSet |
+| `k8s.namespace.name` | string | `recommended` | stable | The name of the namespace that the pod is running in. | default |
+| `k8s.node.name` | string | `recommended` | stable | The name of the Node. | node-1 |
+| `k8s.owner.name` | string | `recommended` | development | Name of the top-level Kubernetes owner (Deployment, StatefulSet, DaemonSet, CronJob, …) of the Pod OBI decorated the signal with. | frontend |
+| `k8s.pod.name` | string | `recommended` | stable | The name of the Pod. | opentelemetry-pod-autoconf |
+| `k8s.pod.start_time` | string | `recommended` | stable | The start timestamp of the Pod. | 2025-12-04T08:41:03Z |
+| `k8s.pod.uid` | string | `recommended` | stable | The UID of the Pod. | 275ecb36-5aa8-4c2a-9c47-d8bb681b9aff |
+| `k8s.replicaset.name` | string | `recommended` | stable | The name of the ReplicaSet. | opentelemetry |
+| `k8s.statefulset.name` | string | `recommended` | stable | The name of the StatefulSet. | opentelemetry |
+
+## `k8s.node.gpu.allocatable`
+
+Devices of the GPU that the Kubernetes node can allocate to containers.
+
+| Instrument | Unit | Stability |
+| --- | --- | --- |
+| updowncounter | {device} | development |
+
+| Attribute | Type | Requirement level | Stability | Description | Examples |
+| --- | --- | --- | --- | --- | --- |
+| `hw.driver_version` | string | `opt_in` | development | Driver version for the hardware component | 10.2.1-3 |
+| `hw.id` | string | `required` | development | An identifier for the hardware component, unique within the monitored host | win32battery_battery_testsysa33_1 |
+| `hw.model` | string | `opt_in` | development | Descriptive model name of the hardware component | PERC H740P; Intel(R) Core(TM) i7-10700K; Dell XPS 15 Battery |
+| `hw.name` | string | `recommended` | development | An easily-recognizable name for the hardware component | eth0 |
+| `hw.vendor` | string | `recommended` | development | Vendor name of the hardware component | Dell; HP; Intel; AMD; LSI; Lenovo |
+
 ## `mcp.client.operation.duration`
 
 OBI-emitted mcp.client.operation.duration

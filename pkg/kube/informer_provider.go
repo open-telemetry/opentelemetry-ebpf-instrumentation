@@ -21,6 +21,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 
 	"go.opentelemetry.io/obi/pkg/export/imetrics"
+	"go.opentelemetry.io/obi/pkg/internal/kube/resourceslices"
 	"go.opentelemetry.io/obi/pkg/kube/kubecache"
 	"go.opentelemetry.io/obi/pkg/kube/kubecache/meta"
 	"go.opentelemetry.io/obi/pkg/kube/kubeflags"
@@ -68,6 +69,12 @@ type MetadataProvider struct {
 	namesMu       sync.Mutex
 	localNodeName string
 	clusterName   string
+
+	// Separate from mt because Get holds mt while the informers synchronize.
+	nodeDevicesMu sync.Mutex
+	nodeSlices    *resourceslices.Watcher
+	nodeNameErr   error
+	nodeNameRetry time.Time
 
 	cfg *MetadataConfig
 

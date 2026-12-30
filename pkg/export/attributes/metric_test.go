@@ -69,6 +69,8 @@ func TestPrometheusNames(t *testing.T) {
 		{HWGPUXidErrors, "hw_gpu_xid_errors_total"},
 		{ProcessGPUMemoryUsage, "process_gpu_memory_usage_bytes"},
 		{ProcessGPUUtilization, "process_gpu_utilization_ratio"},
+		{K8sContainerGPUAllocated, "k8s_container_gpu_allocated"},
+		{K8sNodeGPUAllocatable, "k8s_node_gpu_allocatable"},
 		{DNSLookupDuration, "dns_lookup_duration_seconds"},
 		{GenAIClientInputTokenUsage, "gen_ai_client_token_usage"},
 		{GenAIClientOutputTokenUsage, "gen_ai_client_token_usage"},

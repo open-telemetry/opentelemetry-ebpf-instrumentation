@@ -17,7 +17,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 	corev1 "k8s.io/api/core/v1"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -155,6 +157,27 @@ func TestAPIs(t *testing.T) {
 		// They must be checked in integration tests
 		assert.NotEmpty(ct, event.Resource.Pod.Uid)
 		assert.NotEmpty(ct, event.Resource.Pod.StartTimeStr)
+	}, timeout, 100*time.Millisecond)
+}
+
+// The API server of these tests is older than the ResourceSlice API that the service needs.
+func TestNodeDevicesWithoutTheResourceSliceAPI(t *testing.T) {
+	conn, err := grpc.NewClient(fmt.Sprintf("127.0.0.1:%d", freePort),
+		grpc.WithTransportCredentials(insecure.NewCredentials()))
+	require.NoError(t, err)
+	defer conn.Close()
+
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		_, err := informer.NewNodeDeviceServiceClient(conn).
+			GetNodeDevices(ctx, &informer.NodeDevicesRequest{NodeName: "node-1"})
+		require.Equal(ct, codes.Unavailable, status.Code(err))
+		assert.ErrorContains(ct, err, "could not find the requested resource")
+	}, timeout, 100*time.Millisecond)
+
+	svcClient := serviceClient{Address: fmt.Sprintf("127.0.0.1:%d", freePort)}
+	svcClient.Start(ctx, t, 0)
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		require.NotZero(ct, svcClient.syncSignalOnMessage.Load())
 	}, timeout, 100*time.Millisecond)
 }
 

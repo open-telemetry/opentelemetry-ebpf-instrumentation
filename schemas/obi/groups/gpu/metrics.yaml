@@ -447,6 +447,51 @@ metrics:
       - {ref: k8s.kind, requirement_level: recommended}
       - {ref: hw.gpu.task, requirement_level: recommended}
 
+  - name: k8s.container.gpu.allocated
+    annotations: *no_gpu_device_metric
+    instrument: updowncounter
+    unit: "{device}"
+    stability: development
+    requirement_level: recommended
+    brief: >
+      Devices of the GPU that Kubernetes allocated to a container.
+    attributes:
+      - {ref: hw.id, requirement_level: required}
+      - {ref: hw.name, requirement_level: recommended}
+      - {ref: hw.vendor, requirement_level: recommended}
+      - {ref: hw.model, requirement_level: opt_in}
+      - {ref: hw.driver_version, requirement_level: opt_in}
+      - {ref: k8s.namespace.name, requirement_level: recommended}
+      - {ref: k8s.pod.name, requirement_level: recommended}
+      - {ref: k8s.container.name, requirement_level: recommended}
+      - {ref: k8s.deployment.name, requirement_level: recommended}
+      - {ref: k8s.replicaset.name, requirement_level: recommended}
+      - {ref: k8s.daemonset.name, requirement_level: recommended}
+      - {ref: k8s.job.name, requirement_level: recommended}
+      - {ref: k8s.cronjob.name, requirement_level: recommended}
+      - {ref: k8s.statefulset.name, requirement_level: recommended}
+      - {ref: k8s.node.name, requirement_level: recommended}
+      - {ref: k8s.pod.uid, requirement_level: recommended}
+      - {ref: k8s.pod.start_time, requirement_level: recommended}
+      - {ref: k8s.cluster.name, requirement_level: recommended}
+      - {ref: k8s.owner.name, requirement_level: recommended}
+      - {ref: k8s.kind, requirement_level: recommended}
+
+  - name: k8s.node.gpu.allocatable
+    annotations: *no_gpu_device_metric
+    instrument: updowncounter
+    unit: "{device}"
+    stability: development
+    requirement_level: recommended
+    brief: >
+      Devices of the GPU that the Kubernetes node can allocate to containers.
+    attributes:
+      - {ref: hw.id, requirement_level: required}
+      - {ref: hw.name, requirement_level: recommended}
+      - {ref: hw.vendor, requirement_level: recommended}
+      - {ref: hw.model, requirement_level: opt_in}
+      - {ref: hw.driver_version, requirement_level: opt_in}
+
   - name: hw.status
     brief: 'Operational status of the GPU for each possible state.'
     instrument: updowncounter
