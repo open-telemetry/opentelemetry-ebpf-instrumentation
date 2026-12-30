@@ -500,8 +500,8 @@ func matchRedis(parseCtx *EBPFParseContext, event *TCPRequestInfo, requestBuffer
 	}
 
 	if event.NewConn {
-		allSeen := !reversed && end == requestBuffer.Len() && int(event.ReqLen) <= end
-		startRedisDB(event.ConnInfo, allSeen, parseCtx.redisDBCache)
+		fullyCaptured := !reversed && end == requestBuffer.Len() && int(event.ReqLen) <= end
+		startRedisDB(event.ConnInfo, fullyCaptured, parseCtx.redisDBCache)
 	}
 
 	spans := make([]request.Span, 0, len(cmds))

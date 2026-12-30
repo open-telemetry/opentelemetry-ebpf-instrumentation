@@ -422,11 +422,11 @@ const redisDefaultDB = 0
 
 // startRedisDB records the database a new connection starts with. A capture that
 // lacks part of the connection's first commands may hide a SELECT.
-func startRedisDB(connInfo BpfConnectionInfoT, allSeen bool, dbCache *simplelru.LRU[BpfConnectionInfoT, int]) {
+func startRedisDB(connInfo BpfConnectionInfoT, fullyCaptured bool, dbCache *simplelru.LRU[BpfConnectionInfoT, int]) {
 	if dbCache == nil {
 		return
 	}
-	if allSeen {
+	if fullyCaptured {
 		dbCache.Add(connInfo, redisDefaultDB)
 	} else {
 		dbCache.Remove(connInfo)
