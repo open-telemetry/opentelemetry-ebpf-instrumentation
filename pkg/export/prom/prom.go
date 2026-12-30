@@ -1376,9 +1376,8 @@ func (r *metricsReporter) observe(span *request.Span) {
 	if !span.Service.ExportModes.CanExportMetrics() {
 		return
 	}
-	t := span.Timings()
 	r.obiInfo.WithLabelValues(span.Service.SDKLanguage.String()).Metric.Set(1.0)
-	duration := t.End.Sub(t.RequestStart).Seconds()
+	duration := time.Duration(span.End - span.RequestStart).Seconds()
 
 	if r.otelMetricsObserved(span) {
 		// A record finished without its response ends when something other than the
@@ -1397,7 +1396,7 @@ func (r *metricsReporter) observe(span *request.Span) {
 				r.observeHistogram(r.grpcDuration.WithLabelValues(labelValues(span, r.attrGRPCDuration)...).Metric, duration, span)
 			case span.SubType == request.HTTPSubtypeMCP && r.is.GenAIEnabled():
 				r.observeHistogram(r.mcpServerOperationDuration.WithLabelValues(labelValues(span, r.attrMCPServerDuration)...).Metric, duration, span)
-				r.recordMCPSession(span, t)
+				r.recordMCPSession(span)
 			case r.is.HTTPEnabled():
 				r.observeHistogram(r.httpDuration.WithLabelValues(labelValues(span, r.attrHTTPDuration)...).Metric, duration, span)
 			}
@@ -1414,7 +1413,7 @@ func (r *metricsReporter) observe(span *request.Span) {
 				r.observeHistogram(r.msgPublishDuration.WithLabelValues(labelValues(span, r.attrMsgPublishDuration)...).Metric, duration, span)
 			case span.SubType == request.HTTPSubtypeMCP && r.is.GenAIEnabled():
 				r.observeHistogram(r.mcpClientOperationDuration.WithLabelValues(labelValues(span, r.attrMCPClientDuration)...).Metric, duration, span)
-				r.recordMCPSession(span, t)
+				r.recordMCPSession(span)
 			case r.is.GenAIEnabled() && request.IsGenAISubtype(span.SubType):
 				r.observeHistogram(r.genAIClientDuration.WithLabelValues(labelValues(span, r.attrGenAIClientDuration)...).Metric, duration, span)
 				if tokens, reported := span.GenAIInputTokenCount(); reported {
@@ -1950,7 +1949,7 @@ func (r *metricsReporter) closeMCPSession(sess *mcpsession.Session, client bool)
 	r.observeHistogram(r.mcpServerSessionDuration.WithLabelValues(labelValues(synth, r.attrMCPServerSessionDuration)...).Metric, sess.Duration().Seconds(), synth)
 }
 
-func (r *metricsReporter) recordMCPSession(span *request.Span, t request.Timings) {
+func (r *metricsReporter) recordMCPSession(span *request.Span) {
 	if r.mcpSessions == nil {
 		return
 	}
@@ -1963,7 +1962,7 @@ func (r *metricsReporter) recordMCPSession(span *request.Span, t request.Timings
 
 	uid := span.Service.UID
 	key := uid.Namespace + "\x00" + uid.Name + "\x00" + uid.Instance + "\x00" + mcp.SessionID
-	r.mcpSessions.Record(key, isClient, span, t)
+	r.mcpSessions.Record(key, isClient, span, span.Timings())
 }
 
 func (r *metricsReporter) closeAllMCPSessions() {

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -2292,5 +2293,23 @@ func TestJSONRPCQualifiedMethodLeavesPayloadExtractedMethodsAlone(t *testing.T) 
 				assert.Equal(t, method, rpc.QualifiedMethod())
 			}
 		})
+	}
+}
+
+// The metric exporters take a span's duration from its monotonic fields
+// instead of Timings(); both must give the same value.
+func TestTimingsDurationMatchesMonotonicFields(t *testing.T) {
+	now := int64(clocks.monoClock())
+	for _, span := range []Span{
+		{RequestStart: now - 3_000_000, Start: now - 2_000_000, End: now},
+		{RequestStart: now - 5_000_000_000, Start: now - 5_000_000_000, End: now - 4_999_999_999},
+		{RequestStart: 0, Start: 0, End: now},
+		{RequestStart: now, Start: now, End: now - 1_000},
+		{RequestStart: now + 1_000_000, Start: now + 1_000_000, End: now + 2_000_000},
+		// a wall time before 1885 drops Go's monotonic reading, so Sub takes the wall-clock path
+		{RequestStart: now - int64(150*365*24*time.Hour), Start: now, End: now},
+	} {
+		timings := span.Timings()
+		assert.Equal(t, time.Duration(span.End-span.RequestStart), timings.End.Sub(timings.RequestStart))
 	}
 }

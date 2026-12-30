@@ -411,8 +411,7 @@ func (r *SvcGraphMetrics) record(span *request.Span, mr *SvcGraphMetricsReporter
 		return
 	}
 
-	t := span.Timings()
-	duration := t.End.Sub(t.RequestStart).Seconds()
+	duration := time.Duration(span.End - span.RequestStart).Seconds()
 
 	// The request counter is its own instrument, so a span whose duration was never
 	// measured still counts on the edge it traveled. Dropping it would erase an edge
