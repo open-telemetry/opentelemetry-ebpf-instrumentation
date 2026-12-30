@@ -494,6 +494,21 @@ func testPythonMySQL(t *testing.T) {
 	// caching_sha2_password accepts a plaintext login only after a TLS login has cached the password.
 	testPythonMySQLNewConnection(t, comm, testCaseURL+"/newconnquery_tls", "film")
 	testPythonMySQLNewConnection(t, comm, testCaseURL+"/newconnquery", "category")
+	testPythonMySQLCallError(t, comm, testCaseURL)
+}
+
+func testPythonMySQLCallError(t *testing.T, comm, url string) {
+	t.Helper()
+
+	ti.DoHTTPGet(t, url+"/callerror", 200)
+
+	assertSQLStatement(t, comm, "CALL missing_procedure", "CALL missing_procedure()", map[string]string{
+		"db.system.name":           "mysql",
+		"db.operation.name":        "CALL",
+		"db.stored_procedure.name": "missing_procedure",
+		"db.response.status_code":  "1305",
+		"error.type":               "#42000",
+	})
 }
 
 func testPythonMySQLNewConnection(t *testing.T, comm, url, table string) {

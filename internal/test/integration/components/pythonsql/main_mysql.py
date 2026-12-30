@@ -139,6 +139,16 @@ async def prepcall():
 
     return rows
 
+@app.get("/callerror")
+async def callerror():
+    # A new connection, so that the failing CALL is its first recognizable statement.
+    try:
+        newconn_query("CALL missing_procedure()", ssl_disabled=True)
+    except mysql.connector.ProgrammingError:
+        pass
+
+    return ""
+
 @app.get("/showcreate")
 async def showcreate():
     return newconn_query("SHOW CREATE TABLE actor", ssl_disabled=False)
