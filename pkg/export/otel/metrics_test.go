@@ -3177,3 +3177,37 @@ func TestAppMetrics_UnmeasuredSpanPublishesRequestSizeOnly(t *testing.T) {
 	assert.NotContains(t, published, "http.client.response.body.size",
 		"a response nobody saw was reported as having a size")
 }
+
+func BenchmarkOnSpanHTTP(b *testing.B) {
+	const features = export.FeatureApplicationRED | export.FeatureApplicationSizes
+	mcfg := &otelcfg.MetricsConfig{
+		Interval:          time.Minute,
+		TTL:               time.Minute,
+		ReportersCacheLen: 10,
+		Instrumentations:  []instrumentations.Instrumentation{instrumentations.InstrumentationHTTP},
+		MetricsExport: testOTLPMetricsExport(func(context.Context, pmetric.Metrics) error {
+			return nil
+		}),
+	}
+	reporter, err := newMetricsReporter(
+		b.Context(),
+		&global.ContextInfo{OTELMetricsExporter: &otelcfg.MetricsExporterInstancer{Cfg: mcfg}},
+		mcfg,
+		&perapp.GlobalMetricsConfig{Features: features},
+		&attributes.SelectorConfig{},
+		request.UnresolvedNames{},
+		msg.NewQueue[[]request.Span](msg.ChannelBufferLen(10)),
+		msg.NewQueue[exec.ProcessEvent](msg.ChannelBufferLen(10)),
+	)
+	require.NoError(b, err)
+
+	spans := []request.Span{{
+		Service: svc.Attrs{Features: features, UID: svc.UID{Instance: "foo"}},
+		Type:    request.EventTypeHTTP, Method: "GET", Path: "/users", Status: 200,
+		RequestStart: 100, Start: 150, End: 200,
+		Host: "10.0.0.1", HostName: "service-name", HostPort: 8080,
+	}}
+	for b.Loop() {
+		reporter.onSpan(spans)
+	}
+}

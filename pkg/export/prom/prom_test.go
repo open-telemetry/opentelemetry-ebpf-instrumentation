@@ -2299,3 +2299,26 @@ func TestSpanMetrics_V2AttributeSelection(t *testing.T) {
 		assert.Regexp(ct, `traces_span_metrics_calls_total\{[^}]*deployment_environment="prod"[^}]*\} 1`, exported)
 	}, timeout, 100*time.Millisecond)
 }
+
+func BenchmarkObserveHTTP(b *testing.B) {
+	const features = export.FeatureApplicationRED | export.FeatureApplicationSizes
+	reporter, err := newReporter(b.Context(), &global.ContextInfo{Prometheus: &connector.PrometheusManager{}},
+		&PrometheusConfig{
+			Path: "/metrics", TTL: time.Minute, ExemplarFilter: "always_off",
+			SpanMetricsServiceCacheSize: 1,
+			Instrumentations:            []instrumentations.Instrumentation{instrumentations.InstrumentationHTTP},
+		},
+		&perapp.GlobalMetricsConfig{Features: features}, &attributes.SelectorConfig{UseV2Selection: true}, request.UnresolvedNames{},
+		nil, msg.NewQueue[exec.ProcessEvent](), nil)
+	require.NoError(b, err)
+
+	span := &request.Span{
+		Service: svc.Attrs{Features: features, UID: svc.UID{Instance: "foo"}},
+		Type:    request.EventTypeHTTP, Method: "GET", Path: "/users", Status: 200,
+		RequestStart: 100, Start: 150, End: 200,
+		Host: "10.0.0.1", HostName: "service-name", HostPort: 8080,
+	}
+	for b.Loop() {
+		reporter.observe(span)
+	}
+}
