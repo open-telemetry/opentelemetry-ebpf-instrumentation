@@ -12,6 +12,7 @@ import (
 // patterns.
 type PartialRouteMatcher struct {
 	roots           []*node
+	catchAllRoots   []string
 	hasAbsoluteRoot bool
 }
 
@@ -26,6 +27,10 @@ func NewPartialRouteMatcher(routes []string) *PartialRouteMatcher {
 	for _, route := range routes {
 		if route == "/" {
 			m.hasAbsoluteRoot = true
+			continue
+		}
+		if isRootCatchAll(route) {
+			m.catchAllRoots = append(m.catchAllRoots, route)
 			continue
 		}
 		n := &node{Child: map[string]*node{}}
@@ -46,17 +51,30 @@ func (rm *PartialRouteMatcher) Find(path string) string {
 	}
 
 	tokens := tokenize(path)
-	return rm.findCombined(tokens, 0, make([]string, len(tokens)), 0)
+	if len(tokens) == 0 {
+		return ""
+	}
+
+	result, specific := rm.findCombinedMatch(tokens, 0, make([]string, len(tokens)), 0, false)
+	if len(rm.catchAllRoots) > 0 && (result == "" || !specific) {
+		return rm.catchAllRoots[0]
+	}
+	return result
 }
 
 // findCombined tries to match the full path using combinations of partial matches from different roots
 func (rm *PartialRouteMatcher) findCombined(tokens []string, startIdx int, matchedParts []string, matchedLen int) string {
+	result, _ := rm.findCombinedMatch(tokens, startIdx, matchedParts, matchedLen, false)
+	return result
+}
+
+func (rm *PartialRouteMatcher) findCombinedMatch(tokens []string, startIdx int, matchedParts []string, matchedLen int, specific bool) (string, bool) {
 	// If we've consumed all tokens, we found a complete match
 	if startIdx >= len(tokens) {
 		if matchedLen > 0 {
-			return strings.Join(matchedParts[:matchedLen], "")
+			return strings.Join(matchedParts[:matchedLen], ""), specific
 		}
-		return ""
+		return "", false
 	}
 
 	newMatchedParts := matchedParts
@@ -76,13 +94,13 @@ func (rm *PartialRouteMatcher) findCombined(tokens []string, startIdx int, match
 			// Found a partial match, try to match the rest
 			newMatchedParts[matchedLen] = partialMatch
 
-			if result := rm.findCombined(tokens, startIdx+consumed, newMatchedParts, matchedLen+1); result != "" {
-				return result
+			if result, usedSpecific := rm.findCombinedMatch(tokens, startIdx+consumed, newMatchedParts, matchedLen+1, specific || !isSingleParamRoute(partialMatch)); result != "" {
+				return result, usedSpecific
 			}
 		}
 	}
 
-	return ""
+	return "", false
 }
 
 // findPartial attempts to match as many tokens as possible from a single root, returns the matched route and tokens consumed
@@ -131,9 +149,9 @@ func deduplicateSingleParamRoutes(routes []string) []string {
 	var singleParamRoutes []string
 	var otherRoutes []string
 
-	// Separate single parameter routes from others
+	// Separate single parameter routes from others; catch-alls match across segments
 	for _, route := range routes {
-		if singleParamPattern.MatchString(route) {
+		if singleParamPattern.MatchString(route) && !isRootCatchAll(route) {
 			singleParamRoutes = append(singleParamRoutes, route)
 		} else {
 			otherRoutes = append(otherRoutes, route)
@@ -149,4 +167,22 @@ func deduplicateSingleParamRoutes(routes []string) []string {
 	}
 
 	return otherRoutes
+}
+
+func isRootCatchAll(route string) bool {
+	tail, ok := rootParam(route)
+	return ok && tail
+}
+
+func isSingleParamRoute(route string) bool {
+	tail, ok := rootParam(route)
+	return ok && !tail
+}
+
+func rootParam(route string) (tail, ok bool) {
+	parts := tokenize(route)
+	if len(parts) != 1 {
+		return false, false
+	}
+	return routeParam(parts[0])
 }

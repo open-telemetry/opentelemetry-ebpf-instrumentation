@@ -320,6 +320,11 @@ func TestDeduplicateSingleParamRoutes(t *testing.T) {
 			expected: []string{"/api/health", "/{id}"},
 		},
 		{
+			name:     "root catch-all routes are not deduplicated",
+			input:    []string{"/{tail:path}", "/{name}", "/{slug}", "/{*rest}"},
+			expected: []string{"/{tail:path}", "/{*rest}", "/{id}"},
+		},
+		{
 			name:     "edge case - routes that look similar but aren't single params",
 			input:    []string{"/{id}", "/users/{id}/posts", "/{category}/{id}", "/api/{version}"},
 			expected: []string{"/{id}", "/users/{id}/posts", "/{category}/{id}", "/api/{version}"},
@@ -470,4 +475,45 @@ func TestMatcherNonTerminalPathParam(t *testing.T) {
 
 	assert.Equal(t, routes[0], complete.Find("/files/a/b/metadata"))
 	assert.Empty(t, partial.Find("/files/a/b/metadata"))
+}
+
+func TestPartialRouteMatcherRootCatchAll(t *testing.T) {
+	m := NewPartialRouteMatcher([]string{
+		"/profile",
+		"/{file_path:path}",
+		"/{item_id}",
+		"/{tenant}",
+	})
+
+	assert.Equal(t, "/{file_path:path}", m.Find("/docs/a/b.txt"))
+	assert.Equal(t, "/{id}/profile", m.Find("/acme/profile"))
+}
+
+func TestPartialRouteMatcherRootCatchAllSyntaxes(t *testing.T) {
+	tests := []struct {
+		name     string
+		catchAll string
+	}{
+		{"FastAPI", "/{file_path:path}"},
+		{"aiohttp", "/{tail:path}"},
+		{"Slim", "/{*name}"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := NewPartialRouteMatcher([]string{"/{tenant}", "/profile", tt.catchAll})
+
+			assert.Equal(t, tt.catchAll, m.Find("/docs/a/b.txt"))
+			assert.Equal(t, "/{tenant}/profile", m.Find("/acme/profile"))
+		})
+	}
+}
+
+func TestPartialRouteMatcherRootCatchAllPreference(t *testing.T) {
+	m := NewPartialRouteMatcher([]string{"/{tail:path}", "/api", "/{name}"})
+
+	assert.Equal(t, "/{tail:path}", m.Find("/docs/a/b.txt"))
+	assert.Equal(t, "/{tail:path}", m.Find("/a"))
+	assert.Equal(t, "/api", m.Find("/api"))
+	assert.Equal(t, "/api/{name}", m.Find("/api/foo"))
 }
