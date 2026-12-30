@@ -200,6 +200,9 @@ func TestFindPadStartOffsetRejectsDifferentRegister(t *testing.T) {
 
 func TestFindStackCheckBranch(t *testing.T) {
 	const base = uint64(0x1000)
+	// k_go_stack_compare in bpf/gotracer/go_entry_prog.h
+	bpfStackCompare := []byte{0x3b, 0x66, 0x10}
+
 	for _, test := range []struct {
 		name     string
 		data     []byte
@@ -260,7 +263,12 @@ func TestFindStackCheckBranch(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			require.Equal(t, test.expected, findStackCheckBranch(base, test.data))
+			branch := findStackCheckBranch(base, test.data)
+			require.Equal(t, test.expected, branch)
+			if branch != 0 {
+				compare := branch - base - uint64(len(bpfStackCompare))
+				require.Equal(t, bpfStackCompare, test.data[compare:branch-base])
+			}
 		})
 	}
 }

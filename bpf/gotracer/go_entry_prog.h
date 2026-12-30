@@ -76,7 +76,7 @@ static __always_inline bool go_function_restarts(struct pt_regs *ctx) {
 }
 
 // GUARDED_PROG for the entry probes of Go functions: the body runs once per call.
-// nosplit functions have no stack check and never restart, so they don't need it
+// Only //go:nosplit functions, which never have a stack check, can go without it
 #define GO_ENTRY_GUARDED_PROG(name, ctx_arg)                                                       \
     name(struct pt_regs *ctx_arg);                                                                 \
     static __always_inline int ____entry_##name(struct pt_regs *ctx_arg);                          \

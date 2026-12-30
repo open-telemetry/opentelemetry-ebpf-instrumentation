@@ -6,6 +6,7 @@
 package goexec
 
 import (
+	"encoding/binary"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -137,6 +138,9 @@ func TestFindPadStartOffsetRejectsUnrelatedLoad_ARM64(t *testing.T) {
 
 func TestFindStackCheckBranch_ARM64(t *testing.T) {
 	const base = uint64(0x1000)
+	// k_go_stack_compare_* in bpf/gotracer/go_entry_prog.h
+	bpfStackCompares := []uint32{0xeb3063ff, 0xeb10023f}
+
 	for _, test := range []struct {
 		name     string
 		data     []byte
@@ -207,7 +211,12 @@ func TestFindStackCheckBranch_ARM64(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			require.Equal(t, test.expected, findStackCheckBranch(base, test.data))
+			branch := findStackCheckBranch(base, test.data)
+			require.Equal(t, test.expected, branch)
+			if branch != 0 {
+				compare := branch - base - armInstructionSize
+				require.Contains(t, bpfStackCompares, binary.LittleEndian.Uint32(test.data[compare:]))
+			}
 		})
 	}
 }
