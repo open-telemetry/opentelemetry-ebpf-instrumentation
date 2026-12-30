@@ -157,7 +157,7 @@ typedef struct tcp_req {
     enum protocol_type protocol_type;
     bool is_server;
     enum parent_status parent_status;
-    u8 _pad1[1];
+    bool new_conn; // first request of a client connection seen connecting
     connection_info_t conn_info;
     u32 len;
     u64 start_monotime_ns;

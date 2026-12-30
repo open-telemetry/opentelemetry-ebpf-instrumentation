@@ -1038,6 +1038,7 @@ func TestSuite_PythonRedisPipeline(t *testing.T) {
 	compose.Env = append(compose.Env, `OTEL_EBPF_OPEN_PORT=8080`, `OTEL_EBPF_EXECUTABLE_PATH=`, `TEST_SERVICE_PORTS=8381:8080`)
 	require.NoError(t, compose.Up())
 	t.Run("Redis pipeline traces", testTracesRedisPipeline)
+	t.Run("Redis default database", testTracesRedisDefaultDB)
 	t.Run("Redis pipeline traces without a parent", testTracesRedisPipelineNoParent)
 	t.Run("Redis fetch in a request", testTracesRedisFetchInRequest)
 	runWeaverValidation(t)

@@ -304,6 +304,12 @@ func parseRedisCommand(buf []byte, pos int) (*redisCommand, int, bool) {
 // parseRedisCommands splits a buffer into its pipelined commands; nil means
 // the buffer isn't a command stream (how replies are told apart from commands)
 func parseRedisCommands(buf []byte) []redisCommand {
+	cmds, _ := parseRedisCommandsEnd(buf)
+	return cmds
+}
+
+// parseRedisCommandsEnd also returns the offset after the last whole command
+func parseRedisCommandsEnd(buf []byte) ([]redisCommand, int) {
 	var cmds []redisCommand
 	pos := 0
 	for pos < len(buf) && buf[pos] == '*' {
@@ -316,7 +322,7 @@ func parseRedisCommands(buf []byte) []redisCommand {
 		}
 		pos = next
 	}
-	return cmds
+	return cmds, pos
 }
 
 const maxRESPDepth = 8
@@ -412,6 +418,21 @@ func parseRedisReplies(buf []byte, maxReplies int) []redisReply {
 	return replies
 }
 
+const redisDefaultDB = 0
+
+// startRedisDB records the database a new connection starts with. A capture that
+// lacks part of the connection's first commands may hide a SELECT.
+func startRedisDB(connInfo BpfConnectionInfoT, allSeen bool, dbCache *simplelru.LRU[BpfConnectionInfoT, int]) {
+	if dbCache == nil {
+		return
+	}
+	if allSeen {
+		dbCache.Add(connInfo, redisDefaultDB)
+	} else {
+		dbCache.Remove(connInfo)
+	}
+}
+
 func getRedisDB(connInfo BpfConnectionInfoT, op, text string, dbCache *simplelru.LRU[BpfConnectionInfoT, int]) (int, bool) {
 	if dbCache == nil {
 		return -1, false
@@ -428,6 +449,8 @@ func getRedisDB(connInfo BpfConnectionInfoT, op, text string, dbCache *simplelru
 				}
 			}
 		}
+	case strings.EqualFold(op, "RESET"):
+		dbCache.Add(connInfo, redisDefaultDB)
 	case strings.EqualFold(op, "QUIT"):
 		dbCache.Remove(connInfo)
 	}

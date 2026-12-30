@@ -137,6 +137,23 @@ def redis_pipeline():
 
     return 'done', 200
 
+# Connected while the module loads, before the server's port is open and OBI attaches
+early_cli = redis.Redis(host='redis', port=6379, decode_responses=True)
+try:
+    early_cli.ping()
+except redis.RedisError:
+    pass
+
+
+@app.get("/redis-default-db")
+def redis_default_db():
+    cli = redis.Redis(host='redis', port=6379, decode_responses=True)
+    cli.strlen('obi-default-db')
+    cli.close()
+    early_cli.getrange('obi-early', 0, 1)
+    return 'done'
+
+
 # A fetch that takes a job while a request is served is one of the request's calls
 @app.get("/redis-job-in-request")
 def redis_job_in_request():

@@ -27,7 +27,9 @@ spans:
         requirement_level: required
       - ref: db.namespace
         requirement_level:
-          conditionally_required: if the exchange named a database
+          conditionally_required: >-
+            if the exchange named a database; Redis reports the index of the
+            connection's database when it is known, `0` by default
       - ref: db.collection.name
         requirement_level:
           conditionally_required: if the exchange named a collection

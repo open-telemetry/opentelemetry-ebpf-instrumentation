@@ -107,7 +107,7 @@ Name: Built per database system from the operation and its target, falling back 
 | Attribute | Type | Requirement level | Stability | Description | Examples |
 | --- | --- | --- | --- | --- | --- |
 | `db.collection.name` | string | `conditionally_required`: if the exchange named a collection | stable | The name of a collection (table, container) within the database. | public.users; customers |
-| `db.namespace` | string | `conditionally_required`: if the exchange named a database | stable | The name of the database, fully qualified within the server address and port. | customers; test.users |
+| `db.namespace` | string | `conditionally_required`: if the exchange named a database; Redis reports the index of the connection's database when it is known, `0` by default | stable | The name of the database, fully qualified within the server address and port. | customers; test.users |
 | `db.operation.batch.size` | int | `recommended`: if the operation is a batch | stable | The number of database operations included in a batch operation. | 2; 3; 4 |
 | `db.operation.name` | string | `conditionally_required`: if the operation could be parsed from the exchange | stable | The name of the operation or command being executed. | findAndModify; HMSET; SELECT |
 | `db.query.text` | string | `opt_in` | stable | The database query being executed. | SELECT * FROM wuser_table where username = ?; SET mykey ? |

@@ -311,6 +311,10 @@ int GUARDED_PROG(obi_continue_protocol_tcp, void *, ctx) {
 
     job_fetch_request(&args->pid_conn, req);
 
+    if (req->direction == TCP_SEND) {
+        req->new_conn = cp_support_first_request(&args->pid_conn);
+    }
+
     tcp_get_or_set_trace_info(req, &args->pid_conn, args->lw_thread, args->ssl, args->orig_dport);
 
     preempt_guarded_tail_call_static(ctx, &jump_table, k_tail_tcp_capture_first);

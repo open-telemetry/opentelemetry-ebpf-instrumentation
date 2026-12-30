@@ -14,5 +14,6 @@ typedef struct cp_support_data {
     u8 real_client;
     u8 established;
     u8 failed;
-    u8 _pad[5];
+    u8 requested; // the client sent its first request
+    u8 _pad[4];
 } cp_support_data_t;
