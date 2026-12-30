@@ -4,7 +4,13 @@
 #pragma once
 
 #include <bpfcore/vmlinux.h>
+#include <bpfcore/bpf_helpers.h>
 #include <bpfcore/bpf_core_read.h>
+
+static __always_inline u32 task_netns(void) {
+    struct task_struct *task = (struct task_struct *)bpf_get_current_task();
+    return (u32)BPF_CORE_READ(task, nsproxy, net_ns, ns.inum);
+}
 
 struct sock_port_ns {
     u32 netns;

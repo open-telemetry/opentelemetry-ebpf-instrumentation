@@ -126,6 +126,15 @@ static __always_inline void d_print_http_connection_info(connection_info_t *info
 
 const u8 ip4ip6_prefix[] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
 
+static __always_inline bool is_loopback(const u8 *addr) {
+    const u8 ipv6_loopback[IP_V6_ADDR_LEN] = {[IP_V6_ADDR_LEN - 1] = 1};
+    enum { k_ipv4_loopback_prefix = 127 };
+
+    return (addr[sizeof(ip4ip6_prefix)] == k_ipv4_loopback_prefix &&
+            __builtin_memcmp(addr, ip4ip6_prefix, sizeof(ip4ip6_prefix)) == 0) ||
+           __builtin_memcmp(addr, ipv6_loopback, sizeof(ipv6_loopback)) == 0;
+}
+
 static __always_inline bool likely_ephemeral_port(u16 port) {
     return port >= EPHEMERAL_PORT_MIN;
 }
