@@ -413,11 +413,11 @@ func testPythonMySQL(t *testing.T) {
 	testPythonSQLBigQuery(t, comm, testCaseURL, table, db)
 	testPythonSQLError(t, comm, testCaseURL, db)
 	// caching_sha2_password accepts a plaintext login only after a TLS login has cached the password.
-	testPythonMySQLNewConnection(t, comm, testCaseURL+"/newconnquery_tls", "film")
-	testPythonMySQLNewConnection(t, comm, testCaseURL+"/newconnquery", "category")
+	testMySQLNewConnection(t, comm, testCaseURL+"/newconnquery_tls", "film")
+	testMySQLNewConnection(t, comm, testCaseURL+"/newconnquery", "category")
 }
 
-func testPythonMySQLNewConnection(t *testing.T, comm, url, table string) {
+func testMySQLNewConnection(t *testing.T, comm, url, table string) {
 	t.Helper()
 
 	dbOperation := "SELECT " + table
@@ -439,9 +439,10 @@ func testPythonMySQLNewConnection(t *testing.T, comm, url, table string) {
 		require.NoError(ct, json.NewDecoder(resp.Body).Decode(&tq))
 		traces := tq.FindBySpan(jaeger.Tag{Key: "db.collection.name", Type: "string", Value: table})
 		require.NotEmpty(ct, traces)
-		span := traces[len(traces)-1].Spans[0]
-
-		assert.Equal(ct, dbOperation, span.OperationName)
+		// Connector/J's own setup queries share the trace.
+		spans := traces[len(traces)-1].FindByOperationName(dbOperation, "client")
+		require.NotEmpty(ct, spans)
+		span := spans[0]
 
 		tag, found := jaeger.FindIn(span.Tags, "db.system.name")
 		assert.True(ct, found)
