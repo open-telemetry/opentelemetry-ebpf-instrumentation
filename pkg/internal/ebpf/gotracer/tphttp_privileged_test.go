@@ -156,6 +156,14 @@ func TestHTTPServerSpansReportRequestHost(t *testing.T) {
 			wantVersion:  request.ProtoVersionHTTP11,
 		},
 		{
+			name:         "HTTP/1.1 with a host that fits exactly",
+			build:        buildHTTPClientTarget,
+			command:      "HOST " + strings.Repeat("a", len(ebpfcommon.HTTPRequestTrace{}.Host)),
+			resultPrefix: "TP_COUNT=",
+			wantVersion:  request.ProtoVersionHTTP11,
+			wantHost:     strings.Repeat("a", len(ebpfcommon.HTTPRequestTrace{}.Host)),
+		},
+		{
 			name:         "HTTP/2",
 			build:        buildHTTP2ClientTarget,
 			command:      "TLS_BUFFERED",
