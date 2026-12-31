@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"slices"
 	"strings"
@@ -143,7 +144,7 @@ func findExeSymbols(f *elf.File, wanted map[string]string, match func(string) bo
 		return addresses, nil
 	}
 
-	ctx, err := fastelf.NewElfContextFromELF(f)
+	ctx, err := fastelf.NewElfContextFromELF(f, math.MaxInt64)
 	if err != nil {
 		return nil, err
 	}

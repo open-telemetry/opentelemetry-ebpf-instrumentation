@@ -525,23 +525,9 @@ func recognizedCollectorName(name string) bool {
 
 // strictELFFileOffset maps one virtual address to exactly one executable file-backed load segment.
 func strictELFFileOffset(file *elf.File, address uint64) (uint64, error) {
-	var offset uint64
-	matches := 0
-	for _, program := range file.Progs {
-		// Probe offsets must belong to an executable, file-backed load segment.
-		if program.Type != elf.PT_LOAD || program.Flags&elf.PF_X == 0 ||
-			address < program.Vaddr || address-program.Vaddr >= program.Filesz {
-			continue
-		}
-		candidate := program.Off + address - program.Vaddr
-		if candidate < program.Off || candidate == 0 {
-			return 0, fmt.Errorf("%w: invalid CPython probe file offset", errUnsupportedLayout)
-		}
-		offset = candidate
-		matches++
-	}
-	if matches != 1 {
-		return 0, fmt.Errorf("%w: CPython probe address maps to %d file segments", errUnsupportedLayout, matches)
+	offset, err := procs.ExecutableFileOffset(file, address)
+	if err != nil {
+		return 0, fmt.Errorf("%w: CPython %w", errUnsupportedLayout, err)
 	}
 	return offset, nil
 }
