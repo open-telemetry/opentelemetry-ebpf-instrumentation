@@ -58,6 +58,19 @@ static __always_inline void ssl_release_thread_state(u64 id) {
     bpf_map_delete_elem(&pid_tid_to_conn, &id);
 }
 
+// A connection that already has parsed plaintext HTTP is not the socket
+// delivering this ciphertext. A missed handshake has no such record and is
+// still adopted; the refused candidate falls through to the fake connection.
+static __always_inline u8 plausible_ssl_conn(const pid_connection_info_t *p_conn) {
+    const http_info_t *info = bpf_map_lookup_elem(&ongoing_http, p_conn);
+
+    if (info && !info->ssl) {
+        return 0;
+    }
+
+    return 1;
+}
+
 static __always_inline void
 handle_ssl_buf(void *ctx, u64 id, ssl_args_t *args, int bytes_len, u8 direction) {
     if (args) {
@@ -92,12 +105,18 @@ handle_ssl_buf(void *ctx, u64 id, ssl_args_t *args, int bytes_len, u8 direction)
             // If we found a connection setup by tcp_rcv_established, which means
             // we missed a SSL_do_handshake, update our ssl to connection map to be
             // used by the rest of the SSL lifecycle. We shouldn't rely on the SSL_write
-            // being on the same thread as the SSL_read.
+            // being on the same thread as the SSL_read. Copy first: the plaintext
+            // check looks up another map and invalidates this pointer.
             if (conn) {
                 bpf_probe_read(&conn_copy, sizeof(conn_copy), conn);
-                bpf_map_update_elem(&ssl_to_conn, &ssl_key, &conn_copy, BPF_ANY);
-                bpf_map_delete_elem(&pid_tid_to_conn, &id);
-                conn = &conn_copy; // the entry conn pointed to may be deleted
+                if (plausible_ssl_conn(&conn_copy.p_conn)) {
+                    bpf_map_update_elem(&ssl_to_conn, &ssl_key, &conn_copy, BPF_ANY);
+                    bpf_map_delete_elem(&pid_tid_to_conn, &id);
+                    conn = &conn_copy; // the entry conn pointed to may be deleted
+                } else {
+                    bpf_dbg_printk("plaintext fallback refused ssl=%llx", ssl);
+                    conn = NULL;
+                }
             }
         }
 

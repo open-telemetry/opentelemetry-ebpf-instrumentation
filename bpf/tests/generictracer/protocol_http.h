@@ -15,6 +15,7 @@ enum { k_event_type_http_request = 1 };
 typedef struct http_info {
     u8 type;
     u8 submitted;
+    u8 ssl;
     u64 extra_id;
     struct {
         u32 ns;

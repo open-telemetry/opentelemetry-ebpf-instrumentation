@@ -56,6 +56,8 @@ static int test_ssl_conn_available;
 static u64 test_ssl_ptr;
 static u64 test_mapped_pid_tid;
 static int test_mapped_pid_tid_available;
+static http_info_t test_ongoing_http_info;
+static int test_ongoing_http_available;
 
 static void assert_int_eq(int expected, int actual, const char *message) {
     if (expected != actual) {
@@ -99,6 +101,16 @@ static void *test_map_lookup(void *map, const void *key) {
         const u64 ssl = ((const pid_ptr_key_t *)key)->ptr;
         if (test_mapped_pid_tid_available && ssl == test_ssl_ptr) {
             return &test_mapped_pid_tid;
+        }
+        return NULL;
+    }
+
+    if (map == &ongoing_http) {
+        if (!test_ongoing_http_available) {
+            return NULL;
+        }
+        if (memcmp(key, &test_ssl_conn.p_conn, sizeof(pid_connection_info_t)) == 0) {
+            return &test_ongoing_http_info;
         }
         return NULL;
     }
@@ -155,6 +167,8 @@ static void reset(void) {
     test_ssl_ptr = 0x1234;
     test_mapped_pid_tid = 0;
     test_mapped_pid_tid_available = 0;
+    test_ongoing_http_info = (http_info_t){};
+    test_ongoing_http_available = 0;
 }
 
 static ssl_args_t ssl_args(void) {
@@ -269,6 +283,51 @@ static void test_successful_read_can_reuse_mapped_pid_tid_connection(void) {
     assert_u16_eq(8443, test_last_orig_dport, "mapped pid_tid connection preserves original dport");
 }
 
+// The thread's last accept/connect is a plaintext HTTP keep-alive. An SSL*
+// that never correlated must not cache that socket for the life of the SSL.
+static void test_plaintext_keep_alive_is_not_adopted_for_uncorrelated_ssl(void) {
+    reset();
+    test_mapped_pid_tid = 0x2a00000001ULL;
+    test_mapped_pid_tid_available = 1;
+    test_ssl_conn.orig_dport = 8080;
+    test_ssl_conn.p_conn.pid = 42;
+    test_ssl_conn.p_conn.conn.d_port = 8080;
+    test_ssl_conn.p_conn.conn.s_port = 40000;
+    test_ongoing_http_info.ssl = 0;
+    test_ongoing_http_available = 1;
+    ssl_args_t args = ssl_args();
+
+    handle_ssl_buf(NULL, 0x2a00000001ULL, &args, 64, TCP_RECV);
+
+    assert_int_eq(0, pid_tid_delete_count, "plaintext keep-alive stays on the thread");
+    assert_int_eq(1, ssl_to_conn_update_count, "uncorrelated SSL stores a fake connection");
+    assert_int_eq(0, (int)test_ssl_conn.orig_dport, "cached connection is not the plaintext peer");
+    assert_int_eq(1, test_parser_call_count, "ciphertext is still parsed");
+    assert_int_eq(64, test_last_parser_bytes_len, "ciphertext length is forwarded");
+    assert_int_eq(WITH_SSL, test_last_ssl, "ciphertext is marked as SSL");
+    assert_u16_eq(0, test_last_orig_dport, "parser does not see the plaintext peer port");
+}
+
+// A missed handshake on a connection already marked SSL still uses the thread fallback.
+static void test_ssl_http_keep_alive_is_still_adopted(void) {
+    reset();
+    test_mapped_pid_tid = 0x2a00000001ULL;
+    test_mapped_pid_tid_available = 1;
+    test_ssl_conn.orig_dport = 8443;
+    test_ssl_conn.p_conn.pid = 42;
+    test_ssl_conn.p_conn.conn.d_port = 8443;
+    test_ongoing_http_info.ssl = 1;
+    test_ongoing_http_available = 1;
+    ssl_args_t args = ssl_args();
+
+    handle_ssl_buf(NULL, 0x2a00000001ULL, &args, 64, TCP_RECV);
+
+    assert_int_eq(1, pid_tid_delete_count, "adopted SSL fallback leaves the thread map");
+    assert_int_eq(1, ssl_to_conn_update_count, "SSL keep-alive is cached by ssl");
+    assert_u16_eq(8443, test_last_orig_dport, "SSL keep-alive preserves original dport");
+    assert_int_eq(1, test_parser_call_count, "SSL keep-alive enters protocol parsing");
+}
+
 static void test_missing_args_noops(void) {
     reset();
 
@@ -287,6 +346,8 @@ int main(void) {
     test_successful_write_still_parses();
     test_successful_read_can_create_fake_connection();
     test_successful_read_can_reuse_mapped_pid_tid_connection();
+    test_plaintext_keep_alive_is_not_adopted_for_uncorrelated_ssl();
+    test_ssl_http_keep_alive_is_still_adopted();
     test_missing_args_noops();
 
     return 0;
