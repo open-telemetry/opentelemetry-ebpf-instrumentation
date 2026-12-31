@@ -34,7 +34,7 @@ Steady state:
   - rhel8.9, rhel8.10, rhel9.7                                  RHEL
 
 PR runs cover the fast-lane integration kernels (5.15-lts, 6.18-lts and 7.2),
-plus every verifier kernel when BPF files change.
+plus every verifier kernel when BPF files or their loaders change.
 To include a kernel in PR runs, set 'pr_integration: true' (or
 'pr_verifier: true') on its kernels.yaml entry.
 
@@ -116,8 +116,8 @@ CI WORKFLOWS
   - bpf_verifier.yml
         Runs BPF verifier tests inside the VM for every kernel marked
         'pr_verifier: true', and for the Amazon Linux 2023 kernels. PR CI
-        calls it when BPF files change (see .github/pr-ci-paths.yml). For
-        any other PR, comment /verifier-tests.
+        calls it when BPF files or their loaders change (see
+        .github/pr-ci-paths.yml). For any other PR, comment /verifier-tests.
 
 
 TECHNICAL NOTES

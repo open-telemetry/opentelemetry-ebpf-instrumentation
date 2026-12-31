@@ -7,6 +7,12 @@ Compatible changes:
   candidate: field GpuSharingStrategy SharingStrategy
 - github.com/aws/aws-sdk-go-v2/service/ecs/types: ResourceRequirement.SharingStrategy: added
   candidate: field SharingStrategy SharingStrategy
+- github.com/cilium/ebpf/asm: (*github.com/cilium/ebpf/asm.Instruction).AssociateBTFID: added
+  candidate: func (*Instruction).AssociateBTFID(id uint32, moduleFD int) error
+- github.com/cilium/ebpf/asm: (*github.com/cilium/ebpf/asm.Instruction).IsLoadOfBTFID: added
+  candidate: func (*Instruction).IsLoadOfBTFID() bool
+- github.com/cilium/ebpf/link: Info.Iter: added
+  candidate: func (Info).Iter() *IterInfo
 - go.opentelemetry.io/obi/pkg/appolly/app/request: (*go.opentelemetry.io/obi/pkg/appolly/app/request.OpenAIInput).GetQuestions: added
   candidate: func (*OpenAIInput).GetQuestions() string
 - go.opentelemetry.io/obi/pkg/appolly/app/request: (*go.opentelemetry.io/obi/pkg/appolly/app/request.Span).ISO8583DurationSource: added
@@ -673,6 +679,7 @@ Compatible changes:
   candidate: const SourceGCE Source = "gce"
 
 Incompatible changes:
+- github.com/cilium/ebpf/btf: (*github.com/cilium/ebpf/btf.decoder).TypesByName, method set of *github.com/cilium/ebpf/btf.Spec: removed
 - go.opentelemetry.io/obi/pkg/internal/statsolly/ebpf: TCPIo.Bytes: changed from uint32 to uint64
   released: field Bytes uint32
   candidate: field Bytes uint64

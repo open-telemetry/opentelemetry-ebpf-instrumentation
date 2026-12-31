@@ -83,13 +83,14 @@ verifier:
   - ".github/actions/setup-lvh-kernel/**"
   - "bpf/**"
   - "internal/test/vm/**"
-  - "pkg/internal/ebpf/verifier/**"
   - "scripts/kernel-matrix-json.sh"
-  # Go code that rewrites the programs before the verifier test loads them.
+  - "Makefile"
+  - "dependencies.Dockerfile"
+  # Go code that generates the programs or rewrites them before they are loaded.
+  - "pkg/internal/**/ebpf/**"
   - "pkg/ebpf/common/common.go"
+  - "pkg/ebpf/common/common_linux.go"
   - "pkg/ebpf/common/java_http1.go"
-  - "pkg/internal/ebpf/convenience/convenience.go"
-  - "pkg/internal/ebpf/uprobe/uprobe.go"
 
 build:
   - ".github/workflows/pull_request_docker_build_test.yml"

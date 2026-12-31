@@ -2,8 +2,8 @@ name: BPF verifier
 run-name: >-
   BPF verifier${{ inputs.pr_number && format(' · PR #{0}', inputs.pr_number) || '' }}${{ inputs.ref && format(' @ {0}', inputs.ref) || '' }}
 
-# PR CI calls this when BPF files change (see .github/pr-ci-paths.yml). For any
-# other PR, comment /verifier-tests to dispatch it (see slash_command_verifier_tests.yml).
+# PR CI calls this when BPF files or their loaders change (see .github/pr-ci-paths.yml).
+# For any other PR, comment /verifier-tests to dispatch it (see slash_command_verifier_tests.yml).
 on:
   push:
     branches: [main, release-*]

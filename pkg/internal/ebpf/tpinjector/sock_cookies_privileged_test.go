@@ -251,7 +251,12 @@ func TestSocketCookieIteratorLoads(t *testing.T) {
 	}
 
 	objects := &BpfIterObjects{}
-	require.NoError(t, spec.LoadAndAssign(objects, nil))
+	err = spec.LoadAndAssign(objects, nil)
+	if !KernelAllowsTCPIterEnrollment() {
+		require.True(t, isSockmapUpdateRejection(err), "the probe says the kernel rejects the iterator, got: %v", err)
+		return
+	}
+	require.NoError(t, err)
 	require.NoError(t, objects.Close())
 }
 
@@ -263,13 +268,8 @@ func TestClientSocketsIterator(t *testing.T) {
 	require.Equal(t, 0, os.Geteuid(), "privileged eBPF test must run as root")
 	require.NoError(t, rlimit.RemoveMemlock())
 
-	spec, err := LoadBpfIter()
-	require.NoError(t, err)
-	for _, m := range spec.Maps {
-		m.Pinning = ebpf.PinNone
-	}
-	objects := &BpfIterObjects{}
-	require.NoError(t, spec.LoadAndAssign(objects, nil))
+	objects := &BpfClientsIterObjects{}
+	require.NoError(t, LoadBpfClientsIterObjects(objects, nil))
 	t.Cleanup(func() { objects.Close() })
 
 	clients, err := link.AttachIter(link.IterOptions{Program: objects.ObiSkIterTcpClients})

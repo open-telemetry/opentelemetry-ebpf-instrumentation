@@ -19,8 +19,11 @@ import (
 	"go.opentelemetry.io/obi/pkg/obi"
 )
 
-// tpinjector has two BPF specs: the main tpinjector (spec 0) and the sock iterator (spec 1).
-const expectedSpecCount = 2
+// the main tpinjector (spec 0), the clients iterator (spec 1) and, where the kernel accepts it, the sock iterator (spec 2)
+const (
+	clientsIterSpecIdx = 1
+	sockIterSpecIdx    = 2
+)
 
 func TestTracer_Constants(t *testing.T) {
 	headers := uint32(BpfInjectFlagK_injectHttpHeaders)
@@ -103,6 +106,10 @@ func TestTracer_Constants(t *testing.T) {
 
 			bundles, err := tracer.LoadSpecs()
 			require.NoError(t, err)
+			expectedSpecCount := sockIterSpecIdx
+			if KernelAllowsTCPIterEnrollment() {
+				expectedSpecCount++
+			}
 			require.Len(t, bundles, expectedSpecCount, "tpinjector bundle count must match")
 
 			// Spec 0 (tpinjector) carries the main constants.
@@ -126,11 +133,13 @@ func TestTracer_Constants(t *testing.T) {
 			assert.True(t, ok, "enroll_instrumented_only should be present")
 			assert.Equal(t, tracer.enrollInstrumentedOnly, enrollInstrumentedOnly)
 
-			// Spec 1 (sock_iter) carries only the debug flag.
-			iterC := bundles[1].Constants
-			_, ok = iterC["g_bpf_debug"]
-			assert.True(t, ok, "iter g_bpf_debug should be present")
-			assert.Len(t, iterC, 1, "iter spec should have only g_bpf_debug")
+			assert.Empty(t, bundles[clientsIterSpecIdx].Constants)
+
+			for _, iter := range bundles[sockIterSpecIdx:] {
+				_, ok = iter.Constants["g_bpf_debug"]
+				assert.True(t, ok, "iter g_bpf_debug should be present")
+				assert.Len(t, iter.Constants, 1, "iter spec should have only g_bpf_debug")
+			}
 		})
 	}
 }
