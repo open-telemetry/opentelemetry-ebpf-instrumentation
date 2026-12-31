@@ -149,6 +149,7 @@ static void reset_maps(void) {
     num_test_maps = 0;
     register_map(
         &ongoing_http2_connections, sizeof(pid_connection_info_t), sizeof(http2_conn_info_data_t));
+    register_map(&http2_close_tokens, sizeof(u64), sizeof(u32));
     register_map(&http2_server_claims, sizeof(u64), sizeof(http2_server_claims_t));
     register_map(&http2_server_claims_init_storage, sizeof(u32), sizeof(http2_server_claims_t));
     mock_update(&http2_server_claims_init_storage, &(u32){0}, &(http2_server_claims_t){0}, BPF_ANY);
@@ -655,9 +656,9 @@ static void test_unclaimed_single_request_release_never_underflows(void) {
     tp_info_pid_t *st = mock_lookup(&server_traces, &t_key);
     assert(st && st->valid == 1 && st->in_flight == 1);
 
-    release_server_thread_trace_slot(st, &r1.tp, false, false);
+    release_server_thread_trace_slot(st, &r1.tp, false, false, false);
     assert(st->valid == 1 && st->response_sent == 1 && st->in_flight == 1);
-    release_server_thread_trace_slot(st, &r1.tp, true, false);
+    release_server_thread_trace_slot(st, &r1.tp, true, false, false);
     assert(st->valid == 1 && st->response_sent == 1 && st->in_flight == 1);
 
     http_info_t h1 = make_http_info(&r1);
@@ -833,6 +834,41 @@ static void test_http2_close_releases_open_streams(void) {
     assert_thread_recovers(1040);
 }
 
+static pid_connection_info_t closing_conn;
+
+static long close_during_release(void *map, const void *key) {
+    if (map == &server_trace_spans) {
+        bpf_map_delete_elem_hook = mock_delete;
+        close_http2_connection(&closing_conn);
+        trace_key_t t_key = {0};
+        tp_info_pid_t *st = mock_lookup(&server_traces, &t_key);
+        assert(st && st->in_flight == 2);
+    }
+    return mock_delete(map, key);
+}
+
+// Close after the responder has observed an open connection. One stream
+// belongs to the responder, the other must be drained by the deferred close.
+static void test_http2_close_during_release(bool response) {
+    reset_maps();
+    const pid_info_t pid = {0};
+    trace_key_t t_key = {0};
+    closing_conn = (pid_connection_info_t){.pid = 7};
+    tp_info_pid_t a = make_tp(0x11, k_event_type_http_request, 1000);
+    tp_info_pid_t b = make_tp(0x22, k_event_type_http_request, 1010);
+    open_http2_connection(&closing_conn, 17);
+    claim_http2_stream(17, &a);
+    claim_http2_stream(17, &b);
+    bpf_map_delete_elem_hook = close_during_release;
+    release_http2_server_thread_trace(17, &pid, &a.tp, response);
+    assert(!mock_lookup(&ongoing_http2_connections, &closing_conn));
+    tp_info_pid_t *st = mock_lookup(&server_traces, &t_key);
+    assert(st && st->in_flight == 0);
+    release_http2_server_thread_trace(17, &pid, &b.tp, false);
+    assert(st->in_flight == 0);
+    assert_thread_recovers(1020);
+}
+
 static void test_http2_close_retires_lone_stream(void) {
     reset_maps();
     trace_key_t t_key = {0};
@@ -896,7 +932,32 @@ static void test_release_from_other_thread_keeps_owner_context(bool tcp) {
     assert(obi_ctx__get(owner));
 }
 
+static void test_late_traceparent_preserves_client_context(void) {
+    reset_maps();
+    const u64 owner = bpf_current_pid_tgid_value;
+    tp_info_pid_t request = make_tp(0x11, k_event_type_http_request, 1000);
+    tp_info_pid_t client = make_tp(0x22, k_event_type_http_client, 1010);
+    claim_server_request(&request);
+    const obi_ctx_info_t before = *obi_ctx__get(owner);
+    request.tp.trace_id[0] = 0x33;
+
+    // A publishes a client span after B has captured the original request.
+    bpf_current_pid_tgid_value++;
+    obi_ctx__set(owner, &client.tp);
+    correct_http1_context(&before, &request.tp);
+    assert(obi_ctx_matches_owner(obi_ctx__get(owner), &client.tp));
+    assert(!obi_ctx__get(bpf_current_pid_tgid_value));
+
+    bpf_current_pid_tgid_value = owner;
+    correct_http1_context(&before, &request.tp);
+    assert(obi_ctx_matches_owner(obi_ctx__get(owner), &client.tp));
+    mock_update(&traces_ctx_v1, &owner, &before, BPF_ANY);
+    correct_http1_context(&before, &request.tp);
+    assert(obi_ctx_matches_owner(obi_ctx__get(owner), &request.tp));
+}
+
 int main(void) {
+    test_late_traceparent_preserves_client_context();
     test_sticky_conflict_and_out_of_order_drain();
     test_rolling_window_drain_and_recovery();
     test_in_flight_saturation_and_duplicate_release();
@@ -910,6 +971,8 @@ int main(void) {
     test_overlapping_requests_of_one_trace_keep_a_parent(true);
     test_other_trace_conflicts_with_shared_trace();
     test_http2_close_releases_open_streams();
+    test_http2_close_during_release(true);
+    test_http2_close_during_release(false);
     test_http2_close_retires_lone_stream();
     test_http2_close_ignores_replaced_entry();
     test_release_from_other_thread_keeps_owner_context(false);

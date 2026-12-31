@@ -51,6 +51,17 @@ static __always_inline tp_info_pid_t *http_server_thread_trace(http_info_t *info
     return existing;
 }
 
+// A continuation can correct the request and server trace from another
+// thread, but only the current thread can safely replace its log context.
+static __always_inline void correct_http1_context(const obi_ctx_info_t *before,
+                                                  const tp_info_t *corrected) {
+    const u64 id = bpf_get_current_pid_tgid();
+    const obi_ctx_info_t *current = obi_ctx__get(id);
+    if (current && bpf_memcmp(current, before, sizeof(*before)) == 0) {
+        obi_ctx__set(id, corrected);
+    }
+}
+
 // The last request of the entry is done: keep it as a responded parent or retire it.
 static __always_inline void finish_server_thread_trace(tp_info_pid_t *existing,
                                                        bool keep_responded) {
@@ -64,7 +75,8 @@ static __always_inline void finish_server_thread_trace(tp_info_pid_t *existing,
 static __always_inline void release_server_thread_trace_slot(tp_info_pid_t *existing,
                                                              const tp_info_t *owner_tp,
                                                              bool keep_responded,
-                                                             bool claimed_span) {
+                                                             bool claimed_span,
+                                                             bool http1) {
     if (!existing) {
         return;
     }
@@ -74,7 +86,15 @@ static __always_inline void release_server_thread_trace_slot(tp_info_pid_t *exis
     if (existing->valid && trace_info_matches_owner(existing, owner_tp)) {
         // Only the current thread: another thread may be publishing a newer context.
         if (existing->owner_pid_tgid == bpf_get_current_pid_tgid()) {
-            obi_ctx__del_if_owner(existing->owner_pid_tgid, owner_tp);
+            // A remote late traceparent changes the trace ID, but the
+            // server span ID used for the release token stays the same.
+            const obi_ctx_info_t *ctx = obi_ctx__get(existing->owner_pid_tgid);
+            if (g_traces_ctx_v1_enabled && ctx &&
+                bpf_memcmp(ctx->span_id, owner_tp->span_id, SPAN_ID_SIZE_BYTES) == 0 &&
+                ((http1 && claimed_span) ||
+                 bpf_memcmp(ctx->trace_id, owner_tp->trace_id, TRACE_ID_SIZE_BYTES) == 0)) {
+                obi_ctx__del(existing->owner_pid_tgid);
+            }
         }
         if (cur == 0) {
             finish_server_thread_trace(existing, keep_responded);
@@ -120,7 +140,7 @@ static __always_inline void release_server_thread_trace_by_key(const trace_key_t
     server_trace_span_key_init(&span_key, t_key->p_key.pid, t_key->p_key.ns, owner_tp);
     const bool claimed = bpf_map_delete_elem(&server_trace_spans, &span_key) == 0;
     tp_info_pid_t *existing = bpf_map_lookup_elem(&server_traces, t_key);
-    release_server_thread_trace_slot(existing, owner_tp, keep_responded, claimed);
+    release_server_thread_trace_slot(existing, owner_tp, keep_responded, claimed, true);
 }
 
 static __always_inline http2_server_claims_t *http2_server_claims_for(u64 conn_id) {
@@ -187,17 +207,9 @@ track_http2_server_claim(u64 conn_id, const pid_info_t *pid, const tp_info_t *ow
     (void)__sync_fetch_and_add(&slot->count, 1);
 }
 
-// Returns false when closing the connection already released the claim.
-static __always_inline bool
-untrack_http2_server_claim(u64 conn_id, const trace_key_t *t_key, const tp_info_t *owner_tp) {
-    http2_server_claims_t *claims = bpf_map_lookup_elem(&http2_server_claims, &conn_id);
-    if (!claims) {
-        return true;
-    }
-    if (claims->closed) {
-        return false;
-    }
-
+static __always_inline void untrack_http2_server_claim(http2_server_claims_t *claims,
+                                                       const trace_key_t *t_key,
+                                                       const tp_info_t *owner_tp) {
     for (u8 i = 0; i < k_http2_claim_threads; i++) {
         http2_thread_claims_t *thread = &claims->threads[i];
         if (thread->count && owner_tp->ts >= thread->first_ts &&
@@ -206,24 +218,13 @@ untrack_http2_server_claim(u64 conn_id, const trace_key_t *t_key, const tp_info_
             break;
         }
     }
-    return true;
 }
 
-// Streams still open when the connection closes never see a response or a reset.
-static __always_inline void close_http2_connection(const pid_connection_info_t *pid_conn) {
-    const http2_conn_info_data_t *conn = bpf_map_lookup_elem(&ongoing_http2_connections, pid_conn);
-    if (!conn) {
+static __always_inline void drain_http2_server_claims(u64 conn_id, http2_server_claims_t *claims) {
+    if (*(volatile u32 *)&claims->releasing ||
+        bpf_map_delete_elem(&http2_close_tokens, &conn_id) != 0) {
         return;
     }
-    const u64 conn_id = conn->id;
-    bpf_map_delete_elem(&ongoing_http2_connections, pid_conn);
-
-    http2_server_claims_t *claims = bpf_map_lookup_elem(&http2_server_claims, &conn_id);
-    if (!claims || claims->closed) {
-        return;
-    }
-    claims->closed = 1;
-
     for (u8 i = 0; i < k_http2_claim_threads; i++) {
         http2_thread_claims_t *thread = &claims->threads[i];
         u32 count = *(volatile u32 *)&thread->count;
@@ -250,6 +251,31 @@ static __always_inline void close_http2_connection(const pid_connection_info_t *
     }
 }
 
+// Streams still open when the connection closes never see a response or a reset.
+static __always_inline void close_http2_connection(const pid_connection_info_t *pid_conn) {
+    const http2_conn_info_data_t *conn = bpf_map_lookup_elem(&ongoing_http2_connections, pid_conn);
+    if (!conn) {
+        return;
+    }
+    const u64 conn_id = conn->id;
+    if (bpf_map_delete_elem(&ongoing_http2_connections, pid_conn) != 0) {
+        return;
+    }
+
+    http2_server_claims_t *claims = bpf_map_lookup_elem(&http2_server_claims, &conn_id);
+    if (!claims || claims->closed) {
+        return;
+    }
+    const u32 token = 1;
+    if (bpf_map_update_elem(&http2_close_tokens, &conn_id, &token, BPF_NOEXIST) != 0) {
+        return;
+    }
+    // Pair with the responder's increment before checking closed. Use only
+    // non-fetching XADD so kernels without BPF atomic fetch can load this.
+    (void)__sync_fetch_and_add(&claims->closed, 1);
+    drain_http2_server_claims(conn_id, claims);
+}
+
 static __always_inline void release_http2_server_thread_trace(u64 conn_id,
                                                               const pid_info_t *pid,
                                                               const tp_info_t *owner_tp,
@@ -259,12 +285,24 @@ static __always_inline void release_http2_server_thread_trace(u64 conn_id,
     const trace_key_t *saved_key = bpf_map_lookup_elem(&server_trace_spans, &span_key);
     if (saved_key) {
         const trace_key_t owner_key = *saved_key;
-        if (bpf_map_delete_elem(&server_trace_spans, &span_key) != 0 ||
-            !untrack_http2_server_claim(conn_id, &owner_key, owner_tp)) {
-            return;
+        http2_server_claims_t *claims = bpf_map_lookup_elem(&http2_server_claims, &conn_id);
+        if (claims) {
+            (void)__sync_fetch_and_add(&claims->releasing, 1);
         }
-        tp_info_pid_t *existing = bpf_map_lookup_elem(&server_traces, &owner_key);
-        release_server_thread_trace_slot(existing, owner_tp, keep_responded, true);
+        const bool open = !claims || !*(volatile u32 *)&claims->closed;
+        if (bpf_map_delete_elem(&server_trace_spans, &span_key) == 0 && open) {
+            if (claims) {
+                untrack_http2_server_claim(claims, &owner_key, owner_tp);
+            }
+            tp_info_pid_t *existing = bpf_map_lookup_elem(&server_traces, &owner_key);
+            release_server_thread_trace_slot(existing, owner_tp, keep_responded, true, false);
+        }
+        if (claims) {
+            (void)__sync_fetch_and_add(&claims->releasing, (u32)-1);
+            if (*(volatile u32 *)&claims->closed) {
+                drain_http2_server_claims(conn_id, claims);
+            }
+        }
         return;
     }
 
@@ -273,7 +311,7 @@ static __always_inline void release_http2_server_thread_trace(u64 conn_id,
     java_vt_translate_tid(&cur_key.p_key);
     cur_key.extra_id = extra_runtime_id();
     tp_info_pid_t *existing = bpf_map_lookup_elem(&server_traces, &cur_key);
-    release_server_thread_trace_slot(existing, owner_tp, keep_responded, false);
+    release_server_thread_trace_slot(existing, owner_tp, keep_responded, false, false);
 }
 
 static __always_inline void release_http_server_thread_trace(http_info_t *info,

@@ -22,7 +22,7 @@ typedef struct http2_thread_claims {
 typedef struct http2_server_claims {
     http2_thread_claims_t threads[k_http2_claim_threads];
     u32 closed;
-    u8 _pad[4];
+    u32 releasing;
 } http2_server_claims_t;
 
 // Unfinished server streams per connection id, so that closing the connection
@@ -34,3 +34,13 @@ struct {
     __uint(max_entries, MAX_CONCURRENT_REQUESTS);
     __uint(pinning, OBI_PIN_INTERNAL);
 } http2_server_claims SEC(".maps");
+
+// Close and the last concurrent responder can both see releasing == 0.
+// Only the one that deletes this short-lived token drains the connection.
+struct {
+    __uint(type, BPF_MAP_TYPE_LRU_HASH);
+    __type(key, u64);
+    __type(value, u32);
+    __uint(max_entries, MAX_CONCURRENT_REQUESTS);
+    __uint(pinning, OBI_PIN_INTERNAL);
+} http2_close_tokens SEC(".maps");

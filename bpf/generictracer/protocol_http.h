@@ -763,30 +763,16 @@ static __always_inline void inherit_http1_server_traceparent(const call_protocol
 // discovery of a traceparent in the header buffers of an incoming request.
 static __always_inline void
 update_http1_request_context(call_protocol_args_t *args, http_info_t *info, unsigned char *header) {
-    const u64 id = bpf_get_current_pid_tgid();
-    const obi_ctx_info_t *context = obi_ctx__get(id);
-    const bool owns_context =
-        context && same_http1_span(context->trace_id, context->span_id, &info->tp);
     trace_key_t owner_key = {};
     tp_info_pid_t *owner = http_server_thread_trace(info, &owner_key);
-    const u64 owner_ctx_id = owner && owner->valid ? owner->owner_pid_tgid : 0;
-    const bool update_owner_ctx = owner_ctx_id && owner_ctx_id != id &&
-                                  obi_ctx_matches_owner(obi_ctx__get(owner_ctx_id), &info->tp);
-    unsigned char previous_trace_id[TRACE_ID_SIZE_BYTES];
-    unsigned char previous_span_id[SPAN_ID_SIZE_BYTES];
-    __builtin_memcpy(previous_trace_id, info->tp.trace_id, sizeof(previous_trace_id));
-    __builtin_memcpy(previous_span_id, info->tp.span_id, sizeof(previous_span_id));
+    obi_ctx_info_t before;
+    __builtin_memcpy(before.trace_id, info->tp.trace_id, sizeof(before.trace_id));
+    __builtin_memcpy(before.span_id, info->tp.span_id, sizeof(before.span_id));
 
     inherit_http1_server_traceparent(args, info, header, owner);
 
-    if (owns_context) {
-        obi_ctx__set(id, &info->tp);
-    }
-    if (update_owner_ctx) {
-        obi_ctx__set(owner_ctx_id, &info->tp);
-    }
-
-    http_rekey_request_large_buffer(info, args->direction, previous_trace_id, previous_span_id);
+    correct_http1_context(&before, &info->tp);
+    http_rekey_request_large_buffer(info, args->direction, before.trace_id, before.span_id);
 }
 
 // A kprobe copies at most k_iovec_max_len bytes of a read or write into u_buf:

@@ -561,8 +561,8 @@ func TestHTTP1InterimResponseKeepsConflictActive(t *testing.T) {
 }
 
 // Split-packet Traceparent continuations arriving on another thread must update
-// both server_traces and traces_ctx_v1 for the owning thread and preserve the
-// continuation thread's trace and context on both legacy and bpf_loop paths.
+// the server trace while leaving both threads' log contexts alone on the
+// legacy and bpf_loop paths.
 func TestHTTP1LateTraceparentPreservesForeignThread(t *testing.T) {
 	for _, useLoop := range []bool{false, true} {
 		name := "legacy"
@@ -610,7 +610,7 @@ func TestHTTP1LateTraceparentPreservesForeignThread(t *testing.T) {
 			var ctxAAfterLate, ctxBAfterLate BpfObiCtxInfoT
 			require.NoError(t, objects.ThreadContexts.Lookup(ownerID, &ctxAAfterLate))
 			require.NoError(t, objects.ThreadContexts.Lookup(otherID, &ctxBAfterLate))
-			require.Equal(t, ar.Tp.TraceId, ctxAAfterLate.TraceId, "owning thread A traces_ctx_v1 must reflect late traceparent")
+			require.Equal(t, ctxABefore, ctxAAfterLate, "B must not rewrite A's log context")
 			require.Equal(t, br.Tp.TraceId, ctxBAfterLate.TraceId, "foreign thread B traces_ctx_v1 must retain B's trace")
 
 			javaHTTP1Data(connA, javaHTTP1SendOp, []byte("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"))

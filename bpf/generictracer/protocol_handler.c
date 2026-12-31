@@ -180,10 +180,10 @@ static __always_inline int handle_buf_with_args(void *ctx, bool use_bpf_loop) {
 
                         trace_key_t owner_key = {0};
                         tp_info_pid_t *owner = http_server_thread_trace(info, &owner_key);
-                        const u64 owner_ctx_id = owner ? owner->owner_pid_tgid : 0;
-                        const obi_ctx_info_t *owner_ctx =
-                            owner_ctx_id ? obi_ctx__get(owner_ctx_id) : NULL;
-                        const bool owner_holds_ctx = obi_ctx_matches_owner(owner_ctx, &info->tp);
+                        obi_ctx_info_t before;
+                        __builtin_memcpy(
+                            before.trace_id, info->tp.trace_id, sizeof(before.trace_id));
+                        __builtin_memcpy(before.span_id, info->tp.span_id, sizeof(before.span_id));
 
                         decode_hex(info->tp.trace_id, t_id, TRACE_ID_CHAR_LEN);
                         decode_hex((unsigned char *)&info->tp.flags, f_id, FLAGS_CHAR_LEN);
@@ -194,9 +194,7 @@ static __always_inline int handle_buf_with_args(void *ctx, bool use_bpf_loop) {
                             owner->tp = info->tp;
                             set_trace_info_for_connection(
                                 &args->pid_conn.conn, TRACE_TYPE_SERVER, owner);
-                            if (owner_holds_ctx) {
-                                obi_ctx__set(owner_ctx_id, &info->tp);
-                            }
+                            correct_http1_context(&before, &info->tp);
                         } else {
                             set_http1_connection_trace(args, info, TRACE_TYPE_SERVER);
                             bpf_dbg_printk("Didn't find existing trace, this might be a bug!");
