@@ -997,6 +997,47 @@ func TestNoLeakOnUpdateOrDeletion(t *testing.T) {
 	assert.Empty(t, store.containersByOwner)
 }
 
+func TestPodUpdateRefreshesResourceLabels(t *testing.T) {
+	originalInfoForPID := InfoForPID
+	t.Cleanup(func() { InfoForPID = originalInfoForPID })
+
+	InfoForPID = func(app.PID) (container.Info, error) {
+		return container.Info{ContainerID: "container-1", PIDNamespace: 1012}, nil
+	}
+
+	pod := func(role string) *informer.ObjectMeta {
+		return &informer.ObjectMeta{
+			Name:      "pod-1",
+			Namespace: "default",
+			Kind:      "Pod",
+			Ips:       []string{"10.0.0.1"},
+			Labels:    map[string]string{"role": role},
+			Pod: &informer.PodInfo{
+				Uid: "uid-1",
+				Containers: []*informer.ContainerInfo{
+					{Name: "app", Id: "container-1"},
+				},
+			},
+		}
+	}
+
+	store := NewStore(&fakeInformer{}, ResourceLabels{"rollout.role": {"role"}}, nil, imetrics.NoopReporter{})
+	require.NoError(t, store.On(&informer.Event{Type: informer.EventType_CREATED, Resource: pod("canary")}))
+	store.AddProcess(12)
+
+	meta, containerName := store.PodContainerByPIDNs(1012, 12)
+	require.NotNil(t, meta)
+	assert.Equal(t, "app", containerName)
+	assert.Equal(t, "canary", meta.OTELResourceMeta["rollout.role"])
+
+	require.NoError(t, store.On(&informer.Event{Type: informer.EventType_UPDATED, Resource: pod("stable")}))
+
+	meta, containerName = store.PodContainerByPIDNs(1012, 12)
+	require.NotNil(t, meta)
+	assert.Equal(t, "app", containerName)
+	assert.Equal(t, "stable", meta.OTELResourceMeta["rollout.role"])
+}
+
 func TestStore_MultiPID_SameContainerAndNamespace(t *testing.T) {
 	// Mock InfoForPID to return controlled container info
 	originalInfoForPID := InfoForPID
