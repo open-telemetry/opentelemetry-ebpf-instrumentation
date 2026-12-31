@@ -13,6 +13,11 @@ const (
 	armInstructionSize = 4
 )
 
+var (
+	armConditionLO = arm64asm.Cond{Value: 0b0011}
+	armConditionLS = arm64asm.Cond{Value: 0b1001}
+)
+
 func FindReturnOffsets(baseOffset uint64, data []byte) ([]uint64, error) {
 	var returnOffsets []uint64
 	index := 0
@@ -82,6 +87,58 @@ func FindPadStartOffset(baseOffset uint64, data []byte) (uint64, uint64, error) 
 		}
 	}
 	return 0, 0, nil
+}
+
+func findStackCheckBranch(baseOffset uint64, data []byte) uint64 {
+	for index := 0; index < len(data); index += armInstructionSize {
+		instruction, err := arm64asm.Decode(data[index:])
+		if err != nil {
+			return 0
+		}
+		if index > 0 && instruction.Op == arm64asm.B && instruction.Args[0] == armConditionLS {
+			return baseOffset + uint64(index)
+		}
+		if !isStackCheckInstruction(instruction) {
+			return 0
+		}
+	}
+
+	return 0
+}
+
+// isStackCheckInstruction accepts what stacksplit in cmd/internal/obj/arm64
+// emits before the branch. It only writes X16, X17 or X27, which hold no arguments.
+// The compare has to be one that go_function_restarts in
+// bpf/gotracer/go_entry_prog.h knows.
+func isStackCheckInstruction(instruction arm64asm.Inst) bool {
+	switch instruction.Op {
+	case arm64asm.CMP:
+		// the type of the second operand doesn't export its register
+		left, right := instruction.Args[0], instruction.Args[1]
+		return (left == arm64asm.RegSP(arm64asm.SP) || left == arm64asm.X17) &&
+			right.String() == arm64asm.X16.String()
+	case arm64asm.LDR:
+		memory, ok := instruction.Args[1].(arm64asm.MemImmediate)
+		return ok && memory.Mode == arm64asm.AddrOffset && memory.Base == arm64asm.RegSP(arm64asm.X28) &&
+			isStackCheckScratch(instruction.Args[0])
+	case arm64asm.MOV, arm64asm.MOVK, arm64asm.SUB, arm64asm.SUBS:
+		return isStackCheckScratch(instruction.Args[0])
+	case arm64asm.B:
+		return instruction.Args[0] == armConditionLO
+	default:
+		return false
+	}
+}
+
+func isStackCheckScratch(arg arm64asm.Arg) bool {
+	switch register := arg.(type) {
+	case arm64asm.Reg:
+		return register == arm64asm.X16 || register == arm64asm.X17 || register == arm64asm.X27
+	case arm64asm.RegSP:
+		return isStackCheckScratch(arm64asm.Reg(register))
+	default:
+		return false
+	}
 }
 
 func arm64RegisterNumber(register arm64asm.Reg) uint8 {

@@ -33,6 +33,7 @@
 #include <common/trace_helpers.h>
 
 #include <gotracer/go_common.h>
+#include <gotracer/go_entry_prog.h>
 #include <gotracer/go_net_common.h>
 #include <gotracer/go_large_buffer.h>
 
@@ -56,7 +57,7 @@
 #include <shared/obi_ctx.h>
 
 SEC("uprobe/netFdRead")
-int GUARDED_PROG(obi_uprobe_netFdRead, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_netFdRead, ctx) {
     void *goroutine_addr = GOROUTINE_PTR(ctx);
     bpf_dbg_printk(
         "=== uprobe/netFdRead goroutine_addr=%lx, fd=%llx ===", goroutine_addr, GO_PARAM1(ctx));
@@ -198,7 +199,7 @@ int GUARDED_PROG(obi_uprobe_netFdReadRet, struct pt_regs *, ctx) {
 }
 
 SEC("uprobe/netFdWrite")
-int GUARDED_PROG(obi_uprobe_netFdWrite, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_netFdWrite, ctx) {
     const u64 id = bpf_get_current_pid_tgid();
 
     void *goroutine_addr = GOROUTINE_PTR(ctx);
@@ -262,7 +263,7 @@ int GUARDED_PROG(obi_uprobe_netFdWrite, struct pt_regs *, ctx) {
 }
 
 SEC("uprobe/netFdClose")
-int GUARDED_PROG(obi_uprobe_netFdClose, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_netFdClose, ctx) {
     bpf_dbg_printk("=== uprobe/proc netFD close goroutine=%lx ===", GOROUTINE_PTR(ctx));
 
     void *fd_ptr = GO_PARAM1(ctx);

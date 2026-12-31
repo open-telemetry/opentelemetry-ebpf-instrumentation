@@ -23,6 +23,7 @@
 #include <common/pin_internal.h>
 #include <common/preempt_guard.h>
 
+#include <gotracer/go_entry_prog.h>
 #include <gotracer/go_offsets.h>
 
 enum { k_max_go_executable_identity_requests = 64 };
@@ -70,7 +71,7 @@ int GUARDED_PROG(obi_capture_go_executable_identity, struct pt_regs *, ctx) {
 #include "go_grpc.c"
 
 SEC("uprobe/h2FramerWriteContinuation")
-int GUARDED_PROG(obi_uprobe_h2FramerWriteContinuation, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_h2FramerWriteContinuation, ctx) {
     on_http2FramerWriteContinuation(ctx);
     on_grpcFramerWriteContinuation(ctx);
     return 0;

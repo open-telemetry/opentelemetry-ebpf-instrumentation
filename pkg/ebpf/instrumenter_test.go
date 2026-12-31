@@ -249,6 +249,25 @@ func TestGatherGoOffsetsAppliesResolvedOffsetsAndClearsSkip(t *testing.T) {
 	assert.Empty(t, reporter.errors, "no InstrumentationError should be emitted when the symbol resolves")
 }
 
+func TestApplyGoProbeOffsetUsesStackCheckBranch(t *testing.T) {
+	offs := goexec.FuncOffsets{
+		Start:            0x1234,
+		StackCheckBranch: 0x123c,
+		PadStart:         0x1248,
+		PadOffset:        0x10,
+		Returns:          []uint64{0x1250},
+	}
+
+	entry := ebpfcommon.ProbeDesc{}
+	require.True(t, applyGoProbeOffset(&entry, offs))
+	assert.Equal(t, uint64(0x123c), entry.StartOffset)
+	assert.Equal(t, []uint64{0x1250}, entry.ReturnOffsets)
+
+	padStart := ebpfcommon.ProbeDesc{UsePadStart: true}
+	require.True(t, applyGoProbeOffset(&padStart, offs))
+	assert.Equal(t, uint64(0x1248), padStart.StartOffset)
+}
+
 func TestGatherGoOffsetsExpandsEveryResolvedCopy(t *testing.T) {
 	const symbol = "example.com/library.Function"
 	original := &ebpfcommon.ProbeDesc{Skip: true}

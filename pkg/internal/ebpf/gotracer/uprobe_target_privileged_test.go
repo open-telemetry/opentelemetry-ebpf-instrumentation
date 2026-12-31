@@ -12,16 +12,19 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/features"
 	"github.com/cilium/ebpf/link"
 	"github.com/cilium/ebpf/rlimit"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app"
 	"go.opentelemetry.io/obi/pkg/appolly/app/request"
@@ -205,6 +208,79 @@ func TestNewExecutableAttachesToTheInspectedExecutable(t *testing.T) {
 		require.NoError(t, attach(other))
 		h.tracer.AllowPID(info.Pid(), info.Ns(), info)
 		assert.Equal(t, "1", process.send(t, "NO_TP", "TP_COUNT="))
+	})
+}
+
+// Go restarts a function that has to grow the stack, which hits its entry probe again.
+// A second run of execDC finds the entry of the first one and takes it as the parent.
+func TestEntryProbeRunsOncePerCall(t *testing.T) {
+	functions := []struct {
+		name     string
+		restarts bool
+	}{
+		{name: "main.smallFrame", restarts: true},
+		{name: "main.mediumFrame", restarts: true},
+		{name: "main.largeFrame", restarts: true},
+		{name: "main.noStackCheck"},
+	}
+
+	forEachUprobeBackend(t, func(t *testing.T, disableMulti bool) {
+		stats, err := ebpf.EnableStats(uint32(unix.BPF_STATS_RUN_TIME))
+		require.NoError(t, err)
+		defer stats.Close()
+
+		h := newUprobeTargetHarness(t, disableMulti)
+		program := h.goTracer.bpfObjects.ObiUprobeExecDC
+		queries := h.goTracer.bpfObjects.OngoingSqlQueries
+		process := startUprobeTargetProcess(t, buildGRPCClientTarget(t, "stackgrowth"))
+		info := goProcessFileInfo(t, process.pid())
+		executable, err := link.OpenExecutable(info.ProExeLinkPath())
+		require.NoError(t, err)
+
+		for _, function := range functions {
+			t.Run(function.name, func(t *testing.T) {
+				offsets, err := goexec.InspectOffsets(info, []string{function.name})
+				require.NoError(t, err)
+				require.Len(t, offsets.Funcs[function.name], 1)
+				probe, err := uprobe.Attach(executable, info.ProExeLinkPath(), program, uprobe.Options{
+					Addresses: []uint64{offsets.Funcs[function.name][0].EntryProbe()},
+				})
+				require.NoError(t, err)
+				defer probe.Close()
+				before, err := program.Stats()
+				require.NoError(t, err)
+
+				calls, err := strconv.Atoi(process.send(t, function.name, "CALLS="))
+				require.NoError(t, err)
+
+				after, err := program.Stats()
+				require.NoError(t, err)
+				hits := int(after.RunCount - before.RunCount)
+				if function.restarts {
+					assert.Greater(t, hits, calls, "no call grew the stack")
+				} else {
+					assert.Equal(t, calls, hits)
+				}
+
+				var key BpfGoAddrKeyT
+				var query BpfSqlFuncInvocationT
+				var recorded []BpfGoAddrKeyT
+				recordedTwice := 0
+				entries := queries.Iterate()
+				for entries.Next(&key, &query) {
+					recorded = append(recorded, key)
+					if query.Tp.ParentId != [8]uint8{} {
+						recordedTwice++
+					}
+				}
+				require.NoError(t, entries.Err())
+				assert.Len(t, recorded, calls)
+				assert.Zero(t, recordedTwice)
+				for _, key := range recorded {
+					require.NoError(t, queries.Delete(&key))
+				}
+			})
+		}
 	})
 }
 

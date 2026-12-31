@@ -35,6 +35,21 @@ type FuncOffsets struct {
 	CallTargets []uint64
 	PadStart    uint64
 	PadOffset   uint64
+	// StackCheckBranch is the branch of the stack check Go functions start
+	// with, or 0 when the function has none.
+	StackCheckBranch uint64
+}
+
+// EntryProbe returns where the entry probe goes. The kernel emulates the stack
+// check branch, but needs a second trap to run the compare the function starts
+// with, and on arm64 also the instruction after the branch. Arguments, stack
+// pointer and g are the same at the start and at the branch.
+func (o FuncOffsets) EntryProbe() uint64 {
+	if o.StackCheckBranch != 0 {
+		return o.StackCheckBranch
+	}
+
+	return o.Start
 }
 
 type FieldOffsets map[GoOffset]any

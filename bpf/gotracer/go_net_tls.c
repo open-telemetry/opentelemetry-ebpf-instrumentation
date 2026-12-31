@@ -22,6 +22,7 @@
 #include <gotracer/go_offsets.h>
 
 #include <gotracer/go_common.h>
+#include <gotracer/go_entry_prog.h>
 #include <gotracer/go_large_buffer.h>
 #include <gotracer/maps/go_persist_conn.h>
 #include <gotracer/maps/ongoing_ssl_ops.h>
@@ -42,7 +43,7 @@ static __always_inline void *unwrap_conn(void *conn) {
 }
 
 SEC("uprobe/cryptoTlsRead")
-int GUARDED_PROG(obi_uprobe_cryptoTlsRead, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_cryptoTlsRead, ctx) {
     void *goroutine_addr = GOROUTINE_PTR(ctx);
     go_addr_key_t g_key = {};
     go_addr_key_from_id(&g_key, goroutine_addr);
@@ -172,7 +173,7 @@ done:
 }
 
 SEC("uprobe/cryptoTlsWrite")
-int GUARDED_PROG(obi_uprobe_cryptoTlsWrite, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_cryptoTlsWrite, ctx) {
     void *goroutine_addr = GOROUTINE_PTR(ctx);
     go_addr_key_t g_key = {};
     go_addr_key_from_id(&g_key, goroutine_addr);

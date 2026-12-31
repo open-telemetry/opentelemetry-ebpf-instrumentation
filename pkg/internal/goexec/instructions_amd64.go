@@ -9,7 +9,11 @@ import (
 	"golang.org/x/arch/x86/x86asm"
 )
 
-const endbrSize = 4
+const (
+	endbrSize = 4
+	// stackGuardOffset is the offset of stackguard0 in runtime.g
+	stackGuardOffset = 0x10
+)
 
 func isENDBRXX(data []uint8) bool {
 	if len(data) < endbrSize {
@@ -110,6 +114,49 @@ func FindPadStartOffset(baseOffset uint64, data []byte) (uint64, uint64, error) 
 	}
 
 	return 0, 0, nil
+}
+
+func findStackCheckBranch(baseOffset uint64, data []byte) uint64 {
+	for index := 0; index < len(data); {
+		instruction, err := x86asm.Decode(data[index:], 64)
+		if err != nil {
+			return 0
+		}
+		if index > 0 && instruction.Op == x86asm.JBE {
+			return baseOffset + uint64(index)
+		}
+		if !isStackCheckInstruction(instruction) {
+			return 0
+		}
+		index += instruction.Len
+	}
+
+	return 0
+}
+
+// isStackCheckInstruction accepts what stacksplit in cmd/internal/obj/x86 emits
+// before the branch. It only writes R12, which holds no argument. The compare has
+// to be one that go_function_restarts in bpf/gotracer/go_entry_prog.h knows.
+func isStackCheckInstruction(instruction x86asm.Inst) bool {
+	destination, source := instruction.Args[0], instruction.Args[1]
+	scratch := destination == x86asm.R12
+	memory, _ := source.(x86asm.Mem)
+
+	switch instruction.Op {
+	case x86asm.CMP:
+		return (scratch || destination == x86asm.RSP) && memory.Base == x86asm.R14 && memory.Disp == stackGuardOffset
+	case x86asm.LEA:
+		return scratch && memory.Base == x86asm.RSP
+	case x86asm.MOV:
+		return scratch && source == x86asm.RSP
+	case x86asm.SUB:
+		_, immediate := source.(x86asm.Imm)
+		return scratch && immediate
+	case x86asm.JB:
+		return true
+	default:
+		return false
+	}
 }
 
 func sameX86Register(left, right x86asm.Reg) bool {

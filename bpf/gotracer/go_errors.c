@@ -12,6 +12,7 @@
 #include <common/preempt_guard.h>
 
 #include <gotracer/go_common.h>
+#include <gotracer/go_entry_prog.h>
 
 #include <gotracer/maps/errors.h>
 #include <gotracer/maps/nethttp.h>
@@ -245,7 +246,7 @@ int GUARDED_PROG(obi_uprobe_fmt_errorf_ret, struct pt_regs *, ctx) {
 
 // func runtime.gopanic(e any)
 SEC("uprobe/runtime_gopanic")
-int GUARDED_PROG(obi_uprobe_runtime_gopanic, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_runtime_gopanic, ctx) {
     const u32 pid = obi_pid(bpf_get_current_pid_tgid());
     const u8 flags = go_exception_pid_flags(pid);
     if (!(flags & k_go_exception_pid_panics)) {

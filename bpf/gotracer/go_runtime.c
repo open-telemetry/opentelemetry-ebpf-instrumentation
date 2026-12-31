@@ -23,6 +23,7 @@
 #include <common/trace_helpers.h>
 
 #include <gotracer/go_common.h>
+#include <gotracer/go_entry_prog.h>
 
 #include <gotracer/maps/grpc.h>
 #include <gotracer/maps/kafka.h>
@@ -619,7 +620,7 @@ go_runtime_metric_target_lookup(const pid_info_t *pid) {
 }
 
 SEC("uprobe/go_runtime_metrics")
-int GUARDED_PROG(obi_uprobe_go_runtime_metrics, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_go_runtime_metrics, ctx) {
     (void)ctx;
 
     pid_info_t key = {};
@@ -687,7 +688,7 @@ int GUARDED_PROG(obi_uprobe_go_runtime_metrics, struct pt_regs *, ctx) {
 }
 
 SEC("uprobe/go_runtime_gc_goal")
-int GUARDED_PROG(obi_uprobe_go_runtime_gc_goal, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_go_runtime_gc_goal, ctx) {
     pid_info_t key = {};
     task_pid(&key);
 
@@ -702,7 +703,7 @@ int GUARDED_PROG(obi_uprobe_go_runtime_gc_goal, struct pt_regs *, ctx) {
 }
 
 SEC("uprobe/runtime_newproc1")
-int GUARDED_PROG(obi_uprobe_runtime_newproc1, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_runtime_newproc1, ctx) {
     bpf_dbg_printk("=== uprobe/runtime_newproc1 ===");
     void *creator_goroutine_addr = GOROUTINE_PTR(ctx);
     bpf_dbg_printk("creator_goroutine_addr=%lx", creator_goroutine_addr);
@@ -1280,7 +1281,7 @@ enum offsets : u8 {
 };
 
 SEC("uprobe/runtime.goexit1")
-int GUARDED_PROG(obi_uprobe_runtime_goexit1, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_runtime_goexit1, ctx) {
     go_addr_key_t g_key = {};
     go_addr_key_from_id(&g_key, GOROUTINE_PTR(ctx));
     bpf_map_delete_elem(&ongoing_http_server_requests, &g_key);

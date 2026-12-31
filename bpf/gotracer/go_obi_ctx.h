@@ -71,9 +71,9 @@ struct {
 
 SCRATCH_MEM_TYPED(obi_ctx_stack_scratch, obi_ctx_stack_t)
 
-// How deep the probed call is in the goroutine stack. When Go grows the stack it
-// restarts the function, so the entry probe fires twice at the same depth. A nested
-// call of the same kind is always deeper
+// How deep the probed call is in the goroutine stack. An entry probe that runs twice for
+// one call, because go_function_restarts missed the restart, does so at the same depth.
+// A nested call of the same kind is always deeper
 static __always_inline u32 go_obi_ctx__stack_off(struct pt_regs *ctx) {
     u64 stack_hi = 0;
     bpf_probe_read_user(

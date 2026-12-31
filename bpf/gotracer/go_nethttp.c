@@ -34,6 +34,7 @@
 #include <common/trace_helpers.h>
 
 #include <gotracer/go_common.h>
+#include <gotracer/go_entry_prog.h>
 #include <gotracer/go_http1_headers.h>
 #include <gotracer/go_h2_continuation.h>
 #include <gotracer/go_h2_write.h>
@@ -75,7 +76,7 @@ SCRATCH_MEM_TYPED(round_trip_client_data, http_client_data_t)
 // func (mux *ServeMux) ServeHTTP(w ResponseWriter, r *Request)
 // or other functions sharing the same signature (e.g http.Handler.ServeHTTP)
 SEC("uprobe/ServeHTTP")
-int GUARDED_PROG(obi_uprobe_ServeHTTP, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_ServeHTTP, ctx) {
     bpf_dbg_printk("=== uprobe/ServeHTTP ===");
     void *goroutine_addr = GOROUTINE_PTR(ctx);
 
@@ -213,7 +214,7 @@ int GUARDED_PROG(obi_uprobe_findHandlerRet, struct pt_regs *, ctx) {
 }
 
 SEC("uprobe/muxSetMatch")
-int GUARDED_PROG(obi_uprobe_muxSetMatch, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_muxSetMatch, ctx) {
     bpf_dbg_printk("=== uprobe/muxSetMatch ===");
 
     void *goroutine_addr = GOROUTINE_PTR(ctx);
@@ -292,7 +293,7 @@ int GUARDED_PROG(obi_uprobe_ginGetValueRet, struct pt_regs *, ctx) {
 }
 
 SEC("uprobe/restfulRouteWrapRequestResponse")
-int GUARDED_PROG(obi_uprobe_restfulRouteWrapRequestResponse, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_restfulRouteWrapRequestResponse, ctx) {
     bpf_dbg_printk("=== uprobe/restfulRouteWrapRequestResponse ===");
 
     void *goroutine_addr = GOROUTINE_PTR(ctx);
@@ -369,7 +370,7 @@ harvest_echo_route(const go_addr_key_t *g_key, const u64 path_off, const u64 req
 }
 
 SEC("uprobe/echoV4Find")
-int GUARDED_PROG(obi_uprobe_echoV4Find, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_echoV4Find, ctx) {
     go_addr_key_t g_key = {};
     go_addr_key_from_id(&g_key, GOROUTINE_PTR(ctx));
 
@@ -391,7 +392,7 @@ int GUARDED_PROG(obi_uprobe_echoV4FindReturns, struct pt_regs *, ctx) {
 }
 
 SEC("uprobe/echoV5Route")
-int GUARDED_PROG(obi_uprobe_echoV5Route, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_echoV5Route, ctx) {
     go_addr_key_t g_key = {};
     go_addr_key_from_id(&g_key, GOROUTINE_PTR(ctx));
 
@@ -473,7 +474,7 @@ static __always_inline void read_server_conn_info(void *ctx, void *iface, connec
 }
 
 SEC("uprobe/readRequest")
-int GUARDED_PROG(obi_uprobe_readRequestStart, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_readRequestStart, ctx) {
     bpf_dbg_printk("=== uprobe/readRequest ===");
 
     void *goroutine_addr = GOROUTINE_PTR(ctx);
@@ -548,7 +549,7 @@ int GUARDED_PROG(obi_uprobe_readRequestReturns, struct pt_regs *, ctx) {
 
 // Handles finding the connection information for http2 servers in grpc
 SEC("uprobe/http2Server_processHeaders")
-int GUARDED_PROG(obi_uprobe_http2Server_processHeaders, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_http2Server_processHeaders, ctx) {
     void *goroutine_addr = GOROUTINE_PTR(ctx);
     void *frame = GO_PARAM2(ctx);
     bpf_dbg_printk("=== uprobe/http2Server_processHeaders goroutine_addr=%lx ===", goroutine_addr);
@@ -643,7 +644,7 @@ static __always_inline unsigned char *match_header(
 }
 
 SEC("uprobe/readMimeHeader")
-int GUARDED_PROG(obi_uprobe_readMimeHeader, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_readMimeHeader, ctx) {
     if (!g_bpf_loop_enabled) {
         return 0;
     }
@@ -743,7 +744,7 @@ int GUARDED_PROG(obi_uprobe_readMimeHeader_returns, struct pt_regs *, ctx) {
 // http1ReaderFill attaches to bufio.(*Reader).fill so we can scan each refil, which is
 // 4K at a time.
 SEC("uprobe/http1ReaderFill")
-int GUARDED_PROG(obi_uprobe_http1ReaderFill, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_http1ReaderFill, ctx) {
     if (!g_bpf_loop_enabled) {
         return 0;
     }
@@ -1042,7 +1043,7 @@ static __always_inline void roundTripStartHelper(struct pt_regs *ctx) {
 }
 
 SEC("uprobe/roundTrip")
-int GUARDED_PROG(obi_uprobe_roundTrip, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_roundTrip, ctx) {
     bpf_dbg_printk("=== uprobe/roundTrip ===");
     roundTripStartHelper(ctx);
     return 0;
@@ -1219,7 +1220,7 @@ struct {
 } ongoing_write_subsets SEC(".maps");
 
 SEC("uprobe/header_writeSubset")
-int GUARDED_PROG(obi_uprobe_writeSubset, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_writeSubset, ctx) {
     void *goroutine_addr = GOROUTINE_PTR(ctx);
 
     go_addr_key_t gw_key = {};
@@ -1470,7 +1471,7 @@ int GUARDED_PROG(obi_uprobe_writeSubset_returns_legacy, struct pt_regs *, ctx) {
 
 // HTTP 2.0 server support
 SEC("uprobe/http2ResponseWriterStateWriteHeader")
-int GUARDED_PROG(obi_uprobe_http2ResponseWriterStateWriteHeader, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_http2ResponseWriterStateWriteHeader, ctx) {
     bpf_dbg_printk("=== uprobe/http2ResponseWriterStateWriteHeader ===");
 
     void *goroutine_addr = GOROUTINE_PTR(ctx);
@@ -1550,7 +1551,7 @@ static __always_inline void http2_server_conn_run_handler(struct pt_regs *ctx,
 
 // x/net's server and the one vendored in net/http before Go 1.27
 SEC("uprobe/http2serverConn_runHandler")
-int GUARDED_PROG(obi_uprobe_http2serverConn_runHandler, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_http2serverConn_runHandler, ctx) {
     bpf_dbg_printk("=== uprobe/http2serverConn_runHandler ===");
 
     http2_server_conn_run_handler(ctx, _sc_conn_pos);
@@ -1559,7 +1560,7 @@ int GUARDED_PROG(obi_uprobe_http2serverConn_runHandler, struct pt_regs *, ctx) {
 
 // Go 1.27's net/http/internal/http2 server, whose connection field has its own offset
 SEC("uprobe/http2serverConn_runHandlerInternal")
-int GUARDED_PROG(obi_uprobe_http2serverConn_runHandler_internal, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_http2serverConn_runHandler_internal, ctx) {
     bpf_dbg_printk("=== uprobe/http2serverConn_runHandlerInternal ===");
 
     http2_server_conn_run_handler(ctx, _sc_conn_internal_pos);
@@ -1693,7 +1694,7 @@ static __always_inline void setup_http2_client_conn(void *ctx,
 }
 
 SEC("uprobe/http2ClientStreamEncodeAndWriteHeaders")
-int GUARDED_PROG(obi_uprobe_http2ClientStreamEncodeAndWriteHeaders, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_http2ClientStreamEncodeAndWriteHeaders, ctx) {
     if (!g_bpf_header_propagation) {
         return 0;
     }
@@ -1732,7 +1733,7 @@ int GUARDED_PROG(obi_uprobe_http2ClientStreamEncodeAndWriteHeaders_returns, stru
 }
 
 SEC("uprobe/http2ClientConnWriteHeader")
-int GUARDED_PROG(obi_uprobe_http2ClientConnWriteHeader, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_http2ClientConnWriteHeader, ctx) {
     if (!g_bpf_header_propagation || (u64)GO_PARAM3(ctx) != W3C_KEY_LENGTH) {
         return 0;
     }
@@ -1754,7 +1755,7 @@ int GUARDED_PROG(obi_uprobe_http2ClientConnWriteHeader, struct pt_regs *, ctx) {
 }
 
 SEC("uprobe/http2RoundTrip")
-int GUARDED_PROG(obi_uprobe_http2RoundTrip, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_http2RoundTrip, ctx) {
     bpf_dbg_printk("=== uprobe/http2RoundTrip ===");
     // we use the usual start helper, just like for normal http calls, but we later save
     // more context, like the streamID
@@ -1766,7 +1767,7 @@ int GUARDED_PROG(obi_uprobe_http2RoundTrip, struct pt_regs *, ctx) {
 // This runs on separate go routine called from the round tripper, but we need it
 // to establish the correct connection information and stream_id
 SEC("uprobe/http2WriteHeaders")
-int GUARDED_PROG(obi_uprobe_http2WriteHeaders, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_http2WriteHeaders, ctx) {
     void *goroutine_addr = GOROUTINE_PTR(ctx);
     void *cc_ptr = GO_PARAM1(ctx);
     const u64 stream_id = (u64)GO_PARAM2(ctx);
@@ -1783,7 +1784,7 @@ int GUARDED_PROG(obi_uprobe_http2WriteHeaders, struct pt_regs *, ctx) {
 // to establish the correct connection information and stream_id. The Go vendored
 // version has its own offsets.
 SEC("uprobe/http2WriteHeadersVendored")
-int GUARDED_PROG(obi_uprobe_http2WriteHeaders_vendored, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_http2WriteHeaders_vendored, ctx) {
     void *goroutine_addr = GOROUTINE_PTR(ctx);
     void *cc_ptr = GO_PARAM1(ctx);
     const u64 stream_id = (u64)GO_PARAM2(ctx);
@@ -1913,7 +1914,7 @@ cleanup:
 }
 
 SEC("uprobe/golang_http2FramerWriteHeaders")
-int GUARDED_PROG(obi_uprobe_golang_http2FramerWriteHeaders, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_golang_http2FramerWriteHeaders, ctx) {
     if (!g_bpf_header_propagation || g_go_h2_write_fail_step) {
         return 0;
     }
@@ -1932,7 +1933,7 @@ int GUARDED_PROG(obi_uprobe_golang_http2FramerWriteHeaders, struct pt_regs *, ct
 }
 
 SEC("uprobe/net_http2FramerWriteHeaders")
-int GUARDED_PROG(obi_uprobe_net_http2FramerWriteHeaders, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_net_http2FramerWriteHeaders, ctx) {
     if (!g_bpf_header_propagation || g_go_h2_write_fail_step) {
         return 0;
     }
@@ -1963,7 +1964,7 @@ static __always_inline int on_http2FramerWriteContinuation(struct pt_regs *ctx) 
 }
 
 SEC("uprobe/http2FramerWriteContinuation")
-int GUARDED_PROG(obi_uprobe_http2FramerWriteContinuation, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_http2FramerWriteContinuation, ctx) {
     return on_http2FramerWriteContinuation(ctx);
 }
 
@@ -2166,7 +2167,7 @@ static __always_inline u8 append_http2_traceparent_to_framer(
 }
 
 SEC("uprobe/http2FramerEndWrite")
-int GUARDED_PROG(obi_uprobe_http2FramerEndWrite, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_http2FramerEndWrite, ctx) {
     if (!g_bpf_header_propagation || !g_bpf_probe_write_user_enabled) {
         return 0;
     }
@@ -2320,7 +2321,7 @@ int GUARDED_PROG(obi_uprobe_http2FramerWriteHeaders_returns, struct pt_regs *, c
 }
 
 SEC("uprobe/connServe")
-int GUARDED_PROG(obi_uprobe_connServe, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_connServe, ctx) {
     void *goroutine_addr = GOROUTINE_PTR(ctx);
     bpf_dbg_printk("=== uprobe/connServe goroutine_addr=%lx ===", goroutine_addr);
 
@@ -2333,7 +2334,7 @@ int GUARDED_PROG(obi_uprobe_connServe, struct pt_regs *, ctx) {
 }
 
 SEC("uprobe/jsonrpcReadRequestHeader")
-int GUARDED_PROG(obi_uprobe_jsonrpcReadRequestHeader, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_jsonrpcReadRequestHeader, ctx) {
     void *goroutine_addr = GOROUTINE_PTR(ctx);
     bpf_dbg_printk("=== uprobe/jsonrpcReadRequestHeader ===");
     bpf_dbg_printk("goroutine_addr=%lx", goroutine_addr);
@@ -2442,7 +2443,7 @@ int GUARDED_PROG(obi_uprobe_connServeRet, struct pt_regs *, ctx) {
 // Its receiver is the persistConn, which the netFD write that follows on this same
 // goroutine cannot see.
 SEC("uprobe/persistConnWriterWrite")
-int GUARDED_PROG(obi_uprobe_persistConnWriterWrite, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_persistConnWriterWrite, ctx) {
     void *goroutine_addr = GOROUTINE_PTR(ctx);
     const u64 pc = (u64)GO_PARAM1(ctx);
 
@@ -2461,7 +2462,7 @@ int GUARDED_PROG(obi_uprobe_persistConnWriterWrite, struct pt_regs *, ctx) {
 }
 
 SEC("uprobe/persistConnRoundTrip")
-int GUARDED_PROG(obi_uprobe_persistConnRoundTrip, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_persistConnRoundTrip, ctx) {
     bpf_dbg_printk("=== uprobe/persistConnRoundTrip ===");
     void *goroutine_addr = GOROUTINE_PTR(ctx);
     off_table_t *ot = get_offsets_table(ctx);

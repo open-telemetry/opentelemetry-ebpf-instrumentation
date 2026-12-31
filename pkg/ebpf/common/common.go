@@ -160,7 +160,7 @@ type ProbeDesc struct {
 	// uprobe to ReturnOffsets
 	End *ebpf.Program
 
-	// Optional offset to the start of the symbol
+	// Optional offset of the instruction the Start program is attached to
 	StartOffset uint64
 
 	// Optional list of the offsets of every RET instruction in the symbol

@@ -6,6 +6,7 @@
 package goexec
 
 import (
+	"encoding/binary"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -133,4 +134,89 @@ func TestFindPadStartOffsetRejectsUnrelatedLoad_ARM64(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, offset)
 	require.Zero(t, stackOffset)
+}
+
+func TestFindStackCheckBranch_ARM64(t *testing.T) {
+	const base = uint64(0x1000)
+	// k_go_stack_compare_* in bpf/gotracer/go_entry_prog.h
+	bpfStackCompares := []uint32{0xeb3063ff, 0xeb10023f}
+
+	for _, test := range []struct {
+		name     string
+		data     []byte
+		expected uint64
+	}{
+		{
+			name: "small frame",
+			data: []byte{
+				0x90, 0x0b, 0x40, 0xf9, // MOVD 16(R28), R16
+				0xff, 0x63, 0x30, 0xeb, // CMP R16, RSP
+				0x29, 0x01, 0x00, 0x54, // BLS
+				0xfe, 0x0f, 0x1e, 0xf8, // MOVD.W R30, -32(RSP)
+			},
+			expected: base + 8,
+		},
+		{
+			name: "medium frame",
+			data: []byte{
+				0x90, 0x0b, 0x40, 0xf9, // MOVD 16(R28), R16
+				0xf1, 0x03, 0x07, 0xd1, // SUB $448, RSP, R17
+				0x3f, 0x02, 0x10, 0xeb, // CMP R16, R17
+				0x89, 0x05, 0x00, 0x54, // BLS
+			},
+			expected: base + 12,
+		},
+		{
+			name: "large frame",
+			data: []byte{
+				0x90, 0x0b, 0x40, 0xf9, // MOVD 16(R28), R16
+				0x1b, 0xf2, 0x83, 0xd2, // MOVD $8080, R27
+				0xf1, 0x63, 0x3b, 0xeb, // SUBS R27, RSP, R17
+				0x63, 0x05, 0x00, 0x54, // BCC
+				0x3f, 0x02, 0x10, 0xeb, // CMP R16, R17
+				0x29, 0x05, 0x00, 0x54, // BLS
+			},
+			expected: base + 20,
+		},
+		{
+			name: "no stack check",
+			data: []byte{
+				0xfe, 0x0f, 0x1e, 0xf8, // MOVD.W R30, -32(RSP)
+				0xff, 0x63, 0x30, 0xeb, // CMP R16, RSP
+				0x29, 0x01, 0x00, 0x54, // BLS
+			},
+		},
+		{
+			name: "argument register changes before the branch",
+			data: []byte{
+				0x80, 0x0b, 0x40, 0xf9, // MOVD 16(R28), R0
+				0xff, 0x63, 0x30, 0xeb, // CMP R16, RSP
+				0x29, 0x01, 0x00, 0x54, // BLS
+			},
+		},
+		{
+			name: "unrelated compare",
+			data: []byte{
+				0x1f, 0x00, 0x01, 0xeb, // CMP R1, R0
+				0x29, 0x01, 0x00, 0x54, // BLS
+			},
+		},
+		{
+			name: "branch first",
+			data: []byte{0x29, 0x01, 0x00, 0x54}, // BLS
+		},
+		{
+			name: "truncated",
+			data: []byte{0x90, 0x0b, 0x40, 0xf9}, // MOVD 16(R28), R16
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			branch := findStackCheckBranch(base, test.data)
+			require.Equal(t, test.expected, branch)
+			if branch != 0 {
+				compare := branch - base - armInstructionSize
+				require.Contains(t, bpfStackCompares, binary.LittleEndian.Uint32(test.data[compare:]))
+			}
+		})
+	}
 }

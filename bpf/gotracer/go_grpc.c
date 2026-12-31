@@ -30,6 +30,7 @@
 #include <maps/outgoing_trace_map.h>
 
 #include <gotracer/go_common.h>
+#include <gotracer/go_entry_prog.h>
 #include <gotracer/go_h2_continuation.h>
 #include <gotracer/go_h2_write.h>
 #include <gotracer/go_offsets.h>
@@ -185,7 +186,7 @@ static __always_inline void grpc_server_conn_info(void *ctx, void *tr, connectio
 }
 
 SEC("uprobe/server_handleStream")
-int GUARDED_PROG(obi_uprobe_server_handleStream, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_server_handleStream, ctx) {
     bpf_dbg_printk("=== uprobe/server_handleStream ===");
     void *goroutine_addr = GOROUTINE_PTR(ctx);
     bpf_dbg_printk("goroutine_addr=%lx", goroutine_addr);
@@ -272,7 +273,7 @@ int GUARDED_PROG(obi_uprobe_server_handleStream, struct pt_regs *, ctx) {
 
 // Handles finding the connection information for http2 servers in grpc
 SEC("uprobe/http2Server_operateHeaders")
-int GUARDED_PROG(obi_uprobe_http2Server_operateHeaders, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_http2Server_operateHeaders, ctx) {
     void *goroutine_addr = GOROUTINE_PTR(ctx);
     void *tr = GO_PARAM1(ctx);
     void *frame = GO_PARAM2(ctx);
@@ -324,7 +325,7 @@ int GUARDED_PROG(obi_uprobe_http2Server_operateHeaders, struct pt_regs *, ctx) {
 
 // Handles finding the connection information for grpc ServeHTTP
 SEC("uprobe/serverHandlerTransport_HandleStreams")
-int GUARDED_PROG(obi_uprobe_server_handler_transport_handle_streams, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_server_handler_transport_handle_streams, ctx) {
     void *tr = GO_PARAM1(ctx);
     void *goroutine_addr = GOROUTINE_PTR(ctx);
     bpf_dbg_printk("=== uprobe/serverHandlerTransport_HandleStreams ===");
@@ -454,7 +455,7 @@ done:
 }
 
 SEC("uprobe/transport_writeStatus")
-int GUARDED_PROG(obi_uprobe_transport_writeStatus, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_transport_writeStatus, ctx) {
     bpf_dbg_printk("=== uprobe/transport_writeStatus ===");
 
     void *goroutine_addr = GOROUTINE_PTR(ctx);
@@ -537,7 +538,7 @@ static __always_inline void clientConnStart(void *ctx,
 }
 
 SEC("uprobe/ClientConn_Invoke")
-int GUARDED_PROG(obi_uprobe_ClientConn_Invoke, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_ClientConn_Invoke, ctx) {
     bpf_dbg_printk("=== uprobe/ClientConn_Invoke ===");
 
     void *goroutine_addr = GOROUTINE_PTR(ctx);
@@ -562,7 +563,7 @@ int GUARDED_PROG(obi_uprobe_ClientConn_Invoke, struct pt_regs *, ctx) {
 
 // Same as ClientConn_Invoke, registers for the method are offset by one
 SEC("uprobe/ClientConn_NewStream")
-int GUARDED_PROG(obi_uprobe_ClientConn_NewStream, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_ClientConn_NewStream, ctx) {
     bpf_dbg_printk("=== uprobe/ClientConn_NewStream ===");
 
     void *goroutine_addr = GOROUTINE_PTR(ctx);
@@ -704,7 +705,7 @@ int GUARDED_PROG(obi_uprobe_ClientConn_NewStream_return, struct pt_regs *, ctx) 
 }
 
 SEC("uprobe/ClientConn_Close")
-int GUARDED_PROG(obi_uprobe_ClientConn_Close, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_ClientConn_Close, ctx) {
     bpf_dbg_printk("=== uprobe/ClientConn_Close ===");
 
     void *goroutine_addr = GOROUTINE_PTR(ctx);
@@ -826,7 +827,7 @@ static __always_inline bool go_error_is_eof(void *ctx, const void *err_itab, con
 
 // The first call ends the stream and later ones have no effect; io.EOF means status OK
 SEC("uprobe/clientStream_finish")
-int GUARDED_PROG(obi_uprobe_clientStream_finish, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_clientStream_finish, ctx) {
     go_addr_key_t cs_key = {};
     go_addr_key_from_id(&cs_key, GO_PARAM1(ctx));
 
@@ -855,7 +856,7 @@ int GUARDED_PROG(obi_uprobe_clientStream_finish, struct pt_regs *, ctx) {
 // The gRPC client stream is written on another goroutine in transport loopyWriter (controlbuf.go).
 // We extract the stream ID when it's just created and make a mapping of it to our goroutine that's executing ClientConn.Invoke.
 SEC("uprobe/transport_http2Client_NewStream")
-int GUARDED_PROG(obi_uprobe_transport_http2Client_NewStream, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_transport_http2Client_NewStream, ctx) {
     bpf_dbg_printk("=== uprobe/transport_http2Client_NewStream ===");
 
     void *goroutine_addr = GOROUTINE_PTR(ctx);
@@ -1039,7 +1040,7 @@ int GUARDED_PROG(obi_uprobe_transport_http2Client_NewStream_Returns, struct pt_r
 #define MAX_W_PTR_OFFSET 65535
 
 SEC("uprobe/grpcFramerWriteHeaders")
-int GUARDED_PROG(obi_uprobe_grpcFramerWriteHeaders, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_grpcFramerWriteHeaders, ctx) {
     if (!g_bpf_header_propagation) {
         return 0;
     }
@@ -1432,7 +1433,7 @@ static __always_inline void observe_grpc_client_headers(const pending_h2_invocat
 // Signature: (l *loopyWriter) originateStream(str *outStream, hdr *headerFrame)
 // PARAM1=l, PARAM2=str, PARAM3=hdr. outStream.id is uint32 at offset 0.
 SEC("uprobe/loopyWriter_originateStream")
-int GUARDED_PROG(obi_uprobe_grpc_loopyWriter_originateStream, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_grpc_loopyWriter_originateStream, ctx) {
     if (!g_bpf_header_propagation) {
         return 0;
     }
@@ -1473,7 +1474,7 @@ int GUARDED_PROG(obi_uprobe_grpc_loopyWriter_originateStream, struct pt_regs *, 
 }
 
 SEC("uprobe/loopyWriter_clientHeaderHandler")
-int GUARDED_PROG(obi_uprobe_grpc_loopyWriter_clientHeaderHandler, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_grpc_loopyWriter_clientHeaderHandler, ctx) {
     if (!g_bpf_header_propagation) {
         return 0;
     }

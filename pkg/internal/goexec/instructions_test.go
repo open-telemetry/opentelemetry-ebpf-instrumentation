@@ -197,3 +197,78 @@ func TestFindPadStartOffsetRejectsDifferentRegister(t *testing.T) {
 	require.Zero(t, offset)
 	require.Zero(t, stackOffset)
 }
+
+func TestFindStackCheckBranch(t *testing.T) {
+	const base = uint64(0x1000)
+	// k_go_stack_compare in bpf/gotracer/go_entry_prog.h
+	bpfStackCompare := []byte{0x3b, 0x66, 0x10}
+
+	for _, test := range []struct {
+		name     string
+		data     []byte
+		expected uint64
+	}{
+		{
+			name: "small frame",
+			data: []byte{
+				0x49, 0x3b, 0x66, 0x10, // CMPQ SP, 0x10(R14)
+				0x76, 0x16, // JBE
+				0x55, // PUSHQ BP
+			},
+			expected: base + 4,
+		},
+		{
+			name: "medium frame",
+			data: []byte{
+				0x4c, 0x8d, 0xa4, 0x24, 0x50, 0xfe, 0xff, 0xff, // LEAQ -0x1b0(SP), R12
+				0x4d, 0x3b, 0x66, 0x10, // CMPQ R12, 0x10(R14)
+				0x0f, 0x86, 0xb4, 0x00, 0x00, 0x00, // JBE
+			},
+			expected: base + 12,
+		},
+		{
+			name: "large frame",
+			data: []byte{
+				0x49, 0x89, 0xe4, // MOVQ SP, R12
+				0x49, 0x81, 0xec, 0x88, 0x1f, 0x00, 0x00, // SUBQ $0x1f88, R12
+				0x0f, 0x82, 0x8e, 0x00, 0x00, 0x00, // JB
+				0x4d, 0x3b, 0x66, 0x10, // CMPQ R12, 0x10(R14)
+				0x0f, 0x86, 0x84, 0x00, 0x00, 0x00, // JBE
+			},
+			expected: base + 20,
+		},
+		{
+			name: "no stack check",
+			data: []byte{
+				0x55,             // PUSHQ BP
+				0x48, 0x89, 0xe5, // MOVQ SP, BP
+				0x76, 0x16, // JBE
+			},
+		},
+		{
+			name: "argument register changes before the branch",
+			data: []byte{
+				0x48, 0x89, 0xe0, // MOVQ SP, AX
+				0x49, 0x3b, 0x66, 0x10, // CMPQ SP, 0x10(R14)
+				0x76, 0x16, // JBE
+			},
+		},
+		{
+			name: "branch first",
+			data: []byte{0x76, 0x16}, // JBE
+		},
+		{
+			name: "truncated",
+			data: []byte{0x49, 0x3b, 0x66, 0x10}, // CMPQ SP, 0x10(R14)
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			branch := findStackCheckBranch(base, test.data)
+			require.Equal(t, test.expected, branch)
+			if branch != 0 {
+				compare := branch - base - uint64(len(bpfStackCompare))
+				require.Equal(t, bpfStackCompare, test.data[compare:branch-base])
+			}
+		})
+	}
+}

@@ -32,6 +32,7 @@
 #include <common/scratch_mem.h>
 
 #include <gotracer/go_common.h>
+#include <gotracer/go_entry_prog.h>
 
 #include <gotracer/types/otel_types.h>
 #include <pid/maps/map_sizing.h>
@@ -430,12 +431,12 @@ static __always_inline int tracer_start(struct pt_regs *ctx, u8 check_delegate) 
 }
 
 SEC("uprobe/tracer_Start")
-int GUARDED_PROG(obi_uprobe_tracer_Start, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_tracer_Start, ctx) {
     return tracer_start(ctx, 0);
 }
 
 SEC("uprobe/tracer_Start_global")
-int GUARDED_PROG(obi_uprobe_tracer_Start_global, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_tracer_Start_global, ctx) {
     return tracer_start(ctx, 1);
 }
 
@@ -479,12 +480,12 @@ static __always_inline int activate_go_sdk(void *ctx, u8 sdk, bool *auto_span_pt
 }
 
 SEC("uprobe/tracer_new_span")
-int GUARDED_PROG(obi_uprobe_tracer_NewSpan, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_tracer_NewSpan, ctx) {
     return activate_go_sdk(ctx, k_external_sdk, GO_PARAM4(ctx));
 }
 
 SEC("uprobe/embedded_tracer_provider")
-int GUARDED_PROG(obi_uprobe_embedded_tracer_provider, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_embedded_tracer_provider, ctx) {
     // noopSpan's value receiver contains the two-word embedded.Span interface.
     return activate_go_sdk(ctx, k_embedded_sdk, GO_PARAM3(ctx));
 }
@@ -670,17 +671,17 @@ static __always_inline int auto_sdk_tracer_start(struct pt_regs *ctx, u8 sdk) {
 }
 
 SEC("uprobe/auto_sdk_tracer_start")
-int GUARDED_PROG(obi_uprobe_auto_sdk_tracer_Start, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_auto_sdk_tracer_Start, ctx) {
     return auto_sdk_tracer_start(ctx, k_external_sdk);
 }
 
 SEC("uprobe/embedded_sdk_tracer_start")
-int GUARDED_PROG(obi_uprobe_embedded_sdk_tracer_start, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_embedded_sdk_tracer_start, ctx) {
     return auto_sdk_tracer_start(ctx, k_embedded_sdk);
 }
 
 SEC("uprobe/auto_sdk_context_with_value")
-int GUARDED_PROG(obi_uprobe_auto_sdk_context_WithValue, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_auto_sdk_context_WithValue, ctx) {
     if (!g_bpf_probe_write_user_enabled) {
         return 0;
     }
@@ -712,7 +713,7 @@ int GUARDED_PROG(obi_uprobe_auto_sdk_context_WithValue, struct pt_regs *, ctx) {
 }
 
 SEC("uprobe/nonRecordingSpan_End")
-int GUARDED_PROG(obi_uprobe_nonRecordingSpan_End, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_nonRecordingSpan_End, ctx) {
     void *span_ptr = (void *)GO_PARAM1(ctx);
     bpf_dbg_printk("=== uprobe/nonRecordingSpan_End ===");
     bpf_dbg_printk("goroutine_addr=%lx, span_ptr=%lx", (void *)GOROUTINE_PTR(ctx), span_ptr);
@@ -749,7 +750,7 @@ int GUARDED_PROG(obi_uprobe_nonRecordingSpan_End, struct pt_regs *, ctx) {
 }
 
 SEC("uprobe/auto_sdk_span_ended")
-int GUARDED_PROG(obi_uprobe_auto_sdk_span_Ended, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_auto_sdk_span_Ended, ctx) {
     void *span_ptr = GO_PARAM1(ctx);
 
     go_addr_key_t s_key = {};
@@ -805,7 +806,7 @@ int GUARDED_PROG(obi_uprobe_auto_sdk_span_Ended, struct pt_regs *, ctx) {
 }
 
 SEC("uprobe/span_SetStatus")
-int GUARDED_PROG(obi_uprobe_SetStatus, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_SetStatus, ctx) {
     void *span_ptr = (void *)GO_PARAM1(ctx);
     bpf_dbg_printk("=== uprobe/span_SetStatus ===");
     bpf_dbg_printk("goroutine_addr=%lx, span_ptr=%lx", (void *)GOROUTINE_PTR(ctx), span_ptr);
@@ -836,7 +837,7 @@ int GUARDED_PROG(obi_uprobe_SetStatus, struct pt_regs *, ctx) {
 }
 
 SEC("uprobe/span_SetAttributes")
-int GUARDED_PROG(obi_uprobe_SetAttributes, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_SetAttributes, ctx) {
     void *span_ptr = (void *)GO_PARAM1(ctx);
     bpf_dbg_printk("=== uprobe/span_SetAttributes ===");
     bpf_dbg_printk("goroutine_addr=%lx, span_ptr=%lx", (void *)GOROUTINE_PTR(ctx), span_ptr);
@@ -857,7 +858,7 @@ int GUARDED_PROG(obi_uprobe_SetAttributes, struct pt_regs *, ctx) {
 }
 
 SEC("uprobe/span_SetName")
-int GUARDED_PROG(obi_uprobe_SetName, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_SetName, ctx) {
     void *span_ptr = (void *)GO_PARAM1(ctx);
     bpf_dbg_printk("=== uprobe/span_SetName ===");
     bpf_dbg_printk("goroutine_addr=%lx, span_ptr=%lx", (void *)GOROUTINE_PTR(ctx), span_ptr);
@@ -888,7 +889,7 @@ int GUARDED_PROG(obi_uprobe_SetName, struct pt_regs *, ctx) {
 }
 
 SEC("uprobe/span_RecordError")
-int GUARDED_PROG(obi_uprobe_RecordError, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_RecordError, ctx) {
     void *span_ptr = (void *)GO_PARAM1(ctx);
     bpf_dbg_printk("=== uprobe/span_RecordError ===");
     bpf_dbg_printk("goroutine_addr=%lx, span_ptr=%lx", (void *)GOROUTINE_PTR(ctx), span_ptr);

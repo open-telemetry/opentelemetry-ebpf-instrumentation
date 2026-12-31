@@ -23,6 +23,7 @@
 #include <common/sampling.h>
 
 #include <gotracer/go_common.h>
+#include <gotracer/go_entry_prog.h>
 
 #include <gotracer/maps/kafka.h>
 
@@ -36,7 +37,7 @@
 
 // Code for the produce messages path
 SEC("uprobe/writer_write_messages")
-int GUARDED_PROG(obi_uprobe_writer_write_messages, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_writer_write_messages, ctx) {
     void *goroutine_addr = (void *)GOROUTINE_PTR(ctx);
     void *w_ptr = (void *)GO_PARAM1(ctx);
     bpf_dbg_printk("=== uprobe/writer_write_messages ===");
@@ -78,7 +79,7 @@ int GUARDED_PROG(obi_uprobe_writer_write_messages_ret, struct pt_regs *, ctx) {
 }
 
 SEC("uprobe/writer_produce")
-int GUARDED_PROG(obi_uprobe_writer_produce, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_writer_produce, ctx) {
     void *goroutine_addr = (void *)GOROUTINE_PTR(ctx);
     bpf_dbg_printk("=== uprobe/writer_produce ===");
     bpf_dbg_printk("goroutine_addr=%llx", goroutine_addr);
@@ -127,7 +128,7 @@ int GUARDED_PROG(obi_uprobe_writer_produce, struct pt_regs *, ctx) {
 }
 
 SEC("uprobe/client_roundTrip")
-int GUARDED_PROG(obi_uprobe_client_roundTrip, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_client_roundTrip, ctx) {
     void *goroutine_addr = (void *)GOROUTINE_PTR(ctx);
     bpf_dbg_printk("=== uprobe/client_roundTrip  ===");
     bpf_dbg_printk("goroutine_addr=%llx", goroutine_addr);
@@ -154,7 +155,7 @@ int GUARDED_PROG(obi_uprobe_client_roundTrip, struct pt_regs *, ctx) {
 }
 
 SEC("uprobe/protocol_RoundTrip")
-int GUARDED_PROG(obi_uprobe_protocol_roundtrip, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_protocol_roundtrip, ctx) {
     bpf_dbg_printk("=== uprobe/protocol_RoundTrip ===");
     void *goroutine_addr = (void *)GOROUTINE_PTR(ctx);
     void *rw_ptr = (void *)GO_PARAM2(ctx);
@@ -244,7 +245,7 @@ int GUARDED_PROG(obi_uprobe_protocol_roundtrip_ret, struct pt_regs *, ctx) {
 
 // Code for the fetch messages path
 SEC("uprobe/reader_read")
-int GUARDED_PROG(obi_uprobe_reader_read, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_reader_read, ctx) {
     void *goroutine_addr = (void *)GOROUTINE_PTR(ctx);
     void *r_ptr = (void *)GO_PARAM1(ctx);
     void *conn = (void *)GO_PARAM5(ctx);
@@ -293,7 +294,7 @@ int GUARDED_PROG(obi_uprobe_reader_read, struct pt_regs *, ctx) {
 }
 
 SEC("uprobe/reader_send_message")
-int GUARDED_PROG(obi_uprobe_reader_send_message, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_reader_send_message, ctx) {
     void *goroutine_addr = (void *)GOROUTINE_PTR(ctx);
     bpf_dbg_printk("=== uprobe/reader_send_message ===");
     bpf_dbg_printk("goroutine_addr=%llx", goroutine_addr);

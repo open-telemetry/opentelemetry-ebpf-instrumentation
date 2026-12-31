@@ -23,6 +23,7 @@
 #include <common/scratch_mem.h>
 
 #include <gotracer/go_common.h>
+#include <gotracer/go_entry_prog.h>
 
 #include <gotracer/maps/redis.h>
 
@@ -53,7 +54,7 @@ static __always_inline void setup_request(void *goroutine_addr) {
 // github.com/redis/go-redis/v9.(*baseClient)._process
 // func (c *baseClient) _process(ctx context.Context, cmd Cmder, attempt int) (bool, error) {
 SEC("uprobe/redis_process")
-int GUARDED_PROG(obi_uprobe_redis_process, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_redis_process, ctx) {
     bpf_dbg_printk("=== uprobe/redis_process ===");
     void *goroutine_addr = GOROUTINE_PTR(ctx);
     bpf_dbg_printk("goroutine_addr=%lx", goroutine_addr);
@@ -101,7 +102,7 @@ int GUARDED_PROG(obi_uprobe_redis_process_ret, struct pt_regs *, ctx) {
 //	ctx context.Context, timeout time.Duration, fn func(wr *proto.Writer) error,
 // ) error
 SEC("uprobe/redis_with_writer")
-int GUARDED_PROG(obi_uprobe_redis_with_writer, struct pt_regs *, ctx) {
+int GO_ENTRY_GUARDED_PROG(obi_uprobe_redis_with_writer, ctx) {
     bpf_dbg_printk("=== uprobe/redis_with_writer ===");
     void *goroutine_addr = GOROUTINE_PTR(ctx);
     void *cn_ptr = GO_PARAM1(ctx);
