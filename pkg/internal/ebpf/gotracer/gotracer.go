@@ -505,6 +505,10 @@ func (p *Tracer) LoadSpecs() ([]*ebpfcommon.SpecBundle, error) {
 	if !p.rustEnabled {
 		ebpfcommon.ShrinkRustMaps(spec)
 	}
+	if !p.runtimeMetricsEnabled {
+		// only registerRuntimeMetricTarget writes it, and it allocates its buckets up front
+		ebpfconvenience.ShrinkMaps(spec, BpfMapGoRuntimeMetricTargets)
+	}
 
 	return []*ebpfcommon.SpecBundle{{
 		Spec:      spec,

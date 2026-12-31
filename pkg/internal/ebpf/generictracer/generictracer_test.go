@@ -8,6 +8,7 @@ package generictracer
 import (
 	"context"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -397,6 +398,88 @@ func TestJVMRuntimeMetricsConstantOverridesUseApplicationRuntimeAsFeatureGate(t 
 			assert.Equal(t, tt.expectedInterval, overrides["jvm_sampling_interval_ns"])
 		})
 	}
+}
+
+func TestRuntimeMetricsMapsShrinkWhenRuntimeMetricsAreOff(t *testing.T) {
+	spec, err := LoadBpf()
+	require.NoError(t, err)
+
+	for _, tt := range []struct {
+		name      string
+		configure func(*obi.Config)
+		enabled   bool
+	}{
+		{name: "default config"},
+		{
+			name:      "enabled globally",
+			configure: func(cfg *obi.Config) { cfg.Metrics.Features = export.FeatureApplicationRuntime },
+			enabled:   true,
+		},
+		{
+			name: "enabled for instrument selector",
+			configure: func(cfg *obi.Config) {
+				cfg.Discovery.Instrument = services.GlobDefinitionCriteria{
+					{Metrics: perapp.SvcMetricsConfig{Features: export.FeatureApplicationRuntime}},
+				}
+			},
+			enabled: true,
+		},
+		{
+			name: "enabled for deprecated services selector",
+			configure: func(cfg *obi.Config) {
+				cfg.Discovery.Services = services.RegexDefinitionCriteria{
+					{Metrics: perapp.SvcMetricsConfig{Features: export.FeatureApplicationRuntime}},
+				}
+			},
+			enabled: true,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := obi.DefaultConfig
+			if tt.configure != nil {
+				tt.configure(&cfg)
+			}
+
+			bundles, err := New(nil, &cfg, nil).LoadSpecs()
+			require.NoError(t, err)
+			require.Len(t, bundles, 1)
+
+			for _, name := range runtimeMetricsMaps {
+				require.Contains(t, spec.Maps, name)
+				want := spec.Maps[name].MaxEntries
+				if !tt.enabled {
+					want = 1
+				}
+				assert.Equal(t, want, bundles[0].Spec.Maps[name].MaxEntries, name)
+			}
+		})
+	}
+}
+
+// Programs that use a runtime metrics map. None of them is attached with runtime metrics off.
+var runtimeMetricsPrograms = []string{
+	BpfProgObiUprobePythonGcDone,
+	BpfProgObiUsdtHotspotMemPoolGcBegin, BpfProgObiUsdtHotspotMemPoolGcEnd,
+	BpfProgObiUprobeHotspotGcBegin, BpfProgObiUretprobeHotspotGcBegin,
+	BpfProgObiUprobeHotspotGcEnd, BpfProgObiUretprobeHotspotGcEnd,
+	BpfProgObiUprobeHotspotMemoryPoolUsage, BpfProgObiUretprobeHotspotMemoryPoolUsage,
+}
+
+func TestRuntimeMetricsMapsHaveNoOtherUsers(t *testing.T) {
+	spec, err := LoadBpf()
+	require.NoError(t, err)
+
+	// a program left out of runtimeMetricsPrograms could write a shrunk map, where entries evict each other
+	for progName, prog := range spec.Programs {
+		for _, ins := range prog.Instructions {
+			if slices.Contains(runtimeMetricsMaps, ins.Reference()) {
+				assert.Contains(t, runtimeMetricsPrograms, progName, "%s uses %s", progName, ins.Reference())
+			}
+		}
+	}
+
+	cfg := obi.DefaultConfig
+	assert.Nil(t, New(nil, &cfg, nil).USDTProbes(), "USDT probes fill obi_usdt_specs when attached")
 }
 
 func TestRawJVMEventLayoutsUseGeneratedBPFStructs(t *testing.T) {

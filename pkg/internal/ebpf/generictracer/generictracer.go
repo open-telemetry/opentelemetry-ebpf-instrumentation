@@ -263,11 +263,23 @@ func (p *Tracer) LoadSpecs() ([]*ebpfcommon.SpecBundle, error) {
 	if !p.cfg.Rust.Enabled {
 		ebpfcommon.ShrinkRustMaps(spec)
 	}
+	if !p.cfg.AppRuntimeMetricsEnabled() {
+		ebpfconvenience.ShrinkMaps(spec, runtimeMetricsMaps...)
+	}
 	if !ebpfcommon.SupportsJavaHTTP1ReservationCleanup() {
 		ebpfcommon.DisableJavaHTTP1Atomics(spec)
 	}
 
 	return []*ebpfcommon.SpecBundle{{Spec: spec, Objects: &p.bpfObjects, Constants: p.constants(ebpfconvenience.ScaledMaxEntries(spec.Maps[BpfMapEvents], p.cfg.EBPF.MapsConfig.GlobalScaleFactor))}}, nil
+}
+
+// Only the Python GC and JVM memory pool probes write these maps, or userspace
+// when it attaches those probes. Neither happens with runtime metrics off.
+// Even the NO_PREALLOC targets map allocates its buckets when it is created.
+var runtimeMetricsMaps = []string{
+	BpfMapPythonRuntimeMetricTargets, BpfMapPythonRuntimeMetricSnapshots,
+	BpfMapJvmMemPoolSamples, BpfMapJvmGcCalls,
+	BpfMapObiUsdtSpecs, BpfMapObiUsdtIpToSpecId,
 }
 
 func (p *Tracer) constants(eventsRingBufSize uint32) map[string]any {

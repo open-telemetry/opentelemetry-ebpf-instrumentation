@@ -29,6 +29,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/config"
 	ebpfcommon "go.opentelemetry.io/obi/pkg/ebpf/common"
 	"go.opentelemetry.io/obi/pkg/ebpf/ringbuf"
+	"go.opentelemetry.io/obi/pkg/export"
 	"go.opentelemetry.io/obi/pkg/export/debug"
 	"go.opentelemetry.io/obi/pkg/export/imetrics"
 	"go.opentelemetry.io/obi/pkg/export/otel/otelcfg"
@@ -78,6 +79,36 @@ func TestRingbufMetricsConstant(t *testing.T) {
 type bpfMetricsReporter struct{ imetrics.NoopReporter }
 
 func (bpfMetricsReporter) BpfInternalMetricsScrapeInterval() time.Duration { return time.Second }
+
+func TestGoRuntimeMetricTargetsShrinkWhenRuntimeMetricsAreOff(t *testing.T) {
+	disableContextPropagationForTest(t)
+
+	spec, err := LoadBpf()
+	require.NoError(t, err)
+
+	// BPF only looks targets up, from the runtime metrics probes that are not attached when off
+	for progName, prog := range spec.Programs {
+		for _, ins := range prog.Instructions {
+			if ins.Reference() == BpfMapGoRuntimeMetricTargets {
+				assert.Contains(t, []string{BpfProgObiUprobeGoRuntimeMetrics, BpfProgObiUprobeGoRuntimeGcGoal}, progName)
+			}
+		}
+	}
+
+	for _, enabled := range []bool{false, true} {
+		cfg := obi.DefaultConfig
+		want := uint32(1)
+		if enabled {
+			cfg.Metrics.Features = export.FeatureApplicationRuntime
+			want = spec.Maps[BpfMapGoRuntimeMetricTargets].MaxEntries
+		}
+
+		bundles, err := New(nil, &cfg, nil, false).LoadSpecs()
+		require.NoError(t, err)
+		require.Len(t, bundles, 1)
+		assert.Equal(t, want, bundles[0].Spec.Maps[BpfMapGoRuntimeMetricTargets].MaxEntries, "enabled=%v", enabled)
+	}
+}
 
 func TestWakeupDataBytesUsesScaledRingBufSize(t *testing.T) {
 	setContextPropagationSupportForTest(t, false)
