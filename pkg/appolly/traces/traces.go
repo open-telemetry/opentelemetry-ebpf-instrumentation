@@ -33,6 +33,10 @@ func HostProcessEventDecoratorProvider(
 			swarms.ForEachInput(ctx, in, log.Debug, func(pe exec.ProcessEvent) {
 				hostPID := int(pe.File.Pid())
 				pe.File.SetHostNameInstance(hi.HostName, hi.ComposeInstance(hostPID))
+				// forked workers report target info from their parent, which can arrive later
+				if source := pe.ServiceFile(); source.ServiceAttrs().UID.Instance == "" {
+					source.SetHostNameInstance(hi.HostName, hi.ComposeInstance(int(source.Pid())))
+				}
 				log.Debug("host decorating event", "event", pe, "ns", pe.File.Ns(), "procPID", pe.File.Pid(), "procPPID", pe.File.Ppid(), "service", pe.File.ServiceAttrs().UID)
 				output.Send(pe)
 			})
