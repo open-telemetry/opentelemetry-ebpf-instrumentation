@@ -64,6 +64,8 @@ func StatGetters(name attr.Name) (attributes.Getter[*Stat, attribute.KeyValue], 
 				role = s.TCPRetransmitRole
 			case StatTypeTCPIo:
 				role = s.TCPIo.Role
+			case StatTypeTCPReset:
+				role = s.TCPReset.Role
 			}
 			return attribute.String(string(attr.NetworkTCPHandshakeRole), networkTCPHandshakeRoleStr(role))
 		}

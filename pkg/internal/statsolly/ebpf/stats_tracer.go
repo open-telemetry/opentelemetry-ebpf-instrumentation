@@ -111,6 +111,7 @@ func roleFlags(features *export.Features, attrSel *attributes.AttrSelector, role
 		{features.StatsTCPFailedConnections(), attributes.StatTCPFailedConnections, StatTypeTCPFailedConnection},
 		{features.StatsTCPIo(), attributes.StatTCPIo, StatTypeTCPIo},
 		{features.StatsTCPRetransmits(), attributes.StatTCPRetransmits, StatTypeTCPRetransmit},
+		{features.StatsTCPResets(), attributes.StatTCPResets, StatTypeTCPReset},
 	} {
 		if m.enabled && (roleFiltered || roleSelected(attrSel, m.metric)) {
 			flags |= 1 << m.statType

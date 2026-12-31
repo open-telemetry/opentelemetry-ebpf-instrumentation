@@ -193,6 +193,7 @@ func readTCPResetIntoStat(record *ringbuf.Record) (ebpf.Stat, error) {
 		TCPReset: &ebpf.TCPReset{
 			Direction: event.Direction,
 			Cause:     event.Cause,
+			Role:      event.Role,
 		},
 		CommonAttrs: connToCommonAttrs(event.Conn),
 	}, nil

@@ -1037,8 +1037,9 @@ func getDefinitions(
 		StatTCPResets.Section: {
 			SubGroups: []*AttrReportGroup{&statsAttributes, &statsKubeAttributes, &statsCIDR, &statsGeoIP},
 			Attributes: map[attr.Name]Default{
-				attr.NetworkIoDirection:   true,
-				attr.NetworkTCPResetCause: false,
+				attr.NetworkIoDirection:      true,
+				attr.NetworkTCPResetCause:    false,
+				attr.NetworkTCPHandshakeRole: false,
 			},
 		},
 

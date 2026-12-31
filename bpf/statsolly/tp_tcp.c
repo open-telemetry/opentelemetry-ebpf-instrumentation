@@ -82,7 +82,7 @@ typedef struct tcp_reset {
     u8 flags; // Must be first, we use it to tell what kind of event we have on the ring buffer
     enum network_io_direction direction;
     enum tcp_reset_cause cause;
-    u8 _pad[1];
+    enum tcp_handshake_role role;
     connection_info_t conn;
 } tcp_reset_t;
 
@@ -286,6 +286,16 @@ static __always_inline enum tcp_reset_cause sent_reset_cause(const u8 state,
     return k_reset_cause_timeout;
 }
 
+// resets during the handshake are skipped, so the state never decides the role
+static __always_inline enum tcp_handshake_role tcp_reset_role(struct sock *sk, const u8 state) {
+    // timewait socks are never in sock_role and lack the fields of a full sock
+    if (state == TCP_TIME_WAIT) {
+        return k_role_unknown;
+    }
+
+    return stored_handshake_role(sk, k_stat_type_tcp_reset);
+}
+
 static __always_inline void submit_tcp_reset(struct sock *sk,
                                              const u8 state,
                                              const enum network_io_direction direction,
@@ -309,6 +319,7 @@ static __always_inline void submit_tcp_reset(struct sock *sk,
     se->flags = k_stat_type_tcp_reset;
     se->direction = direction;
     se->cause = cause;
+    se->role = tcp_reset_role(sk, state);
     se->conn = conn;
 
     bpf_ringbuf_submit(se, stats_events_flags());

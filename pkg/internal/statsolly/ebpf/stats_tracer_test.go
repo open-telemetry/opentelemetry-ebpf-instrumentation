@@ -346,6 +346,7 @@ func TestConnRoleUsed(t *testing.T) {
 		{name: "io", features: export.FeatureStatsTCPIo, sel: selectRole(attributes.StatTCPIo), want: true},
 		{name: "retransmits", features: export.FeatureStatsTCPRetransmits, sel: selectRole(attributes.StatTCPRetransmits), want: true},
 		{name: "retransmits selected, retransmits disabled", features: export.FeatureStatsTCPRtt, sel: selectRole(attributes.StatTCPRetransmits), want: false},
+		{name: "resets", features: export.FeatureStatsTCPResets, sel: selectRole(attributes.StatTCPResets), want: true},
 		{name: "io selected, io disabled", features: export.FeatureStatsTCPRtt, sel: selectRole(attributes.StatTCPIo), want: false},
 		{name: "rtt selected, rtt disabled", features: export.FeatureStatsTCPIo, sel: selectRole(attributes.StatTCPRtt), want: false},
 		{name: "successful connections only", features: export.FeatureStatsTCPSuccessfulConnections, sel: selectRole(attributes.StatTCPSuccessfulConnections), want: false},
@@ -368,6 +369,7 @@ func TestRoleFlags(t *testing.T) {
 		failedConnections = StatTypeTCPFailedConnection
 		io                = StatTypeTCPIo
 		retransmits       = StatTypeTCPRetransmit
+		resets            = StatTypeTCPReset
 	)
 	// stats_role_flags is a u8: a stat type of 8 or more would silently lose its bit
 	const maskBits = 8
@@ -391,11 +393,14 @@ func TestRoleFlags(t *testing.T) {
 	}{
 		{name: "default selection", features: export.FeatureStats, sel: attributes.Selection{}, want: onlyEnabled()},
 		{name: "filtered, default selection", features: export.FeatureStats, sel: attributes.Selection{}, filtered: true, want: onlyEnabled(rtt, failedConnections, io, retransmits)},
+		{name: "filtered, resets enabled", features: export.FeatureStats | export.FeatureStatsTCPResets, sel: attributes.Selection{}, filtered: true, want: onlyEnabled(rtt, failedConnections, io, retransmits, resets)},
 		{name: "filtered, only rtt enabled", features: export.FeatureStatsTCPRtt, sel: attributes.Selection{}, filtered: true, want: onlyEnabled(rtt)},
 		{name: "rtt", features: export.FeatureStats, sel: selectRole(attributes.StatTCPRtt), want: onlyEnabled(rtt)},
 		{name: "failed connections", features: export.FeatureStats, sel: selectRole(attributes.StatTCPFailedConnections), want: onlyEnabled(failedConnections)},
 		{name: "io", features: export.FeatureStats, sel: selectRole(attributes.StatTCPIo), want: onlyEnabled(io)},
 		{name: "retransmits", features: export.FeatureStats, sel: selectRole(attributes.StatTCPRetransmits), want: onlyEnabled(retransmits)},
+		{name: "resets", features: export.FeatureStats | export.FeatureStatsTCPResets, sel: selectRole(attributes.StatTCPResets), want: onlyEnabled(resets)},
+		{name: "resets selected, resets disabled", features: export.FeatureStats, sel: selectRole(attributes.StatTCPResets), want: onlyEnabled()},
 		{name: "rtt and io", features: export.FeatureStats, sel: selectRole(attributes.StatTCPRtt, attributes.StatTCPIo), want: onlyEnabled(rtt, io)},
 		{name: "retransmits selected, retransmits disabled", features: export.FeatureStatsTCPRtt, sel: selectRole(attributes.StatTCPRetransmits), want: onlyEnabled()},
 		{name: "successful connections only", features: export.FeatureStats, sel: selectRole(attributes.StatTCPSuccessfulConnections), want: onlyEnabled()},

@@ -95,12 +95,12 @@ func testStatMetricsTCPResetsGo(t *testing.T) {
 	pq := promtest.Client{HostPort: prometheusHostPort}
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
 		// the server aborts every connection on 8082 with SO_LINGER{0}
-		sentResults, err := pq.Query(`obi_stat_tcp_resets_total{src_port="8082",network_io_direction="transmit",network_tcp_reset_cause="application"}`)
+		sentResults, err := pq.Query(`obi_stat_tcp_resets_total{src_port="8082",network_io_direction="transmit",network_tcp_reset_cause="application",network_tcp_handshake_role="server"}`)
 		require.NoError(ct, err)
 		enoughPromResults(ct, sentResults)
 		assert.Positive(ct, totalPromCount(ct, sentResults))
 
-		receivedResults, err := pq.Query(`obi_stat_tcp_resets_total{dst_port="8082",network_io_direction="receive",network_tcp_reset_cause=""}`)
+		receivedResults, err := pq.Query(`obi_stat_tcp_resets_total{dst_port="8082",network_io_direction="receive",network_tcp_reset_cause="",network_tcp_handshake_role="client"}`)
 		require.NoError(ct, err)
 		enoughPromResults(ct, receivedResults)
 		assert.Positive(ct, totalPromCount(ct, receivedResults))
@@ -126,12 +126,12 @@ func testStatMetricsTCPResetsAfterShutdownGo(t *testing.T) {
 	pq := promtest.Client{HostPort: prometheusHostPort}
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
 		// the server on 8084 shut down reading, so the client's data makes its kernel send a reset
-		sentResults, err := pq.Query(`obi_stat_tcp_resets_total{src_port="8084",network_io_direction="transmit"}`)
+		sentResults, err := pq.Query(`obi_stat_tcp_resets_total{src_port="8084",network_io_direction="transmit",network_tcp_handshake_role="server"}`)
 		require.NoError(ct, err)
 		enoughPromResults(ct, sentResults)
 		assert.Positive(ct, totalPromCount(ct, sentResults))
 
-		receivedResults, err := pq.Query(`obi_stat_tcp_resets_total{dst_port="8084",network_io_direction="receive"}`)
+		receivedResults, err := pq.Query(`obi_stat_tcp_resets_total{dst_port="8084",network_io_direction="receive",network_tcp_handshake_role="client"}`)
 		require.NoError(ct, err)
 		enoughPromResults(ct, receivedResults)
 		assert.Positive(ct, totalPromCount(ct, receivedResults))
@@ -238,6 +238,9 @@ func testStatMetricsRoleFilterGo(t *testing.T) {
 			`obi_stat_tcp_rtt_seconds_count{dst_port="8083"}`,
 			`obi_stat_tcp_rtt_seconds_count{src_port="8083"}`,
 			`obi_stat_tcp_failed_connections_total{dst_port="19999"}`,
+			// the 8082 client dials a new connection every second, so most have a stored role
+			`obi_stat_tcp_resets_total{src_port="8082",network_io_direction="transmit"}`,
+			`obi_stat_tcp_resets_total{dst_port="8082",network_io_direction="receive"}`,
 		} {
 			results, err := pq.Query(query)
 			require.NoError(ct, err)
@@ -249,6 +252,7 @@ func testStatMetricsRoleFilterGo(t *testing.T) {
 	for _, query := range []string{
 		`obi_stat_tcp_rtt_seconds_count{network_tcp_handshake_role!=""}`,
 		`obi_stat_tcp_failed_connections_total{network_tcp_handshake_role!=""}`,
+		`obi_stat_tcp_resets_total{network_tcp_handshake_role!=""}`,
 	} {
 		results, err := pq.Query(query)
 		require.NoError(t, err)

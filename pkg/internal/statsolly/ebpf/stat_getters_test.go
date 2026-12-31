@@ -41,7 +41,7 @@ func TestTCPResetCauseIsOmittedWhenNotInferred(t *testing.T) {
 	}
 }
 
-func TestTCPHandshakeRoleOnTCPIoAndRetransmit(t *testing.T) {
+func TestTCPHandshakeRoleOnTCPIoRetransmitAndReset(t *testing.T) {
 	otelGetter, ok := StatGetters(attr.NetworkTCPHandshakeRole)
 	require.True(t, ok)
 	promGetter, ok := StatStringGetters(attr.NetworkTCPHandshakeRole)
@@ -59,6 +59,11 @@ func TestTCPHandshakeRoleOnTCPIoAndRetransmit(t *testing.T) {
 		}},
 		{name: "retransmit", stat: func(role uint8) *Stat {
 			return &Stat{Type: StatTypeTCPRetransmit, TCPRetransmit: true, TCPRetransmitRole: role}
+		}},
+		{name: "reset", stat: func(role uint8) *Stat {
+			stat := resetStat(CodeResetCauseApplication)
+			stat.TCPReset.Role = role
+			return stat
 		}},
 	} {
 		for _, tc := range []struct {
