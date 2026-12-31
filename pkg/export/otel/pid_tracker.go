@@ -5,16 +5,26 @@ package otel // import "go.opentelemetry.io/obi/pkg/export/otel"
 
 import (
 	"sync"
+	"time"
+
+	"github.com/hashicorp/golang-lru/v2/simplelru"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app"
 	"go.opentelemetry.io/obi/pkg/appolly/app/svc"
+)
+
+// Runtime snapshots may arrive after the process exit event. Keep a minute
+// of exits, with room for over 12,000 exits/minute and a hard limit on bursts.
+const (
+	terminatedPIDTTL  = time.Minute
+	maxTerminatedPIDs = 16 * 1024
 )
 
 type PidServiceTracker struct {
 	pidToService   map[app.PID]svc.UID
 	pidGenerations map[app.PID]uint64
 	servicePIDs    map[svc.UID]map[app.PID]struct{}
-	terminatedPIDs map[app.PID]pidServiceGeneration
+	terminatedPIDs *simplelru.LRU[app.PID, pidServiceGeneration]
 	lock           sync.Mutex
 	names          map[svc.ServiceNameNamespace]svc.UID
 }
@@ -22,14 +32,16 @@ type PidServiceTracker struct {
 type pidServiceGeneration struct {
 	uid        svc.UID
 	generation uint64
+	exitedAt   time.Time
 }
 
 func NewPidServiceTracker() PidServiceTracker {
+	terminated, _ := simplelru.NewLRU[app.PID, pidServiceGeneration](maxTerminatedPIDs, nil)
 	return PidServiceTracker{
 		pidToService:   map[app.PID]svc.UID{},
 		pidGenerations: map[app.PID]uint64{},
 		servicePIDs:    map[svc.UID]map[app.PID]struct{}{},
-		terminatedPIDs: map[app.PID]pidServiceGeneration{},
+		terminatedPIDs: terminated,
 		lock:           sync.Mutex{},
 		names:          map[svc.ServiceNameNamespace]svc.UID{},
 	}
@@ -43,7 +55,7 @@ func (p *PidServiceTracker) AddPIDWithGeneration(pid app.PID, uid svc.UID, gener
 	p.lock.Lock()
 	defer p.lock.Unlock()
 
-	delete(p.terminatedPIDs, pid)
+	p.terminatedPIDs.Remove(pid)
 	p.pidToService[pid] = uid
 	p.pidGenerations[pid] = generation
 
@@ -64,7 +76,9 @@ func (p *PidServiceTracker) RemovePID(pid app.PID) (bool, svc.UID) {
 	uid, ok := p.pidToService[pid]
 	if ok {
 		delete(p.pidToService, pid)
-		p.terminatedPIDs[pid] = pidServiceGeneration{uid: uid, generation: p.pidGenerations[pid]}
+		now := time.Now()
+		p.expireTerminatedPIDs(now)
+		p.terminatedPIDs.Add(pid, pidServiceGeneration{uid: uid, generation: p.pidGenerations[pid], exitedAt: now})
 		delete(p.pidGenerations, pid)
 
 		if pids, exists := p.servicePIDs[uid]; exists {
@@ -80,6 +94,18 @@ func (p *PidServiceTracker) RemovePID(pid app.PID) (bool, svc.UID) {
 	}
 
 	return false, svc.UID{}
+}
+
+// Called with lock held. Peek leaves entries ordered by exit time, so we
+// only need to visit the expired prefix.
+func (p *PidServiceTracker) expireTerminatedPIDs(now time.Time) {
+	for {
+		_, oldest, ok := p.terminatedPIDs.GetOldest()
+		if !ok || now.Sub(oldest.exitedAt) < terminatedPIDTTL {
+			return
+		}
+		p.terminatedPIDs.RemoveOldest()
+	}
 }
 
 func (p *PidServiceTracker) TracksPID(pid app.PID) (svc.UID, bool) {
@@ -102,7 +128,11 @@ func (p *PidServiceTracker) PIDLiveOrUnknown(pid app.PID, uid svc.UID, generatio
 		trackedGeneration := p.pidGenerations[pid]
 		return trackedGeneration == 0 || generation == 0 || trackedGeneration == generation
 	}
-	terminatedProcess, terminated := p.terminatedPIDs[pid]
+	if p.terminatedPIDs == nil {
+		return true
+	}
+	p.expireTerminatedPIDs(time.Now())
+	terminatedProcess, terminated := p.terminatedPIDs.Peek(pid)
 	if !terminated || !terminatedProcess.uid.Equals(&uid) {
 		return true
 	}
