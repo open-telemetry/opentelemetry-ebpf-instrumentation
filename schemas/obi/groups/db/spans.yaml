@@ -99,6 +99,9 @@ spans:
       - ref: db.query.summary
         requirement_level:
           recommended: if a summary could be derived from the query
+      - ref: db.stored_procedure.name
+        requirement_level:
+          recommended: if the operation calls a stored procedure
       - ref: db.response.status_code
         requirement_level:
           conditionally_required: if the operation failed and the status code is available
@@ -249,3 +252,6 @@ spans:
       - ref: db.query.summary
         requirement_level:
           recommended: if a summary could be derived from the query
+      - ref: db.stored_procedure.name
+        requirement_level:
+          recommended: if the operation calls a stored procedure

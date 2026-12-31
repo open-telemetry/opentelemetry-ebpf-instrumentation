@@ -298,6 +298,39 @@ func parsePosgresQueryCommand(b *largebuf.LargeBuffer) ([]byte, error) {
 	return bytes.TrimRight(body, "\x00"), nil
 }
 
+// detectPostgresSQL looks for a statement message by message: a driver can send
+// others, such as BEGIN, in front of it, and a message's length byte can be
+// printable and pass for the start of its statement.
+func detectPostgresSQL(buf []byte) (string, []string, string) {
+	rest := buf
+	for len(rest) >= pgHeaderLen {
+		size := 1 + int(binary.BigEndian.Uint32(rest[1:pgHeaderLen]))
+		if size < pgHeaderLen {
+			break
+		}
+		size = min(size, len(rest))
+
+		statement := postgresStatementText(rest[0], rest[pgHeaderLen:size])
+		if op, tables, sql := detectSQL(statement); op != "" {
+			return op, tables, sql
+		}
+		rest = rest[size:]
+	}
+	return detectSQL(buf)
+}
+
+func postgresStatementText(messageType byte, body []byte) []byte {
+	switch messageType {
+	case kPostgresQuery:
+		return body
+	case kPostgresParse:
+		_, statement, _ := bytes.Cut(body, []byte{0})
+		return statement
+	default:
+		return nil
+	}
+}
+
 func postgresPreparedStatements(b *largebuf.LargeBuffer) (string, string, string) {
 	var op, table, sql string
 	if isPostgresBindCommand(b) {

@@ -156,6 +156,71 @@ func TestSQLExtraction(t *testing.T) {
 	})
 }
 
+func TestSQLStoredProcedure(t *testing.T) {
+	tests := []struct {
+		name      string
+		query     string
+		procedure string
+	}{
+		{name: "qualified", query: "CALL conformance.noop()", procedure: "conformance.noop"},
+		{name: "arguments", query: "call refresh(1, 'x')", procedure: "refresh"},
+		{name: "no arguments", query: "CALL refresh", procedure: "refresh"},
+		{name: "terminated", query: "CALL refresh;", procedure: "refresh"},
+		{name: "keeps case", query: "CALL Sales.RefreshAll()", procedure: "Sales.RefreshAll"},
+		{name: "backquoted", query: "CALL `my db`.`my proc`(?)", procedure: "my db.my proc"},
+		{name: "double quoted", query: `CALL "Sales"."Refresh"($1)`, procedure: "Sales.Refresh"},
+		{name: "comments", query: "/* app */ CALL /* x */ refresh() -- done", procedure: "refresh"},
+		{name: "subquery argument", query: "CALL refresh((SELECT id FROM items))", procedure: "refresh"},
+		{name: "keeps keyword case", query: "CALL Sales.Update()", procedure: "Sales.Update"},
+		{name: "dollar sign", query: "CALL refresh$x()", procedure: "refresh$x"},
+		{name: "non-ASCII", query: "CALL données()", procedure: "données"},
+		{name: "escaped quote", query: `CALL "a""b"()`, procedure: `a"b`},
+		{name: "hash comment", query: "# app\nCALL refresh()", procedure: "refresh"},
+		{name: "named like a transaction", query: "CALL start()", procedure: "start"},
+		{name: "after begin", query: "BEGIN; CALL refresh()", procedure: "refresh"},
+		{name: "after start transaction", query: "START TRANSACTION; CALL refresh()", procedure: "refresh"},
+		{name: "prose", query: "call me maybe"},
+		{name: "number", query: "call 5551234"},
+		{name: "string literal", query: "call 'hello there'"},
+		{name: "unterminated quote", query: `CALL "refresh`},
+		{name: "longer word", query: "callers()"},
+		{name: "keyword only", query: "CALL"},
+		{name: "missing name", query: "CALL (1)"},
+		{name: "unfinished name", query: "CALL sales."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			op, targets := SQLParseOperationAndTables(tt.query)
+			assert.Equal(t, tt.procedure, SQLStoredProcedure(op, targets))
+			assert.Empty(t, SQLTargetCollection(op, targets))
+
+			if tt.procedure == "" {
+				assert.NotEqual(t, "CALL", op)
+				return
+			}
+			assert.Equal(t, "CALL", op)
+			assert.Equal(t, "CALL "+tt.procedure, SQLQuerySummary(op, targets))
+		})
+	}
+
+	t.Run("arguments", func(t *testing.T) {
+		assert.True(t, SQLCallHasArguments("CALL refresh()"))
+		assert.False(t, SQLCallHasArguments("CALL refresh"))
+		assert.False(t, SQLCallHasArguments("CALL refresh; (1)"))
+	})
+
+	t.Run("other operations are checked without allocating", func(t *testing.T) {
+		query := "SELECT * FROM orders WHERE note = '" + strings.Repeat("x", 100) + "'"
+		assert.Zero(t, testing.AllocsPerRun(100, func() { SQLCallHasArguments(query) }))
+	})
+
+	t.Run("other operations have none", func(t *testing.T) {
+		op, targets := SQLParseOperationAndTables("SELECT * FROM call")
+		assert.Equal(t, "SELECT", op)
+		assert.Empty(t, SQLStoredProcedure(op, targets))
+	})
+}
+
 func TestSQLQuerySummary(t *testing.T) {
 	for q, expected := range map[string]string{
 		"SELECT * FROM users": "SELECT users",

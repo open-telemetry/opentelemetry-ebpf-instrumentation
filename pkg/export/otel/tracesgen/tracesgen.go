@@ -1709,6 +1709,7 @@ func traceAttributesSelectorInternal(span *request.Span, optionalAttrs map[attr.
 			attrs = append(attrs, request.DBOperationName(operation))
 			table := span.Path
 			attrs = appendIfSet(attrs, request.DBCollectionName, table)
+			attrs = appendIfSet(attrs, request.DBStoredProcedureName, span.DBStoredProcedure)
 		}
 		if _, ok := optionalAttrs[attr.DBQuerySummary]; ok && span.DBQuerySummary != "" {
 			attrs = append(attrs, semconv.DBQuerySummary(span.DBQuerySummary))

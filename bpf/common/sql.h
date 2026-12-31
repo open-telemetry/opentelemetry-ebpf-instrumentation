@@ -25,7 +25,8 @@ enum {
 // Define SQL operations that we want to detect in SQL queries.
 // NOTE: when adding a new operation, make sure to update the `k_max_sql_op_len`
 // constant if needed.
-#define FOREACH_OP(fn) fn(WITH) fn(ALTER) fn(SELECT) fn(INSERT) fn(UPDATE) fn(DELETE) fn(CREATE)
+#define FOREACH_OP(fn)                                                                             \
+    fn(WITH) fn(ALTER) fn(SELECT) fn(INSERT) fn(UPDATE) fn(DELETE) fn(CREATE) fn(CALL)
 
 FOREACH_OP(DEFINE_OP)
 

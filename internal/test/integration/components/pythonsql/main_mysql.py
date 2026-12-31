@@ -99,6 +99,60 @@ async def root():
 
     return row
 
+@app.get("/call")
+async def call():
+    global conn
+    if conn is None:
+        conn = mysql.connector.connect(
+            database="sakila",
+            user="sakila",
+            password="p_ssW0rd",
+            host="sqlserver",
+            port="3306"
+        )
+
+    cur = conn.cursor()
+    cur.execute("CALL film_in_stock(1, 1, @film_count)")
+    rows = cur.fetchall()
+    # a CALL ends with a status result, which must be read before the connection is reused
+    while cur.nextset():
+        pass
+    cur.close()
+
+    return rows
+
+@app.get("/prepcall")
+async def prepcall():
+    newconn = mysql.connector.connect(
+        database="sakila",
+        user="sakila",
+        password="p_ssW0rd",
+        host="sqlserver",
+        port="3306"
+    )
+    try:
+        cur = newconn.cursor(prepared=True)
+        cur.execute("CALL film_in_stock(%s, %s, @film_count)", (1, 1))
+        rows = cur.fetchall()
+    finally:
+        newconn.close()
+
+    return rows
+
+@app.get("/callerror")
+async def callerror():
+    # A new connection, so that the failing CALL is its first recognizable statement.
+    try:
+        newconn_query("CALL missing_procedure()", ssl_disabled=True)
+    except mysql.connector.ProgrammingError:
+        pass
+
+    return ""
+
+@app.get("/showcreate")
+async def showcreate():
+    return newconn_query("SHOW CREATE TABLE actor", ssl_disabled=False)
+
 @app.get("/bigquery")
 async def bigquery():
     global conn

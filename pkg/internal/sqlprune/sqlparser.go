@@ -14,6 +14,8 @@ import (
 	"go.opentelemetry.io/obi/pkg/appolly/app/request"
 )
 
+const callOperation = "CALL"
+
 var tokenIsDBOperation = map[int]bool{
 	sqlparser.SELECT:   true,
 	sqlparser.STREAM:   true,
@@ -46,11 +48,18 @@ var tokenIsDBOperation = map[int]bool{
 // Rule [3] from the db metrics says don't put the collection name if there is more
 // than one table mentioned in the SQL statement.
 // https://opentelemetry.io/docs/specs/semconv/db/database-metrics/#metric-dbclientoperationduration
-func SQLTargetCollection(op string, tables []string) string {
-	if len(tables) == 0 || (op == "SELECT" && len(tables) > 1) {
+func SQLTargetCollection(op string, targets []string) string {
+	if len(targets) == 0 || op == callOperation || (op == "SELECT" && len(targets) > 1) {
 		return ""
 	}
-	return tables[0]
+	return targets[0]
+}
+
+func SQLStoredProcedure(op string, targets []string) string {
+	if op != callOperation || len(targets) == 0 {
+		return ""
+	}
+	return targets[0]
 }
 
 func SQLParseOperationAndTable(query string) (string, string) {
@@ -85,10 +94,120 @@ func SQLQuerySummary(op string, tables []string) string {
 }
 
 // SQLParseOperationAndTables returns the operation and the distinct table
-// names referenced by the statement, in order of appearance
+// names referenced by the statement, in order of appearance. The only target
+// of a CALL is its stored procedure.
 func SQLParseOperationAndTables(query string) (operation string, tables []string) {
 	defer recoverTokenizer(func() { operation, tables = "", nil })
+	if procedure, _ := parseCalledProcedure(query); procedure != "" {
+		return callOperation, []string{procedure}
+	}
 	return parseOperationAndTables(query)
+}
+
+// SQLCallHasArguments tells an explicit CALL from text that merely starts with
+// "call" and a word, which MySQL accepts as a call without arguments.
+func SQLCallHasArguments(query string) bool {
+	_, hasArguments := parseCalledProcedure(query)
+	return hasArguments
+}
+
+func parseCalledProcedure(query string) (procedure string, hasArguments bool) {
+	statement := SQLTrimPreamble(query)
+	if !SQLHasLeadingKeyword(statement, callOperation) {
+		return "", false
+	}
+
+	var parts []string
+	rest := statement[len(callOperation):]
+	for {
+		part, tail := cutProcedureNamePart(trimSQLComments(rest))
+		if part == "" {
+			return "", false
+		}
+		parts = append(parts, part)
+
+		rest = trimSQLComments(tail)
+		if len(rest) == 0 {
+			return strings.Join(parts, "."), false
+		}
+
+		switch rest[0] {
+		case '.':
+			rest = rest[1:]
+		case '(':
+			return strings.Join(parts, "."), true
+		case ';':
+			return strings.Join(parts, "."), false
+		default:
+			return "", false
+		}
+	}
+}
+
+func cutProcedureNamePart(s string) (string, string) {
+	const quote = `"`
+	if !strings.HasPrefix(s, quote) {
+		return cutDatabaseName(s)
+	}
+
+	const escapedQuote = quote + quote
+	for i := len(quote); i < len(s); i++ {
+		switch {
+		case strings.HasPrefix(s[i:], escapedQuote):
+			i++
+		case strings.HasPrefix(s[i:], quote):
+			return strings.ReplaceAll(s[len(quote):i], escapedQuote, quote), s[i+len(quote):]
+		}
+	}
+	return "", ""
+}
+
+// SQLTrimPreamble drops what can precede the statement of interest in a query:
+// whitespace, comments, and the opening of a transaction.
+func SQLTrimPreamble(sql string) string {
+	for {
+		sql = trimSQLComments(sql)
+		if !SQLHasLeadingKeyword(sql, "BEGIN") && !SQLHasLeadingKeyword(sql, "START") {
+			return sql
+		}
+		_, sql, _ = strings.Cut(sql, ";")
+	}
+}
+
+func trimSQLComments(sql string) string {
+	for {
+		sql = strings.TrimLeft(sql, " \t\r\n")
+
+		var end string
+		switch {
+		case strings.HasPrefix(sql, "/*!"): // MySQL executes these
+			return sql
+		case strings.HasPrefix(sql, "/*"):
+			end = "*/"
+		case strings.HasPrefix(sql, "--"), strings.HasPrefix(sql, "#"):
+			end = "\n"
+		default:
+			return sql
+		}
+		_, sql, _ = strings.Cut(sql, end)
+	}
+}
+
+// SQLIsShowCreate tells SHOW CREATE, which is not a CREATE, from the statements
+// that can follow another SHOW in the same query.
+func SQLIsShowCreate(sql string) bool {
+	const show = "SHOW"
+	return SQLHasLeadingKeyword(sql, show) &&
+		SQLHasLeadingKeyword(trimSQLComments(sql[len(show):]), "CREATE")
+}
+
+func SQLHasLeadingKeyword(sql string, keyword string) bool {
+	n := len(keyword)
+	if len(sql) < n || !strings.EqualFold(sql[:n], keyword) {
+		return false
+	}
+	next, size := utf8.DecodeRuneInString(sql[n:])
+	return size == 0 || (!unicode.IsDigit(next) && !isUnquotedIdentifierRune(next, size))
 }
 
 // the tokenizer panics on some MySQL version comments, such as /*!*/, and the query comes from the monitored application

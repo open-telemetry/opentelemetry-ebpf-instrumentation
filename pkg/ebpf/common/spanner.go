@@ -381,5 +381,7 @@ func SQLRequestTraceToSpan(trace *SQLRequestTrace) request.Span {
 		},
 		Statement:      sql,
 		DBQuerySummary: sqlprune.SQLQuerySummary(method, tables),
+
+		DBStoredProcedure: sqlprune.SQLStoredProcedure(method, tables),
 	}
 }

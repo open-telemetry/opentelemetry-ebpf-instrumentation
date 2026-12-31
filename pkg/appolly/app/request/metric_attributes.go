@@ -133,6 +133,10 @@ func DBCollectionName(val string) attribute.KeyValue {
 	return attribute.Key(attr.DBCollectionName).String(val)
 }
 
+func DBStoredProcedureName(val string) attribute.KeyValue {
+	return attribute.Key(attr.DBStoredProcedure).String(val)
+}
+
 func DBOperationName(val string) attribute.KeyValue {
 	return attribute.Key(attr.DBOperation).String(val)
 }

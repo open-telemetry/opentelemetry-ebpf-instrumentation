@@ -289,6 +289,15 @@ func TestSQLRequestTraceToSpan(t *testing.T) {
 		assert.Equal(t, int(request.DBGeneric), span.SubType)
 	})
 
+	t.Run("reports the stored procedure of a call", func(t *testing.T) {
+		tr := makeSQLRequestTrace("CALL sales.refresh(?)", uint8(request.DBMySQL), 3306, "")
+		span := SQLRequestTraceToSpan(&tr)
+		assert.Equal(t, "CALL", span.Method)
+		assert.Equal(t, "sales.refresh", span.DBStoredProcedure)
+		assert.Equal(t, "CALL sales.refresh", span.DBQuerySummary)
+		assert.Empty(t, span.Path)
+	})
+
 	t.Run("strips port from hostname", func(t *testing.T) {
 		tr := makeSQLRequestTrace("SELECT 1", uint8(request.DBGeneric), 0, "db-host:5432")
 		span := SQLRequestTraceToSpan(&tr)

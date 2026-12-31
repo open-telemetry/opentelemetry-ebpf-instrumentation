@@ -313,6 +313,7 @@ const (
 	DBNamespace          = Name(semconv.DBNamespaceKey)
 	DBResponseError      = Name("db.response.error")
 	DBOperationBatchSize = Name(semconv.DBOperationBatchSizeKey)
+	DBStoredProcedure    = Name(semconv.DBStoredProcedureNameKey)
 
 	// Messaging
 	MessagingPartition   = Name(semconv.MessagingDestinationPartitionIDKey)

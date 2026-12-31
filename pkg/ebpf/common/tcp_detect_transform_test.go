@@ -12,6 +12,7 @@ import (
 	"log"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -269,6 +270,107 @@ func TestSQLDetection(t *testing.T) {
 		assert.NotEmpty(t, op)
 		assert.NotEmpty(t, tables)
 	}
+}
+
+func TestSQLDetectionLeadingKeyword(t *testing.T) {
+	tests := []struct {
+		name    string
+		payload string
+		op      string
+		targets []string
+		sql     string
+	}{
+		{name: "call", payload: "CALL sales.refresh()", op: "CALL", targets: []string{"sales.refresh"}, sql: "CALL sales.refresh()"},
+		{name: "call after binary header", payload: "\x03\x00\x01call refresh(1)\x00", op: "CALL", targets: []string{"refresh"}, sql: "call refresh(1)"},
+		{name: "call after comments", payload: "/* update users */ -- x\nCALL refresh()", op: "CALL", targets: []string{"refresh"}, sql: "CALL refresh()"},
+		{name: "call with subquery", payload: "CALL refresh((SELECT id FROM items))", op: "CALL", targets: []string{"refresh"}, sql: "CALL refresh((SELECT id FROM items))"},
+		{name: "call in an identifier", payload: "SELECT * FROM callers", op: "SELECT", targets: []string{"callers"}, sql: "SELECT * FROM callers"},
+		{name: "call in a value", payload: "SET note = 'CALL refresh()'"},
+		{name: "prose before sql", payload: "call me then SELECT * FROM items", op: "SELECT", targets: []string{"items"}, sql: "SELECT * FROM items"},
+		{name: "show create procedure", payload: "SHOW CREATE PROCEDURE sales.refresh", op: "SHOW", sql: "SHOW CREATE PROCEDURE sales.refresh"},
+		{name: "show create table", payload: "SHOW CREATE TABLE items", op: "SHOW", targets: []string{"items"}, sql: "SHOW CREATE TABLE items"},
+		{name: "show create after a comment", payload: "SHOW /* x */ CREATE TABLE items", op: "SHOW", targets: []string{"items"}, sql: "SHOW /* x */ CREATE TABLE items"},
+		{name: "query after show", payload: "SHOW search_path; SELECT * FROM orders", op: "SELECT", targets: []string{"orders"}, sql: "SELECT * FROM orders"},
+		{name: "other show statements stay ignored", payload: "SHOW VARIABLES"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			op, targets, sql := detectSQL([]byte(tt.payload))
+			assert.Equal(t, tt.op, op)
+			assert.Equal(t, tt.targets, targets)
+			assert.Equal(t, tt.sql, sql)
+		})
+	}
+}
+
+// Lengths from 32 up put a printable byte right before the statement.
+func TestDetectSQLPayloadPostgresFraming(t *testing.T) {
+	const (
+		call = "CALL accounting.archive_invoices(1)"
+		show = "SHOW CREATE TABLE warehouse_items"
+	)
+	query := func(sql string) []byte {
+		return postgresTestPacket(kPostgresQuery, append([]byte(sql), 0))
+	}
+	parse := func(name, sql string) []byte {
+		body := append([]byte(name), 0)
+		body = append(body, sql...)
+		return postgresTestPacket(kPostgresParse, append(body, 0, 0, 0))
+	}
+	execute := append(postgresTestPacket(kPostgresBind, make([]byte, 8)), postgresTestPacket('E', make([]byte, 5))...)
+	truncated := query(call + strings.Repeat(" ", 100))[:pgHeaderLen+len(call)]
+	const selectOrders = "SELECT * FROM orders"
+	tests := []struct {
+		name string
+		buf  []byte
+		op   string
+		sql  string
+	}{
+		{name: "after discard", buf: slices.Concat(query("DISCARD ALL"), parse("", call)), op: "CALL", sql: call},
+		{name: "after a transaction query", buf: slices.Concat(query("BEGIN TRANSACTION ISOLATION LEVEL READ COMMITTED"), parse("", call)), op: "CALL", sql: call},
+		{name: "after a read-only transaction", buf: slices.Concat(parse("", "BEGIN READ ONLY"), execute, parse("", call), execute), op: "CALL", sql: call},
+		{name: "show create after discard", buf: slices.Concat(query("DISCARD ALL"), query(show)), op: "SHOW", sql: show},
+		{name: "select after discard", buf: slices.Concat(query("DISCARD ALL"), parse("", selectOrders)), op: "SELECT", sql: selectOrders},
+		{name: "first statement wins", buf: slices.Concat(parse("", selectOrders), execute, parse("", call)), op: "SELECT", sql: selectOrders},
+		{name: "truncated query", buf: truncated, op: "CALL", sql: call},
+		{name: "truncated after discard", buf: slices.Concat(query("DISCARD ALL"), truncated), op: "CALL", sql: call},
+		{name: "query", buf: query(call), op: "CALL", sql: call},
+		{name: "show create", buf: query(show), op: "SHOW", sql: show},
+		{name: "unnamed parse", buf: parse("", call), op: "CALL", sql: call},
+		{name: "named parse", buf: parse("cached_statement_1", call), op: "CALL", sql: call},
+		{name: "after an empty query", buf: append(query(";"), query(call)...), op: "CALL", sql: call},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			op, _, sql, kind := detectSQLPayload(false, largebuf.NewLargeBufferFrom(tt.buf))
+			assert.Equal(t, request.DBPostgres, kind)
+			assert.Equal(t, tt.op, op)
+			assert.Equal(t, tt.sql, sql)
+		})
+	}
+}
+
+func TestDetectSQLPayloadGenericCall(t *testing.T) {
+	for payload, expected := range map[string]string{
+		"CALL sales.refresh(1)": "CALL",
+		"call John\r\n":         "",
+		"call 5551234":          "",
+	} {
+		op, _, _, kind := detectSQLPayload(true, largebuf.NewLargeBufferFrom([]byte(payload)))
+		assert.Equal(t, request.DBGeneric, kind)
+		assert.Equal(t, expected, op, payload)
+	}
+}
+
+func TestTCPToSQLToSpanStoredProcedure(t *testing.T) {
+	r := makeTCPReq("", 343534)
+	op, targets, sql := detectSQL([]byte("CALL sales.refresh()"))
+	s := TCPToSQLToSpan(&r, op, targets, sql, request.DBPostgres, "QUERY", nil)
+
+	assert.Equal(t, "CALL", s.Method)
+	assert.Empty(t, s.Path)
+	assert.Equal(t, "sales.refresh", s.DBStoredProcedure)
+	assert.Equal(t, "CALL sales.refresh", s.DBQuerySummary)
 }
 
 func TestSQLDetectionFails(t *testing.T) {

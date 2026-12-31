@@ -11,6 +11,8 @@ Compatible changes:
   candidate: func (*OpenAIInput).GetQuestions() string
 - go.opentelemetry.io/obi/pkg/appolly/app/request: (*go.opentelemetry.io/obi/pkg/appolly/app/request.Span).ISO8583DurationSource: added
   candidate: func (*Span).ISO8583DurationSource() string
+- go.opentelemetry.io/obi/pkg/appolly/app/request: DBStoredProcedureName: added
+  candidate: func DBStoredProcedureName(val string) go.opentelemetry.io/otel/attribute.KeyValue
 - go.opentelemetry.io/obi/pkg/appolly/app/request: DecisionOperationName: added
   candidate: const DecisionOperationName untyped string = "decision"
 - go.opentelemetry.io/obi/pkg/appolly/app/request: EventTypeISO8583Client: added
@@ -53,6 +55,8 @@ Compatible changes:
   candidate: func SetIgnoreServiceGraphClientCount(s *Span)
 - go.opentelemetry.io/obi/pkg/appolly/app/request: Span.DBQueryTextSanitized: added
   candidate: field DBQueryTextSanitized string
+- go.opentelemetry.io/obi/pkg/appolly/app/request: Span.DBStoredProcedure: added
+  candidate: field DBStoredProcedure string
 - go.opentelemetry.io/obi/pkg/appolly/app/request: Span.ISO8583Field7Timing: added
   candidate: field ISO8583Field7Timing bool
 - go.opentelemetry.io/obi/pkg/appolly/app/request: Span.ISO8583Outcome: added
@@ -403,6 +407,8 @@ Compatible changes:
   candidate: var SpanMetrics []Name
 - go.opentelemetry.io/obi/pkg/export/attributes: StatTCPResets: added
   candidate: var StatTCPResets Name
+- go.opentelemetry.io/obi/pkg/export/attributes/names: DBStoredProcedure: added
+  candidate: const DBStoredProcedure Name = "db.stored_procedure.name"
 - go.opentelemetry.io/obi/pkg/export/attributes/names: HWDriverVersion: added
   candidate: const HWDriverVersion Name = "hw.driver_version"
 - go.opentelemetry.io/obi/pkg/export/attributes/names: HWGPUClockDomain: added

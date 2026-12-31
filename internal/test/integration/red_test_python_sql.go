@@ -222,6 +222,80 @@ func testPythonSQLPreparedStatements(t *testing.T, comm, url, table, db string) 
 	assertSQLOperation(t, comm, "SELECT", table, db)
 }
 
+func assertSQLStatement(t *testing.T, comm, spanName, queryText string, tags map[string]string) {
+	t.Helper()
+
+	params := neturl.Values{}
+	params.Add("service", comm)
+	params.Add("operation", spanName)
+	fullURL := fmt.Sprintf("%s?%s", jaegerQueryURL, params.Encode())
+
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		resp, err := getJaeger(fullURL)
+		require.NoError(ct, err)
+		require.NotNil(ct, resp)
+		defer resp.Body.Close()
+		require.Equal(ct, http.StatusOK, resp.StatusCode)
+
+		var tq jaeger.TracesQuery
+		require.NoError(ct, json.NewDecoder(resp.Body).Decode(&tq))
+		traces := tq.FindBySpan(jaeger.Tag{Key: "db.query.text", Type: "string", Value: queryText})
+		require.Len(ct, traces, 1)
+		require.Len(ct, traces[0].Spans, 1)
+		span := traces[0].Spans[0]
+
+		assert.Equal(ct, spanName, span.OperationName)
+		for key, expected := range tags {
+			tag, found := jaeger.FindIn(span.Tags, key)
+			assert.True(ct, found, "expected %s on the %s span", key, spanName)
+			assert.Equal(ct, expected, tag.Value)
+		}
+
+		_, isCall := tags["db.stored_procedure.name"]
+		_, hasCollection := jaeger.FindIn(span.Tags, "db.collection.name")
+		assert.NotEqual(ct, isCall, hasCollection, "a stored procedure is not a collection")
+	}, testTimeout, 100*time.Millisecond)
+}
+
+// testPythonSQLStoredProcedure expects calls to be the number of CALL statements
+// executed so far, this one included.
+func testPythonSQLStoredProcedure(t *testing.T, url, procedure, queryText, db string, calls int) {
+	t.Helper()
+
+	ti.DoHTTPGet(t, url, 200)
+
+	assertSQLStatement(t, "main", "CALL "+procedure, queryText, map[string]string{
+		"db.system.name":           db,
+		"db.operation.name":        "CALL",
+		"db.query.summary":         "CALL " + procedure,
+		"db.stored_procedure.name": procedure,
+	})
+
+	pq := promtest.Client{HostPort: prometheusHostPort}
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		results, err := pq.Query(`db_client_operation_duration_seconds_count{` +
+			`db_operation_name="CALL",` +
+			`db_system_name="` + db + `",` +
+			`service_namespace="integration-test"}`)
+		require.NoError(ct, err)
+		enoughPromResults(ct, results)
+		assert.Equal(ct, calls, totalPromCount(ct, results))
+	}, testTimeout, 100*time.Millisecond)
+}
+
+func testPythonSQLShowCreate(t *testing.T, comm, url, table, db string) {
+	t.Helper()
+
+	ti.DoHTTPGet(t, url+"/showcreate", 200)
+
+	assertSQLStatement(t, comm, "SHOW "+table, "SHOW CREATE TABLE "+table, map[string]string{
+		"db.system.name":     db,
+		"db.operation.name":  "SHOW",
+		"db.query.summary":   "SHOW " + table,
+		"db.collection.name": table,
+	})
+}
+
 func testPythonSQLError(t *testing.T, comm, url, db string) {
 	t.Helper()
 
@@ -332,6 +406,8 @@ func testPythonPostgres(t *testing.T) {
 	testPythonSQLQuery(t, comm, testCaseURL, table, db)
 	testPythonSQLPreparedStatements(t, comm, testCaseURL, table, db)
 	testPythonSQLPipeline(t, comm, testCaseURL, db)
+	testPythonSQLStoredProcedure(t, testCaseURL+"/call", "accounting.archive_invoices", "CALL accounting.archive_invoices(1)", db, 1)
+	testPythonSQLStoredProcedure(t, testCaseURL+"/prepcall", "accounting.archive_invoices", "CALL accounting.archive_invoices($1)", db, 2)
 	testPythonSQLError(t, comm, testCaseURL, db)
 }
 
@@ -411,10 +487,28 @@ func testPythonMySQL(t *testing.T) {
 	testPythonSQLQuery(t, comm, testCaseURL, table, db)
 	testPythonSQLPreparedStatements(t, comm, testCaseURL, table, db)
 	testPythonSQLBigQuery(t, comm, testCaseURL, table, db)
+	testPythonSQLStoredProcedure(t, testCaseURL+"/call", "film_in_stock", "CALL film_in_stock(1, 1, @film_count)", db, 1)
+	testPythonSQLStoredProcedure(t, testCaseURL+"/prepcall", "film_in_stock", "CALL film_in_stock(?, ?, @film_count)", db, 2)
+	testPythonSQLShowCreate(t, comm, testCaseURL, table, db)
 	testPythonSQLError(t, comm, testCaseURL, db)
 	// caching_sha2_password accepts a plaintext login only after a TLS login has cached the password.
 	testPythonMySQLNewConnection(t, comm, testCaseURL+"/newconnquery_tls", "film")
 	testPythonMySQLNewConnection(t, comm, testCaseURL+"/newconnquery", "category")
+	testPythonMySQLCallError(t, comm, testCaseURL)
+}
+
+func testPythonMySQLCallError(t *testing.T, comm, url string) {
+	t.Helper()
+
+	ti.DoHTTPGet(t, url+"/callerror", 200)
+
+	assertSQLStatement(t, comm, "CALL missing_procedure", "CALL missing_procedure()", map[string]string{
+		"db.system.name":           "mysql",
+		"db.operation.name":        "CALL",
+		"db.stored_procedure.name": "missing_procedure",
+		"db.response.status_code":  "1305",
+		"error.type":               "#42000",
+	})
 }
 
 func testPythonMySQLNewConnection(t *testing.T, comm, url, table string) {

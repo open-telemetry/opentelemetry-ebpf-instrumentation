@@ -4,6 +4,8 @@
 package ebpfcommon // import "go.opentelemetry.io/obi/pkg/ebpf/common"
 
 import (
+	"unsafe"
+
 	"go.opentelemetry.io/obi/pkg/appolly/app"
 	"go.opentelemetry.io/obi/pkg/appolly/app/request"
 	"go.opentelemetry.io/obi/pkg/internal/largebuf"
@@ -78,6 +80,10 @@ var sqlKeywords = [][]byte{
 	[]byte("INSERT"), []byte("ALTER"), []byte("CREATE"), []byte("DROP"),
 }
 
+// CALL only counts as the first word of a statement: "call" is a common word in
+// values and identifiers.
+const sqlCallKeyword = "CALL"
+
 var sqlExecuteKeyword = []byte("EXECUTE ")
 
 const minSQLPrintableRun = len("SELECT 1")
@@ -120,7 +126,15 @@ func detectSQLPayload(useHeuristics bool, b *largebuf.LargeBuffer) (string, []st
 		view = mysqlFirstPacket(view)
 	}
 
-	op, tables, sql := detectSQL(view)
+	detect := detectSQL
+	if sqlKind == request.DBPostgres {
+		detect = detectPostgresSQL
+	}
+	op, tables, sql := detect(view)
+
+	if sqlKind == request.DBGeneric && op == sqlCallKeyword && !sqlprune.SQLCallHasArguments(sql) {
+		return "", nil, "", sqlKind
+	}
 
 	if !validSQL(op, len(tables) > 0, sqlKind) {
 		var table string
@@ -152,6 +166,19 @@ func detectSQL(buf []byte) (string, []string, string) {
 	}
 	scan := buf[start:]
 
+	// a view of scan, to look at the leading keywords without copying the statement
+	statement := sqlprune.SQLTrimPreamble(unsafe.String(unsafe.SliceData(scan), len(scan)))
+	statementStart := len(scan) - len(statement)
+	if sqlprune.SQLHasLeadingKeyword(statement, sqlCallKeyword) {
+		op, targets, sql := parseSQL(scan[statementStart:])
+		if sqlprune.SQLStoredProcedure(op, targets) != "" {
+			return op, targets, sql
+		}
+	}
+	if sqlprune.SQLIsShowCreate(statement) {
+		return parseSQL(scan[statementStart:])
+	}
+
 	minIdx := -1
 	for _, q := range sqlKeywords {
 		i := asciiIndexFold(scan, q)
@@ -163,13 +190,17 @@ func detectSQL(buf []byte) (string, []string, string) {
 		}
 	}
 
-	if minIdx >= 0 {
-		sql := cstr(scan[minIdx:])
-		op, tables := sqlprune.SQLParseOperationAndTables(sql)
-		return op, tables, sql
+	if minIdx < 0 {
+		return "", nil, ""
 	}
 
-	return "", nil, ""
+	return parseSQL(scan[minIdx:])
+}
+
+func parseSQL(statement []byte) (string, []string, string) {
+	sql := cstr(statement)
+	op, tables := sqlprune.SQLParseOperationAndTables(sql)
+	return op, tables, sql
 }
 
 func TCPToSQLToSpan(trace *TCPRequestInfo, op string, tables []string, sql string, kind request.SQLKind, sqlCommand string, sqlError *request.SQLError) request.Span {
@@ -219,5 +250,7 @@ func TCPToSQLToSpan(trace *TCPRequestInfo, op string, tables []string, sql strin
 		SQLCommand:     sqlCommand,
 		SQLError:       sqlError,
 		DBQuerySummary: sqlprune.SQLQuerySummary(op, tables),
+
+		DBStoredProcedure: sqlprune.SQLStoredProcedure(op, tables),
 	}
 }
