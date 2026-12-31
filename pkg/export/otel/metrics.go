@@ -1199,8 +1199,7 @@ func otelSpanMetricsAccepted(span *request.Span) bool {
 
 //nolint:cyclop
 func (r *Metrics) record(span *request.Span, mr *MetricsReporter) {
-	t := span.Timings()
-	duration := t.End.Sub(t.RequestStart).Seconds()
+	duration := time.Duration(span.End - span.RequestStart).Seconds()
 
 	ctx := trace.ContextWithSpanContext(r.ctx, trace.SpanContext{}.WithTraceID(span.TraceID).WithSpanID(span.SpanID).WithTraceFlags(trace.TraceFlags(span.TraceFlags)))
 
@@ -1227,7 +1226,7 @@ func (r *Metrics) record(span *request.Span, mr *MetricsReporter) {
 					mcpServerOperationDuration, attrs := r.mcpServerOperationDuration.ForRecord(span)
 					mcpServerOperationDuration.Record(ctx, duration, instrument.WithAttributeSet(attrs))
 				}
-				r.recordMCPSession(span, t)
+				r.recordMCPSession(span)
 			} else if mr.is.HTTPEnabled() {
 				if measured {
 					httpDuration, attrs := r.httpDuration.ForRecord(span)
@@ -1295,7 +1294,7 @@ func (r *Metrics) record(span *request.Span, mr *MetricsReporter) {
 					mcpClientOperationDuration, attrs := r.mcpClientOperationDuration.ForRecord(span)
 					mcpClientOperationDuration.Record(ctx, duration, instrument.WithAttributeSet(attrs))
 				}
-				r.recordMCPSession(span, t)
+				r.recordMCPSession(span)
 			} else if mr.is.GenAIEnabled() && request.IsGenAISubtype(span.SubType) {
 				if measured {
 					genAIClientDuration, attrs := r.genAIClientDuration.ForRecord(span)
@@ -1764,7 +1763,7 @@ func cleanupFloatCounterMetrics(ctx context.Context, m *Expirer[*request.Span, i
 	}
 }
 
-func (r *Metrics) recordMCPSession(span *request.Span, t request.Timings) {
+func (r *Metrics) recordMCPSession(span *request.Span) {
 	if r.mcpSessions == nil {
 		return
 	}
@@ -1774,7 +1773,7 @@ func (r *Metrics) recordMCPSession(span *request.Span, t request.Timings) {
 	}
 
 	isClient := span.Type == request.EventTypeHTTPClient
-	r.mcpSessions.Record(mcp.SessionID, isClient, span, t)
+	r.mcpSessions.Record(mcp.SessionID, isClient, span, span.Timings())
 }
 
 func (r *Metrics) closeMCPSession(sess *mcpsession.Session, client bool) {
