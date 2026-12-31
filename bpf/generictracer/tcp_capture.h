@@ -127,8 +127,9 @@ static __always_inline bool tcp_req_answered(const tcp_req_t *req) {
     return req->end_monotime_ns != 0;
 }
 
-// The Java agent identifies a TLS connection by its first decrypted bytes, so the handshake before
-// them is read off the socket as an unknown request. Decrypted bytes never continue that request.
+// A connection may be identified as TLS only by its first decrypted bytes, as with the Java agent.
+// The handshake before them is then read off the socket as an unknown request. Decrypted bytes,
+// from any TLS source, never continue that request.
 static __always_inline bool tcp_req_holds_tls_handshake(const tcp_req_t *req,
                                                         const call_protocol_args_t *args) {
     return args->ssl && !req->ssl && !tcp_req_answered(req);
