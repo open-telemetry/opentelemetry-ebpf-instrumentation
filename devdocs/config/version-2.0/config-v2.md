@@ -1,6 +1,6 @@
 # OBI Configuration v2.0 Design
 
-Status: Draft for discussion  
+Status: Supported since OBI v0.11.0; see [compatibility policy](../../../VERSIONING.md)  
 Audience: OBI maintainers and contributors  
 Scope: configuration model, schema, validation, and migration UX
 
