@@ -497,6 +497,11 @@ extensions:
           # Infer a missing service namespace from Spring Boot and Maven metadata
           # or the main class package.
           infer_service_namespace: false
+        # .NET service metadata. There is no .NET-specific injection to enable.
+        dotnet:
+          # Infer a missing service namespace from OTEL_RESOURCE_ATTRIBUTES in
+          # appsettings.json or the entry assembly Product attribute.
+          infer_service_namespace: false
         # Experimental Tokio task tracking and Rustls plaintext capture.
         # Carries trace context across Tokio tasks and exposes Rustls plaintext to
         # generic protocol decoders.

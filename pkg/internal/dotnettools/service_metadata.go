@@ -56,7 +56,10 @@ type depsLibrary struct {
 	Type string `json:"type"`
 }
 
-func ResolveServiceMetadata(fileInfo *exec.FileInfo) error {
+// ResolveServiceMetadata fills a missing service name and version from the entry
+// assembly and its deps.json file and, only when inferNamespace is set, a missing
+// namespace from the application settings or the entry assembly Product attribute.
+func ResolveServiceMetadata(fileInfo *exec.FileInfo, inferNamespace bool) error {
 	if fileInfo == nil {
 		return errors.New(".NET service metadata requires process file info")
 	}
@@ -64,7 +67,8 @@ func ResolveServiceMetadata(fileInfo *exec.FileInfo) error {
 	service := fileInfo.ServiceAttrs()
 	resolveName := service.UID.Name == ""
 	resolveVersion := service.Metadata[serviceVersion] == ""
-	if !resolveName && !resolveVersion {
+	resolveNamespace := inferNamespace && service.UID.Namespace == ""
+	if !resolveName && !resolveVersion && !resolveNamespace {
 		return nil
 	}
 
@@ -73,10 +77,9 @@ func ResolveServiceMetadata(fileInfo *exec.FileInfo) error {
 		return inspectionErr
 	}
 
+	root := rootDirForPID(fileInfo.Pid())
 	metadata := serviceMetadata{Name: source.name}
-	if path, ok := langtools.ResolveProcessPath(
-		rootDirForPID(fileInfo.Pid()), source.cwd, source.depsFile,
-	); ok {
+	if path, ok := langtools.ResolveProcessPath(root, source.cwd, source.depsFile); ok {
 		if detected := readDepsJSON(path, source.name); detected.Name != "" {
 			metadata = detected
 		}
@@ -91,6 +94,9 @@ func ResolveServiceMetadata(fileInfo *exec.FileInfo) error {
 		}
 		service.Metadata[serviceVersion] = version
 		fileInfo.SetMetadata(service.Metadata)
+	}
+	if resolveNamespace {
+		fileInfo.SetAutoServiceNamespace(source.serviceNamespace(fileInfo.Pid(), root, service.EnvVars))
 	}
 
 	return inspectionErr

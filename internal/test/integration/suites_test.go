@@ -707,6 +707,22 @@ func testDotNetREDMetrics(t *testing.T, runtime dotnetApplicationImage, tls bool
 	require.Contains(t, runtimes, "Microsoft.AspNetCore.App "+runtime.version+".")
 }
 
+// Same as TestSuite_DotNet, but the service namespace is inferred from the entry assembly
+func TestSuite_DotNet_InferNamespace(t *testing.T) {
+	runtime := dotnetApplicationImages[len(dotnetApplicationImages)-1]
+	compose, err := docker.ComposeSuite("docker-compose-dotnet.yml",
+		path.Join(pathOutput, "test-suite-dotnet-infer-namespace.log"))
+	require.NoError(t, err)
+	compose.Env = append(compose.Env, "DOTNET_OBI_CONFIG=obi-config-dotnet-infer-namespace-v2.yml",
+		"DOTNET_VERSION="+runtime.version, "DOTNET_SDK_IMAGE="+runtime.sdk, "DOTNET_ASPNET_IMAGE="+runtime.aspnet)
+	t.Cleanup(func() { require.NoError(t, compose.Close()) })
+	t.Cleanup(func() { runWeaverValidation(t) })
+	require.NoError(t, compose.Up())
+
+	requireOBIConfigV2(t, compose, "dotnet")
+	t.Run(".NET inferred service namespace", testDotNetInferredServiceNamespace)
+}
+
 func TestSuite_Python(t *testing.T) {
 	compose, err := docker.ComposeSuite("docker-compose-python.yml", path.Join(pathOutput, "test-suite-python.log"))
 	require.NoError(t, err)
