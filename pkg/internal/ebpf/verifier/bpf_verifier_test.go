@@ -24,6 +24,7 @@ import (
 	generictracerbpf "go.opentelemetry.io/obi/pkg/internal/ebpf/generictracer"
 	gotracerbpf "go.opentelemetry.io/obi/pkg/internal/ebpf/gotracer"
 	gpueventbpf "go.opentelemetry.io/obi/pkg/internal/ebpf/gpuevent"
+	"go.opentelemetry.io/obi/pkg/internal/ebpf/kprobe"
 	logenricherbpf "go.opentelemetry.io/obi/pkg/internal/ebpf/logenricher"
 	loggerbpf "go.opentelemetry.io/obi/pkg/internal/ebpf/logger"
 	tpinjectorbpf "go.opentelemetry.io/obi/pkg/internal/ebpf/tpinjector"
@@ -78,6 +79,7 @@ func loadAndVerify(t *testing.T, name string, loadFn func() (*ebpf.CollectionSpe
 			ebpfcommon.DisableJavaHTTP1Atomics(spec)
 		}
 		uprobe.PrepareSpecs(spec)
+		kprobe.ExtractTrampolineTemplates(spec)
 
 		if len(consts) > 0 && consts[0] != nil {
 			err := ebpfconvenience.RewriteConstants(spec, consts[0])

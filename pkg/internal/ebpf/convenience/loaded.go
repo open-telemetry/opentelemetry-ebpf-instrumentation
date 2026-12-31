@@ -48,11 +48,14 @@ func ForgetLoadedProgram(id ebpf.ProgramID) {
 	delete(loadedPrograms, id)
 }
 
-// recordLoadedPrograms records the programs that LoadAndAssign assigned to objects. It also
-// forgets the recorded programs the kernel no longer has, so the set stays bounded when the
-// internal BPF metrics, the only other caller of ForgetLoadedProgram, are off.
 func recordLoadedPrograms(objects any) {
-	programs := assignedPrograms(objects)
+	RecordPrograms(assignedPrograms(objects))
+}
+
+// RecordPrograms registers programs for internal BPF metrics. Exclude copies
+// held only by a program array, since the kernel charges their time to the
+// caller. Prune stale IDs here too so the set stays bounded with metrics off.
+func RecordPrograms(programs map[string]*ebpf.Program) {
 	ids := make([]ebpf.ProgramID, 0, len(programs))
 	for name, program := range programs {
 		id, err := programID(program)

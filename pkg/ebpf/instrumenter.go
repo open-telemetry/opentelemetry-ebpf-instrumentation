@@ -425,12 +425,12 @@ func instrumentOptionalGoProbeGroup(
 	return closers
 }
 
-func (i *instrumenter) kprobes(p KprobesTracer) error {
+func (i *instrumenter) kprobes(p KprobesTracer, trampolines *kprobe.Trampolines) error {
 	log := ilog().With("probes", "kprobes")
 	for kfunc, kprobes := range p.KProbes() {
 		log.Debug("going to add kprobe to function", "function", kfunc, "probes", kprobes)
 
-		if err := i.kprobe(kfunc, kprobes); err != nil {
+		if err := i.kprobe(kfunc, kprobes, trampolines); err != nil {
 			if kprobes.Required {
 				if i.metrics != nil {
 					i.metrics.InstrumentationError(i.processName, imetrics.InstrumentationErrorAttachingKprobe)
@@ -445,9 +445,9 @@ func (i *instrumenter) kprobes(p KprobesTracer) error {
 	return nil
 }
 
-func (i *instrumenter) kprobe(funcName string, programs ebpfcommon.ProbeDesc) error {
+func (i *instrumenter) kprobe(funcName string, programs ebpfcommon.ProbeDesc, trampolines *kprobe.Trampolines) error {
 	if programs.Start != nil {
-		kp, err := attachKprobe(funcName, programs.Start)
+		kp, err := trampolines.Attach(funcName, programs.Start, attachKprobe)
 		if err != nil {
 			if i.metrics != nil {
 				i.metrics.InstrumentationError(i.processName, imetrics.InstrumentationErrorAttachingKprobe)
@@ -458,7 +458,7 @@ func (i *instrumenter) kprobe(funcName string, programs ebpfcommon.ProbeDesc) er
 	}
 
 	if programs.End != nil {
-		kp, err := attachKretprobe(funcName, programs.End)
+		kp, err := trampolines.Attach(funcName, programs.End, attachKretprobe)
 		if err != nil {
 			if i.metrics != nil {
 				i.metrics.InstrumentationError(i.processName, imetrics.InstrumentationErrorAttachingKprobe)

@@ -19,7 +19,7 @@
 #
 #   1. every kprobe/kretprobe/uprobe/uretprobe/usdt program is defined
 #      through one of the guarded wrappers (GUARDED_PROG or
-#      BPF_[KU](RET)PROBE_GUARDED), and
+#      BPF_[KU](RET)PROBE_GUARDED or BPF_K(RET)FUNC_GUARDED), and
 #   2. tail calls go through preempt_guarded_tail_call(_static), never
 #      through bpf_tail_call(_static) directly.
 #
@@ -40,7 +40,7 @@ check_file() {
     local out
     out="$(awk '
         pending && NF && $1 !~ /^(\/\/|\/?\*)/ {
-            if ($0 !~ /(GUARDED_PROG|BPF_[KU](RET)?PROBE_GUARDED)\(/)
+            if ($0 !~ /(GUARDED_PROG|BPF_[KU](RET)?PROBE_GUARDED|BPF_K(RET)?FUNC_GUARDED)\(/)
                 printf "%s:%d: program after %s is not guarded\n", FILENAME, NR, sec
             pending = 0
         }

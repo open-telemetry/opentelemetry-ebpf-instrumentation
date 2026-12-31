@@ -17,6 +17,7 @@
 #include <common/trace_parent.h>
 
 #include <generictracer/jvm.h>
+#include <generictracer/k_func.h>
 #include <generictracer/k_tracer_defs.h>
 #include <generictracer/maps/java_http1_requests.h>
 #include <generictracer/java_http1_reserve.h>
@@ -189,7 +190,7 @@ static __always_inline u8 cmd_to_op(u8 cmd) {
 
 SEC("kprobe/sys_ioctl")
 // unsigned int fd, unsigned int cmd, void *arg
-int BPF_KPROBE_GUARDED(obi_kprobe_sys_ioctl) {
+int BPF_KFUNC_GUARDED(obi_kprobe_sys_ioctl, const struct pt_regs *regs) {
     const u64 id = bpf_get_current_pid_tgid();
 
     if (!valid_pid(id)) {
@@ -198,16 +199,13 @@ int BPF_KPROBE_GUARDED(obi_kprobe_sys_ioctl) {
 
     bpf_dbg_printk("=== kprobe/sys_ioctl id=%d ===", id);
 
-    // unwrap the syscall arguments in __ctx
-    struct pt_regs *__ctx = (struct pt_regs *)PT_REGS_PARM1(ctx);
-
     unsigned int fd = 0;
     unsigned int cmd = 0;
     void *arg = 0;
 
-    bpf_probe_read(&fd, sizeof(unsigned int), (void *)&PT_REGS_PARM1(__ctx));
-    bpf_probe_read(&cmd, sizeof(unsigned int), (void *)&PT_REGS_PARM2(__ctx));
-    bpf_probe_read(&arg, sizeof(void *), (void *)&PT_REGS_PARM3(__ctx));
+    bpf_probe_read_kernel(&fd, sizeof(fd), (const void *)&PT_REGS_PARM1(regs));
+    bpf_probe_read_kernel(&cmd, sizeof(cmd), (const void *)&PT_REGS_PARM2(regs));
+    bpf_probe_read_kernel(&arg, sizeof(arg), (const void *)&PT_REGS_PARM3(regs));
 
     // it must be fd == 0 if we are considering this request
     if (fd) {
