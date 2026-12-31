@@ -6,6 +6,7 @@ package ebpfcommon // import "go.opentelemetry.io/obi/pkg/ebpf/common/http"
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -180,7 +181,9 @@ func anthropicSpan(baseSpan *request.Span, req *http.Request, resp *http.Respons
 		}
 	}
 
-	slog.Debug("Anthropic", "request", string(reqB), "response", string(respB))
+	if slog.Default().Enabled(context.TODO(), slog.LevelDebug) {
+		slog.Debug("Anthropic", "request", string(reqB), "response", string(respB))
+	}
 
 	parsedRequest := parseAnthropicRequest(reqB)
 

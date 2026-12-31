@@ -5,6 +5,7 @@ package ebpfcommon // import "go.opentelemetry.io/obi/pkg/ebpf/common/http"
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -231,6 +232,9 @@ func readHTTPResponseBodyLenient(component string, resp *http.Response, baseSpan
 }
 
 func logTruncatedRequestBody(component string, err error, got int, req *http.Request, baseSpan *request.Span) {
+	if !slog.Default().Enabled(context.TODO(), slog.LevelDebug) {
+		return
+	}
 	slog.Debug(component+": truncated request body, continuing with partial data",
 		"error", err,
 		"bytes", got,
@@ -240,6 +244,9 @@ func logTruncatedRequestBody(component string, err error, got int, req *http.Req
 }
 
 func logTruncatedResponseBody(component string, err error, got int, resp *http.Response, baseSpan *request.Span) {
+	if !slog.Default().Enabled(context.TODO(), slog.LevelDebug) {
+		return
+	}
 	slog.Debug(component+": truncated response body, continuing with partial data",
 		"error", err,
 		"bytes", got,

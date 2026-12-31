@@ -5,6 +5,7 @@ package ebpfcommon // import "go.opentelemetry.io/obi/pkg/ebpf/common/http"
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net"
@@ -156,7 +157,9 @@ func geminiSpan(baseSpan *request.Span, req *http.Request, resp *http.Response, 
 		}
 	}
 
-	slog.Debug("Gemini", "request", string(reqB), "response", string(respB))
+	if slog.Default().Enabled(context.TODO(), slog.LevelDebug) {
+		slog.Debug("Gemini", "request", string(reqB), "response", string(respB))
+	}
 
 	var parsedRequest request.GeminiRequest
 	if !unmarshalJSON(reqB, &parsedRequest) {

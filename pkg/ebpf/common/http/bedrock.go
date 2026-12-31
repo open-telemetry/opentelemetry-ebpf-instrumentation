@@ -4,6 +4,7 @@
 package ebpfcommon // import "go.opentelemetry.io/obi/pkg/ebpf/common/http"
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -75,7 +76,9 @@ func bedrockSpan(baseSpan *request.Span, req *http.Request, resp *http.Response,
 		return *baseSpan, false
 	}
 
-	slog.Debug("Bedrock", "request", string(reqB), "response", string(respB))
+	if slog.Default().Enabled(context.TODO(), slog.LevelDebug) {
+		slog.Debug("Bedrock", "request", string(reqB), "response", string(respB))
+	}
 
 	var parsedRequest request.BedrockRequest
 	if len(reqB) > 0 && !unmarshalJSON(reqB, &parsedRequest) {

@@ -5,6 +5,7 @@ package ebpfcommon // import "go.opentelemetry.io/obi/pkg/ebpf/common/http"
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -344,8 +345,10 @@ func RetrievalSpan(baseSpan *request.Span, req *http.Request, resp *http.Respons
 	// Deliberately avoid logging full request/response bodies: they may
 	// contain sensitive user content and can be large. Log only minimal
 	// metadata sufficient for troubleshooting.
-	slog.Debug("Retrieval", "provider", provider, "path", requestPath(req),
-		"requestBytes", len(reqB), "responseBytes", len(respB))
+	if slog.Default().Enabled(context.TODO(), slog.LevelDebug) {
+		slog.Debug("Retrieval", "provider", provider, "path", requestPath(req),
+			"requestBytes", len(reqB), "responseBytes", len(respB))
+	}
 
 	var parsedRequest request.RetrievalRequest
 	if len(reqB) > 0 {

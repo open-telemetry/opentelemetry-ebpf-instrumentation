@@ -4,6 +4,7 @@
 package transform
 
 import (
+	"log/slog"
 	"testing"
 	"time"
 
@@ -617,4 +618,60 @@ func TestRDNSMissFallsThroughToDNS(t *testing.T) {
 	name, ns, _ = nr.dnsResolve(&svcAttrs, "10.0.0.99")
 	assert.Equal(t, "10.0.0.99", name)
 	assert.Equal(t, "default", ns)
+}
+
+// BenchmarkNameResolver measures resolving the peer and host names of one
+// client span and one server span, with and without Kubernetes metadata.
+func BenchmarkNameResolver(b *testing.B) {
+	// The collector test package turns debug logs on for this whole test binary;
+	// production runs with them off. Set before the store and resolver copy the logger.
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.DiscardHandler))
+	b.Cleanup(func() { slog.SetDefault(previous) })
+
+	inf := &fakeInformer{}
+	store := kube.NewStore(inf, kube.ResourceLabels{}, nil, imetrics.NoopReporter{})
+	inf.Notify(&informer.Event{Type: informer.EventType_CREATED, Resource: &informer.ObjectMeta{
+		Name: "pod1", Namespace: "ns1", Kind: "Pod", Ips: []string{"10.0.0.1"},
+	}})
+	inf.Notify(&informer.Event{Type: informer.EventType_CREATED, Resource: &informer.ObjectMeta{
+		Name: "pod2", Namespace: "ns2", Kind: "Pod", Ips: []string{"10.0.0.2"},
+	}})
+
+	clientSpan := request.Span{
+		Type:    request.EventTypeHTTPClient,
+		Peer:    "10.0.0.1",
+		Host:    "10.0.0.2",
+		Service: svc.Attrs{UID: svc.UID{Name: "pod1", Namespace: "ns1"}},
+	}
+	serverSpan := request.Span{
+		Type:    request.EventTypeHTTP,
+		Peer:    "10.0.0.1",
+		Host:    "10.0.0.2",
+		Service: svc.Attrs{UID: svc.UID{Name: "pod2", Namespace: "ns2"}},
+	}
+
+	for _, bc := range []struct {
+		name string
+		nr   NameResolver
+	}{
+		{name: "k8s", nr: NameResolver{store: store, logger: nrlog(), sources: resolverSources([]Source{SourceK8s})}},
+		{name: "noK8s", nr: NameResolver{logger: nrlog()}},
+	} {
+		b.Run(bc.name, func(b *testing.B) {
+			b.ReportAllocs()
+
+			var client, server request.Span
+			for b.Loop() {
+				client, server = clientSpan, serverSpan
+				bc.nr.resolveNames(&client)
+				bc.nr.resolveNames(&server)
+			}
+
+			if bc.nr.store != nil {
+				require.Equal(b, "pod2", client.HostName)
+				require.Equal(b, "pod1", server.PeerName)
+			}
+		})
+	}
 }

@@ -5,6 +5,7 @@ package ebpfcommon // import "go.opentelemetry.io/obi/pkg/ebpf/common/http"
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -128,7 +129,9 @@ func openAISpan(baseSpan *request.Span, req *http.Request, resp *http.Response, 
 		}
 	}
 
-	slog.Debug("OpenAI", "request", string(reqB), "response", string(respB))
+	if slog.Default().Enabled(context.TODO(), slog.LevelDebug) {
+		slog.Debug("OpenAI", "request", string(reqB), "response", string(respB))
+	}
 
 	parsedRequest := parseOpenAIInput(reqB, isOpenAIResponsesRequest(req) || isOpenAIDecisionsRequest(req))
 	if isOpenAIDecisionsRequest(req) {

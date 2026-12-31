@@ -5,6 +5,7 @@ package ebpfcommon // import "go.opentelemetry.io/obi/pkg/ebpf/common/http"
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"log/slog"
@@ -64,7 +65,9 @@ func EmbeddingSpan(baseSpan *request.Span, req *http.Request, resp *http.Respons
 	reqB := readHTTPRequestBodyLenient("EmbeddingSpan", req, baseSpan, "provider", provider)
 	respB := readHTTPResponseBodyLenient("EmbeddingSpan", resp, baseSpan, "provider", provider)
 
-	slog.Debug("Embedding", "provider", provider, "request", string(reqB), "response", string(respB))
+	if slog.Default().Enabled(context.TODO(), slog.LevelDebug) {
+		slog.Debug("Embedding", "provider", provider, "request", string(reqB), "response", string(respB))
+	}
 
 	parsedRequest := parseEmbeddingRequest(reqB)
 

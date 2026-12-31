@@ -524,12 +524,14 @@ func (s *Store) ServiceNameNamespaceForIP(ip string) (string, string, string) {
 
 	name, namespace, k8sNamespace := "", "", ""
 	if om, ok := s.objectMetaByIP[ip]; ok {
-		s.log.Debug("resolving service by IP",
-			"ip", ip,
-			"kind", om.Meta.Kind,
-			"name", om.Meta.Name,
-			"namespace", om.Meta.Namespace,
-		)
+		if s.log.Enabled(context.TODO(), slog.LevelDebug) {
+			s.log.Debug("resolving service by IP",
+				"ip", ip,
+				"kind", om.Meta.Kind,
+				"name", om.Meta.Name,
+				"namespace", om.Meta.Namespace,
+			)
+		}
 		name, namespace = s.serviceNameNamespaceOwnerID(om.Meta, "")
 		k8sNamespace = om.Meta.Namespace
 	}

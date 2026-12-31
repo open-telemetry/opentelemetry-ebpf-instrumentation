@@ -6,6 +6,7 @@ package ebpfcommon // import "go.opentelemetry.io/obi/pkg/ebpf/common"
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"log/slog"
@@ -393,18 +394,25 @@ func HTTPInfoEventToSpan(parseCtx *EBPFParseContext, event *BPFHTTPInfo) (reques
 		requestBuffer, responseBuffer *largebuf.LargeBuffer
 		hasResponse                   bool
 		isClient                      = isClientEvent(event.Type)
+		debug                         = slog.Default().Enabled(context.TODO(), slog.LevelDebug)
 	)
 
-	slog.Debug("Event", "traceID", event.Tp.TraceId, "conn", event.ConnInfo, "buf", event.Buf[:])
+	if debug {
+		slog.Debug("Event", "traceID", event.Tp.TraceId, "conn", event.ConnInfo, "buf", event.Buf[:])
+	}
 
 	if event.HasLargeBuffers == 1 {
 		b, ok := extractTCPLargeBuffer(parseCtx, event.Tp.TraceId, event.Tp.SpanId, packetTypeRequest, directionByPacketType(packetTypeRequest, isClient), event.ConnInfo, ProtocolTypeHTTP)
 		switch {
 		case !ok:
-			slog.Debug("missing large buffer for HTTP request", "traceID", event.Tp.TraceId, "conn", event.ConnInfo, "packetType", packetTypeRequest)
+			if debug {
+				slog.Debug("missing large buffer for HTTP request", "traceID", event.Tp.TraceId, "conn", event.ConnInfo, "packetType", packetTypeRequest)
+			}
 			requestBuffer = largebuf.NewLargeBufferFrom(event.Buf[:])
 		case !largeBufferHasRequestHead(b, event.Buf[:]):
-			slog.Debug("large buffer for HTTP request lost its head", "traceID", event.Tp.TraceId, "conn", event.ConnInfo, "packetType", packetTypeRequest)
+			if debug {
+				slog.Debug("large buffer for HTTP request lost its head", "traceID", event.Tp.TraceId, "conn", event.ConnInfo, "packetType", packetTypeRequest)
+			}
 			requestBuffer = largebuf.NewLargeBufferFrom(event.Buf[:])
 		default:
 			requestBuffer = b
@@ -414,7 +422,7 @@ func HTTPInfoEventToSpan(parseCtx *EBPFParseContext, event *BPFHTTPInfo) (reques
 		if ok {
 			responseBuffer = b
 			hasResponse = true
-		} else {
+		} else if debug {
 			slog.Debug("missing large buffer for HTTP response", "traceID", event.Tp.TraceId, "conn", event.ConnInfo, "packetType", packetTypeResponse)
 		}
 	} else {
@@ -437,7 +445,9 @@ func HTTPInfoEventToSpan(parseCtx *EBPFParseContext, event *BPFHTTPInfo) (reques
 	req, err := http.ReadRequest(bufio.NewReader(&reqReader))
 	resp, err2 := httpSafeParseResponse(responseBuffer, req)
 	if err != nil || err2 != nil {
-		slog.Debug("error while parsing http request or response, falling back to manual HTTP info parsing", "reqErr", err, "respErr", err2)
+		if debug {
+			slog.Debug("error while parsing http request or response, falling back to manual HTTP info parsing", "reqErr", err, "respErr", err2)
+		}
 		return httpRequestToSpan(event, requestBuffer), false, nil
 	}
 

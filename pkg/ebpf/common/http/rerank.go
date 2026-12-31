@@ -5,6 +5,7 @@ package ebpfcommon // import "go.opentelemetry.io/obi/pkg/ebpf/common/http"
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -179,7 +180,9 @@ func RerankSpan(baseSpan *request.Span, req *http.Request, resp *http.Response) 
 		slog.Debug("RerankSpan: failed to read response body, continuing without it", "provider", provider, "error", err)
 	}
 
-	slog.Debug("Rerank", "provider", provider, "request", string(reqB), "response", string(respB))
+	if slog.Default().Enabled(context.TODO(), slog.LevelDebug) {
+		slog.Debug("Rerank", "provider", provider, "request", string(reqB), "response", string(respB))
+	}
 
 	var parsedRequest request.RerankRequest
 	if len(reqB) > 0 {
