@@ -44,3 +44,18 @@ struct {
     __uint(max_entries, MAX_CONCURRENT_REQUESTS);
     __uint(pinning, OBI_PIN_INTERNAL);
 } http2_close_tokens SEC(".maps");
+
+// A reservation must survive until the writer publishes the count, so use
+// a non-evicting hash. Only registrations in progress hold entries.
+typedef struct http2_claim_slot {
+    u64 conn_id;
+    u64 index;
+} http2_claim_slot_t;
+
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __type(key, http2_claim_slot_t);
+    __type(value, u32);
+    __uint(max_entries, MAX_CONCURRENT_REQUESTS);
+    __uint(pinning, OBI_PIN_INTERNAL);
+} http2_claim_slots SEC(".maps");

@@ -212,30 +212,47 @@ static __always_inline void drain_http2_server_claims(u64 conn_id, http2_server_
 }
 
 // Count the claim a server stream just took in server_traces for its connection.
-static __always_inline void add_http2_server_claim(http2_server_claims_t *claims,
+static __always_inline void add_http2_server_claim(u64 conn_id,
+                                                   http2_server_claims_t *claims,
                                                    const trace_key_t *t_key,
                                                    const tp_info_pid_t *server_tp) {
-    http2_thread_claims_t *slot = NULL;
+    // Prefer this thread's active slot even if an earlier slot is free.
+    u8 start = 0;
     for (u8 i = 0; i < k_http2_claim_threads; i++) {
         http2_thread_claims_t *thread = &claims->threads[i];
-        if (same_trace_key(&thread->t_key, t_key)) {
-            slot = thread;
+        if (thread->count && same_trace_key(&thread->t_key, t_key)) {
+            start = i;
             break;
         }
-        if (!slot && !thread->count) {
-            slot = thread;
-        }
-    }
-    if (!slot) {
-        return;
     }
 
-    if (slot->first_ts != server_tp->tp.ts || !same_trace_key(&slot->t_key, t_key)) {
-        slot->count = 0;
-        slot->t_key = *t_key;
-        slot->first_ts = server_tp->tp.ts;
+    // Reserve before checking for reuse. A concurrent writer may already
+    // have set the key but not yet incremented the count. Try the next slot
+    // on contention without spinning or requiring BPF atomic fetch.
+    const u32 token = 1;
+    for (u8 i = 0; i < k_http2_claim_threads; i++) {
+        const u8 index = (start + i) % k_http2_claim_threads;
+        http2_thread_claims_t *slot = &claims->threads[index];
+        // Avoid blocking the owner of an unrelated active slot.
+        if (slot->count && !same_trace_key(&slot->t_key, t_key)) {
+            continue;
+        }
+        const http2_claim_slot_t key = {.conn_id = conn_id, .index = index};
+        if (bpf_map_update_elem(&http2_claim_slots, &key, &token, BPF_NOEXIST) != 0) {
+            continue;
+        }
+        if (!*(volatile u32 *)&slot->count || same_trace_key(&slot->t_key, t_key)) {
+            if (!slot->count || slot->first_ts != server_tp->tp.ts) {
+                slot->count = 0;
+                slot->t_key = *t_key;
+                slot->first_ts = server_tp->tp.ts;
+            }
+            (void)__sync_fetch_and_add(&slot->count, 1);
+            bpf_map_delete_elem(&http2_claim_slots, &key);
+            return;
+        }
+        bpf_map_delete_elem(&http2_claim_slots, &key);
     }
-    (void)__sync_fetch_and_add(&slot->count, 1);
 }
 
 static __always_inline void track_http2_server_claim(const pid_connection_info_t *pid_conn,
@@ -266,7 +283,7 @@ static __always_inline void track_http2_server_claim(const pid_connection_info_t
     (void)__sync_fetch_and_add(&claims->releasing, 1);
     const http2_conn_info_data_t *conn = bpf_map_lookup_elem(&ongoing_http2_connections, pid_conn);
     if (conn && conn->id == conn_id && !*(volatile u32 *)&claims->closed) {
-        add_http2_server_claim(claims, t_key, server_tp);
+        add_http2_server_claim(conn_id, claims, t_key, server_tp);
     } else if (bpf_map_delete_elem(&server_trace_spans, &span_key) == 0) {
         release_server_thread_trace_slot(server_tp, owner_tp, false, true, false);
     }

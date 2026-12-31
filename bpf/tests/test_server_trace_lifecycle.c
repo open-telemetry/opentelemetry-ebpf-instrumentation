@@ -49,7 +49,15 @@ volatile const u32 high_request_volume = 0;
 #define g_job_traces_enabled true
 #include <common/trace_lifecycle.h>
 #include <common/trace_parent.h>
+static void (*before_add)(void *);
+#define __sync_fetch_and_add(ptr, value)                                                           \
+    ({                                                                                             \
+        if (before_add)                                                                            \
+            before_add(ptr);                                                                       \
+        __sync_fetch_and_add(ptr, value);                                                          \
+    })
 #include <generictracer/http_server_trace.h>
+#undef __sync_fetch_and_add
 #include <generictracer/tcp_trace_cleanup.h>
 
 enum {
@@ -149,6 +157,7 @@ static void reset_maps(void) {
     num_test_maps = 0;
     register_map(
         &ongoing_http2_connections, sizeof(pid_connection_info_t), sizeof(http2_conn_info_data_t));
+    register_map(&http2_claim_slots, sizeof(http2_claim_slot_t), sizeof(u32));
     register_map(&http2_close_tokens, sizeof(u64), sizeof(u32));
     register_map(&http2_server_claims, sizeof(u64), sizeof(http2_server_claims_t));
     register_map(&http2_server_claims_init_storage, sizeof(u32), sizeof(http2_server_claims_t));
@@ -1123,7 +1132,47 @@ static void test_http2_claims_eviction(bool close_first, bool response) {
     assert_thread_recovers(1020);
 }
 
+// Pause the first registration between publishing its key and incrementing
+// its count. A second thread must choose a different slot even at count zero.
+static void register_second_thread(void *ptr) {
+    const u64 id = 17;
+    http2_server_claims_t *claims = mock_lookup(&http2_server_claims, &id);
+    if (!claims || ptr != &claims->threads[0].count) {
+        return;
+    }
+    before_add = NULL;
+    assert(claims->threads[0].count == 0 && claims->releasing == 1);
+    const pid_info_t pid = {0};
+    const trace_key_t second = {.p_key.tid = 2};
+    tp_info_pid_t b = make_tp(0x22, k_event_type_http_request, 1010);
+    b.in_flight = 1;
+    server_trace_span_key_t span = {0};
+    server_trace_span_key_init(&span, pid.user_pid, pid.ns, &b.tp);
+    mock_update(&server_trace_spans, &span, &second, BPF_ANY);
+    mock_update(&server_traces, &second, &b, BPF_ANY);
+    track_http2_server_claim(&(pid_connection_info_t){.pid = 7}, id, &pid, &b.tp);
+}
+
+static void test_http2_concurrent_registration_then_close(void) {
+    reset_maps();
+    pid_connection_info_t conn = {.pid = 7};
+    const trace_key_t first = {0};
+    const trace_key_t second = {.p_key.tid = 2};
+    tp_info_pid_t a = make_tp(0x11, k_event_type_http_request, 1000);
+    open_http2_connection(&conn, 17);
+    before_add = register_second_thread;
+    claim_http2_stream(17, &a);
+    assert(!before_add);
+    tp_info_pid_t *one = mock_lookup(&server_traces, &first);
+    tp_info_pid_t *two = mock_lookup(&server_traces, &second);
+    assert(one && two && one->in_flight == 1 && two->in_flight == 1);
+    close_http2_connection(&conn);
+    assert(one->in_flight == 0 && !one->valid);
+    assert(two->in_flight == 0 && !two->valid);
+}
+
 int main(void) {
+    test_http2_concurrent_registration_then_close();
     test_http1_shared_token_eviction(true, false, &server_trace_spans);
     test_http2_claims_eviction(true, true);
     test_http1_shared_token_eviction(false, true, &server_trace_spans);
