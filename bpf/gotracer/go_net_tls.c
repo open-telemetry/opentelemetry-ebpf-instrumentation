@@ -152,13 +152,15 @@ int GUARDED_PROG(obi_uprobe_cryptoTlsReadRet, struct pt_regs *, ctx) {
         // we don't need to mark the connection as SSL, the kprobes on send/receive
         // never fire for Go programs, we are just calling the buffer handling.
 
+        pid_connection_info_t p_conn = args->p_conn;
+        void *buf = (void *)args->byte_ptr;
         bpf_map_delete_elem(&ongoing_ssl_ops, &g_key);
         // doesn't return
         handle_light_weight_thread_buf(ctx,
                                        (lw_thread_t)goroutine_addr,
                                        (protocol_selector_t){.http = 1, .http2 = 0, .tcp = 1},
-                                       &args->p_conn,
-                                       (void *)args->byte_ptr,
+                                       &p_conn,
+                                       buf,
                                        len,
                                        WITH_SSL,
                                        TCP_RECV,
