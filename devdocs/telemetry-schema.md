@@ -320,6 +320,12 @@ section empty once drained.
   HttpClient instrumentation or the `System.Net.NameResolution` meter is enabled. Go programs
   on the Go tracer produce no DNS lookup metrics, so nothing changes for them. See "DNS lookup
   metrics are kept" in [exclude-otel-instrumented-services.md](exclude-otel-instrumented-services.md).
+- With the opt-in Redis database cache (`ebpf.redis_db_cache.enabled`,
+  `capture.instrumentation.redis.db_cache.enabled` in Config v2), Redis client spans and
+  `db.client.operation.duration` report `db.namespace` `0` on connections that OBI saw opening and
+  that selected no other database. It is still omitted for connections opened before OBI attached.
+  go-redis spans still have no `db.namespace`. A failed `SELECT` no longer changes the reported
+  database.
 
 ## Hosting notes
 
