@@ -31,6 +31,8 @@ func stringGetter(name attr.Name) attributes.Getter[*Reading, string] {
 		return func(*Reading) string { return hardwareTypeGPU }
 	case attr.HWName, attr.HWModel:
 		return func(r *Reading) string { return r.Device.Name }
+	case attr.HWParent:
+		return func(r *Reading) string { return r.Device.Parent }
 	case attr.HWVendor:
 		return func(r *Reading) string { return r.Device.Vendor }
 	case attr.HWDriverVersion:
@@ -63,6 +65,16 @@ func Getters(name attr.Name) (attributes.Getter[*Reading, attribute.KeyValue], b
 	}
 
 	get, ok := StringGetters(name)
+
+	// Only a MIG device has a parent, so the others omit the attribute rather than report it empty.
+	if name == attr.HWParent {
+		return func(r *Reading) attribute.KeyValue {
+			if parent := get(r); parent != "" {
+				return key.String(parent)
+			}
+			return attribute.KeyValue{}
+		}, ok
+	}
 
 	return func(r *Reading) attribute.KeyValue { return key.String(get(r)) }, ok
 }

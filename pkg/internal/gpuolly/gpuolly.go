@@ -6,6 +6,7 @@
 package gpuolly // import "go.opentelemetry.io/obi/pkg/internal/gpuolly"
 
 import (
+	"slices"
 	"sync/atomic"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app/svc"
@@ -46,8 +47,11 @@ var Metrics = []Metric{
 	{attributes.HWStatus, "Whether the GPU is in each of its possible states"},
 	{attributes.HWGPUClockThrottled, "Whether a reason is currently limiting the clocks of the GPU"},
 	{attributes.HWGPUMemoryRemappedRows, "Memory rows that the GPU replaced with spare ones"},
+	{attributes.HWGPUMemoryRetiredPages, "Memory pages that the GPU retired"},
 	{attributes.HWGPUMemoryReserved, "GPU memory that the driver reserves for itself"},
 	{attributes.HWGPUXidErrors, "Xid errors that the GPU driver reported since OBI started reading the GPU"},
+	{attributes.HWGPUUninstrumentedUtilization, "Fraction of time the GPU spent on a task of the processes that OBI reports no process metrics for"},
+	{attributes.HWGPUUninstrumentedMemoryUsage, "GPU memory that the processes OBI reports no process metrics for are using"},
 	{attributes.ProcessGPUMemoryUsage, "GPU memory that an instrumented process is using"},
 	{attributes.ProcessGPUUtilization, "Fraction of time the GPU spent on a task of an instrumented process"},
 }
@@ -81,6 +85,8 @@ type Device struct {
 	Name          string
 	Vendor        string
 	DriverVersion string
+	// Parent is the ID of the GPU that a MIG device belongs to, and empty for a GPU.
+	Parent string
 }
 
 // Process identifies the instrumented process that a reading belongs to.
@@ -94,19 +100,54 @@ type Process struct {
 
 // Convert turns a sample of the NVML helper into readings. resolve returns
 // the process with a host PID, or nil when OBI does not instrument it: the
-// GPU usage of the other processes is not reported.
+// GPU usage of the other processes is only reported added up, per GPU.
 func Convert(s *sample.Sample, resolve func(pid uint32) *Process) []Reading {
 	var readings []Reading
 	for _, dev := range s.Devices {
-		device := &Device{ID: dev.UUID, Name: dev.Name, Vendor: VendorNVIDIA, DriverVersion: s.DriverVersion}
+		device := &Device{ID: dev.UUID, Name: dev.Name, Vendor: VendorNVIDIA, DriverVersion: s.DriverVersion, Parent: dev.Parent}
 		readings = appendReadings(readings, dev.Values, device, nil)
+
+		var uninstrumented []sample.Value
 		for _, p := range dev.Processes {
-			if process := resolve(p.PID); process != nil {
+			process := resolve(p.PID)
+			uninstrumented = addUninstrumented(uninstrumented, p.Values, process == nil)
+			if process != nil {
 				readings = appendReadings(readings, p.Values, device, process)
 			}
 		}
+		readings = appendReadings(readings, uninstrumented, device, nil)
 	}
 	return readings
+}
+
+// uninstrumentedMetrics maps each process metric to the metric that adds it up
+// over the processes that resolve does not return.
+var uninstrumentedMetrics = map[string]string{
+	attributes.ProcessGPUUtilization.OTEL: attributes.HWGPUUninstrumentedUtilization.OTEL,
+	attributes.ProcessGPUMemoryUsage.OTEL: attributes.HWGPUUninstrumentedMemoryUsage.OTEL,
+}
+
+// addUninstrumented adds the values of a process to the totals of the
+// uninstrumented processes when it is one. A total starts at 0 when any
+// process reports its metric, so a GPU whose processes are all instrumented
+// reports that the others use none of it.
+func addUninstrumented(totals, values []sample.Value, uninstrumented bool) []sample.Value {
+	for _, v := range values {
+		metric, ok := uninstrumentedMetrics[v.Metric]
+		if !ok {
+			continue
+		}
+
+		at := slices.IndexFunc(totals, func(t sample.Value) bool { return t.Metric == metric && t.Kind == v.Kind })
+		if at < 0 {
+			at = len(totals)
+			totals = append(totals, sample.Value{Metric: metric, Kind: v.Kind})
+		}
+		if uninstrumented {
+			totals[at].Value += v.Value
+		}
+	}
+	return totals
 }
 
 func appendReadings(readings []Reading, values []sample.Value, device *Device, process *Process) []Reading {

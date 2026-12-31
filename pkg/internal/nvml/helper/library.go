@@ -93,7 +93,12 @@ type nvmlEventData struct {
 	device    uintptr
 	eventType uint64
 	eventData uint64
-	_         [2]uint32
+	instance  migInstance
+}
+
+// migInstance identifies a MIG device within its GPU.
+type migInstance struct {
+	gpu, compute uint32
 }
 
 // library holds the NVML functions the helper calls. The nvml tag of each
@@ -132,6 +137,11 @@ type library struct {
 	EventSetCreate       func(set *uintptr) int32                                                                 `nvml:"nvmlEventSetCreate"`
 	RegisterEvents       func(device uintptr, eventTypes uint64, set uintptr) int32                               `nvml:"nvmlDeviceRegisterEvents"`
 	EventSetWait         func(set uintptr, data *nvmlEventData, timeoutMillis uint32) int32                       `nvml:"nvmlEventSetWait_v2"`
+	MIGMode              func(device uintptr, current, pending *uint32) int32                                     `nvml:"nvmlDeviceGetMigMode"`
+	MaxMIGDeviceCount    func(device uintptr, count *uint32) int32                                                `nvml:"nvmlDeviceGetMaxMigDeviceCount"`
+	MIGDeviceHandle      func(device uintptr, index uint32, migDevice *uintptr) int32                             `nvml:"nvmlDeviceGetMigDeviceHandleByIndex"`
+	GPUInstanceID        func(migDevice uintptr, id *uint32) int32                                                `nvml:"nvmlDeviceGetGpuInstanceId"`
+	ComputeInstanceID    func(migDevice uintptr, id *uint32) int32                                                `nvml:"nvmlDeviceGetComputeInstanceId"`
 
 	// The samples that the driver keeps of the utilization of the GPU.
 	DeviceSamples func(device uintptr, samplingType int32, since uint64, valueType, count *uint32, samples *nvmlSample) int32 `nvml:"nvmlDeviceGetSamples"`

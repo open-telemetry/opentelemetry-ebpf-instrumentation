@@ -14,6 +14,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/appolly/discover/exec"
 	"go.opentelemetry.io/obi/pkg/appolly/services"
 	attr "go.opentelemetry.io/obi/pkg/export/attributes/names"
+	"go.opentelemetry.io/obi/pkg/internal/nvml/sample"
 )
 
 const testPID app.PID = 4242
@@ -116,4 +117,37 @@ func TestProcessesReportMetadataThatArrivesLate(t *testing.T) {
 func TestProcessesWithoutTracker(t *testing.T) {
 	var processes *Processes
 	assert.Nil(t, processes.Get(4242))
+}
+
+// A process gets the GPU that NVML lists it on only when that GPU is the only
+// one, and not a MIG device. Each sample replaces the GPUs of the previous one.
+func TestProcessesGPU(t *testing.T) {
+	processes := NewProcesses()
+	assert.Empty(t, processes.GPU(1))
+
+	listed := func(pids ...uint32) []sample.Process {
+		var out []sample.Process
+		for _, pid := range pids {
+			out = append(out, sample.Process{PID: pid})
+		}
+		return out
+	}
+	processes.UpdateGPUs(&sample.Sample{Devices: []sample.Device{
+		{UUID: "GPU-a", Processes: listed(1, 2)},
+		{UUID: "GPU-b", Processes: listed(2, 3)},
+		{UUID: "GPU-c"},
+		{UUID: "MIG-d", Parent: "GPU-c", Processes: listed(4)},
+	}})
+
+	assert.Equal(t, "GPU-a", processes.GPU(1))
+	assert.Empty(t, processes.GPU(2), "on two GPUs")
+	assert.Equal(t, "GPU-b", processes.GPU(3))
+	assert.Equal(t, "MIG-d", processes.GPU(4))
+
+	processes.UpdateGPUs(&sample.Sample{})
+	assert.Empty(t, processes.GPU(1))
+
+	var untracked *Processes
+	untracked.UpdateGPUs(&sample.Sample{Devices: []sample.Device{{UUID: "GPU-a", Processes: listed(1)}}})
+	assert.Empty(t, untracked.GPU(1))
 }

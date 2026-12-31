@@ -38,8 +38,11 @@ attributes:
     brief: >
       UUID of the CUDA device the call ran on, as reported by the CUDA
       introspection APIs. It is the bare UUID, which is the uuid column of
-      `nvidia-smi` with its `GPU-` prefix removed. Omitted when the process
-      never asked CUDA about the device.
+      `nvidia-smi` with its `GPU-` prefix removed. When the process never
+      asked CUDA about the device, it is the UUID of the only GPU or MIG device
+      that NVML lists the process on, which needs
+      `capture.instrumentation.gpu.device_metrics`.
+      Omitted when neither source knows the device.
     examples: ["bed26f36-a0eb-994e-a0a6-a8437e7ca751"]
   - key: cuda.device.model
     type: string

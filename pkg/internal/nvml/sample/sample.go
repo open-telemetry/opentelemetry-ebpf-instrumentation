@@ -18,8 +18,10 @@ type Sample struct {
 
 // Device holds the metric values of one GPU and of the processes that use it.
 type Device struct {
-	// UUID is the NVML device identifier, including its "GPU-" prefix.
-	UUID      string    `json:"uuid"`
+	// UUID is the NVML device identifier, including its "GPU-" prefix, or "MIG-" for a MIG device.
+	UUID string `json:"uuid"`
+	// Parent is the UUID of the GPU that a MIG device belongs to, and empty for a GPU.
+	Parent    string    `json:"parent,omitempty"`
 	Name      string    `json:"name,omitempty"`
 	Values    []Value   `json:"values,omitempty"`
 	Processes []Process `json:"processes,omitempty"`

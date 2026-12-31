@@ -1084,7 +1084,7 @@ func addGPUDefinitions(defs map[Section]AttrReportGroup, kubeAttributes *AttrRep
 	hwComponent := NewAttrReportGroup(false, nil, map[attr.Name]Default{attr.HWID: true, attr.HWName: true, attr.HWType: true}, nil)
 	sensor := NewAttrReportGroup(false, nil, map[attr.Name]Default{attr.HWID: true, attr.HWName: true}, nil)
 	device := NewAttrReportGroup(false, nil, map[attr.Name]Default{
-		attr.HWID: true, attr.HWName: true, attr.HWVendor: true, attr.HWModel: false, attr.HWDriverVersion: false,
+		attr.HWID: true, attr.HWName: true, attr.HWParent: true, attr.HWVendor: true, attr.HWModel: false, attr.HWDriverVersion: false,
 	}, nil)
 	process := NewAttrReportGroup(false, []*AttrReportGroup{&device, kubeAttributes}, map[attr.Name]Default{
 		attr.ProcessPID: true, attr.ProcessExecutableName: true,
@@ -1113,8 +1113,11 @@ func addGPUDefinitions(defs map[Section]AttrReportGroup, kubeAttributes *AttrRep
 		HWStatus.Section:                         {&hwComponent, attr.HWState},
 		HWGPUClockThrottled.Section:              {&device, attr.HWGPUClockThrottleReason},
 		HWGPUMemoryRemappedRows.Section:          {&device, attr.ErrorType},
+		HWGPUMemoryRetiredPages.Section:          {&device, attr.ErrorType},
 		HWGPUMemoryReserved.Section:              {&device, ""},
 		HWGPUXidErrors.Section:                   {&device, attr.HWGPUXidCode},
+		HWGPUUninstrumentedUtilization.Section:   {&device, attr.HWGPUTask},
+		HWGPUUninstrumentedMemoryUsage.Section:   {&device, ""},
 		ProcessGPUMemoryUsage.Section:            {&process, ""},
 		ProcessGPUUtilization.Section:            {&process, attr.HWGPUTask},
 	} {

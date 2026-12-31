@@ -364,6 +364,7 @@ const (
 	HWID             = Name("hw.id")
 	HWType           = Name("hw.type")
 	HWName           = Name("hw.name")
+	HWParent         = Name("hw.parent")
 	HWModel          = Name("hw.model")
 	HWVendor         = Name("hw.vendor")
 	HWDriverVersion  = Name("hw.driver_version")
