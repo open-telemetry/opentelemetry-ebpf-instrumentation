@@ -18,7 +18,74 @@ import (
 	"github.com/stretchr/testify/require"
 
 	ebpfcommon "go.opentelemetry.io/obi/pkg/ebpf/common"
+	"go.opentelemetry.io/obi/pkg/ebpf/ringbuf"
+	"go.opentelemetry.io/obi/pkg/obi"
 )
+
+func TestHTTP1ResponseCapture(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		graphql bool
+	}{
+		{name: "no payload extraction"},
+		{name: "GraphQL only", graphql: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := obi.DefaultConfig
+			cfg.EBPF.BufferSizes.HTTP = 8192
+			cfg.EBPF.PayloadExtraction.HTTP.GraphQL.Enabled = tc.graphql
+			tracer := Tracer{cfg: &cfg}
+			objects := loadHTTP1TestObjects(t, false, false, tracer.constants(0))
+			reader, err := ringbuf.NewReader(objects.Events)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, reader.Close()) })
+
+			// The full path and Host extend past the inline request buffer.
+			conn := javaHTTP1Packet(40000)
+			path := "/" + strings.Repeat("a", 300)
+			query := `{"query":"query Items { items }"}`
+			request := fmt.Appendf(nil, "POST %s HTTP/1.1\r\nHost: example.com\r\nContent-Length: %d\r\n\r\n%s", path, len(query), query)
+			headers := []byte("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 12\r\n\r\n")
+			body := []byte("unavailable!")
+			javaHTTP1Data(conn, javaHTTP1ReceiveOp, request)
+			// Exercise both the initial response and a subsequent body write.
+			javaHTTP1Data(conn, javaHTTP1SendOp, headers)
+			javaHTTP1Data(conn, javaHTTP1SendOp, body)
+
+			parseCtx := ebpfcommon.NewEBPFParseContext(&cfg.EBPF, nil, nil)
+			t.Cleanup(parseCtx.Close)
+			for reader.AvailableBytes() > 0 {
+				record, err := reader.Read()
+				require.NoError(t, err)
+				require.Equal(t, ebpfcommon.EventTypeTCPLargeBuffer, record.RawSample[0])
+				_, _, err = ebpfcommon.ReadBPFTraceAsSpan(parseCtx, &cfg.EBPF, &record, nil)
+				require.NoError(t, err)
+			}
+
+			var key BpfPidConnectionInfoT
+			var info ebpfcommon.BPFHTTPInfo
+			iter := objects.HTTP.Iterate()
+			require.True(t, iter.Next(&key, &info))
+			require.NoError(t, iter.Err())
+			require.EqualValues(t, len(request), info.LbReqBytes)
+			span, ignored, err := ebpfcommon.HTTPInfoEventToSpan(parseCtx, &info)
+			require.NoError(t, err)
+			require.False(t, ignored)
+			require.Equal(t, path, span.Path)
+			require.Equal(t, "https;example.com", span.Statement)
+			require.Equal(t, 503, span.Status)
+			require.EqualValues(t, len(body), span.ResponseLength)
+			if tc.graphql {
+				require.EqualValues(t, len(headers)+len(body), info.LbResBytes)
+				require.NotNil(t, span.GraphQL)
+				require.Equal(t, "Items", span.GraphQL.OperationName)
+			} else {
+				require.Zero(t, info.LbResBytes)
+				require.Nil(t, span.GraphQL)
+			}
+		})
+	}
+}
 
 func TestHTTP1FragmentedTraceparent(t *testing.T) {
 	if !ebpfcommon.SupportsEBPFLoops(slog.Default(), false) {

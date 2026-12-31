@@ -435,6 +435,8 @@ static __always_inline void handle_http_response(unsigned char *small_buf,
     info->delayed = 1;
 }
 
+volatile const bool http_response_capture_enabled = false;
+
 static __always_inline int http_send_large_buffer(void *ctx,
                                                   http_info_t *req,
                                                   const pid_connection_info_t *pid_conn,
@@ -447,6 +449,11 @@ static __always_inline int http_send_large_buffer(void *ctx,
         packet_type == PACKET_TYPE_REQUEST ? req->lb_req_bytes : req->lb_res_bytes;
 
     if (http_max_captured_bytes == 0 || bytes_sent >= http_max_captured_bytes || bytes_len == 0) {
+        return 0;
+    }
+
+    // Long request paths and Host headers still need the request buffer without payload extraction.
+    if (packet_type == PACKET_TYPE_RESPONSE && !http_response_capture_enabled) {
         return 0;
     }
 

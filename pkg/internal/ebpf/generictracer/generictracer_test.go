@@ -255,6 +255,22 @@ func TestJVMBPFMapsAreInternallyPinnedAndUseSharedEventsRingBuffer(t *testing.T)
 	assert.Equal(t, ebpfconvenience.PinInternal, spec.Maps["ringbuf_write_stats_storage"].Pinning)
 }
 
+func TestHTTPResponseCaptureConstant(t *testing.T) {
+	cfg := &obi.Config{}
+	cfg.EBPF.BufferSizes.HTTP = 8192
+	tracer := Tracer{cfg: cfg}
+	constants := tracer.constants(0)
+	assert.Equal(t, uint32(8192), constants["http_max_captured_bytes"])
+	assert.Equal(t, false, constants["http_response_capture_enabled"])
+
+	cfg.EBPF.PayloadExtraction.HTTP.Enrichment.Enabled = true
+	assert.Equal(t, true, tracer.constants(0)["http_response_capture_enabled"])
+
+	cfg.EBPF.PayloadExtraction.HTTP.Enrichment.Enabled = false
+	cfg.EBPF.PayloadExtraction.HTTP.AWS.S3 = true
+	assert.Equal(t, true, tracer.constants(0)["http_response_capture_enabled"])
+}
+
 func TestRingbufMetricsConstant(t *testing.T) {
 	tracer := New(nil, &obi.Config{}, imetrics.NoopReporter{})
 	assert.Equal(t, false, tracer.constants(0)["ringbuf_metrics_enabled"])

@@ -95,9 +95,15 @@ func loadJavaHTTP1Reservations(t *testing.T, enabled bool) *javaHTTP1TestObjects
 
 func loadJavaHTTP1ReservationsWithLoops(t *testing.T, enabled, useBPFLoop bool) *javaHTTP1TestObjects {
 	t.Helper()
+	return loadHTTP1TestObjects(t, enabled, useBPFLoop, nil)
+}
+
+func loadHTTP1TestObjects(t *testing.T, enabled, useBPFLoop bool, constants map[string]any) *javaHTTP1TestObjects {
+	t.Helper()
 	require.NoError(t, rlimit.RemoveMemlock())
 	spec, err := LoadBpf()
 	require.NoError(t, err)
+	require.NoError(t, ebpfconvenience.RewriteConstants(spec, constants))
 	ebpfcommon.FixupSpec(spec, false)
 	for _, m := range spec.Maps {
 		m.Pinning = ebpf.PinNone

@@ -418,6 +418,10 @@ func HTTPInfoEventToSpan(parseCtx *EBPFParseContext, event *BPFHTTPInfo) (reques
 			requestBuffer = b
 		}
 
+		if !parseCtx.payloadExtraction.Enabled() {
+			return httpRequestToSpan(event, requestBuffer), false, nil
+		}
+
 		b, ok = extractTCPLargeBuffer(parseCtx, event.Tp.TraceId, event.Tp.SpanId, packetTypeResponse, directionByPacketType(packetTypeResponse, isClient), event.ConnInfo, ProtocolTypeHTTP)
 		if ok {
 			responseBuffer = b
@@ -427,12 +431,6 @@ func HTTPInfoEventToSpan(parseCtx *EBPFParseContext, event *BPFHTTPInfo) (reques
 		}
 	} else {
 		requestBuffer = largebuf.NewLargeBufferFrom(event.Buf[:])
-	}
-
-	if parseCtx != nil && !parseCtx.payloadExtraction.Enabled() {
-		// There's no need to parse HTTP headers/body,
-		// create the span directly.
-		return httpRequestToSpan(event, requestBuffer), false, nil
 	}
 
 	if !hasResponse {

@@ -311,6 +311,7 @@ func (p *Tracer) constants(eventsRingBufSize uint32) map[string]any {
 	m["g_bpf_loop_enabled"] = ebpfcommon.SupportsEBPFLoops(p.log, p.cfg.EBPF.OverrideBPFLoopEnabled)
 
 	m["http_max_captured_bytes"] = p.cfg.EBPF.BufferSizes.HTTP
+	m["http_response_capture_enabled"] = p.cfg.EBPF.PayloadExtraction.Enabled()
 	m["tcp_max_captured_bytes"] = p.cfg.EBPF.BufferSizes.TCP
 	m["mysql_max_captured_bytes"] = p.cfg.EBPF.BufferSizes.MySQL
 	m["kafka_max_captured_bytes"] = p.cfg.EBPF.BufferSizes.Kafka

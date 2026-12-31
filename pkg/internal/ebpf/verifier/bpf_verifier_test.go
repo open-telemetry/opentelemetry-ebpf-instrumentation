@@ -213,6 +213,7 @@ func TestBPFVerifierWithConstants(t *testing.T) {
 		{"jvm_sampling_interval_ns", []any{uint64(0), uint64(1_000_000_000)}},
 		{"max_transaction_time", []any{uint64(0), uint64(60_000_000_000)}},
 		{"http_max_captured_bytes", []any{uint32(0), uint32(262144)}},
+		{"http_response_capture_enabled", []any{true}},
 		{"tcp_max_captured_bytes", []any{uint32(0), uint32(65536)}},
 		// pinned on, not paired: before the gate existed this code was live in
 		// every combination below, and pairing it here would double the matrix

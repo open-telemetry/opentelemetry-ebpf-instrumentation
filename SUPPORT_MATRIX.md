@@ -303,7 +303,7 @@ response bytes to userspace for protocol enrichment (GenAI, GraphQL, JSON-RPC, S
 
 | Protocol | Generic tracer | Go tracer | Notes |
 |:---------|:--------------:|:---------:|:------|
-| HTTP/1 (plaintext and TLS) | Yes | Yes | Up to 256 KiB per direction |
+| HTTP/1 (plaintext and TLS) | Yes | Yes | Up to 256 KiB per direction. The generic tracer captures responses only when HTTP payload extraction is enabled. |
 | HTTP/2 | No | Client only | Generic `protocol_http2` never emits large buffers. Go server I/O runs on a shared connection goroutine with no server-conn map. |
 | gRPC | No | No | Message bodies are protobuf; parsing would need a `.proto` OBI does not have |
 | MySQL, PostgreSQL, MSSQL, Kafka | Yes | N/A | Up to 64 KiB per direction |
