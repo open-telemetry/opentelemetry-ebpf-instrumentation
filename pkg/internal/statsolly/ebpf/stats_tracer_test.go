@@ -19,6 +19,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/export"
 	"go.opentelemetry.io/obi/pkg/export/attributes"
 	attr "go.opentelemetry.io/obi/pkg/export/attributes/names"
+	ebpfconvenience "go.opentelemetry.io/obi/pkg/internal/ebpf/convenience"
 )
 
 func TestFixupSpec(t *testing.T) {
@@ -407,6 +408,81 @@ func TestRoleFlags(t *testing.T) {
 			}
 			if got := roleFlags(&tc.features, attrSel, tc.filtered); got != tc.want {
 				t.Errorf("roleFlags: got %#b, want %#b", got, tc.want)
+			}
+		})
+	}
+}
+
+// Programs that may keep running while a map is shrunk: they look it up and find nothing.
+// conn_role also sets the role of an existing tcp_io_accum entry, but never creates one.
+var shrunkMapReaders = map[string][]string{
+	StatsMapSockRole: {
+		progObiStatsTpInetSockSetStateTCPFailedConnection,
+		progObiStatsRawTpTCPRetransmitSkb,
+		progObiStatsKprobeTCPCloseSrtt,
+		progObiStatsKretprobeTCPSendmsgLocked,
+		progObiStatsKretprobeDoTCPSendpages,
+		progObiStatsKprobeTCPCleanupRbuf,
+	},
+	StatsMapTcpIoAccum: {progObiStatsTpInetSockSetStateConnRole},
+}
+
+func TestShrunkMapsHaveNoRunningWriter(t *testing.T) {
+	allStats := export.FeatureStats | export.FeatureStatsTCPResets
+
+	tests := []struct {
+		name       string
+		features   export.Features
+		roleUsed   bool
+		wantShrunk []string
+	}{
+		{name: "everything on", features: allStats, roleUsed: true},
+		{name: "default stats", features: export.FeatureStats, wantShrunk: []string{StatsMapSockRole, StatsMapClosingSegRst}},
+		{name: "tcp io off", features: allStats &^ export.FeatureStatsTCPIo, roleUsed: true, wantShrunk: []string{StatsMapTcpIoAccum, StatsMapTcpSendmsgSock}},
+		{name: "rtt with role", features: export.FeatureStatsTCPRtt, roleUsed: true, wantShrunk: []string{StatsMapClosingSegRst, StatsMapTcpIoAccum, StatsMapTcpSendmsgSock}},
+		{name: "everything off", wantShrunk: []string{StatsMapSockRole, StatsMapClosingSegRst, StatsMapTcpIoAccum, StatsMapTcpSendmsgSock}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			spec, err := LoadStats()
+			if err != nil {
+				t.Fatal(err)
+			}
+			origSizes := map[string]uint32{}
+			for name, m := range spec.Maps {
+				origSizes[name] = m.MaxEntries
+			}
+
+			toDisable, toShrink := disabledByConfig(&tc.features, tc.roleUsed)
+			if err := fixupSpec(spec, toDisable); err != nil {
+				t.Fatal(err)
+			}
+			ebpfconvenience.ShrinkMaps(spec, toShrink...)
+
+			if !slices.Equal(slices.Sorted(slices.Values(toShrink)), slices.Sorted(slices.Values(tc.wantShrunk))) {
+				t.Errorf("shrunk %v, want %v", toShrink, tc.wantShrunk)
+			}
+			for name, m := range spec.Maps {
+				want := origSizes[name]
+				if slices.Contains(toShrink, name) {
+					want = 1
+				}
+				if m.MaxEntries != want {
+					t.Errorf("%s: MaxEntries %d, want %d", name, m.MaxEntries, want)
+				}
+			}
+
+			// a program left out of toDisable could write a shrunk map, where entries evict each other
+			for progName, prog := range spec.Programs {
+				refs := map[string]bool{}
+				for _, ins := range prog.Instructions {
+					refs[ins.Reference()] = true
+				}
+				for _, mapName := range toShrink {
+					if refs[mapName] && !slices.Contains(shrunkMapReaders[mapName], progName) {
+						t.Errorf("%s still runs and uses the shrunk map %s", progName, mapName)
+					}
+				}
 			}
 		})
 	}
