@@ -433,6 +433,16 @@ func startRedisDB(connInfo BpfConnectionInfoT, fullyCaptured bool, dbCache *simp
 	}
 }
 
+func forgetRedisDB(connInfo BpfConnectionInfoT, dbCache *simplelru.LRU[BpfConnectionInfoT, int]) {
+	if dbCache != nil {
+		dbCache.Remove(connInfo)
+	}
+}
+
+func changesRedisDB(op string) bool {
+	return strings.EqualFold(op, "SELECT") || strings.EqualFold(op, "RESET")
+}
+
 func getRedisDB(connInfo BpfConnectionInfoT, op, text string, dbCache *simplelru.LRU[BpfConnectionInfoT, int]) (int, bool) {
 	if dbCache == nil {
 		return -1, false

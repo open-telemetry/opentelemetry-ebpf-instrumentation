@@ -117,6 +117,38 @@ func TestRedisDefaultDB(t *testing.T) {
 			want: []string{"", ""},
 		},
 		{
+			name: "select in a new connection's truncated commands, they may hide another",
+			exchanges: []redisDBExchange{
+				first(redisDBExchange{req: respArray("SELECT", "2"), unseen: 500, resp: "+OK\r\n"}), get,
+			},
+			want: []string{"", ""},
+		},
+		{
+			name: "select in an open connection's truncated commands, they may hide another",
+			exchanges: []redisDBExchange{
+				command("+OK\r\n", "SELECT", "3"),
+				{req: respArray("SELECT", "2"), unseen: 500, resp: "+OK\r\n"},
+				get,
+			},
+			want: []string{"", "3", ""},
+		},
+		{
+			name: "other truncated commands keep the known database",
+			exchanges: []redisDBExchange{
+				command("+OK\r\n", "SELECT", "3"),
+				{req: get.req, unseen: 500, resp: get.resp},
+				get,
+			},
+			want: []string{"", "3", "3"},
+		},
+		{
+			name: "select whose reply was not captured, as when a long HELLO reply comes first",
+			exchanges: []redisDBExchange{first(redisDBExchange{
+				req: append(respArray("HELLO", "3"), respArray("SELECT", "2")...), resp: "%7\r\n$6\r\nserver\r\n",
+			}), get},
+			want: []string{"0", "2"},
+		},
+		{
 			name:      "a new connection reuses the address of an old one",
 			exchanges: []redisDBExchange{command("+OK\r\n", "SELECT", "2"), first(get)},
 			want:      []string{"", "0"},

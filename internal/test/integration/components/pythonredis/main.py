@@ -139,10 +139,12 @@ def redis_pipeline():
 
 # Connected while the module loads, before the server's port is open and OBI attaches
 early_cli = redis.Redis(host='redis', port=6379, decode_responses=True)
-try:
-    early_cli.ping()
-except redis.RedisError:
-    pass
+while True:
+    try:
+        early_cli.ping()
+        break
+    except redis.ConnectionError:
+        time.sleep(0.2)  # Redis is still starting
 
 
 @app.get("/redis-default-db")

@@ -499,11 +499,12 @@ func matchRedis(parseCtx *EBPFParseContext, event *TCPRequestInfo, requestBuffer
 		replies = parseRedisReplies(responseBuffer.UnsafeView(), len(cmds))
 	}
 
+	fullyCaptured := !reversed && end == requestBuffer.Len() && int(event.ReqLen) <= end
 	if event.NewConn {
-		fullyCaptured := !reversed && end == requestBuffer.Len() && int(event.ReqLen) <= end
 		startRedisDB(event.ConnInfo, fullyCaptured, parseCtx.redisDBCache)
 	}
 
+	dbChanged := false
 	spans := make([]request.Span, 0, len(cmds))
 	for i := range cmds {
 		cmd := &cmds[i]
@@ -522,10 +523,16 @@ func matchRedis(parseCtx *EBPFParseContext, event *TCPRequestInfo, requestBuffer
 		if !found {
 			db = -1 // if we don't have the db in cache, we assume it's not set
 		}
+		dbChanged = dbChanged || changesRedisDB(appliedOp)
 
 		span := TCPToRedisToSpan(event, cmd.op, cmd.text, status, db, redisErr)
 		span.DBQueryTextSanitized = cmd.sanitizedText
 		spans = append(spans, span)
+	}
+
+	if dbChanged && !fullyCaptured {
+		// the part not captured may change it again
+		forgetRedisDB(event.ConnInfo, parseCtx.redisDBCache)
 	}
 
 	if len(spans) > 1 {
