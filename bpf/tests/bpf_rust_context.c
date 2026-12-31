@@ -325,6 +325,31 @@ int main(void) {
     rust_keep_h2_span_live(&stream, &h2_request.tp);
     assert(!lookup(&rust_h2_streams, &stream));
     enabled = true;
+
+    // An inert {valid=0, in_flight=0} server_traces tombstone on a plain thread
+    // must be treated as absent: rust_copy_context deletes the destination key
+    // instead of copying a tombstone into rust_task_context.
+    const rust_task_key_t recycled = {.pid = pid, .addr = 950};
+    store(&rust_task_context, &recycled, &parent, 0);
+    serving = true;
+    server_span = (tp_info_pid_t){.tp = {.trace_id = {91}},
+                                  .valid = 0,
+                                  .in_flight = 0,
+                                  .req_type = k_event_type_http_request};
+    rust_inherit_task_context(untracked, &recycled);
+    assert(!lookup(&rust_task_context, &recycled));
+
+    // An active conflict {valid=0, in_flight>0} on a plain thread still copies as
+    // invalid so the child task cannot fall back to thread lookup.
+    server_span = (tp_info_pid_t){.tp = {.trace_id = {92}},
+                                  .valid = 0,
+                                  .in_flight = 2,
+                                  .req_type = k_event_type_http_request};
+    rust_inherit_task_context(untracked, &recycled);
+    const tp_info_pid_t *conflicted = lookup(&rust_task_context, &recycled);
+    assert(conflicted && !conflicted->valid && conflicted->in_flight == 2);
+    serving = false;
+
     printf("OK: %s\n", __FILE__);
     return 0;
 }

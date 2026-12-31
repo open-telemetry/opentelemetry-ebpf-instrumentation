@@ -208,7 +208,7 @@ typedef struct tailcall_ctx {
     u8 niter;                     // HTTP/1 find-existing scan iteration counter
     u8 h2_frames;                 // H2 frames already injected this packet (capped)
     u8 h2_tp_retries;             // malformed HPACK traceparent candidates retried this packet
-    bool has_parent_tp;           // true if parent_tp holds a valid context
+    u8 parent_status;             // enum parent_status from init_tp_ctx_parent_tp
     bool go_grpc_conn;            // Go gRPC egress: use uprobe-stored tps, never create
     bool tp_present;              // frame already carries a traceparent we cannot adopt
     bool scan_exhausted;          // retry budget ran out before the block was walked
@@ -506,25 +506,37 @@ static __always_inline connection_info_t sk_msg_extract_key_ip6(struct sk_msg_md
     return conn;
 }
 
-static __always_inline void init_tp_ctx_parent_tp(tailcall_ctx *t_ctx, const tp_info_t *wire) {
+static __always_inline void init_tp_ctx_parent_tp(tailcall_ctx *t_ctx,
+                                                  const tp_info_t *wire,
+                                                  bool reject_responded_thread_trace) {
     t_ctx->parent_tp.ts = bpf_ktime_get_ns();
     t_ctx->parent_tp.flags = 1;
 
-    t_ctx->has_parent_tp = find_parent_trace_for_client_request(
-        &t_ctx->p_conn, t_ctx->p_conn.conn.d_port, k_lw_thread_none, &t_ctx->parent_tp, wire);
+    t_ctx->parent_status = find_parent_trace_for_client_request(&t_ctx->p_conn,
+                                                                t_ctx->p_conn.conn.d_port,
+                                                                k_lw_thread_none,
+                                                                &t_ctx->parent_tp,
+                                                                wire,
+                                                                reject_responded_thread_trace);
 }
 
 static __always_inline bool create_trace_info(const tailcall_ctx *t_ctx, tp_info_pid_t *tp_p) {
-    // callers run init_tp_ctx_parent_tp first - if t_ctx->has_parent_tp is
-    // true, then t_ctx->parent_tp contains a valid tp_info with the correct
+    // callers run init_tp_ctx_parent_tp first - if t_ctx->parent_status is
+    // non-zero, then t_ctx->parent_tp contains a valid tp_info with the correct
     // trace_id and parent_id - all we need to do is generate a new span_id
     urand_bytes(tp_p->tp.span_id, sizeof(tp_p->tp.span_id));
     tp_p->tp.flags = 1;
+    tp_p->last_ts = 0;
+    tp_p->owner_pid_tgid = 0;
+    tp_p->in_flight = 0;
     tp_p->valid = 1;
     tp_p->pid = t_ctx->p_conn.pid;
     tp_p->req_type = k_event_type_http_client;
+    tp_p->response_sent = 0;
+    tp_p->parent_status = t_ctx->parent_status;
+    __builtin_memset(tp_p->_pad, 0, sizeof(tp_p->_pad));
 
-    if (t_ctx->has_parent_tp) {
+    if (t_ctx->parent_status != k_parent_status_none) {
         bpf_dbg_printk("found existing tp info");
 
         __builtin_memcpy(tp_p->tp.trace_id, t_ctx->parent_tp.trace_id, sizeof(tp_p->tp.trace_id));
@@ -1394,7 +1406,7 @@ int obi_packet_extender_write_msg_tp(struct sk_msg_md *msg) {
 // when a proxy was just forwarding our own header — caller must overwrite the
 // span_id on the wire to keep the child distinct from the parent
 static __always_inline bool apply_parent_tp(const tailcall_ctx *t_ctx, tp_info_t *tp) {
-    if (!t_ctx->has_parent_tp ||
+    if (t_ctx->parent_status == k_parent_status_none ||
         bpf_memcmp(tp->trace_id, t_ctx->parent_tp.trace_id, TRACE_ID_SIZE_BYTES) != 0) {
         return false;
     }
@@ -1531,14 +1543,21 @@ int obi_packet_extender_parse_existing_tp(struct sk_msg_md *msg) {
     // 'Traceparent: ...' header that we can utilise
 
     tp_p->tp.ts = bpf_ktime_get_ns();
-    init_tp_ctx_parent_tp(t_ctx, &tp_p->tp);
+    init_tp_ctx_parent_tp(t_ctx, &tp_p->tp, false);
     bpf_memset(tp_p->tp.parent_id, 0, sizeof(tp_p->tp.parent_id));
     assign_parent_tp(t_ctx, &tp_p->tp, span_id);
 
+    tp_p->last_ts = 0;
+    tp_p->owner_pid_tgid = 0;
+    tp_p->in_flight = 0;
     tp_p->valid = 1;
     tp_p->written = 1;
     tp_p->pid = t_ctx->p_conn.pid;
     tp_p->req_type = k_event_type_http_client;
+    tp_p->response_sent = 0;
+    tp_p->parent_status =
+        valid_span(tp_p->tp.parent_id) ? t_ctx->parent_status : k_parent_status_none;
+    __builtin_memset(tp_p->_pad, 0, sizeof(tp_p->_pad));
 
     print_tp("found TP in headers", &tp_p->tp);
 
@@ -1566,7 +1585,7 @@ int obi_packet_extender_create_tp(struct sk_msg_md *msg) {
         return SK_PASS;
     }
 
-    init_tp_ctx_parent_tp(t_ctx, NULL);
+    init_tp_ctx_parent_tp(t_ctx, NULL, true);
     if (!create_trace_info(t_ctx, tp_p)) {
         return SK_PASS;
     }
@@ -1946,7 +1965,7 @@ int obi_packet_extender_validate_h2_tp(struct sk_msg_md *msg) {
     }
 
     if (off) {
-        init_tp_ctx_parent_tp(t_ctx, NULL);
+        init_tp_ctx_parent_tp(t_ctx, NULL, false);
         bpf_memset(tp_p->tp.parent_id, 0, sizeof(tp_p->tp.parent_id));
         const u32 span_id_offset = hpack_start + target + off;
         if (apply_parent_tp(t_ctx, &tp_p->tp)) {
@@ -1959,10 +1978,17 @@ int obi_packet_extender_validate_h2_tp(struct sk_msg_md *msg) {
             }
         }
         tp_p->tp.ts = bpf_ktime_get_ns();
+        tp_p->last_ts = 0;
+        tp_p->owner_pid_tgid = 0;
+        tp_p->in_flight = 0;
         tp_p->valid = 1;
         tp_p->written = 1;
         tp_p->pid = t_ctx->p_conn.pid;
         tp_p->req_type = k_event_type_http_client;
+        tp_p->response_sent = 0;
+        tp_p->parent_status =
+            valid_span(tp_p->tp.parent_id) ? t_ctx->parent_status : k_parent_status_none;
+        __builtin_memset(tp_p->_pad, 0, sizeof(tp_p->_pad));
         set_tp_info_pid(&t_ctx->e_key, tp_p);
         h2_resume_after(
             msg, t_ctx, t_ctx->h2_frame_offset + k_h2_frame_header_len + t_ctx->h2_payload_len);
@@ -2023,7 +2049,7 @@ int obi_packet_extender_create_h2_tp(struct sk_msg_md *msg) {
     if (have_existing) {
         bpf_memcpy(tp_p, existing, sizeof(*tp_p));
     } else {
-        init_tp_ctx_parent_tp(t_ctx, NULL);
+        init_tp_ctx_parent_tp(t_ctx, NULL, true);
         if (!create_trace_info(t_ctx, tp_p)) {
             return SK_PASS;
         }

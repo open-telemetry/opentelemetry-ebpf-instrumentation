@@ -210,7 +210,12 @@ static __always_inline const tp_info_pid_t *rust_thread_server_trace(void) {
     task_tid(&t_key.p_key);
     t_key.extra_id = extra_runtime_id();
 
-    return bpf_map_lookup_elem(&server_traces, &t_key);
+    const tp_info_pid_t *server_tp = bpf_map_lookup_elem(&server_traces, &t_key);
+    if (!server_tp || (!server_tp->valid && server_tp->in_flight == 0)) {
+        return NULL;
+    }
+
+    return server_tp;
 }
 
 // Returns the context work handed off by the current thread inherits: the polled

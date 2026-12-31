@@ -178,20 +178,25 @@ static __always_inline int handle_buf_with_args(void *ctx, bool use_bpf_loop) {
                         unsigned char *s_id = extract_span_id(buf);
                         unsigned char *f_id = extract_flags(buf);
 
+                        trace_key_t owner_key = {0};
+                        tp_info_pid_t *owner = http_server_thread_trace(info, &owner_key);
+                        obi_ctx_info_t before;
+                        __builtin_memcpy(
+                            before.trace_id, info->tp.trace_id, sizeof(before.trace_id));
+                        __builtin_memcpy(before.span_id, info->tp.span_id, sizeof(before.span_id));
+
                         decode_hex(info->tp.trace_id, t_id, TRACE_ID_CHAR_LEN);
                         decode_hex((unsigned char *)&info->tp.flags, f_id, FLAGS_CHAR_LEN);
                         decode_hex(info->tp.parent_id, s_id, SPAN_ID_CHAR_LEN);
                         sample_remote_child(&info->tp);
 
-                        trace_key_t t_key = {0};
-                        trace_key_from_pid_tid(&t_key);
-
-                        tp_info_pid_t *existing = bpf_map_lookup_elem(&server_traces, &t_key);
-                        if (existing) {
-                            existing->tp = info->tp;
+                        if (owner && owner->valid) {
+                            owner->tp = info->tp;
                             set_trace_info_for_connection(
-                                &args->pid_conn.conn, TRACE_TYPE_SERVER, existing);
+                                &args->pid_conn.conn, TRACE_TYPE_SERVER, owner);
+                            correct_http1_context(&before, &info->tp);
                         } else {
+                            set_http1_connection_trace(args, info, TRACE_TYPE_SERVER);
                             bpf_dbg_printk("Didn't find existing trace, this might be a bug!");
                         }
                     }
@@ -209,9 +214,10 @@ static __always_inline int handle_buf_with_args(void *ctx, bool use_bpf_loop) {
                 }
 
                 if (unparsed_response) {
+                    const bool was_in_flight = still_reading(info);
                     note_unread_response(info, bpf_ktime_get_ns());
                     info->resp_len += args->bytes_len;
-                    if (info->type == k_event_type_http_request) {
+                    if (was_in_flight && info->type == k_event_type_http_request) {
                         rust_end_server_span(&info->tp);
                         mark_http_server_thread_trace_response_sent(info);
                     }

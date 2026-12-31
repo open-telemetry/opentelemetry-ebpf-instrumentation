@@ -10,6 +10,7 @@
 #include <common/go_goroutine.h>
 #include <common/runtime.h>
 #include <common/rust_task.h>
+#include <common/trace_helpers.h>
 #include <common/trace_key.h>
 #include <common/tracing.h>
 
@@ -18,21 +19,97 @@
 #include <maps/incoming_trace_map.h>
 #include <maps/java_vt_threads.h>
 #include <maps/outgoing_trace_map.h>
+#include <maps/server_trace_spans.h>
 #include <maps/server_traces.h>
 
 #include <shared/obi_ctx.h>
 
+static __always_inline bool trace_info_matches_owner(const tp_info_pid_t *existing,
+                                                     const tp_info_t *owner_tp) {
+    return existing &&
+           bpf_memcmp(existing->tp.trace_id, owner_tp->trace_id, TRACE_ID_SIZE_BYTES) == 0 &&
+           bpf_memcmp(existing->tp.span_id, owner_tp->span_id, SPAN_ID_SIZE_BYTES) == 0;
+}
+
+static __always_inline bool same_trace_id(const tp_info_t *a, const tp_info_t *b) {
+    return bpf_memcmp(a->trace_id, b->trace_id, TRACE_ID_SIZE_BYTES) == 0;
+}
+
+static __always_inline bool obi_ctx_matches_owner(const obi_ctx_info_t *current,
+                                                  const tp_info_t *owner_tp) {
+    return current && bpf_memcmp(current->trace_id, owner_tp->trace_id, TRACE_ID_SIZE_BYTES) == 0 &&
+           bpf_memcmp(current->span_id, owner_tp->span_id, SPAN_ID_SIZE_BYTES) == 0;
+}
+
+static __always_inline void obi_ctx__del_if_owner(const u64 pid_tgid, const tp_info_t *owner_tp) {
+    if (!g_traces_ctx_v1_enabled || !pid_tgid) {
+        return;
+    }
+    const obi_ctx_info_t *current = obi_ctx__get(pid_tgid);
+    if (!owner_tp || obi_ctx_matches_owner(current, owner_tp)) {
+        obi_ctx__del(pid_tgid);
+    }
+}
+
+static __always_inline void
+server_trace_span_key_init(server_trace_span_key_t *key, u32 pid, u32 ns, const tp_info_t *tp) {
+    key->pid = pid;
+    key->ns = ns;
+    __builtin_memcpy(key->span_id, tp->span_id, SPAN_ID_SIZE_BYTES);
+}
+
+static __always_inline void
+track_server_span(const trace_key_t *key, const tp_info_t *tp, u32 stream_id) {
+    server_trace_span_key_t span_key = {0};
+    server_trace_span_key_init(&span_key, key->p_key.pid, key->p_key.ns, tp);
+    if (!stream_id) {
+        const u8 token = 1;
+        bpf_map_update_elem(&http1_server_claims, &span_key, &token, BPF_ANY);
+    }
+    bpf_map_update_elem(&server_trace_spans, &span_key, key, BPF_ANY);
+}
+
+static __always_inline bool server_trace_entry_stale(const tp_info_pid_t *existing, u64 now_ns) {
+    const u64 ref_ts = existing->last_ts > existing->tp.ts ? existing->last_ts : existing->tp.ts;
+    return max_transaction_time != 0 && now_ns > ref_ts && (now_ns - ref_ts) > max_transaction_time;
+}
+
+static __always_inline bool server_trace_http_active(const tp_info_pid_t *existing,
+                                                     const tp_info_t *incoming_tp) {
+    if (!existing || existing->req_type != k_event_type_http_request) {
+        return false;
+    }
+    if (server_trace_entry_stale(existing, incoming_tp->ts)) {
+        return false;
+    }
+    if (existing->valid && !existing->shared) {
+        return !existing->response_sent;
+    }
+    return existing->in_flight > 0;
+}
+
 static __always_inline void delete_server_trace(pid_connection_info_t *pid_conn,
-                                                trace_key_t *t_key) {
-    delete_trace_info_for_connection(&pid_conn->conn, TRACE_TYPE_SERVER);
-    int res = bpf_map_delete_elem(&server_traces, t_key);
-    bpf_dbg_printk("Deleting server span for id=%llx, pid=%d, ns=%x",
-                   bpf_get_current_pid_tgid(),
-                   t_key->p_key.pid,
-                   t_key->p_key.ns);
-    bpf_dbg_printk("Deleting server span for res=%d", res);
+                                                trace_key_t *t_key,
+                                                const tp_info_t *owner_tp) {
+    const tp_info_pid_t *conn_tp = trace_info_for_connection(&pid_conn->conn, TRACE_TYPE_SERVER);
+    if (!owner_tp || trace_info_matches_owner(conn_tp, owner_tp)) {
+        delete_trace_info_for_connection(&pid_conn->conn, TRACE_TYPE_SERVER);
+    }
+
+    const tp_info_pid_t *server_tp = bpf_map_lookup_elem(&server_traces, t_key);
+    if (!owner_tp || trace_info_matches_owner(server_tp, owner_tp)) {
+        int res = bpf_map_delete_elem(&server_traces, t_key);
+        (void)res;
+        bpf_dbg_printk("Deleting server span for id=%llx, pid=%d, ns=%x",
+                       bpf_get_current_pid_tgid(),
+                       t_key->p_key.pid,
+                       t_key->p_key.ns);
+        bpf_dbg_printk("Deleting server span for res=%d", res);
+    }
+
     if (!(t_key->p_key.tid & JAVA_VT_TID_FLAG)) {
-        obi_ctx__del(bpf_get_current_pid_tgid());
+        // Only the current thread: another thread may be publishing a newer context.
+        obi_ctx__del_if_owner(bpf_get_current_pid_tgid(), owner_tp);
     }
 }
 
@@ -159,7 +236,12 @@ static __always_inline void server_or_client_trace(const u8 type,
     const u32 host_pid = pid_from_pid_tgid(id);
 
     if (type == k_event_type_http_request) {
+        tp_p->shared = 0;
+        tp_p->last_ts = tp_p->tp.ts;
         tp_p->response_sent = 0;
+        tp_p->parent_status = 0;
+        tp_p->in_flight = (tp_p->req_type == k_event_type_http_request) ? 1 : 0;
+        __builtin_memset(tp_p->_pad, 0, sizeof(tp_p->_pad));
 
         trace_key_t t_key = {0};
         task_tid(&t_key.p_key);
@@ -168,6 +250,7 @@ static __always_inline void server_or_client_trace(const u8 type,
         // would otherwise collide in the conflict branch below.
         const u8 vt_keyed = java_vt_translate_tid(&t_key.p_key);
         t_key.extra_id = extra_runtime_id();
+        tp_p->owner_pid_tgid = vt_keyed ? 0 : id;
 
         connection_info_part_t conn_part = {};
         populate_ephemeral_info(&conn_part, conn, orig_dport, host_pid, FD_SERVER);
@@ -180,25 +263,6 @@ static __always_inline void server_or_client_trace(const u8 type,
         bpf_map_update_elem(&server_traces_aux, &conn_part, tp_p, BPF_ANY);
         rust_set_context(id, tp_p);
 
-        tp_info_pid_t *existing = bpf_map_lookup_elem(&server_traces, &t_key);
-        if (existing && existing->req_type == tp_p->req_type &&
-            tp_p->req_type == k_event_type_http_request && existing->valid &&
-            !existing->response_sent) {
-            existing->valid = 0;
-            bpf_dbg_printk("Found conflicting thread server span, marking it invalid.");
-            return;
-        }
-
-        bpf_dbg_printk(
-            "Saving thread server span for ns=%x, extra_id=%llx", t_key.p_key.ns, t_key.extra_id);
-        bpf_map_update_elem(&server_traces, &t_key, tp_p, BPF_ANY);
-        // traces_ctx_v1 stays keyed by the raw pid_tgid (external surface):
-        // skip it for VT-handled requests, where a carrier-keyed entry would
-        // attribute this context to whatever runs on the carrier next.
-        if (!vt_keyed) {
-            obi_ctx__set(id, &tp_p->tp);
-        }
-
         // If we have lightweight passed on (e.g. goroutine), store the traceparent information on it
         if (lw_thread != k_lw_thread_none) {
             bpf_d_printk("saving tp for lightweight thread=%llx", lw_thread);
@@ -208,11 +272,86 @@ static __always_inline void server_or_client_trace(const u8 type,
 
             bpf_map_update_elem(&go_trace_map, &g_key, &tp_p->tp, BPF_ANY);
         }
+
+        tp_info_pid_t *existing = bpf_map_lookup_elem(&server_traces, &t_key);
+        if (server_trace_http_active(existing, &tp_p->tp)) {
+            if (tp_p->req_type == k_event_type_http_request) {
+                const u32 cur = *(volatile u32 *)&existing->in_flight;
+                if (cur || (!existing->last_ts && existing->valid && !existing->response_sent)) {
+                    if (cur < 0xffffffffU) {
+                        // Reserve before publishing. Only this thread admits requests.
+                        // A count of one after XADD means the previous generation
+                        // drained while we were joining it. Publish a fresh map value
+                        // so a pending finalizer can only update the old one.
+                        existing->shared = 1;
+                        (void)__sync_fetch_and_add(&existing->in_flight, cur ? 1U : 2U);
+                        if (*(volatile u32 *)&existing->in_flight == 1) {
+                            goto fresh;
+                        }
+                    }
+                    // Overlapping requests of one trace can share a parent: any of
+                    // their spans keeps the children in the right trace.
+                    const bool same_trace = existing->valid && cur < 0xffffffffU &&
+                                            same_trace_id(&existing->tp, &tp_p->tp);
+                    if (!same_trace) {
+                        existing->valid = 0;
+                    }
+                    if (cur < 0xffffffffU) {
+                        if (tp_p->tp.ts > existing->last_ts) {
+                            existing->last_ts = tp_p->tp.ts;
+                        }
+                        track_server_span(&t_key, &tp_p->tp, stream_id);
+                    }
+                    if (same_trace) {
+                        // The newest request becomes the parent. Keep the first
+                        // timestamp: it tells which claims belong to this entry.
+                        const u64 first_ts = existing->tp.ts;
+                        existing->tp = tp_p->tp;
+                        existing->tp.ts = first_ts;
+                        existing->response_sent = 0;
+                        if (!vt_keyed) {
+                            obi_ctx__set(id, &tp_p->tp);
+                        }
+                        return;
+                    }
+                    if (!vt_keyed) {
+                        obi_ctx__del(id);
+                    }
+                    bpf_dbg_printk(
+                        "Found conflicting thread server span, marking it invalid (in_flight=%u).",
+                        existing->in_flight);
+                    return;
+                }
+            } else {
+                bpf_dbg_printk(
+                    "Preserving active HTTP thread server span against non-HTTP request.");
+                return;
+            }
+        }
+
+    fresh:
+        bpf_dbg_printk(
+            "Saving thread server span for ns=%x, extra_id=%llx", t_key.p_key.ns, t_key.extra_id);
+        bpf_map_update_elem(&server_traces, &t_key, tp_p, BPF_ANY);
+        if (tp_p->req_type == k_event_type_http_request) {
+            track_server_span(&t_key, &tp_p->tp, stream_id);
+        }
+        // traces_ctx_v1 stays keyed by the raw pid_tgid (external surface):
+        // skip it for VT-handled requests, where a carrier-keyed entry would
+        // attribute this context to whatever runs on the carrier next.
+        if (!vt_keyed) {
+            obi_ctx__set(id, &tp_p->tp);
+        }
     } else {
         // Setup a pid, so that we can find it in TC.
         // We need the PID id to be able to query ongoing_http and update
         // the span id with the SEQ/ACK pair.
+        tp_p->last_ts = 0;
+        tp_p->owner_pid_tgid = 0;
         tp_p->pid = host_pid;
+        tp_p->in_flight = 0;
+        tp_p->response_sent = 0;
+        __builtin_memset(tp_p->_pad, 0, sizeof(tp_p->_pad));
         egress_key_t e_key = {
             .d_port = conn->d_port,
             .s_port = conn->s_port,

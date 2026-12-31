@@ -22,6 +22,7 @@
 
 #include <generictracer/hpack_traceparent_parse.h>
 #include <generictracer/http2_grpc.h>
+#include <generictracer/http_server_trace.h>
 #include <generictracer/k_tracer_tailcall.h>
 #include <generictracer/protocol_common.h>
 
@@ -85,9 +86,12 @@ static __always_inline u64 uniqueHTTP2ConnId(pid_connection_info_t *p_conn) {
     return random_id;
 }
 
-// Use the trace the Go uprobe wrote to outgoing_trace_map (replaces what find_trace_for_client_request returned).
+// Use the trace the Go uprobe or sockmsg wrote to outgoing_trace_map
+// (replaces what find_trace_for_client_request returned).
 // Returns 1 when the injected context replaced the inferred one.
-static __always_inline u8 adopt_injected_trace(http2_conn_stream_t *s_key, tp_info_t *tp) {
+static __always_inline u8 adopt_injected_trace(http2_conn_stream_t *s_key,
+                                               tp_info_t *tp,
+                                               enum parent_status *parent_status) {
     egress_key_t sorted_e = {
         .d_port = s_key->pid_conn.conn.d_port,
         .s_port = s_key->pid_conn.conn.s_port,
@@ -95,13 +99,20 @@ static __always_inline u8 adopt_injected_trace(http2_conn_stream_t *s_key, tp_in
     };
     sort_egress_key(&sorted_e);
     tp_info_pid_t *injected = bpf_map_lookup_elem(&outgoing_trace_map, &sorted_e);
-    // written=1 means a uprobe wrote the entry (not a kprobe's random one).
+    // written=1 means a uprobe or sockmsg wrote the entry (not a kprobe's random one).
     if (injected && injected->pid == s_key->pid_conn.pid && injected->valid && injected->written &&
         valid_trace(injected->tp.trace_id)) {
         bpf_memcpy(tp->trace_id, injected->tp.trace_id, TRACE_ID_SIZE_BYTES);
         bpf_memcpy(tp->span_id, injected->tp.span_id, SPAN_ID_SIZE_BYTES);
         bpf_memcpy(tp->parent_id, injected->tp.parent_id, SPAN_ID_SIZE_BYTES);
         tp->flags = injected->tp.flags;
+        if (parent_status) {
+            u8 status = injected->parent_status;
+            if (status == k_parent_status_none && valid_span(injected->tp.parent_id)) {
+                status = k_parent_status_live;
+            }
+            *parent_status = (enum parent_status)status;
+        }
 
         return 1;
     }
@@ -225,14 +236,10 @@ static __always_inline void http2_grpc_start_finalize_server(http2_conn_stream_t
                            tp_p,
                            ssl,
                            orig_dport,
-                           0,
+                           s_key->stream_id,
                            BPF_ANY);
-
-    trace_key_t t_key = {0};
-    task_tid(&t_key.p_key);
-    java_vt_translate_tid(&t_key.p_key);
-    t_key.extra_id = extra_runtime_id();
-    bpf_map_update_elem(&server_traces, &t_key, tp_p, BPF_ANY);
+    track_http2_server_claim(
+        &s_key->pid_conn, h2g_info->new_conn_id, &h2g_info->pid, &h2g_info->tp);
 
     if (bpf_map_update_elem(&ongoing_http2_grpc, s_key, h2g_info, BPF_ANY) == 0 &&
         http_server_index_enabled()) {
@@ -250,10 +257,11 @@ static __always_inline void http2_grpc_start(void *ctx,
     http2_grpc_request_t *existing = bpf_map_lookup_elem(&ongoing_http2_grpc, s_key);
     if (existing) {
         bpf_dbg_printk("already found existing grpcstart, ignoring this exchange");
-        if (existing->type == k_event_type_http_client &&
-            adopt_injected_trace(s_key, &existing->tp)) {
-            // the uprobe's context comes from the running request itself
-            existing->parent_status = k_parent_status_live;
+        if (existing->type == k_event_type_http_client) {
+            enum parent_status injected_status = k_parent_status_none;
+            if (adopt_injected_trace(s_key, &existing->tp, &injected_status)) {
+                existing->parent_status = injected_status;
+            }
         }
         return;
     }
@@ -316,10 +324,16 @@ static __always_inline void http2_grpc_start(void *ctx,
     bpf_memset(tp_p->tp.parent_id, 0, sizeof(tp_p->tp.parent_id));
     tp_p->tp.ts = bpf_ktime_get_ns();
     tp_p->tp.flags = 1;
+    tp_p->last_ts = 0;
+    tp_p->owner_pid_tgid = 0;
+    tp_p->in_flight = 0;
     tp_p->valid = 1;
     tp_p->written = 0;
     tp_p->pid = s_key->pid_conn.pid;
     tp_p->req_type = meta->type;
+    tp_p->response_sent = 0;
+    tp_p->parent_status = 0;
+    __builtin_memset(tp_p->_pad, 0, sizeof(tp_p->_pad));
     urand_bytes(tp_p->tp.span_id, SPAN_ID_SIZE_BYTES);
 
     if (!is_client) {
@@ -342,9 +356,9 @@ static __always_inline void http2_grpc_start(void *ctx,
     u8 found_tp =
         find_trace_for_client_request(&s_key->pid_conn, orig_dport, k_lw_thread_none, &tp_p->tp);
     h2g_info->parent_status = found_tp;
-    if (adopt_injected_trace(s_key, &tp_p->tp)) {
-        // the uprobe's context comes from the running request itself
-        h2g_info->parent_status = k_parent_status_live;
+    enum parent_status injected_status = k_parent_status_none;
+    if (adopt_injected_trace(s_key, &tp_p->tp, &injected_status)) {
+        h2g_info->parent_status = injected_status;
     }
     if (valid_trace(tp_p->tp.trace_id)) {
         found_tp = 1;
@@ -400,6 +414,8 @@ static __always_inline void http2_grpc_end(http2_conn_stream_t *stream,
         if (prev_info->type == k_event_type_http_client) {
             obi_ctx__restore_server(&prev_info->tp);
         } else if (prev_info->type == k_event_type_http_request) {
+            release_http2_server_thread_trace(
+                &stream->pid_conn, prev_info->new_conn_id, &prev_info->pid, &prev_info->tp, true);
             if (stream_ended) {
                 rust_end_server_span(&prev_info->tp);
             } else {
@@ -608,15 +624,37 @@ static __always_inline void h2_end_rust_stream(grpc_frames_ctx_t *g_ctx,
 
     const http2_conn_stream_t stream = {.pid_conn = g_ctx->args.pid_conn,
                                         .stream_id = frame->stream_id};
-    if (rust_end_h2_stream(&stream) || !reset) {
+    const bool ended_rust_h2 = rust_end_h2_stream(&stream);
+    if (!reset) {
         return;
     }
 
-    // only the stream saved at the end of a scan is registered: end the others from their request
+    // A reset terminates the stream even before response HEADERS arrive (or when a
+    // prior write saved a different stream for handle_data_frame).
     const http2_grpc_request_t *info = bpf_map_lookup_elem(&ongoing_http2_grpc, &stream);
-    if (info && info->type == k_event_type_http_request) {
-        rust_end_server_span(&info->tp);
+    if (info) {
+        if (info->type == k_event_type_http_client) {
+            obi_ctx__restore_server(&info->tp);
+        } else if (info->type == k_event_type_http_request) {
+            release_http2_server_thread_trace(
+                &stream.pid_conn, info->new_conn_id, &info->pid, &info->tp, false);
+            if (!ended_rust_h2) {
+                rust_end_server_span(&info->tp);
+            }
+            if (http_server_index_enabled()) {
+                unindex_http_server_trace(stream.pid_conn.pid, &info->tp);
+            }
+        }
+        bpf_map_delete_elem(&ongoing_http2_grpc, &stream);
     }
+
+    egress_key_t e_key = {
+        .d_port = stream.pid_conn.conn.d_port,
+        .s_port = stream.pid_conn.conn.s_port,
+        .stream_id = stream.stream_id,
+    };
+    sort_egress_key(&e_key);
+    bpf_map_delete_elem(&outgoing_trace_map, &e_key);
 }
 
 // frames we did not read may have changed the HPACK tables, so later lookups can be wrong
@@ -982,7 +1020,7 @@ int GUARDED_PROG(obi_protocol_http2_grpc_handle_start_frame_server_finalize_lega
 }
 
 // SERVER commit: shared post-branch — new_trace_id if missing, commit tp,
-// set_trace_info_for_connection, server_or_client_trace, server_traces,
+// set_trace_info_for_connection, server_or_client_trace,
 // ongoing_http2_grpc. Kept as a program so the huffman path can jump to it.
 SEC("kprobe/http2")
 int GUARDED_PROG(obi_protocol_http2_grpc_handle_start_frame_server_commit, void *, ctx) {

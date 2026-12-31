@@ -39,9 +39,15 @@ _Static_assert(k_parent_status_conditional == 2,
 
 typedef struct tp_info_pid {
     tp_info_t tp;
+    u64 last_ts;
+    u64 owner_pid_tgid;
     u32 pid;
+    u32 in_flight;
     u8 valid;
     u8 written;
     u8 req_type;
     u8 response_sent;
+    u8 parent_status;
+    u8 shared; // this server slot has counted overlapping HTTP requests
+    u8 _pad[2];
 } tp_info_pid_t;

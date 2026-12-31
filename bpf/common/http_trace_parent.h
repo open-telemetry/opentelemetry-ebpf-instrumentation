@@ -138,11 +138,16 @@ static __always_inline tp_info_pid_t *find_http_server_trace(u32 pid, const tp_i
     }
 
     parent->tp = *server_tp;
+    parent->last_ts = 0;
+    parent->owner_pid_tgid = 0;
     parent->pid = pid;
+    parent->in_flight = 0;
     parent->valid = 1;
     parent->written = 0;
     parent->req_type = k_event_type_http_request;
     parent->response_sent = 0;
+    parent->parent_status = 0;
+    __builtin_memset(parent->_pad, 0, sizeof(parent->_pad));
 
     return parent;
 }
