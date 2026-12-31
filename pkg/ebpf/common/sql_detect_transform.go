@@ -4,6 +4,8 @@
 package ebpfcommon // import "go.opentelemetry.io/obi/pkg/ebpf/common"
 
 import (
+	"unsafe"
+
 	"go.opentelemetry.io/obi/pkg/appolly/app"
 	"go.opentelemetry.io/obi/pkg/appolly/app/request"
 	"go.opentelemetry.io/obi/pkg/internal/largebuf"
@@ -78,12 +80,9 @@ var sqlKeywords = [][]byte{
 	[]byte("INSERT"), []byte("ALTER"), []byte("CREATE"), []byte("DROP"),
 }
 
-// CALL and SHOW only count as the first word of a statement: "call" is a common
-// word in values and identifiers, and SHOW CREATE is not a CREATE.
-const (
-	sqlCallKeyword = "CALL"
-	sqlShowKeyword = "SHOW"
-)
+// CALL only counts as the first word of a statement: "call" is a common word in
+// values and identifiers.
+const sqlCallKeyword = "CALL"
 
 var sqlExecuteKeyword = []byte("EXECUTE ")
 
@@ -123,14 +122,15 @@ func detectSQLPayload(useHeuristics bool, b *largebuf.LargeBuffer) (string, []st
 	}
 
 	view := b.UnsafeView()
-	switch sqlKind {
-	case request.DBMySQL:
+	if sqlKind == request.DBMySQL {
 		view = mysqlFirstPacket(view)
-	case request.DBPostgres:
-		view = postgresFirstStatement(view)
 	}
 
-	op, tables, sql := detectSQL(view)
+	detect := detectSQL
+	if sqlKind == request.DBPostgres {
+		detect = detectPostgresSQL
+	}
+	op, tables, sql := detect(view)
 
 	if sqlKind == request.DBGeneric && op == sqlCallKeyword && !sqlprune.SQLCallHasArguments(sql) {
 		return "", nil, "", sqlKind
@@ -166,12 +166,17 @@ func detectSQL(buf []byte) (string, []string, string) {
 	}
 	scan := buf[start:]
 
-	statement := sqlprune.SQLTrimPreamble(scan)
+	// a view of scan, to look at the leading keywords without copying the statement
+	statement := sqlprune.SQLTrimPreamble(unsafe.String(unsafe.SliceData(scan), len(scan)))
+	statementStart := len(scan) - len(statement)
 	if sqlprune.SQLHasLeadingKeyword(statement, sqlCallKeyword) {
-		op, targets, sql := parseSQL(statement)
+		op, targets, sql := parseSQL(scan[statementStart:])
 		if sqlprune.SQLStoredProcedure(op, targets) != "" {
 			return op, targets, sql
 		}
+	}
+	if sqlprune.SQLIsShowCreate(statement) {
+		return parseSQL(scan[statementStart:])
 	}
 
 	minIdx := -1
@@ -189,9 +194,6 @@ func detectSQL(buf []byte) (string, []string, string) {
 		return "", nil, ""
 	}
 
-	if sqlprune.SQLHasLeadingKeyword(statement, sqlShowKeyword) {
-		return parseSQL(statement)
-	}
 	return parseSQL(scan[minIdx:])
 }
 

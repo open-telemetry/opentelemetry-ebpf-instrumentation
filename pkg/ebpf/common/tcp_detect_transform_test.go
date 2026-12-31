@@ -12,6 +12,7 @@ import (
 	"log"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -288,6 +289,8 @@ func TestSQLDetectionLeadingKeyword(t *testing.T) {
 		{name: "prose before sql", payload: "call me then SELECT * FROM items", op: "SELECT", targets: []string{"items"}, sql: "SELECT * FROM items"},
 		{name: "show create procedure", payload: "SHOW CREATE PROCEDURE sales.refresh", op: "SHOW", sql: "SHOW CREATE PROCEDURE sales.refresh"},
 		{name: "show create table", payload: "SHOW CREATE TABLE items", op: "SHOW", targets: []string{"items"}, sql: "SHOW CREATE TABLE items"},
+		{name: "show create after a comment", payload: "SHOW /* x */ CREATE TABLE items", op: "SHOW", targets: []string{"items"}, sql: "SHOW /* x */ CREATE TABLE items"},
+		{name: "query after show", payload: "SHOW search_path; SELECT * FROM orders", op: "SELECT", targets: []string{"orders"}, sql: "SELECT * FROM orders"},
 		{name: "other show statements stay ignored", payload: "SHOW VARIABLES"},
 	}
 	for _, tt := range tests {
@@ -314,12 +317,23 @@ func TestDetectSQLPayloadPostgresFraming(t *testing.T) {
 		body = append(body, sql...)
 		return postgresTestPacket(kPostgresParse, append(body, 0, 0, 0))
 	}
+	execute := append(postgresTestPacket(kPostgresBind, make([]byte, 8)), postgresTestPacket('E', make([]byte, 5))...)
+	truncated := query(call + strings.Repeat(" ", 100))[:pgHeaderLen+len(call)]
+	const selectOrders = "SELECT * FROM orders"
 	tests := []struct {
 		name string
 		buf  []byte
 		op   string
 		sql  string
 	}{
+		{name: "after discard", buf: slices.Concat(query("DISCARD ALL"), parse("", call)), op: "CALL", sql: call},
+		{name: "after a transaction query", buf: slices.Concat(query("BEGIN TRANSACTION ISOLATION LEVEL READ COMMITTED"), parse("", call)), op: "CALL", sql: call},
+		{name: "after a read-only transaction", buf: slices.Concat(parse("", "BEGIN READ ONLY"), execute, parse("", call), execute), op: "CALL", sql: call},
+		{name: "show create after discard", buf: slices.Concat(query("DISCARD ALL"), query(show)), op: "SHOW", sql: show},
+		{name: "select after discard", buf: slices.Concat(query("DISCARD ALL"), parse("", selectOrders)), op: "SELECT", sql: selectOrders},
+		{name: "first statement wins", buf: slices.Concat(parse("", selectOrders), execute, parse("", call)), op: "SELECT", sql: selectOrders},
+		{name: "truncated query", buf: truncated, op: "CALL", sql: call},
+		{name: "truncated after discard", buf: slices.Concat(query("DISCARD ALL"), truncated), op: "CALL", sql: call},
 		{name: "query", buf: query(call), op: "CALL", sql: call},
 		{name: "show create", buf: query(show), op: "SHOW", sql: show},
 		{name: "unnamed parse", buf: parse("", call), op: "CALL", sql: call},

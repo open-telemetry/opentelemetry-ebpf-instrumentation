@@ -298,36 +298,37 @@ func parsePosgresQueryCommand(b *largebuf.LargeBuffer) ([]byte, error) {
 	return bytes.TrimRight(body, "\x00"), nil
 }
 
-// postgresFirstStatement skips the framing in front of the first statement, whose
-// length byte can be printable and pass for the start of the statement. Buffers
-// that don't start with a Query or Parse message are returned unchanged.
-func postgresFirstStatement(buf []byte) []byte {
-	view := buf
-	for len(view) >= pgHeaderLen {
-		body := view[pgHeaderLen:]
-
-		switch view[0] {
-		case kPostgresQuery:
-			next := 1 + int(binary.BigEndian.Uint32(view[1:pgHeaderLen]))
-			if next < pgHeaderLen || next > len(view) || !isEmptyPostgresQuery(view[pgHeaderLen:next]) {
-				return body
-			}
-			view = view[next:]
-		case kPostgresParse:
-			_, statement, found := bytes.Cut(body, []byte{0})
-			if !found {
-				return buf
-			}
-			return statement
-		default:
-			return buf
+// detectPostgresSQL looks for a statement message by message: a driver can send
+// others, such as BEGIN, in front of it, and a message's length byte can be
+// printable and pass for the start of its statement.
+func detectPostgresSQL(buf []byte) (string, []string, string) {
+	rest := buf
+	for len(rest) >= pgHeaderLen {
+		size := 1 + int(binary.BigEndian.Uint32(rest[1:pgHeaderLen]))
+		if size < pgHeaderLen {
+			break
 		}
+		size = min(size, len(rest))
+
+		statement := postgresStatementText(rest[0], rest[pgHeaderLen:size])
+		if op, tables, sql := detectSQL(statement); op != "" {
+			return op, tables, sql
+		}
+		rest = rest[size:]
 	}
-	return buf
+	return detectSQL(buf)
 }
 
-func isEmptyPostgresQuery(text []byte) bool {
-	return len(bytes.Trim(text, "; \t\r\n\x00")) == 0
+func postgresStatementText(messageType byte, body []byte) []byte {
+	switch messageType {
+	case kPostgresQuery:
+		return body
+	case kPostgresParse:
+		_, statement, _ := bytes.Cut(body, []byte{0})
+		return statement
+	default:
+		return nil
+	}
 }
 
 func postgresPreparedStatements(b *largebuf.LargeBuffer) (string, string, string) {

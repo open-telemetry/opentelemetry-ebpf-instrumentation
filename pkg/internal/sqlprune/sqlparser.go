@@ -4,7 +4,6 @@
 package sqlprune // import "go.opentelemetry.io/obi/pkg/internal/sqlprune"
 
 import (
-	"bytes"
 	"log/slog"
 	"strings"
 	"unicode"
@@ -113,7 +112,7 @@ func SQLCallHasArguments(query string) bool {
 }
 
 func parseCalledProcedure(query string) (procedure string, hasArguments bool) {
-	statement := SQLTrimPreamble([]byte(query))
+	statement := SQLTrimPreamble(query)
 	if !SQLHasLeadingKeyword(statement, callOperation) {
 		return "", false
 	}
@@ -121,13 +120,13 @@ func parseCalledProcedure(query string) (procedure string, hasArguments bool) {
 	var parts []string
 	rest := statement[len(callOperation):]
 	for {
-		part, tail := cutProcedureNamePart(string(trimSQLComments(rest)))
+		part, tail := cutProcedureNamePart(trimSQLComments(rest))
 		if part == "" {
 			return "", false
 		}
 		parts = append(parts, part)
 
-		rest = trimSQLComments([]byte(tail))
+		rest = trimSQLComments(tail)
 		if len(rest) == 0 {
 			return strings.Join(parts, "."), false
 		}
@@ -165,41 +164,49 @@ func cutProcedureNamePart(s string) (string, string) {
 
 // SQLTrimPreamble drops what can precede the statement of interest in a query:
 // whitespace, comments, and the opening of a transaction.
-func SQLTrimPreamble(sql []byte) []byte {
+func SQLTrimPreamble(sql string) string {
 	for {
 		sql = trimSQLComments(sql)
 		if !SQLHasLeadingKeyword(sql, "BEGIN") && !SQLHasLeadingKeyword(sql, "START") {
 			return sql
 		}
-		_, sql, _ = bytes.Cut(sql, []byte(";"))
+		_, sql, _ = strings.Cut(sql, ";")
 	}
 }
 
-func trimSQLComments(sql []byte) []byte {
+func trimSQLComments(sql string) string {
 	for {
-		sql = bytes.TrimLeft(sql, " \t\r\n")
+		sql = strings.TrimLeft(sql, " \t\r\n")
 
 		var end string
 		switch {
-		case bytes.HasPrefix(sql, []byte("/*!")): // MySQL executes these
+		case strings.HasPrefix(sql, "/*!"): // MySQL executes these
 			return sql
-		case bytes.HasPrefix(sql, []byte("/*")):
+		case strings.HasPrefix(sql, "/*"):
 			end = "*/"
-		case bytes.HasPrefix(sql, []byte("--")), bytes.HasPrefix(sql, []byte("#")):
+		case strings.HasPrefix(sql, "--"), strings.HasPrefix(sql, "#"):
 			end = "\n"
 		default:
 			return sql
 		}
-		_, sql, _ = bytes.Cut(sql, []byte(end))
+		_, sql, _ = strings.Cut(sql, end)
 	}
 }
 
-func SQLHasLeadingKeyword(sql []byte, keyword string) bool {
+// SQLIsShowCreate tells SHOW CREATE, which is not a CREATE, from the statements
+// that can follow another SHOW in the same query.
+func SQLIsShowCreate(sql string) bool {
+	const show = "SHOW"
+	return SQLHasLeadingKeyword(sql, show) &&
+		SQLHasLeadingKeyword(trimSQLComments(sql[len(show):]), "CREATE")
+}
+
+func SQLHasLeadingKeyword(sql string, keyword string) bool {
 	n := len(keyword)
-	if len(sql) < n || !bytes.EqualFold(sql[:n], []byte(keyword)) {
+	if len(sql) < n || !strings.EqualFold(sql[:n], keyword) {
 		return false
 	}
-	next, size := utf8.DecodeRune(sql[n:])
+	next, size := utf8.DecodeRuneInString(sql[n:])
 	return size == 0 || (!unicode.IsDigit(next) && !isUnquotedIdentifierRune(next, size))
 }
 

@@ -209,6 +209,11 @@ func TestSQLStoredProcedure(t *testing.T) {
 		assert.False(t, SQLCallHasArguments("CALL refresh; (1)"))
 	})
 
+	t.Run("other operations are checked without allocating", func(t *testing.T) {
+		query := "SELECT * FROM orders WHERE note = '" + strings.Repeat("x", 100) + "'"
+		assert.Zero(t, testing.AllocsPerRun(100, func() { SQLCallHasArguments(query) }))
+	})
+
 	t.Run("other operations have none", func(t *testing.T) {
 		op, targets := SQLParseOperationAndTables("SELECT * FROM call")
 		assert.Equal(t, "SELECT", op)
