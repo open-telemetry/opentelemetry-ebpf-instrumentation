@@ -11,6 +11,6 @@ FROM eclipse-temurin:21.0.10_7-jre@sha256:34a58218d838035428163eb35abb629944c590
 
 EXPOSE 8080
 
-COPY --from=javabuilder /build/target/javamysql-1.0.0.jar ./javamysql-1.0.0.jar
+COPY --from=javabuilder /build/target/javasql-1.0.0.jar ./javasql-1.0.0.jar
 
-ENTRYPOINT ["java", "-jar", "javamysql-1.0.0.jar"]
+ENTRYPOINT ["java", "-jar", "javasql-1.0.0.jar"]

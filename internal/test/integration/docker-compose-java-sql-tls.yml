@@ -13,17 +13,30 @@ services:
     ports:
       - "3306:3306"
 
+  postgres:
+    build:
+      context: ../../../internal/test/integration/components/postgresql/
+      dockerfile: Dockerfile
+    image: postgres
+    command: -c ssl=on -c ssl_cert_file=/etc/ssl/certs/ssl-cert-snakeoil.pem -c ssl_key_file=/etc/ssl/private/ssl-cert-snakeoil.key
+    environment:
+      POSTGRES_PASSWORD: "postgres" # Supplied so we can load the test schema
+    ports:
+      - "5432:5432"
+
   testserver:
     build:
-      context: ../../../internal/test/integration/components/javamysql-tls
+      context: ../../../internal/test/integration/components/javasql-tls
       dockerfile: Dockerfile
-    image: hatest-testserver-java-mysql-tls
+    image: hatest-testserver-java-sql-tls
     ports:
       - "${TEST_SERVICE_PORTS}"
     depends_on:
       otelcol:
         condition: service_started
       sqlserver:
+        condition: service_started
+      postgres:
         condition: service_started
 
   obi:
@@ -34,7 +47,7 @@ services:
       - ./configs/:/configs
       - ./system/sys/kernel/security:/sys/kernel/security
       - ../../../testoutput:/coverage
-      - ../../../testoutput/run-java-mysql-tls:/var/run/obi
+      - ../../../testoutput/run-java-sql-tls:/var/run/obi
     image: hatest-obi-javaagent
     privileged: true # in some environments (not GH Pull Requests) you can set it to false and then cap_add: [ SYS_ADMIN ]
     network_mode: "service:testserver"
