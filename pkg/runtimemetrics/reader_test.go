@@ -255,21 +255,21 @@ func TestRuntimeMetricServiceRequiresRuntimeMetricsFeature(t *testing.T) {
 	service := svc.Attrs{
 		Features: export.FeatureApplicationRuntime,
 	}
-	currentPIDs := map[uint32]map[app.PID]svc.Attrs{
+	filter := runtimeMetricFilter{current: map[uint32]map[app.PID]svc.Attrs{
 		33: {
 			123: service,
 			456: {SDKLanguage: svc.InstrumentableGolang},
 		},
-	}
+	}}
 
-	got, ok := runtimeMetricService(currentPIDs, goRuntimeMetricRawKey{UserPID: 123, Ns: 33})
+	got, ok := runtimeMetricService(filter, ebpfcommon.PIDTypeGo, goRuntimeMetricRawKey{UserPID: 123, Ns: 33})
 	require.True(t, ok)
 	require.Equal(t, service, got)
 
-	_, ok = runtimeMetricService(currentPIDs, goRuntimeMetricRawKey{UserPID: 456, Ns: 33})
+	_, ok = runtimeMetricService(filter, ebpfcommon.PIDTypeGo, goRuntimeMetricRawKey{UserPID: 456, Ns: 33})
 	require.False(t, ok)
 
-	_, ok = runtimeMetricService(currentPIDs, goRuntimeMetricRawKey{UserPID: 789, Ns: 33})
+	_, ok = runtimeMetricService(filter, ebpfcommon.PIDTypeGo, goRuntimeMetricRawKey{UserPID: 789, Ns: 33})
 	require.False(t, ok)
 }
 
