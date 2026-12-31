@@ -101,11 +101,12 @@ static __always_inline void release_server_thread_trace_slot(tp_info_pid_t *exis
             return;
         }
         if (!claimed_span) {
-            // The server_trace_spans token was either claimed by a concurrent
-            // release or evicted by LRU: never decrement in_flight without the
-            // exact-once token. Marking response_sent prevents LRU eviction from
-            // wedging the slot as active without turning it into a conflict.
-            existing->response_sent = 1;
+            // A missing token can also mean a duplicate response to the
+            // newest of two requests. Even a count of one may belong to
+            // its sibling. Only a never-shared slot can retire this way.
+            if (!existing->shared) {
+                existing->response_sent = 1;
+            }
             return;
         }
         if (cur == 0xffffffffU) {
@@ -123,12 +124,8 @@ static __always_inline void release_server_thread_trace_slot(tp_info_pid_t *exis
         }
     }
 
-    if (cur == 1 && existing->valid) {
-        finish_server_thread_trace(existing, keep_responded);
-    }
     (void)__sync_fetch_and_add(&existing->in_flight, (u32)-1);
-    if (cur > 1 && existing->valid && *(volatile u32 *)&existing->in_flight == 0) {
-        // The other requests of this trace finished while we were releasing ours.
+    if (*(volatile u32 *)&existing->in_flight == 0 && existing->valid) {
         finish_server_thread_trace(existing, keep_responded);
     }
 }
@@ -138,8 +135,14 @@ static __always_inline void release_server_thread_trace_by_key(const trace_key_t
                                                                bool keep_responded) {
     server_trace_span_key_t span_key = {0};
     server_trace_span_key_init(&span_key, t_key->p_key.pid, t_key->p_key.ns, owner_tp);
-    const bool claimed = bpf_map_delete_elem(&server_trace_spans, &span_key) == 0;
+    // Decide which delete grants the release before removing either key.
+    // An index miss can use the HTTP/1 token only because every responder
+    // removes that token first. A duplicate after index deletion cannot win.
+    const bool indexed = bpf_map_lookup_elem(&server_trace_spans, &span_key) != NULL;
+    const bool token = bpf_map_delete_elem(&http1_server_claims, &span_key) == 0;
     tp_info_pid_t *existing = bpf_map_lookup_elem(&server_traces, t_key);
+    const bool claimed = indexed ? bpf_map_delete_elem(&server_trace_spans, &span_key) == 0
+                                 : token && existing && existing->shared;
     release_server_thread_trace_slot(existing, owner_tp, keep_responded, claimed, true);
 }
 
@@ -160,51 +163,6 @@ static __always_inline http2_server_claims_t *http2_server_claims_for(u64 conn_i
 
 static __always_inline bool same_trace_key(const trace_key_t *a, const trace_key_t *b) {
     return bpf_memcmp(a, b, sizeof(*a)) == 0;
-}
-
-// Count the claim a server stream just took in server_traces for its connection.
-static __always_inline void
-track_http2_server_claim(u64 conn_id, const pid_info_t *pid, const tp_info_t *owner_tp) {
-    if (!conn_id) {
-        return;
-    }
-
-    server_trace_span_key_t span_key = {0};
-    server_trace_span_key_init(&span_key, pid->user_pid, pid->ns, owner_tp);
-    const trace_key_t *t_key = bpf_map_lookup_elem(&server_trace_spans, &span_key);
-    if (!t_key) {
-        return;
-    }
-    const tp_info_pid_t *server_tp = bpf_map_lookup_elem(&server_traces, t_key);
-    if (!server_tp) {
-        return;
-    }
-    http2_server_claims_t *claims = http2_server_claims_for(conn_id);
-    if (!claims) {
-        return;
-    }
-
-    http2_thread_claims_t *slot = NULL;
-    for (u8 i = 0; i < k_http2_claim_threads; i++) {
-        http2_thread_claims_t *thread = &claims->threads[i];
-        if (same_trace_key(&thread->t_key, t_key)) {
-            slot = thread;
-            break;
-        }
-        if (!slot && !thread->count) {
-            slot = thread;
-        }
-    }
-    if (!slot) {
-        return;
-    }
-
-    if (slot->first_ts != server_tp->tp.ts || !same_trace_key(&slot->t_key, t_key)) {
-        slot->count = 0;
-        slot->t_key = *t_key;
-        slot->first_ts = server_tp->tp.ts;
-    }
-    (void)__sync_fetch_and_add(&slot->count, 1);
 }
 
 static __always_inline void untrack_http2_server_claim(http2_server_claims_t *claims,
@@ -240,14 +198,81 @@ static __always_inline void drain_http2_server_claims(u64 conn_id, http2_server_
         if (cur == 0 || cur == 0xffffffffU) {
             continue;
         }
-        if (count >= cur) {
+        if (count > cur) {
             count = cur;
+        }
+        (void)__sync_fetch_and_add(&existing->in_flight, -count);
+        if (*(volatile u32 *)&existing->in_flight == 0) {
             existing->valid = 0;
             if (existing->owner_pid_tgid == bpf_get_current_pid_tgid()) {
                 obi_ctx__del_if_owner(existing->owner_pid_tgid, &existing->tp);
             }
         }
-        (void)__sync_fetch_and_add(&existing->in_flight, -count);
+    }
+}
+
+// Count the claim a server stream just took in server_traces for its connection.
+static __always_inline void add_http2_server_claim(http2_server_claims_t *claims,
+                                                   const trace_key_t *t_key,
+                                                   const tp_info_pid_t *server_tp) {
+    http2_thread_claims_t *slot = NULL;
+    for (u8 i = 0; i < k_http2_claim_threads; i++) {
+        http2_thread_claims_t *thread = &claims->threads[i];
+        if (same_trace_key(&thread->t_key, t_key)) {
+            slot = thread;
+            break;
+        }
+        if (!slot && !thread->count) {
+            slot = thread;
+        }
+    }
+    if (!slot) {
+        return;
+    }
+
+    if (slot->first_ts != server_tp->tp.ts || !same_trace_key(&slot->t_key, t_key)) {
+        slot->count = 0;
+        slot->t_key = *t_key;
+        slot->first_ts = server_tp->tp.ts;
+    }
+    (void)__sync_fetch_and_add(&slot->count, 1);
+}
+
+static __always_inline void track_http2_server_claim(const pid_connection_info_t *pid_conn,
+                                                     u64 conn_id,
+                                                     const pid_info_t *pid,
+                                                     const tp_info_t *owner_tp) {
+    if (!conn_id) {
+        return;
+    }
+
+    server_trace_span_key_t span_key = {0};
+    server_trace_span_key_init(&span_key, pid->user_pid, pid->ns, owner_tp);
+    const trace_key_t *t_key = bpf_map_lookup_elem(&server_trace_spans, &span_key);
+    if (!t_key) {
+        return;
+    }
+    tp_info_pid_t *server_tp = bpf_map_lookup_elem(&server_traces, t_key);
+    if (!server_tp) {
+        return;
+    }
+    http2_server_claims_t *claims = http2_server_claims_for(conn_id);
+    if (!claims) {
+        return;
+    }
+
+    // Pin the registration against close before rechecking the connection.
+    // Close may already have removed it before the first claim was visible.
+    (void)__sync_fetch_and_add(&claims->releasing, 1);
+    const http2_conn_info_data_t *conn = bpf_map_lookup_elem(&ongoing_http2_connections, pid_conn);
+    if (conn && conn->id == conn_id && !*(volatile u32 *)&claims->closed) {
+        add_http2_server_claim(claims, t_key, server_tp);
+    } else if (bpf_map_delete_elem(&server_trace_spans, &span_key) == 0) {
+        release_server_thread_trace_slot(server_tp, owner_tp, false, true, false);
+    }
+    (void)__sync_fetch_and_add(&claims->releasing, (u32)-1);
+    if (*(volatile u32 *)&claims->closed) {
+        drain_http2_server_claims(conn_id, claims);
     }
 }
 
@@ -276,7 +301,8 @@ static __always_inline void close_http2_connection(const pid_connection_info_t *
     drain_http2_server_claims(conn_id, claims);
 }
 
-static __always_inline void release_http2_server_thread_trace(u64 conn_id,
+static __always_inline void release_http2_server_thread_trace(const pid_connection_info_t *pid_conn,
+                                                              u64 conn_id,
                                                               const pid_info_t *pid,
                                                               const tp_info_t *owner_tp,
                                                               bool keep_responded) {
@@ -289,7 +315,16 @@ static __always_inline void release_http2_server_thread_trace(u64 conn_id,
         if (claims) {
             (void)__sync_fetch_and_add(&claims->releasing, 1);
         }
-        const bool open = !claims || !*(volatile u32 *)&claims->closed;
+        // A close may already have drained this stream before the claims
+        // record was evicted. Check the connection generation on a miss.
+        bool open = !conn_id;
+        if (claims) {
+            open = !*(volatile u32 *)&claims->closed;
+        } else if (conn_id) {
+            const http2_conn_info_data_t *conn =
+                bpf_map_lookup_elem(&ongoing_http2_connections, pid_conn);
+            open = conn && conn->id == conn_id;
+        }
         if (bpf_map_delete_elem(&server_trace_spans, &span_key) == 0 && open) {
             if (claims) {
                 untrack_http2_server_claim(claims, &owner_key, owner_tp);

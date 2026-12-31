@@ -154,6 +154,7 @@ static void reset_maps(void) {
     register_map(&http2_server_claims_init_storage, sizeof(u32), sizeof(http2_server_claims_t));
     mock_update(&http2_server_claims_init_storage, &(u32){0}, &(http2_server_claims_t){0}, BPF_ANY);
     register_map(&server_traces, sizeof(trace_key_t), sizeof(tp_info_pid_t));
+    register_map(&http1_server_claims, sizeof(server_trace_span_key_t), sizeof(u8));
     register_map(&server_trace_spans, sizeof(server_trace_span_key_t), sizeof(trace_key_t));
     register_map(&trace_map, sizeof(trace_map_key_t), sizeof(tp_info_pid_t));
     register_map(&traces_ctx_v1, sizeof(u64), sizeof(obi_ctx_info_t));
@@ -680,14 +681,17 @@ static void test_unclaimed_single_request_release_never_underflows(void) {
 
     pid_info_t pid_info = {0};
     bpf_map_delete_elem_hook = fail_span_delete_hook;
-    release_http2_server_thread_trace(0, &pid_info, &r1.tp, false);
+    release_http2_server_thread_trace(
+        &(pid_connection_info_t){.pid = 7}, 0, &pid_info, &r1.tp, false);
     bpf_map_delete_elem_hook = mock_delete;
     assert(st->valid == 1 && st->response_sent == 0 && st->in_flight == 1);
 
     // Winner claims and drains 1->0; losing fallback (saved_key==NULL) stays at 0.
-    release_http2_server_thread_trace(0, &pid_info, &r1.tp, true);
+    release_http2_server_thread_trace(
+        &(pid_connection_info_t){.pid = 7}, 0, &pid_info, &r1.tp, true);
     assert(st->valid == 1 && st->response_sent == 1 && st->in_flight == 0);
-    release_http2_server_thread_trace(0, &pid_info, &r1.tp, false);
+    release_http2_server_thread_trace(
+        &(pid_connection_info_t){.pid = 7}, 0, &pid_info, &r1.tp, false);
     assert(st->valid == 0 && st->in_flight == 0);
 
     // (C) Rare server_trace_spans LRU eviction on a valid single request: release
@@ -783,13 +787,15 @@ static void open_http2_connection(pid_connection_info_t *pid_conn, u64 conn_id) 
 
 static void claim_http2_stream(u64 conn_id, tp_info_pid_t *tp) {
     const pid_info_t pid = {0};
-    claim_server_request(tp);
-    track_http2_server_claim(conn_id, &pid, &tp->tp);
+    connection_info_t conn = {.s_port = 40020, .d_port = 8080};
+    server_or_client_trace(
+        k_event_type_http_request, &conn, k_lw_thread_none, tp, 0, 8080, 1, BPF_ANY);
+    track_http2_server_claim(&(pid_connection_info_t){.pid = 7}, conn_id, &pid, &tp->tp);
 }
 
 static void assert_thread_recovers(u64 ts) {
     trace_key_t t_key = {0};
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 12; i++) {
         tp_info_pid_t next = make_tp(0x60 + i, k_event_type_http_request, ts + i);
         claim_server_request(&next);
         tp_info_pid_t *st = mock_lookup(&server_traces, &t_key);
@@ -815,7 +821,7 @@ static void test_http2_close_releases_open_streams(void) {
     claim_http2_stream(17, &b);
     claim_http2_stream(17, &c);
     claim_server_request(&other);
-    release_http2_server_thread_trace(17, &pid, &b.tp, true);
+    release_http2_server_thread_trace(&pid_conn, 17, &pid, &b.tp, true);
     tp_info_pid_t *st = mock_lookup(&server_traces, &t_key);
     assert(st && !st->valid && st->in_flight == 3);
 
@@ -825,8 +831,8 @@ static void test_http2_close_releases_open_streams(void) {
 
     // A new connection reuses the address. Late events of the old one change nothing.
     open_http2_connection(&pid_conn, 18);
-    release_http2_server_thread_trace(17, &pid, &a.tp, true);
-    release_http2_server_thread_trace(17, &pid, &c.tp, false);
+    release_http2_server_thread_trace(&pid_conn, 17, &pid, &a.tp, true);
+    release_http2_server_thread_trace(&pid_conn, 17, &pid, &c.tp, false);
     assert(!st->valid && st->in_flight == 1);
 
     release_server_thread_trace_by_key(&t_key, &other.tp, true);
@@ -860,11 +866,11 @@ static void test_http2_close_during_release(bool response) {
     claim_http2_stream(17, &a);
     claim_http2_stream(17, &b);
     bpf_map_delete_elem_hook = close_during_release;
-    release_http2_server_thread_trace(17, &pid, &a.tp, response);
+    release_http2_server_thread_trace(&closing_conn, 17, &pid, &a.tp, response);
     assert(!mock_lookup(&ongoing_http2_connections, &closing_conn));
     tp_info_pid_t *st = mock_lookup(&server_traces, &t_key);
     assert(st && st->in_flight == 0);
-    release_http2_server_thread_trace(17, &pid, &b.tp, false);
+    release_http2_server_thread_trace(&closing_conn, 17, &pid, &b.tp, false);
     assert(st->in_flight == 0);
     assert_thread_recovers(1020);
 }
@@ -956,7 +962,184 @@ static void test_late_traceparent_preserves_client_context(void) {
     assert(obi_ctx_matches_owner(obi_ctx__get(owner), &request.tp));
 }
 
+static void test_shared_trace_missing_token(bool duplicate) {
+    reset_maps();
+    trace_key_t key = {0};
+    const pid_info_t pid = {0};
+    tp_info_pid_t a = make_tp(0x11, k_event_type_http_request, 1000);
+    tp_info_pid_t b = make_same_trace_tp(&a, 0x22, 1000);
+    tp_info_pid_t c = make_tp(0x33, k_event_type_http_request, 1020);
+    closing_conn = (pid_connection_info_t){.pid = 7};
+    open_http2_connection(&closing_conn, 17);
+    claim_http2_stream(17, &a);
+    claim_http2_stream(17, &b);
+    if (duplicate) {
+        release_http2_server_thread_trace(&closing_conn, 17, &pid, &b.tp, true);
+    } else {
+        server_trace_span_key_t token = {0};
+        server_trace_span_key_init(&token, 0, 0, &b.tp);
+        assert(mock_delete(&server_trace_spans, &token) == 0);
+    }
+    release_http2_server_thread_trace(&closing_conn, 17, &pid, &b.tp, false);
+    tp_info_pid_t *st = mock_lookup(&server_traces, &key);
+    assert(st && st->valid && !st->response_sent && st->in_flight == (duplicate ? 1 : 2));
+    claim_server_request(&c);
+    assert(!st->valid && st->in_flight == (duplicate ? 2 : 3));
+    release_server_thread_trace_by_key(&key, &c.tp, true);
+    release_http2_server_thread_trace(&closing_conn, 17, &pid, &a.tp, true);
+    assert(st->in_flight == (duplicate ? 0 : 1));
+    close_http2_connection(&closing_conn);
+    assert(st->in_flight == 0);
+}
+
+static tp_info_pid_t arriving;
+static void *admit_during_release(void *map, const void *key) {
+    if (map == &traces_ctx_v1) {
+        bpf_map_lookup_elem_hook = mock_lookup;
+        claim_server_request(&arriving);
+    }
+    return mock_lookup(map, key);
+}
+
+static void test_arrival_during_final_release(bool response) {
+    reset_maps();
+    trace_key_t key = {0};
+    tp_info_pid_t a = make_tp(0x11, k_event_type_http_request, 1000);
+    arriving = make_same_trace_tp(&a, 0x22, 1010);
+    claim_server_request(&a);
+    bpf_map_lookup_elem_hook = admit_during_release;
+    release_server_thread_trace_by_key(&key, &a.tp, response);
+    tp_info_pid_t *st = mock_lookup(&server_traces, &key);
+    assert(st && st->valid && !st->response_sent && st->in_flight == 1);
+    assert(trace_info_matches_owner(st, &arriving.tp));
+    release_server_thread_trace_by_key(&key, &arriving.tp, true);
+    assert(st->in_flight == 0 && st->response_sent);
+}
+
+static void test_arrival_before_final_flags(void) {
+    reset_maps();
+    trace_key_t key = {0};
+    tp_info_pid_t a = make_tp(0x11, k_event_type_http_request, 1000);
+    tp_info_pid_t b = make_same_trace_tp(&a, 0x22, 1010);
+    claim_server_request(&a);
+    claim_server_request(&b);
+    tp_info_pid_t *st = mock_lookup(&server_traces, &key);
+    // Both decrements are visible before either responder publishes its flags.
+    st->in_flight = 0;
+    assert_thread_recovers(1020);
+}
+
+static void test_close_before_first_registration(void) {
+    reset_maps();
+    trace_key_t key = {0};
+    const pid_info_t pid = {0};
+    pid_connection_info_t conn = {.pid = 7};
+    tp_info_pid_t a = make_tp(0x11, k_event_type_http_request, 1000);
+    tp_info_pid_t b = make_tp(0x22, k_event_type_http_request, 1010);
+    open_http2_connection(&conn, 17);
+    claim_server_request(&a);
+    claim_server_request(&b);
+    close_http2_connection(&conn);
+    open_http2_connection(&conn, 18);
+    track_http2_server_claim(&conn, 17, &pid, &b.tp);
+    tp_info_pid_t *st = mock_lookup(&server_traces, &key);
+    assert(st && !st->valid && st->in_flight == 1);
+    release_http2_server_thread_trace(&conn, 17, &pid, &b.tp, false);
+    assert(st->in_flight == 1);
+    release_server_thread_trace_by_key(&key, &a.tp, true);
+    assert_thread_recovers(1020);
+}
+
+static void test_http1_shared_token_eviction(bool newest, bool lost_first, void *map) {
+    reset_maps();
+    trace_key_t key = {0};
+    tp_info_pid_t a = make_tp(0x11, k_event_type_http_request, 1000);
+    tp_info_pid_t b = make_same_trace_tp(&a, 0x22, 1000);
+    claim_server_request(&a);
+    claim_server_request(&b);
+    server_trace_span_key_t token = {0};
+    server_trace_span_key_init(&token, 0, 0, newest ? &b.tp : &a.tp);
+    assert(mock_delete(map, &token) == 0);
+
+    http_info_t first = make_http_info(newest == lost_first ? &b : &a);
+    http_info_t last = make_http_info(newest == lost_first ? &a : &b);
+    mark_http_server_thread_trace_response_sent(&first);
+    release_http_server_thread_trace(&first, false);
+    tp_info_pid_t *st = mock_lookup(&server_traces, &key);
+    assert(st && st->valid && st->in_flight == 1 && !st->response_sent);
+    mark_http_server_thread_trace_response_sent(&last);
+    assert(st->in_flight == 0 && st->response_sent);
+    assert_thread_recovers(1020);
+}
+
+static http_info_t duplicate_request;
+
+static long duplicate_after_token_delete(void *map, const void *key) {
+    const long result = mock_delete(map, key);
+    if (map == &http1_server_claims) {
+        bpf_map_delete_elem_hook = mock_delete;
+        mark_http_server_thread_trace_response_sent(&duplicate_request);
+    }
+    return result;
+}
+
+static void test_http1_concurrent_release(void) {
+    reset_maps();
+    trace_key_t key = {0};
+    tp_info_pid_t a = make_tp(0x11, k_event_type_http_request, 1000);
+    tp_info_pid_t b = make_same_trace_tp(&a, 0x22, 1010);
+    claim_server_request(&a);
+    claim_server_request(&b);
+    duplicate_request = make_http_info(&b);
+    bpf_map_delete_elem_hook = duplicate_after_token_delete;
+    release_http_server_thread_trace(&duplicate_request, false);
+    tp_info_pid_t *st = mock_lookup(&server_traces, &key);
+    assert(st && st->valid && st->in_flight == 1 && !st->response_sent);
+    release_server_thread_trace_by_key(&key, &a.tp, true);
+    assert(st->in_flight == 0 && st->response_sent);
+}
+
+static void test_http2_claims_eviction(bool close_first, bool response) {
+    reset_maps();
+    const pid_info_t pid = {0};
+    trace_key_t key = {0};
+    const u64 id = 17;
+    pid_connection_info_t conn = {.pid = 7};
+    tp_info_pid_t a = make_tp(0x11, k_event_type_http_request, 1000);
+    tp_info_pid_t b = make_same_trace_tp(&a, 0x22, 1010);
+    open_http2_connection(&conn, id);
+    claim_server_request(&a);
+    claim_http2_stream(id, &b);
+    if (close_first) {
+        close_http2_connection(&conn);
+        open_http2_connection(&conn, 18);
+    }
+    assert(mock_delete(&http2_server_claims, &id) == 0);
+    release_http2_server_thread_trace(&conn, id, &pid, &b.tp, response);
+    tp_info_pid_t *st = mock_lookup(&server_traces, &key);
+    assert(st && st->valid && st->in_flight == 1 && !st->response_sent);
+    release_server_thread_trace_by_key(&key, &a.tp, true);
+    assert(st->in_flight == 0 && st->response_sent);
+    assert_thread_recovers(1020);
+}
+
 int main(void) {
+    test_http1_shared_token_eviction(true, false, &server_trace_spans);
+    test_http2_claims_eviction(true, true);
+    test_http1_shared_token_eviction(false, true, &server_trace_spans);
+    test_http1_shared_token_eviction(false, false, &server_trace_spans);
+    test_http1_shared_token_eviction(true, true, &server_trace_spans);
+    test_http2_claims_eviction(true, false);
+    test_http2_claims_eviction(false, true);
+    test_http2_claims_eviction(false, false);
+    test_http1_shared_token_eviction(true, true, &http1_server_claims);
+    test_http1_concurrent_release();
+    test_shared_trace_missing_token(false);
+    test_shared_trace_missing_token(true);
+    test_arrival_during_final_release(false);
+    test_arrival_during_final_release(true);
+    test_arrival_before_final_flags();
+    test_close_before_first_registration();
     test_late_traceparent_preserves_client_context();
     test_sticky_conflict_and_out_of_order_drain();
     test_rolling_window_drain_and_recovery();

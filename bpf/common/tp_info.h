@@ -48,5 +48,6 @@ typedef struct tp_info_pid {
     u8 req_type;
     u8 response_sent;
     u8 parent_status;
-    u8 _pad[3];
+    u8 shared; // this server slot has counted overlapping HTTP requests
+    u8 _pad[2];
 } tp_info_pid_t;

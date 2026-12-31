@@ -58,6 +58,17 @@ server_trace_span_key_init(server_trace_span_key_t *key, u32 pid, u32 ns, const 
     __builtin_memcpy(key->span_id, tp->span_id, SPAN_ID_SIZE_BYTES);
 }
 
+static __always_inline void
+track_server_span(const trace_key_t *key, const tp_info_t *tp, u32 stream_id) {
+    server_trace_span_key_t span_key = {0};
+    server_trace_span_key_init(&span_key, key->p_key.pid, key->p_key.ns, tp);
+    if (!stream_id) {
+        const u8 token = 1;
+        bpf_map_update_elem(&http1_server_claims, &span_key, &token, BPF_ANY);
+    }
+    bpf_map_update_elem(&server_trace_spans, &span_key, key, BPF_ANY);
+}
+
 static __always_inline bool server_trace_entry_stale(const tp_info_pid_t *existing, u64 now_ns) {
     const u64 ref_ts = existing->last_ts > existing->tp.ts ? existing->last_ts : existing->tp.ts;
     return max_transaction_time != 0 && now_ns > ref_ts && (now_ns - ref_ts) > max_transaction_time;
@@ -71,7 +82,7 @@ static __always_inline bool server_trace_http_active(const tp_info_pid_t *existi
     if (server_trace_entry_stale(existing, incoming_tp->ts)) {
         return false;
     }
-    if (existing->valid) {
+    if (existing->valid && !existing->shared) {
         return !existing->response_sent;
     }
     return existing->in_flight > 0;
@@ -225,6 +236,7 @@ static __always_inline void server_or_client_trace(const u8 type,
     const u32 host_pid = pid_from_pid_tgid(id);
 
     if (type == k_event_type_http_request) {
+        tp_p->shared = 0;
         tp_p->last_ts = tp_p->tp.ts;
         tp_p->response_sent = 0;
         tp_p->parent_status = 0;
@@ -265,10 +277,18 @@ static __always_inline void server_or_client_trace(const u8 type,
         if (server_trace_http_active(existing, &tp_p->tp)) {
             if (tp_p->req_type == k_event_type_http_request) {
                 const u32 cur = *(volatile u32 *)&existing->in_flight;
-                if (cur == 0 && (!*(volatile u8 *)&existing->valid ||
-                                 *(volatile u8 *)&existing->response_sent)) {
-                    // Drained concurrently; fall through to install fresh entry.
-                } else {
+                if (cur || (!existing->last_ts && existing->valid && !existing->response_sent)) {
+                    if (cur < 0xffffffffU) {
+                        // Reserve before publishing. Only this thread admits requests.
+                        // A count of one after XADD means the previous generation
+                        // drained while we were joining it. Publish a fresh map value
+                        // so a pending finalizer can only update the old one.
+                        existing->shared = 1;
+                        (void)__sync_fetch_and_add(&existing->in_flight, cur ? 1U : 2U);
+                        if (*(volatile u32 *)&existing->in_flight == 1) {
+                            goto fresh;
+                        }
+                    }
                     // Overlapping requests of one trace can share a parent: any of
                     // their spans keeps the children in the right trace.
                     const bool same_trace = existing->valid && cur < 0xffffffffU &&
@@ -277,17 +297,10 @@ static __always_inline void server_or_client_trace(const u8 type,
                         existing->valid = 0;
                     }
                     if (cur < 0xffffffffU) {
-                        // Single-thread incrementer per t_key: cur cannot grow concurrently,
-                        // so guarding cur < UINT32_MAX guarantees wrap-free saturation.
-                        // Legacy/seeded valid entries with in_flight==0 promote to 2.
-                        (void)__sync_fetch_and_add(&existing->in_flight, cur == 0 ? 2U : 1U);
                         if (tp_p->tp.ts > existing->last_ts) {
                             existing->last_ts = tp_p->tp.ts;
                         }
-                        server_trace_span_key_t span_key = {0};
-                        server_trace_span_key_init(
-                            &span_key, t_key.p_key.pid, t_key.p_key.ns, &tp_p->tp);
-                        bpf_map_update_elem(&server_trace_spans, &span_key, &t_key, BPF_ANY);
+                        track_server_span(&t_key, &tp_p->tp, stream_id);
                     }
                     if (same_trace) {
                         // The newest request becomes the parent. Keep the first
@@ -295,6 +308,7 @@ static __always_inline void server_or_client_trace(const u8 type,
                         const u64 first_ts = existing->tp.ts;
                         existing->tp = tp_p->tp;
                         existing->tp.ts = first_ts;
+                        existing->response_sent = 0;
                         if (!vt_keyed) {
                             obi_ctx__set(id, &tp_p->tp);
                         }
@@ -315,13 +329,12 @@ static __always_inline void server_or_client_trace(const u8 type,
             }
         }
 
+    fresh:
         bpf_dbg_printk(
             "Saving thread server span for ns=%x, extra_id=%llx", t_key.p_key.ns, t_key.extra_id);
         bpf_map_update_elem(&server_traces, &t_key, tp_p, BPF_ANY);
         if (tp_p->req_type == k_event_type_http_request) {
-            server_trace_span_key_t span_key = {0};
-            server_trace_span_key_init(&span_key, t_key.p_key.pid, t_key.p_key.ns, &tp_p->tp);
-            bpf_map_update_elem(&server_trace_spans, &span_key, &t_key, BPF_ANY);
+            track_server_span(&t_key, &tp_p->tp, stream_id);
         }
         // traces_ctx_v1 stays keyed by the raw pid_tgid (external surface):
         // skip it for VT-handled requests, where a carrier-keyed entry would
