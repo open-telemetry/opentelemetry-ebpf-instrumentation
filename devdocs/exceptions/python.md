@@ -35,6 +35,10 @@ A workload rule can override `refine.exceptions.enabled` and
 The probe is attached per process, and only to processes that capture exceptions.
 Exceptions raised before OBI attaches to a process are not captured.
 
+The Python tracer attaches the probe and keeps candidates in BPF maps it shares
+with the generic tracer. When the generic tracer observes the server response,
+it selects a candidate, reading the live CPython objects, and emits it.
+
 OBI keeps bounded candidate state and uses traceback propagation to select an
 exception when the server response arrives. Selection uses a heuristic for
 exceptions that escape handlers:

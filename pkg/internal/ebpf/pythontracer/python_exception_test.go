@@ -3,9 +3,11 @@
 
 //go:build linux
 
-package generictracer
+package pythontracer
 
 import (
+	"bytes"
+	"log/slog"
 	"reflect"
 	"testing"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.opentelemetry.io/obi/pkg/appolly/app"
 	"go.opentelemetry.io/obi/pkg/appolly/app/svc"
 	discexec "go.opentelemetry.io/obi/pkg/appolly/discover/exec"
 	"go.opentelemetry.io/obi/pkg/appolly/services"
@@ -45,19 +48,18 @@ func TestPythonExceptionBPFObjects(t *testing.T) {
 	assert.Equal(t, uint32(1), spec.Maps[BpfMapPythonExceptionPending].MaxEntries)
 }
 
-func TestPythonExceptionControllerDisabled(t *testing.T) {
+func TestPythonExceptionCaptureDisabled(t *testing.T) {
 	cfg := obi.DefaultConfig
-	tracer := &Tracer{cfg: &cfg, log: tlog()}
-	controller := newPythonExceptionController(tracer)
-	require.Nil(t, controller)
+	tracer := New(&cfg, nil)
+	require.Nil(t, tracer.exceptionProcesses)
 
 	service := discexec.New(discexec.Init{Service: svc.Attrs{
 		SDKLanguage: svc.InstrumentablePython,
 		Exceptions:  services.ExceptionsConfig{Enabled: true},
 	}})
-	controller.allow(1, service)
-	controller.block(1)
-	controller.close()
+	tracer.allowExceptions(1, service)
+	tracer.detachExceptions(1)
+	tracer.closeExceptions()
 }
 
 func TestPythonExceptionProc(t *testing.T) {
@@ -121,21 +123,25 @@ func assertFieldsSet(t *testing.T, v reflect.Value, path string) {
 	}
 }
 
-func TestPythonExceptionControllerClosed(t *testing.T) {
+func TestPythonExceptionCaptureClosed(t *testing.T) {
 	// A late discovery notification must not access maps after tracer shutdown.
-	controller := &pythonExceptionController{}
-	controller.close()
+	tracer := &Tracer{exceptionProcesses: map[app.PID]pythonExceptionProcess{}}
+	tracer.closeExceptions()
 	service := discexec.New(discexec.Init{Service: svc.Attrs{
 		SDKLanguage: svc.InstrumentablePython,
 		Exceptions:  services.ExceptionsConfig{Enabled: true},
 	}})
-	require.NotPanics(t, func() { controller.allow(1, service) })
-	assert.Empty(t, controller.processes)
+	require.NotPanics(t, func() { tracer.allowExceptions(1, service) })
+	assert.Empty(t, tracer.exceptionProcesses)
 }
 
-func TestPythonExceptionControllerPythonDisabled(t *testing.T) {
+func TestPythonExceptionCapturePythonDisabled(t *testing.T) {
 	disabled := false
-	controller := &pythonExceptionController{}
+	var logs bytes.Buffer
+	tracer := &Tracer{
+		log:                slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		exceptionProcesses: map[app.PID]pythonExceptionProcess{},
+	}
 	service := discexec.New(discexec.Init{Service: svc.Attrs{
 		SDKLanguage: svc.InstrumentablePython,
 		Exceptions: services.ExceptionsConfig{
@@ -143,7 +149,8 @@ func TestPythonExceptionControllerPythonDisabled(t *testing.T) {
 			Python:  services.PythonExceptionsConfig{Enabled: &disabled},
 		},
 	}})
-	// An allowed process would reach attachment and require a tracer.
-	require.NotPanics(t, func() { controller.allow(1, service) })
-	assert.Empty(t, controller.processes)
+	// An allowed process would reach attachment, which fails and logs without loaded maps.
+	tracer.allowExceptions(1, service)
+	assert.Empty(t, logs.String())
+	assert.Empty(t, tracer.exceptionProcesses)
 }

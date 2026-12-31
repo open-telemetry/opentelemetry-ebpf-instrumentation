@@ -64,15 +64,14 @@ type Tracer struct {
 	pidsMu     sync.Mutex
 	pidsClosed bool
 	// the valid_pids words as last written to the BPF map
-	validPids        ebpfcommon.PIDBitmap
-	pidSamplers      ebpfcommon.PIDSamplers
-	jobTracePIDs     ebpfcommon.JobTracePIDs
-	seenNetns        *expirable.LRU[uint64, struct{}]
-	eventCtx         *ebpfcommon.EBPFEventContext
-	jvmUSDTManager   ebpfcommon.USDTSpecManager
-	rustRuntime      *rustController
-	rustOffHint      sync.Once
-	pythonExceptions *pythonExceptionController
+	validPids      ebpfcommon.PIDBitmap
+	pidSamplers    ebpfcommon.PIDSamplers
+	jobTracePIDs   ebpfcommon.JobTracePIDs
+	seenNetns      *expirable.LRU[uint64, struct{}]
+	eventCtx       *ebpfcommon.EBPFEventContext
+	jvmUSDTManager ebpfcommon.USDTSpecManager
+	rustRuntime    *rustController
+	rustOffHint    sync.Once
 }
 
 func tlog() *slog.Logger {
@@ -102,7 +101,6 @@ func New(pidFilter ebpfcommon.ServiceFilter, cfg *obi.Config, metrics imetrics.R
 		seenNetns:          expirable.NewLRU[uint64, struct{}](seenNetnsCacheLen, nil, seenNetnsTTL),
 	}
 	tracer.rustRuntime = newRustController(tracer)
-	tracer.pythonExceptions = newPythonExceptionController(tracer)
 	return tracer
 }
 
@@ -145,7 +143,6 @@ func (p *Tracer) AllowPID(pid app.PID, ns uint32, fi *exec.FileInfo) {
 			p.log.Info("Rust Tokio task tracking is off; enable it with capture.runtimes.rust.enabled (Config v2)", "pid", pid)
 		})
 	}
-	p.pythonExceptions.allow(pid, serviceSource)
 
 	p.pidsMu.Lock()
 	defer p.pidsMu.Unlock()
@@ -206,7 +203,6 @@ func (p *Tracer) BlockPID(pid app.PID, ns uint32) {
 		p.rustRuntime.block(pid, nil)
 	}
 	p.jvmGenerations.Delete(pid)
-	p.pythonExceptions.block(pid)
 	p.pidsFilter.BlockPID(pid, ns)
 
 	p.pidsMu.Lock()
@@ -230,6 +226,10 @@ func (p *Tracer) BlockPID(pid app.PID, ns uint32) {
 	if err := p.rebuildValidPids(); err != nil {
 		p.log.Error("rebuilding the BPF PID filter", "error", err)
 	}
+}
+
+func (p *Tracer) exceptionsEnabled() bool {
+	return p.cfg.ExceptionsEnabled() && p.cfg.Logs.Enabled()
 }
 
 func (p *Tracer) LoadSpecs() ([]*ebpfcommon.SpecBundle, error) {
@@ -835,7 +835,6 @@ func (p *Tracer) Run(
 	eventsChan *msg.Queue[[]request.Span],
 ) {
 	p.eventCtx = ebpfEventContext
-	defer p.pythonExceptions.close()
 
 	// At this point we now have loaded the bpf objects, which means we should insert any
 	// pids that are allowed into the bpf map

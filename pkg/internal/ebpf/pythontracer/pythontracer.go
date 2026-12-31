@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"sync"
 	"unsafe"
 
@@ -27,11 +28,12 @@ import (
 	"go.opentelemetry.io/obi/pkg/pipe/msg"
 )
 
-//go:generate $BPF2GO -cc $BPF_CLANG -cflags $BPF_CFLAGS -target $BPF_TARGETS Bpf ../../../../bpf/pythontracer/python_runtime.c -- -I../../../../bpf
+//go:generate $BPF2GO -cc $BPF_CLANG -cflags $BPF_CFLAGS -target $BPF_TARGETS Bpf ../../../../bpf/pythontracer/pythontracer.c -- -I../../../../bpf
 
-// Tracer collects CPython GC metrics. It reads no ring buffer of its own: GC
-// events go to the shared events ring buffer, whose reader forwards them to the
-// runtime metrics queue.
+// Tracer collects CPython GC metrics and captures Python exceptions. It reads
+// no ring buffer of its own: GC events go to the shared events ring buffer,
+// whose reader forwards them to the runtime metrics queue, and captured
+// exceptions wait in a shared map for the HTTP response path to emit them.
 type Tracer struct {
 	cfg        *obi.Config
 	metrics    imetrics.Reporter
@@ -48,24 +50,37 @@ type Tracer struct {
 	mu      sync.Mutex
 	targets map[app.PID]*pythonRuntimeLifecycle
 	closed  bool
+
+	resolveException func(app.PID) (*cpythonruntime.ExceptionTarget, error)
+	exceptionsMu     sync.Mutex
+	// nil while exception capture is off or after Close
+	exceptionProcesses map[app.PID]pythonExceptionProcess
 }
 
 func New(cfg *obi.Config, metrics imetrics.Reporter) *Tracer {
-	return &Tracer{
-		cfg:       cfg,
-		metrics:   metrics,
-		log:       slog.With("component", "python.Tracer"),
-		resolver:  cpythonruntime.NewResolver(),
-		attach:    attachPythonRuntimeTarget,
-		startTime: cpythonruntime.ProcessStartTime,
-		targets:   map[app.PID]*pythonRuntimeLifecycle{},
+	tracer := &Tracer{
+		cfg:              cfg,
+		metrics:          metrics,
+		log:              slog.With("component", "python.Tracer"),
+		resolver:         cpythonruntime.NewResolver(),
+		attach:           attachPythonRuntimeTarget,
+		startTime:        cpythonruntime.ProcessStartTime,
+		targets:          map[app.PID]*pythonRuntimeLifecycle{},
+		resolveException: cpythonruntime.ResolveExceptionTarget,
 	}
+	if tracer.exceptionsEnabled() {
+		tracer.exceptionProcesses = map[app.PID]pythonExceptionProcess{}
+	}
+	return tracer
 }
 
 func (p *Tracer) LoadSpecs() ([]*ebpfcommon.SpecBundle, error) {
 	spec, err := LoadBpf()
 	if err != nil {
 		return nil, fmt.Errorf("can't load bpf collection from reader: %w", err)
+	}
+	if !p.exceptionsEnabled() {
+		ebpfcommon.ShrinkPythonExceptionMaps(spec)
 	}
 
 	return []*ebpfcommon.SpecBundle{{
@@ -76,13 +91,17 @@ func (p *Tracer) LoadSpecs() ([]*ebpfcommon.SpecBundle, error) {
 }
 
 // constants match the generic tracer's values, so GC events wake the shared
-// events ring buffer reader as they did when both shared one collection.
+// events ring buffer reader as they did when both shared one collection, and
+// captured exceptions are keyed by the PIDs the response path looks up.
 func (p *Tracer) constants(eventsRingBufSize uint32) map[string]any {
-	return map[string]any{
+	m := map[string]any{
 		"wakeup_data_bytes":       ebpfcommon.WakeupDataBytes(p.cfg.EBPF.WakeupLen, unsafe.Sizeof(ebpfcommon.BPFHTTPInfo{}), eventsRingBufSize),
 		"ringbuf_metrics_enabled": p.metrics != nil && !imetrics.IsBuiltinNoopReporter(p.metrics) && p.metrics.BpfInternalMetricsScrapeInterval() > 0,
 		"g_bpf_debug":             p.cfg.EBPF.BpfDebug,
+		"g_exceptions_enabled":    p.exceptionsEnabled(),
 	}
+	maps.Copy(m, ebpfcommon.PIDFilterConstants())
+	return m
 }
 
 // Run holds the BPF objects until shutdown.
@@ -93,9 +112,25 @@ func (p *Tracer) Run(ctx context.Context, _ *ebpfcommon.EBPFEventContext, _ *msg
 	}
 }
 
-// BlockPID leaves the runtime state alone: only BlockPIDLifecycle can tell the
-// tracked process from a later one that reuses its PID.
-func (p *Tracer) BlockPID(app.PID, uint32) {}
+func (p *Tracer) AllowPID(pid app.PID, ns uint32, lifecycle *exec.FileInfo) {
+	serviceSource := lifecycle
+	if source := lifecycle.RuntimeMetricServiceSource(); source != nil {
+		serviceSource = source
+	}
+	p.allowRuntimeMetrics(pid, ns, lifecycle, serviceSource)
+	p.allowExceptions(pid, serviceSource)
+}
+
+// BlockPID detaches exception capture but leaves the runtime state alone: only
+// BlockPIDLifecycle can tell the tracked process from a later one that reuses its PID.
+func (p *Tracer) BlockPID(pid app.PID, _ uint32) {
+	p.detachExceptions(pid)
+}
+
+func (p *Tracer) BlockPIDLifecycle(pid app.PID, ns uint32, lifecycle *exec.FileInfo) {
+	p.blockRuntimeMetrics(pid, ns, lifecycle)
+	p.BlockPID(pid, ns)
+}
 
 func (p *Tracer) AddCloser(c ...io.Closer) {
 	p.closers = append(p.closers, c...)

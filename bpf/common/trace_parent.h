@@ -78,13 +78,6 @@ static __always_inline tp_info_pid_t *find_wire_server_parent(u32 pid, const tp_
     return parent_trace_matches(parent, wire_tp) ? parent : NULL;
 }
 
-static __always_inline void trace_key_from_pid_tid(trace_key_t *t_key) {
-    task_tid(&t_key->p_key);
-    java_vt_translate_tid(&t_key->p_key);
-
-    t_key->extra_id = extra_runtime_id();
-}
-
 static __always_inline void
 trace_key_from_pid_tid_with_p_key(trace_key_t *t_key, const pid_key_t *p_key, u64 id) {
     t_key->p_key = *p_key;
@@ -188,42 +181,6 @@ static __always_inline tp_info_pid_t *find_parent_process_trace(trace_key_t *t_k
     }
 
     return NULL;
-}
-
-static __always_inline python_task_resolution_t
-resolve_python_current_task(const trace_key_t *t_key, u64 pid_tgid, python_task_ref_t *task_ref) {
-    const python_thread_state_t *thread_state =
-        (const python_thread_state_t *)bpf_map_lookup_elem(&python_thread_state, &pid_tgid);
-
-    if (!thread_state) {
-        return PYTHON_TASK_NOT_FOUND;
-    }
-
-    if (thread_state->current_task) {
-        if (resolve_python_task_ref(pid_tgid, thread_state->current_task, task_ref)) {
-            bpf_dbg_printk("resolve_python_current_task: resolved tid=%d, task=%llx",
-                           t_key->p_key.tid,
-                           thread_state->current_task);
-            return PYTHON_TASK_RESOLVED;
-        }
-        return PYTHON_TASK_STALE;
-    }
-
-    if (!thread_state->current_context) {
-        return PYTHON_TASK_NOT_FOUND;
-    }
-
-    // asyncio.to_thread can switch work onto a thread that inherited a context
-    // but has not run task_step, so the current context is the only usable link.
-    const python_task_resolution_t resolution =
-        resolve_python_task_from_context(pid_tgid, thread_state->current_context, task_ref);
-    if (resolution == PYTHON_TASK_RESOLVED) {
-        bpf_dbg_printk("resolve_python_current_task: context fallback tid=%d, ctx=%llx, task=%llx",
-                       t_key->p_key.tid,
-                       thread_state->current_context,
-                       task_ref->addr);
-    }
-    return resolution;
 }
 
 static __always_inline tp_info_pid_t *
