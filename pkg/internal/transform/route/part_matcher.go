@@ -152,8 +152,12 @@ func (rm *PartialRouteMatcher) matchPrefixes(tokens []string) []*matchCandidate 
 }
 
 // findCatchAll replaces the remaining tokens from the deepest specific prefix with the catch-all.
+// A complete specific match covering all tokens takes precedence over the catch-all.
 func (rm *PartialRouteMatcher) findCatchAll(tokens []string) string {
 	matches := rm.matchPrefixes(tokens)
+	if complete := matches[len(tokens)]; complete != nil && complete.specific {
+		return complete.route
+	}
 	prefix := ""
 	for i := 1; i < len(tokens); i++ {
 		if match := matches[i]; match != nil && match.specific {

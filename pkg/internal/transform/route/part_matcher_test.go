@@ -528,6 +528,13 @@ func TestPartialRouteMatcherRootCatchAllSingleParam(t *testing.T) {
 	assert.Equal(t, "/<path:rest>", m.Find("/alice/bob"))
 }
 
+func TestPartialRouteMatcherRootCatchAllLiteralSuffix(t *testing.T) {
+	m := NewPartialRouteMatcher([]string{"/<name>", "/<path:rest>", "/profile"})
+
+	assert.Equal(t, "/<name>/profile", m.Find("/acme/profile"))
+	assert.Equal(t, "/<path:rest>", m.Find("/acme/bob"))
+}
+
 func TestPartialRouteMatcherRootCatchAllDeepPath(t *testing.T) {
 	m := NewPartialRouteMatcher([]string{"/a", "/a/a", "/{tail:path}"})
 
