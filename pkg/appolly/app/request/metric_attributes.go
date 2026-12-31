@@ -250,11 +250,9 @@ func SpanPeer(span *Span) string {
 
 func HostFromSchemeHost(span *Span) string {
 	if span.Type == EventTypeHTTPClient || span.Type == EventTypeHTTP {
-		if strings.Index(span.Statement, SchemeHostSeparator) > 0 {
-			schemeHost := strings.Split(span.Statement, SchemeHostSeparator)
-			if schemeHost[1] != "" {
-				return schemeHost[1]
-			}
+		// A host can contain the separator too, so cut only at the first one.
+		if scheme, host, ok := strings.Cut(span.Statement, SchemeHostSeparator); ok && scheme != "" {
+			return host
 		}
 	}
 

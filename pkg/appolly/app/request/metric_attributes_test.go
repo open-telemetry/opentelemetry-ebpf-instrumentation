@@ -28,6 +28,14 @@ func TestHostFromSchemeHost(t *testing.T) {
 		assert.Equal(t, "api.example.com", HostFromSchemeHost(span))
 	})
 
+	t.Run("Host that contains the separator", func(t *testing.T) {
+		span := &Span{
+			Type:      EventTypeHTTP,
+			Statement: "http;shop.example.com;other.example.com",
+		}
+		assert.Equal(t, "shop.example.com;other.example.com", HostFromSchemeHost(span))
+	})
+
 	t.Run("Statement with empty host after separator", func(t *testing.T) {
 		span := &Span{
 			Type:      EventTypeHTTP,

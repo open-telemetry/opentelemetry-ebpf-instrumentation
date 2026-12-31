@@ -587,6 +587,7 @@ func newGoOffsetsTable(offsets *goexec.Offsets) BpfOffTableT {
 	initMissingGoOffsets(&offTable, goGRPCBufWriterOffsetFields[:])
 	setEchoOffsets(&offTable, offsets)
 	initMissingGoOffsets(&offTable, []goexec.GoOffset{
+		goexec.ReqHostPtrPos,
 		goexec.ReqProtoMajorPos,
 		goexec.ReqProtoMinorPos,
 		goexec.RespProtoMajorPos,
@@ -612,6 +613,7 @@ func newGoOffsetsTable(offsets *goexec.Offsets) BpfOffTableT {
 		goexec.ResponseLengthPtrPos,
 		goexec.ContentLengthPtrPos,
 		goexec.ReqHeaderPtrPos,
+		goexec.ReqHostPtrPos,
 		goexec.ReqProtoMajorPos,
 		goexec.ReqProtoMinorPos,
 		goexec.RespProtoMajorPos,

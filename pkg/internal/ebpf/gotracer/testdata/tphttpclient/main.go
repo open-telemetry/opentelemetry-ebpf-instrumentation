@@ -13,6 +13,7 @@
 //     receiver sees exactly 1.
 //   - "NO_TP": the client sets no Traceparent. OBI injects its own -> the
 //     receiver sees exactly 1 (proving injection still happens when absent).
+//   - "HOST <host>": like NO_TP, for a request to that host.
 //   - "EXEC <path>": the process replaces its executable.
 package main
 
@@ -74,11 +75,15 @@ func main() {
 			fmt.Printf("ERROR %v\n", syscall.Exec(path, []string{path}, os.Environ()))
 			continue
 		}
+		if host, ok := strings.CutPrefix(scanner.Text(), "HOST "); ok {
+			report(doRequest(url, host, false))
+			continue
+		}
 		switch scanner.Text() {
 		case "WITH_TP":
-			report(doRequest(url, true))
+			report(doRequest(url, "", true))
 		case "NO_TP":
-			report(doRequest(url, false))
+			report(doRequest(url, "", false))
 		case "EXIT":
 			return
 		case "FRAGMENTED":
@@ -131,10 +136,13 @@ func report(count string, err error) {
 	fmt.Printf("TP_COUNT=%s\n", count)
 }
 
-func doRequest(url string, withTraceparent bool) (string, error) {
+func doRequest(url, host string, withTraceparent bool) (string, error) {
 	req, err := http.NewRequest(http.MethodGet, url, http.NoBody)
 	if err != nil {
 		return "", err
+	}
+	if host != "" {
+		req.Host = host
 	}
 	if withTraceparent {
 		req.Header.Set("Traceparent", staticTraceparent)

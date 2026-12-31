@@ -87,6 +87,7 @@ func testHTTPTracesCommon(t *testing.T, doTraceID bool, httpCode int) {
 		jaeger.Tag{Key: "network.protocol.version", Type: "string", Value: "1.1"},
 		jaeger.Tag{Key: "http.response.status_code", Type: "int64", Value: float64(httpCode)},
 		jaeger.Tag{Key: "url.path", Type: "string", Value: "/" + slug},
+		jaeger.Tag{Key: "server.address", Type: "string", Value: "localhost"},
 		jaeger.Tag{Key: "server.port", Type: "int64", Value: float64(8080)},
 		jaeger.Tag{Key: "http.route", Type: "string", Value: "/" + slug},
 		jaeger.Tag{Key: "span.kind", Type: "string", Value: "server"},

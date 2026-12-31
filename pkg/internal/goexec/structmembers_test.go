@@ -142,6 +142,7 @@ func TestGoOffsetsFromDwarf(t *testing.T) {
 	mustMatch(t, FieldOffsets{
 		BufReaderRPos:     uint64(dwarfStructField(t, readerType, "r").ByteOffset),
 		URLPtrPos:         uint64(16),
+		ReqHostPtrPos:     uint64(dwarfStructField(t, requestType, "Host").ByteOffset),
 		ReqProtoMajorPos:  uint64(dwarfStructField(t, requestType, "ProtoMajor").ByteOffset),
 		ReqProtoMinorPos:  uint64(dwarfStructField(t, requestType, "ProtoMinor").ByteOffset),
 		RespProtoMajorPos: uint64(dwarfStructField(t, responseType, "ProtoMajor").ByteOffset),
@@ -204,6 +205,7 @@ func TestGoOffsetsWithoutDwarf(t *testing.T) {
 	mustMatch(t, FieldOffsets{
 		BufReaderRPos:                     uint64(dwarfStructField(t, readerType, "r").ByteOffset),
 		URLPtrPos:                         uint64(16),
+		ReqHostPtrPos:                     uint64(dwarfStructField(t, requestType, "Host").ByteOffset),
 		ReqProtoMajorPos:                  uint64(dwarfStructField(t, requestType, "ProtoMajor").ByteOffset),
 		ReqProtoMinorPos:                  uint64(dwarfStructField(t, requestType, "ProtoMinor").ByteOffset),
 		RespProtoMajorPos:                 uint64(dwarfStructField(t, responseType, "ProtoMajor").ByteOffset),
