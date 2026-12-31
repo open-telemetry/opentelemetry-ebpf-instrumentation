@@ -50,7 +50,7 @@ CLANG_TIDY ?= clang-tidy
 # must match the LLVM version installed by generator.Dockerfile
 GEN_IMG_LLVM_BIN = /usr/lib/llvm22/bin
 
-CILIUM_EBPF_VER ?= v0.22.0
+CILIUM_EBPF_VER ?= v0.22.1-0.20261102151504-1aaba10f17a8
 CILIUM_EBPF_PKG := github.com/cilium/ebpf
 
 # regular expressions for excluded file patterns
@@ -541,10 +541,11 @@ test-privileged: $(ENVTEST) testoutput
 	$$(grep -rl '//go:build.*privileged_tests' . --include='*.go' | xargs -I{} dirname {} | sort -u | tr '\n' ' ') \
 	-coverpkg=./... -coverprofile $(TEST_OUTPUT)/cover.all.txt
 
+# 8 parallel gotracer loads hold about 4000 descriptors, and the guest allows 4096
 .PHONY: run-bpf-verifier-vm
 run-bpf-verifier-vm:
 	@echo "### Running BPF verifier tests"
-	go test -count=1 -timeout 55m -parallel 8 -tags=bpf_verifier_tests ./pkg/internal/ebpf/verifier/...
+	ulimit -n 65536 && go test -count=1 -timeout 55m -parallel 8 -tags=bpf_verifier_tests ./pkg/internal/ebpf/verifier/...
 
 .PHONY: cov-exclude-generated
 cov-exclude-generated: testoutput

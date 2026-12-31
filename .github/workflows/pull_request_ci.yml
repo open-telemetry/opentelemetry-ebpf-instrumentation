@@ -76,6 +76,12 @@ jobs:
     if: contains(fromJSON(needs.select.outputs.workflows), 'all') || contains(fromJSON(needs.select.outputs.workflows), 'bpf')
     uses: $/.github/workflows/bpf_unit_tests.yml
 
+  verifier:
+    name: BPF verifier
+    needs: select
+    if: contains(fromJSON(needs.select.outputs.workflows), 'all') || contains(fromJSON(needs.select.outputs.workflows), 'verifier')
+    uses: $/.github/workflows/bpf_verifier.yml
+
   build:
     name: Build test
     needs: select
@@ -201,6 +207,7 @@ jobs:
       - unit
       - privileged
       - bpf
+      - verifier
       - build
       - integration
       - k8s

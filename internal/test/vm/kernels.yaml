@@ -20,81 +20,81 @@
 
 kernels:
   - id: "5.10-lts"
-    lvh_tag: "5.10-20261021.083220"
-    digest: "sha256:1e3b17361386a1c358488fd28f65e9d58a22ef271cdd35fd8e5afed782a5fd99"
+    lvh_tag: "5.10-20261215.093431"
+    digest: "sha256:dba6aa2f21bc6569e0fcd474ad93b806b5202ebe822127a10ac2f50aa25b6781"
     pr_integration: false
     pr_verifier: true
 
   # Same 5.10 kernel; boots cgroupv1-only to exercise self-mount.
   - id: "5.10-lts-cgv1"
-    lvh_tag: "5.10-20261021.083220"
-    digest: "sha256:1e3b17361386a1c358488fd28f65e9d58a22ef271cdd35fd8e5afed782a5fd99"
+    lvh_tag: "5.10-20261215.093431"
+    digest: "sha256:dba6aa2f21bc6569e0fcd474ad93b806b5202ebe822127a10ac2f50aa25b6781"
     pr_integration: false
     pr_verifier: false
     cgroup_mode: "legacy"
 
   - id: "5.15-lts"
-    lvh_tag: "5.15-20261021.083220"
-    digest: "sha256:be84356a19b430e7d702b7720e141fd293f811753a2dd03984a89716d8561e58"
+    lvh_tag: "5.15-20261215.093431"
+    digest: "sha256:79e0b5e950e1aac9a302e505868a47c4cccb89590b394647b4112f546ca4e336"
     pr_integration: true
     pr_verifier: true
 
   - id: "6.1-lts"
-    lvh_tag: "6.1-20261021.083220"
-    digest: "sha256:79114d438d90be446331314013838338fb3446afb930eeaae4f5296a4b8f9e99"
+    lvh_tag: "6.1-20261215.093431"
+    digest: "sha256:5b667a7ebc12c66c0a7f5d71f06c62bb2f788cb18fc101d1c067cfb922a5fe2d"
     pr_integration: false
     pr_verifier: true
 
   - id: "6.6-lts"
-    lvh_tag: "6.6-20261021.083220"
-    digest: "sha256:065fc45dad38d3674fa58a44d43fbe292bfb09df886791449b38e2d25db9c5fb"
+    lvh_tag: "6.6-20261215.093431"
+    digest: "sha256:b4b5b2beb9ac9786683aa1d103d914de95fe803f55d190f4fd91cb3495dcb7cc"
     pr_integration: false
     pr_verifier: true
 
   - id: "6.12-lts"
-    lvh_tag: "6.12-20261021.083220"
-    digest: "sha256:572ee8996319ec4f50ce3f4ba2a8725279bb2a220b480f1310ffa5bd54ceeee9"
+    lvh_tag: "6.12-20261215.093431"
+    digest: "sha256:c9cc7dd41b71b2c9428341a9e4981c1b43ff5c4a68b5ca9de70066dad888bacf"
     pr_integration: false
     pr_verifier: true
 
   - id: "6.18-lts"
-    lvh_tag: "6.18-20261021.083220"
-    digest: "sha256:23a5385d4c401e6c4cbc947310583b7d359157801f47fd44c37781001be10fd0"
+    lvh_tag: "6.18-20261215.093431"
+    digest: "sha256:5d2cd7088bc40ae2e589a21d8704879bdad3cd1f7fa95feddc25cd4e7c2b7d0c"
     pr_integration: true
     pr_verifier: true
 
   - id: "7.2"
-    lvh_tag: "7.2-20261021.083220"
-    digest: "sha256:bf63595a91e8a7e9ed1d14e8446a9b2f4f72edaefe52b90f0c028b29e3eabbd8"
+    lvh_tag: "7.2-20261215.093431"
+    digest: "sha256:2a2ef3217a9e7f889dfc5c02af9a60eecbbc01f50e8ab9553dc2002fbc239782"
     pr_integration: true
     pr_verifier: true
 
   - id: "bpf"
-    lvh_tag: "bpf-20261021.083220"
-    digest: "sha256:c8518e15cc78ba3032c70fddac55812a5a20ebacbd230838cf7badb7920d4f81"
+    lvh_tag: "bpf-20261215.093431"
+    digest: "sha256:26df6268afc394aee73cd6b1dd0e7063921ea5b7120154c140feeda226ee4814"
     pr_integration: false
     pr_verifier: true
 
   - id: "bpf-next"
-    lvh_tag: "bpf-next-20261021.083220"
-    digest: "sha256:f938d87d07330ef7bd9f6d50b6a15e82f26a4e4c63405a0e965bd20d8225e416"
+    lvh_tag: "bpf-next-20261215.093431"
+    digest: "sha256:74d7f92f62afe0a831b76851e7bbe84a1e8a57ac51e84f0076f9beabca9ca4b9"
     pr_integration: false
     pr_verifier: true
 
   - id: "rhel8.9"
-    lvh_tag: "rhel8.9-20261021.083220"
-    digest: "sha256:77d87134ca27df29c851b99b67b34b8e67b08220ccc6db4f8b46d21d33ca9154"
+    lvh_tag: "rhel8.9-20261215.093431"
+    digest: "sha256:f493b4ac836400f1934dfe98b1b0a56910b99ccac42cef698d6cccf9d3b3976b"
     pr_integration: false
     pr_verifier: true
 
   - id: "rhel8.10"
-    lvh_tag: "rhel8.10-20261021.083220"
-    digest: "sha256:e5d015abe9e00f9e9716a2189ac8350cc278afc06cad7382464c1a052288975a"
+    lvh_tag: "rhel8.10-20261215.093431"
+    digest: "sha256:f4c1e91d538a26774f92e72c7696bb9e945a1d17adbc99c95561c6070c3048aa"
     pr_integration: false
     pr_verifier: true
 
   - id: "rhel9.7"
-    lvh_tag: "rhel9.7-20261021.083220"
-    digest: "sha256:fc4795839d3ca7a153c00facc288b1c3642ada765fff4fb76d1b549f67b66ae9"
+    lvh_tag: "rhel9.7-20261215.093431"
+    digest: "sha256:e0c69fecdf3cb30b6090e4bc82b6ca93ac78e70d67adbb5fb2557d4a741a7b38"
     pr_integration: false
     pr_verifier: true

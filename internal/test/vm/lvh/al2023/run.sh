@@ -15,8 +15,8 @@
 #   4. Boot the kernel with qemu, parse the result line.
 #
 # Usage: run.sh <kernel_nvr> [kernel_pkg]
-# Example: run.sh 6.1.172-216.329.amzn2023
-#          run.sh 6.12.88-119.157.amzn2023 kernel6.12
+# Example: run.sh 6.1.193-244.422.amzn2023
+#          run.sh 6.12.120-145.220.amzn2023 kernel6.12
 set -euo pipefail
 
 KERNEL_NVR="${1:?usage: run.sh <kernel_nvr> [kernel_pkg]}"
@@ -77,6 +77,8 @@ cat > "${IRD}/init" <<'INIT'
 /bin/busybox mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
 /bin/busybox mount -t devtmpfs devtmpfs /dev 2>/dev/null
 ulimit -l unlimited 2>/dev/null
+# same as run-bpf-verifier-vm in the Makefile
+ulimit -n 65536
 echo "OBI-VERIFIER-BEGIN"
 /verifier.test -test.timeout=50m -test.parallel=8
 RESULT=$?

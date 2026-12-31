@@ -76,6 +76,21 @@ bpf:
   - ".github/workflows/bpf_unit_tests.yml"
   - "bpf/**"
 
+verifier:
+  - ".github/workflows/bpf_verifier.yml"
+  - ".github/actions/free-disk/**"
+  - ".github/actions/generate-bpf/**"
+  - ".github/actions/setup-lvh-kernel/**"
+  - "bpf/**"
+  - "internal/test/vm/**"
+  - "pkg/internal/ebpf/verifier/**"
+  - "scripts/kernel-matrix-json.sh"
+  # Go code that rewrites the programs before the verifier test loads them.
+  - "pkg/ebpf/common/common.go"
+  - "pkg/ebpf/common/java_http1.go"
+  - "pkg/internal/ebpf/convenience/convenience.go"
+  - "pkg/internal/ebpf/uprobe/uprobe.go"
+
 build:
   - ".github/workflows/pull_request_docker_build_test.yml"
   - "Dockerfile"
