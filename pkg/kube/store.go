@@ -307,7 +307,11 @@ func (s *Store) updateObjectMeta(meta *informer.ObjectMeta) {
 	// this will avoid to leak some IPs and containers that exist in the
 	// stored snapshot but not in the updated snapshot
 	if previousObject, ok := s.objectMetaByQName[qName(meta)]; ok {
-		s.unlockedDeleteObjectMeta(previousObject.Meta)
+		keptContainers := map[string]struct{}{}
+		for _, c := range meta.GetPod().GetContainers() {
+			keptContainers[c.Id] = struct{}{}
+		}
+		s.unlockedDeleteObjectMeta(previousObject.Meta, keptContainers)
 	}
 	s.unlockedAddObjectMeta(meta)
 }
@@ -358,12 +362,15 @@ func (s *Store) deleteObjectMeta(meta *informer.ObjectMeta) {
 	// containers could have been removed in the last snapshot
 
 	if previousObject, ok := s.objectMetaByQName[qName(meta)]; ok {
-		s.unlockedDeleteObjectMeta(previousObject.Meta)
+		s.unlockedDeleteObjectMeta(previousObject.Meta, nil)
 	}
-	s.unlockedDeleteObjectMeta(meta)
+	s.unlockedDeleteObjectMeta(meta, nil)
 }
 
-func (s *Store) unlockedDeleteObjectMeta(meta *informer.ObjectMeta) {
+// unlockedDeleteObjectMeta removes the cached metadata for meta. Containers listed in
+// keptContainers keep their process-to-container mappings, so a Pod update does not
+// lose the lookup path used to decorate already running processes.
+func (s *Store) unlockedDeleteObjectMeta(meta *informer.ObjectMeta, keptContainers map[string]struct{}) {
 	delete(s.objectMetaByQName, qName(meta))
 	for _, ip := range meta.Ips {
 		// the IP may belong to another object by now, e.g. a Pod that reused the IP of a finished one
@@ -376,13 +383,15 @@ func (s *Store) unlockedDeleteObjectMeta(meta *informer.ObjectMeta) {
 		s.log.Debug("deleting pod from store",
 			"ips", meta.Ips, "pod", meta.Name, "namespace", meta.Namespace, "containers", meta.Pod.Containers)
 		for _, c := range meta.Pod.Containers {
-			infos, ok := s.containerIDs[c.Id]
-			if ok {
-				s.containerIDs.DeleteAll(c.Id)
-				for _, info := range infos {
-					s.namespaces.DeleteAll(info.PIDNamespace)
-					// delete all needs to be done only once, we could alternatively delete one by one pid
-					break
+			if _, kept := keptContainers[c.Id]; !kept {
+				infos, ok := s.containerIDs[c.Id]
+				if ok {
+					s.containerIDs.DeleteAll(c.Id)
+					for _, info := range infos {
+						s.namespaces.DeleteAll(info.PIDNamespace)
+						// delete all needs to be done only once, we could alternatively delete one by one pid
+						break
+					}
 				}
 			}
 			delete(s.podsByContainer, c.Id)

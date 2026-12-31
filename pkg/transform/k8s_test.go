@@ -1130,6 +1130,62 @@ func TestApplyKubeMetadataFollowsPodUpdates(t *testing.T) {
 	assert.Equal(t, processMetadata, file.ServiceAttrs().Metadata, "the metadata shared by the spans of the process must not change")
 }
 
+func TestPodUpdateRefreshesResourceLabelAttributes(t *testing.T) {
+	originalInfoForPID := kube.InfoForPID
+	t.Cleanup(func() { kube.InfoForPID = originalInfoForPID })
+	kube.InfoForPID = func(app.PID) (container.Info, error) {
+		return container.Info{ContainerID: "container-12", PIDNamespace: 1012}, nil
+	}
+
+	pod := func(role string) *informer.ObjectMeta {
+		return &informer.ObjectMeta{
+			Name:      "pod-12",
+			Namespace: "the-ns",
+			Kind:      "Pod",
+			Ips:       []string{"10.0.0.12"},
+			Labels:    map[string]string{"role": role},
+			Pod: &informer.PodInfo{
+				Uid: "uid-12",
+				Containers: []*informer.ContainerInfo{
+					{Name: "a-container", Id: "container-12"},
+				},
+			},
+		}
+	}
+
+	inf := &fakeInformer{}
+	store := kube.NewStore(inf, kube.ResourceLabels{"rollout.role": {"role"}}, nil, imetrics.NoopReporter{})
+	inf.Notify(&informer.Event{Type: informer.EventType_CREATED, Resource: pod("canary")})
+	store.AddProcess(12)
+
+	service := svc.Attrs{Metadata: map[attr.Name]string{"container.id": "container-12"}}
+	service.SetAutoName()
+	file := exec.New(exec.Init{Service: service, Pid: 12, Ns: 1012})
+	podMeta, containerName := store.PodContainerByPIDNs(file.Ns(), file.Pid())
+	require.NotNil(t, podMeta)
+	AppendKubeMetadata(store, file, podMeta, "the-cluster", containerName)
+
+	decorator := &metadataDecorator{store: store, clusterName: "the-cluster"}
+	decorate := func() request.Span {
+		span := request.Span{
+			Pid:     request.PidInfo{HostPID: file.Pid(), Namespace: file.Ns()},
+			Service: file.UnsafeServiceAttrs(),
+		}
+		decorator.do(&span)
+		return span
+	}
+
+	first := decorate()
+	assert.Equal(t, "canary", first.Service.Metadata["rollout.role"])
+	assert.Equal(t, "uid-12", first.Service.Metadata[attr.K8sPodUID])
+
+	inf.Notify(&informer.Event{Type: informer.EventType_UPDATED, Resource: pod("stable")})
+
+	second := decorate()
+	assert.Equal(t, "stable", second.Service.Metadata["rollout.role"])
+	assert.Equal(t, "uid-12", second.Service.Metadata[attr.K8sPodUID])
+}
+
 func TestMetadataDecoratorGivesSpansTheirOwnMetadata(t *testing.T) {
 	const annotatedCluster = "annotated-cluster"
 
