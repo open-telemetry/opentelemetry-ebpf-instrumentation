@@ -23,6 +23,9 @@ type Agent struct {
 	network  network
 	store    *localStore
 	exchange exchange
+	// inBandCallers and inBandSender are nil when in-band messages are disabled.
+	inBandCallers *inBandCallers
+	inBandSender  *inBandSender
 }
 
 // New creates an agent for the host. hostID uniquely identifies the host, and is only required in ModeCentral.
@@ -61,6 +64,10 @@ func New(ctx context.Context, cfg MetadataConfig, hostname, hostID string, servi
 		store:    store,
 		exchange: exchange,
 	}
+	if cfg.InBand.Enabled {
+		agent.inBandCallers = newInBandCallers(&cfg)
+		agent.inBandSender = newInBandSender(&cfg)
+	}
 
 	context.AfterFunc(ctx, agent.Close)
 	return agent, nil
@@ -89,6 +96,12 @@ func (a *Agent) Run(ctx context.Context, events <-chan exec.ProcessEvent) {
 		a.expireCallers(ctx)
 	})
 
+	if a.inBandSender != nil {
+		workers.Go(func() {
+			a.inBandSender.run(ctx)
+		})
+	}
+
 	a.exchange.run(ctx)
 	workers.Wait()
 }
@@ -99,7 +112,11 @@ func (a *Agent) expireCallers(ctx context.Context) {
 	defer ticker.Stop()
 
 	for {
-		a.store.expire(time.Now())
+		now := time.Now()
+		a.store.expire(now)
+		if a.inBandCallers != nil {
+			a.inBandCallers.expire(now)
+		}
 
 		select {
 		case <-ctx.Done():
@@ -141,7 +158,15 @@ func (a *Agent) Decorate(span *request.Span, now time.Time) {
 		return
 	}
 
+	if a.inBandCallers != nil && span.Type == request.EventTypeHTTP && isInBandPath(span.Path) {
+		a.receiveInBand(span, endpoint, now)
+		return
+	}
+
 	service := a.resolveCaller(span.Peer, endpoint, now)
+	if service.Name == "" && a.inBandCallers != nil {
+		service = a.inBandCaller(span.Peer, endpoint, now)
+	}
 	if service.Name == "" {
 		return
 	}
@@ -154,6 +179,9 @@ func (a *Agent) Decorate(span *request.Span, now time.Time) {
 func (a *Agent) decorateClient(span *request.Span, destination Endpoint, now time.Time) {
 	caller := a.store.serviceFor(span.Service)
 	a.store.observe(destination, caller, now)
+	if a.inBandSender != nil && span.Type == request.EventTypeHTTPClient {
+		a.observeInBand(caller, destination, now)
+	}
 	service, ignoreClientCount := a.resolveDestination(destination, caller, span.Type, now)
 	if service.Name == "" {
 		return
@@ -217,4 +245,47 @@ func (a *Agent) resolveCaller(remoteIP string, destination Endpoint, now time.Ti
 	}
 
 	return snapshot.callerService(destination, now.Sub(fetchedAt))
+}
+
+// observeInBand schedules in-band messages for remote destinations, which are the only ones the exchange can miss.
+func (a *Agent) observeInBand(caller Service, destination Endpoint, now time.Time) {
+	address, err := netip.ParseAddr(destination.IP)
+	if err != nil || a.network.isLocal(address) || !a.network.permits(address) {
+		return
+	}
+
+	a.inBandSender.observe(caller, destination, now)
+}
+
+// receiveInBand records the caller identity of an in-band message and keeps the message out of telemetry.
+func (a *Agent) receiveInBand(span *request.Span, destination Endpoint, now time.Time) {
+	request.SetIgnoreMetrics(span)
+	request.SetIgnoreTraces(span)
+
+	address, err := netip.ParseAddr(span.Peer)
+	if err != nil {
+		return
+	}
+
+	address = address.Unmap()
+	if a.network.isLocal(address) || !a.network.permits(address) {
+		return
+	}
+
+	service, ok := parseInBandPath(span.Path)
+	if !ok {
+		return
+	}
+
+	a.inBandCallers.observe(inBandCaller{Peer: address.String(), Destination: destination}, service, now)
+}
+
+// inBandCaller identifies a caller from in-band messages received from the same remote address.
+func (a *Agent) inBandCaller(remoteIP string, destination Endpoint, now time.Time) Service {
+	address, err := netip.ParseAddr(remoteIP)
+	if err != nil {
+		return Service{}
+	}
+
+	return a.inBandCallers.service(inBandCaller{Peer: address.Unmap().String(), Destination: destination}, now)
 }

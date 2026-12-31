@@ -2766,6 +2766,9 @@
         },
         "central": {
           "$ref": "#/$defs/PeerMetadataCentral"
+        },
+        "in_band": {
+          "$ref": "#/$defs/PeerMetadataInBand"
         }
       }
     },
@@ -2809,6 +2812,23 @@
           "type": "string",
           "default": "",
           "description": "host:port address of the metadata service, required in central mode."
+        }
+      }
+    },
+    "PeerMetadataInBand": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Caller identities sent through the application port of HTTP destinations, for trusted networks where the metadata port is unreachable.",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Send caller identities to HTTP destinations and accept them from callers."
+        },
+        "interval": {
+          "type": "string",
+          "default": "30s",
+          "description": "Interval between messages for each caller service and destination. Must be lower than caller_ttl."
         }
       }
     },

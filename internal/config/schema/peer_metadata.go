@@ -38,7 +38,14 @@ type PeerMetadataEnricher struct {
 	Token                string              `yaml:"token"`
 	TLS                  PeerMetadataTLS     `yaml:"tls"`
 	Central              PeerMetadataCentral `yaml:"central"`
+	InBand               PeerMetadataInBand  `yaml:"in_band"`
 	AdditionalProperties map[string]any      `yaml:",inline"`
+}
+
+type PeerMetadataInBand struct {
+	Enabled              bool           `yaml:"enabled"`
+	Interval             Duration       `yaml:"interval"`
+	AdditionalProperties map[string]any `yaml:",inline"`
 }
 
 type PeerMetadataCentral struct {

@@ -536,6 +536,9 @@ extensions:
                         server_name: ""
                     central:
                         address: ""
+                    in_band:
+                        enabled: false
+                        interval: 30s
             service_name:
                 unresolved_hosts:
                     names:
