@@ -114,7 +114,8 @@ func TestFailedConnectDoesNotPublishPropagationContext(t *testing.T) {
 	// either; the connection correlation key deliberately omits destination.
 	conn.D_addr = [16]uint8{}
 	conn.D_port = 0
-	require.ErrorIs(t, objects.Traces.Lookup(BpfTraceMapKeyT{Conn: conn, Type: 2}, &leaked), ebpf.ErrKeyNotExist)
+	traceKey := BpfTraceMapKeyT{Conn: conn, Type: 2, Netns: currentNetNS(t)}
+	require.ErrorIs(t, objects.Traces.Lookup(traceKey, &leaked), ebpf.ErrKeyNotExist)
 }
 
 func TestFailedConnectAtCloseUsesConnectTimeParent(t *testing.T) {

@@ -88,6 +88,13 @@ type javaHTTP1TestObjects struct {
 	Events         *ebpf.Map     `ebpf:"events"`
 }
 
+func currentNetNS(t *testing.T) uint32 {
+	t.Helper()
+	var st unix.Stat_t
+	require.NoError(t, unix.Stat("/proc/thread-self/ns/net", &st))
+	return uint32(st.Ino)
+}
+
 func loadJavaHTTP1Reservations(t *testing.T, enabled bool) *javaHTTP1TestObjects {
 	t.Helper()
 	return loadJavaHTTP1ReservationsWithLoops(t, enabled, false)
@@ -314,7 +321,7 @@ func TestJavaHTTP1ReservationSurvivesTraceMapReplacement(t *testing.T) {
 	conn.Conn.D_addr[15] = 2
 	conn.Conn.S_port = 40000
 	conn.Conn.D_port = 443
-	traceKey := BpfTraceMapKeyT{Conn: conn.Conn, Type: javaHTTP1ClientTraceType}
+	traceKey := BpfTraceMapKeyT{Conn: conn.Conn, Type: javaHTTP1ClientTraceType, Netns: currentNetNS(t)}
 	traceKey.Conn.D_addr = [16]uint8{}
 	traceKey.Conn.D_port = 0
 	replacement := BpfTpInfoPidT{Valid: 1}

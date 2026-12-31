@@ -6,6 +6,7 @@
 #include <bpfcore/vmlinux.h>
 
 #include <common/http_types.h>
+#include <common/sock_port_ns.h>
 #include <common/trace_util.h>
 
 #include <maps/trace_map.h>
@@ -49,6 +50,10 @@ trace_key_from_conn(trace_map_key_t *key, const connection_info_t *conn, u32 typ
     *(u64 *)(key->conn.d_addr) = 0;
     *(u64 *)(&key->conn.d_addr[8]) = 0;
     key->type = type;
+
+    if (is_loopback(conn->s_addr)) {
+        key->netns = task_netns();
+    }
 }
 
 static __always_inline tp_info_pid_t *trace_info_for_connection(const connection_info_t *conn,

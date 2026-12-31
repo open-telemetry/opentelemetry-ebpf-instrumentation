@@ -10,4 +10,6 @@
 typedef struct trace_map_key {
     connection_info_t conn;
     u32 type;
+    u32 netns;
+    u32 _pad;
 } trace_map_key_t;
