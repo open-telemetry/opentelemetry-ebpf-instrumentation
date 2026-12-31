@@ -19,6 +19,10 @@ var errUnsupportedRuntime = errors.New("unsupported CLR version")
 // resolveDiagnosticSocket verifies socket candidates with ProcessInfo2 and
 // selects one .NET 8+ runtime matching the expected namespace PID and process start time.
 func resolveDiagnosticSocket(ctx context.Context, tempDir string, namespacePID, startTime uint64) (string, processInfo, error) {
+	return resolveDiagnosticSocketVersions(ctx, tempDir, namespacePID, startTime, 8, 0)
+}
+
+func resolveDiagnosticSocketVersions(ctx context.Context, tempDir string, namespacePID, startTime, minimum, maximum uint64) (string, processInfo, error) {
 	paths, err := findDiagnosticSockets(tempDir, namespacePID, startTime)
 	if err != nil {
 		return "", processInfo{}, err
@@ -45,7 +49,7 @@ func resolveDiagnosticSocket(ctx context.Context, tempDir string, namespacePID, 
 		}
 		majorVersion, _, hasMinorVersion := strings.Cut(info.CLRVersion, ".")
 		major, versionErr := strconv.ParseUint(majorVersion, 10, 32)
-		if versionErr != nil || !hasMinorVersion || major < 8 {
+		if versionErr != nil || !hasMinorVersion || major < minimum || (maximum != 0 && major > maximum) {
 			unsupported++
 			failures = append(failures, fmt.Errorf("diagnostic socket %q reports %s %q", path, errUnsupportedRuntime.Error(), info.CLRVersion))
 			continue
