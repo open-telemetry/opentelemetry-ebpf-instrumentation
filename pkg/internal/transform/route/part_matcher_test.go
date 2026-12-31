@@ -4,6 +4,7 @@
 package route
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -422,11 +423,10 @@ func BenchmarkPartialRouteMatcherComplex(b *testing.B) {
 	}
 }
 
-// TestMatchedPartsSliceExpansion tests the specific condition where the matchedParts slice
-// needs to be expanded when matchedLen == len(matchedParts). This happens when we have
-// enough partial route matches to fill the initial slice and need to add more.
-func TestMatchedPartsSliceExpansion(t *testing.T) {
-	// Create routes that can be combined into a long path requiring slice expansion
+// TestPartialRouteMatcherLongCombinedRoute tests combining enough partial route matches
+// to reach a long path.
+func TestPartialRouteMatcherLongCombinedRoute(t *testing.T) {
+	// Create routes that can be combined into a long path
 	routes := []string{
 		"/api",
 		"/v1",
@@ -440,13 +440,9 @@ func TestMatchedPartsSliceExpansion(t *testing.T) {
 
 	m := NewPartialRouteMatcher(routes)
 
-	// Create a path that will match multiple partial routes sequentially,
-	// forcing the matchedParts slice to expand beyond its initial size
 	testPath := "/api/v1/users/123/profile/settings/preferences/notifications"
 
-	// Purposefully call with empty parts slice to force the iteration to hit the copy
-	tokens := tokenize(testPath)
-	result := m.findCombined(tokens, 0, make([]string, 0), 0)
+	result := m.Find(testPath)
 
 	assert.Equal(t, "/api/v1/users/{id}/profile/settings/preferences/notifications", result)
 }
@@ -513,7 +509,28 @@ func TestPartialRouteMatcherRootCatchAllPreference(t *testing.T) {
 	m := NewPartialRouteMatcher([]string{"/{tail:path}", "/api", "/{name}"})
 
 	assert.Equal(t, "/{tail:path}", m.Find("/docs/a/b.txt"))
-	assert.Equal(t, "/{tail:path}", m.Find("/a"))
+	assert.Equal(t, "/{name}", m.Find("/a"))
 	assert.Equal(t, "/api", m.Find("/api"))
 	assert.Equal(t, "/api/{name}", m.Find("/api/foo"))
+}
+
+func TestPartialRouteMatcherRootCatchAllMountedPrefix(t *testing.T) {
+	m := NewPartialRouteMatcher([]string{"/api", "/{rest:path}"})
+
+	assert.Equal(t, "/api", m.Find("/api"))
+	assert.Equal(t, "/api/{rest:path}", m.Find("/api/a/b"))
+}
+
+func TestPartialRouteMatcherRootCatchAllSingleParam(t *testing.T) {
+	m := NewPartialRouteMatcher([]string{"/<name>", "/<path:rest>"})
+
+	assert.Equal(t, "/<name>", m.Find("/alice"))
+	assert.Equal(t, "/<path:rest>", m.Find("/alice/bob"))
+}
+
+func TestPartialRouteMatcherRootCatchAllDeepPath(t *testing.T) {
+	m := NewPartialRouteMatcher([]string{"/a", "/a/a", "/{tail:path}"})
+
+	path := strings.Repeat("/a", 24) + "/b"
+	assert.Equal(t, strings.Repeat("/a", 24)+"/{tail:path}", m.Find(path))
 }

@@ -3,10 +3,7 @@
 
 package route // import "go.opentelemetry.io/obi/pkg/internal/transform/route"
 
-import (
-	"regexp"
-	"strings"
-)
+import "regexp"
 
 // PartialRouteMatcher allows matching a given URL path towards a set of framework-like provided
 // patterns.
@@ -55,52 +52,115 @@ func (rm *PartialRouteMatcher) Find(path string) string {
 		return ""
 	}
 
-	result, specific := rm.findCombinedMatch(tokens, 0, make([]string, len(tokens)), 0, false)
-	if len(rm.catchAllRoots) > 0 && (result == "" || !specific) {
-		return rm.catchAllRoots[0]
+	memo := make([]*matchCandidate, len(tokens))
+	done := make([]bool, len(tokens))
+	normal := rm.matchSuffix(tokens, 0, memo, done)
+	if normal != nil && (normal.specific || normal.fragments == 1) {
+		return normal.route
 	}
-	return result
-}
-
-// findCombined tries to match the full path using combinations of partial matches from different roots
-func (rm *PartialRouteMatcher) findCombined(tokens []string, startIdx int, matchedParts []string, matchedLen int) string {
-	result, _ := rm.findCombinedMatch(tokens, startIdx, matchedParts, matchedLen, false)
-	return result
-}
-
-func (rm *PartialRouteMatcher) findCombinedMatch(tokens []string, startIdx int, matchedParts []string, matchedLen int, specific bool) (string, bool) {
-	// If we've consumed all tokens, we found a complete match
-	if startIdx >= len(tokens) {
-		if matchedLen > 0 {
-			return strings.Join(matchedParts[:matchedLen], ""), specific
+	if len(rm.catchAllRoots) > 0 {
+		if result := rm.findCatchAll(tokens); result != "" {
+			return result
 		}
-		return "", false
 	}
-
-	newMatchedParts := matchedParts
-
-	// This check is here for ensuring that we don't run into unexpected condition where
-	// the original tokens slice is shorter than the parts slice. In practice, this should
-	// never happen, the tokens will always be >= to the number of parts. However, if we
-	// encounter unexpected pattern and we don't expand the array we'll hit a panic.
-	if matchedLen == len(matchedParts) {
-		newMatchedParts = make([]string, len(matchedParts)+1)
-		copy(newMatchedParts, matchedParts)
+	if normal != nil {
+		return normal.route
 	}
+	return ""
+}
 
-	// Try each root tree for partial matching from current position
+type matchCandidate struct {
+	route     string
+	specific  bool
+	fragments int
+}
+
+// matchSuffix finds the first combination of partial matches covering tokens[startIdx:].
+// Results and failures are memoized by start index so failed partitions are not re-explored.
+func (rm *PartialRouteMatcher) matchSuffix(tokens []string, startIdx int, memo []*matchCandidate, done []bool) *matchCandidate {
+	if startIdx >= len(tokens) {
+		return &matchCandidate{}
+	}
+	if done[startIdx] {
+		return memo[startIdx]
+	}
+	done[startIdx] = true
+
 	for _, root := range rm.roots {
-		if partialMatch, consumed := rm.findPartial(tokens[startIdx:], root); partialMatch != "" && consumed > 0 {
-			// Found a partial match, try to match the rest
-			newMatchedParts[matchedLen] = partialMatch
+		partialMatch, consumed := rm.findPartial(tokens[startIdx:], root)
+		if partialMatch == "" || consumed <= 0 {
+			continue
+		}
+		next := startIdx + consumed
+		if next > len(tokens) {
+			continue
+		}
+		suffix := rm.matchSuffix(tokens, next, memo, done)
+		if suffix == nil {
+			continue
+		}
+		memo[startIdx] = &matchCandidate{
+			route:     partialMatch + suffix.route,
+			specific:  !isSingleParamRoute(partialMatch) || suffix.specific,
+			fragments: suffix.fragments + 1,
+		}
+		return memo[startIdx]
+	}
+	return nil
+}
 
-			if result, usedSpecific := rm.findCombinedMatch(tokens, startIdx+consumed, newMatchedParts, matchedLen+1, specific || !isSingleParamRoute(partialMatch)); result != "" {
-				return result, usedSpecific
+func betterMatch(a, b *matchCandidate) bool {
+	if b == nil {
+		return true
+	}
+	if a.specific != b.specific {
+		return a.specific
+	}
+	return a.fragments < b.fragments
+}
+
+// matchPrefixes finds the best combination of partial matches reaching each token position.
+func (rm *PartialRouteMatcher) matchPrefixes(tokens []string) []*matchCandidate {
+	matches := make([]*matchCandidate, len(tokens)+1)
+	matches[0] = &matchCandidate{}
+
+	for i := 0; i < len(tokens); i++ {
+		prefix := matches[i]
+		if prefix == nil {
+			continue
+		}
+		for _, root := range rm.roots {
+			partialMatch, consumed := rm.findPartial(tokens[i:], root)
+			if partialMatch == "" || consumed <= 0 {
+				continue
+			}
+			next := i + consumed
+			if next > len(tokens) {
+				continue
+			}
+			candidate := &matchCandidate{
+				route:     prefix.route + partialMatch,
+				specific:  prefix.specific || !isSingleParamRoute(partialMatch),
+				fragments: prefix.fragments + 1,
+			}
+			if betterMatch(candidate, matches[next]) {
+				matches[next] = candidate
 			}
 		}
 	}
+	return matches
+}
 
-	return "", false
+// findCatchAll replaces the remaining tokens from the deepest specific prefix with the catch-all.
+func (rm *PartialRouteMatcher) findCatchAll(tokens []string) string {
+	matches := rm.matchPrefixes(tokens)
+	prefix := ""
+	for i := 1; i < len(tokens); i++ {
+		if match := matches[i]; match != nil && match.specific {
+			prefix = match.route
+		}
+	}
+	return prefix + rm.catchAllRoots[0]
 }
 
 // findPartial attempts to match as many tokens as possible from a single root, returns the matched route and tokens consumed
