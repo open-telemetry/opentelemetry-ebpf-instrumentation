@@ -8,6 +8,7 @@
 
 #include <common/pin_internal.h>
 #include <common/tp_info.h>
+#include <maps/dotnet_processes.h>
 
 typedef struct dotnet_activity_key {
     u64 generation;
@@ -22,14 +23,6 @@ typedef struct dotnet_thread_activity {
 } dotnet_thread_activity_t;
 
 // The tracing loader expands these maps only when .NET tracing is enabled.
-struct {
-    __uint(type, BPF_MAP_TYPE_HASH);
-    __type(key, u32);
-    __type(value, u64);
-    __uint(max_entries, 1);
-    __uint(pinning, OBI_PIN_INTERNAL);
-} dotnet_processes SEC(".maps");
-
 struct {
     __uint(type, BPF_MAP_TYPE_LRU_HASH);
     __type(key, u64);

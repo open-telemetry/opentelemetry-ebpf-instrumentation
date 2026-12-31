@@ -358,6 +358,7 @@ static __always_inline void process_http_request(http_info_t *info,
     info->status = 0;
     info->submitted = 0;
     info->response_observation = http_response_parsed;
+    info->runtime_trace = dotnet_http_active();
     info->response_bytes_at_request = http_response_bytes_from_sock(sk, info->type);
     info->len = len;
     info->event_source = event_source(lw_thread); // generic events generated from Go

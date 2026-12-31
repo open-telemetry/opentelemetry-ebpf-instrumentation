@@ -228,6 +228,8 @@ extensions:
           enabled: { traces: true, metrics: true }
           filters: { traces: {}, metrics: {} }
       runtimes:
+        dotnet:
+          enabled: false
         go:
           enabled: true
           filter: {}

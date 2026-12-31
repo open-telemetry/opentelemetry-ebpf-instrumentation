@@ -112,7 +112,8 @@ typedef struct http2_grpc_request {
     int len;
     u32 stream_id;
     u8 hpack_flags;
-    u8 _pad1[3];
+    u8 runtime_trace;
+    u8 _pad1[2];
     // we need this to filter traces from unsolicited processes that share the executable
     // with other instrumented processes
     pid_info_t pid;
