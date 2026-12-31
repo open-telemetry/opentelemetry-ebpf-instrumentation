@@ -39,6 +39,7 @@ import (
 
 //go:generate $BPF2GO -cc $BPF_CLANG -cflags $BPF_CFLAGS -target $BPF_TARGETS -type inject_flag Bpf ../../../../bpf/tpinjector/tpinjector.c -- -I../../../../bpf -I../../../../bpf
 //go:generate $BPF2GO -cc $BPF_CLANG -cflags $BPF_CFLAGS -target $BPF_TARGETS BpfIter ../../../../bpf/tpinjector/sock_iter.c -- -I../../../../bpf -I../../../../bpf
+//go:generate $BPF2GO -cc $BPF_CLANG -cflags $BPF_CFLAGS -target $BPF_TARGETS BpfClientsIter ../../../../bpf/tpinjector/sock_clients_iter.c -- -I../../../../bpf -I../../../../bpf
 //go:generate $BPF2GO -cc $BPF_CLANG -cflags $BPF_CFLAGS -target $BPF_TARGETS BpfFionreadFixup ../../../../bpf/tpinjector/fionread_fixup.c -- -I../../../../bpf -I../../../../bpf
 //go:generate $BPF2GO -cc $BPF_CLANG -cflags $BPF_CFLAGS -tags privileged_tests -target $BPF_TARGETS BpfH2MutationProbe ../../../../bpf/tests/testdata/h2_mutation_peer.c -- -I../../../../bpf -I../../../../bpf
 
@@ -46,6 +47,7 @@ type Tracer struct {
 	cfg                     *obi.Config
 	bpfObjects              BpfObjects
 	bpfIterObjects          BpfIterObjects
+	bpfClientsIterObjects   BpfClientsIterObjects
 	bpfFionreadFixupObjects BpfFionreadFixupObjects
 	closers                 []io.Closer
 	log                     *slog.Logger
@@ -226,21 +228,32 @@ func (p *Tracer) LoadSpecs() ([]*ebpfcommon.SpecBundle, error) {
 		Constants: p.constants(),
 	}}
 
-	// BpfIter uses bpf_iter__tcp. The verifier needs bpf_iter_tcp_get_func_proto
-	// to recognize the sock_iter ctx type; that landed in 5.11. Loading on older
-	// kernels fails with "Unrecognized arg#0 type PTR". Iters() additionally
-	// gates attach on >= 6.4 (RCU stall bug), so skipping the bundle below 5.11
-	// is strictly an extension of that.
+	// BpfClientsIter and BpfIter use bpf_iter__tcp. The verifier needs
+	// bpf_iter_tcp_get_func_proto to recognize their ctx type; that landed in
+	// 5.11. Loading on older kernels fails with "Unrecognized arg#0 type PTR".
+	// Iters() additionally gates attach on >= 6.4 (RCU stall bug), so skipping
+	// BpfIter below 5.11 is strictly an extension of that.
 	if major, minor := ebpfcommon.KernelVersion(); major > 5 || (major == 5 && minor >= 11) {
-		iterSpec, err := LoadBpfIter()
+		clientsIterSpec, err := LoadBpfClientsIter()
 		if err != nil {
 			return nil, err
 		}
 		bundles = append(bundles, &ebpfcommon.SpecBundle{
-			Spec:      iterSpec,
-			Objects:   &p.bpfIterObjects,
-			Constants: p.iterConstants(),
+			Spec:    clientsIterSpec,
+			Objects: &p.bpfClientsIterObjects,
 		})
+
+		if KernelAllowsTCPIterEnrollment() {
+			iterSpec, err := LoadBpfIter()
+			if err != nil {
+				return nil, err
+			}
+			bundles = append(bundles, &ebpfcommon.SpecBundle{
+				Spec:      iterSpec,
+				Objects:   &p.bpfIterObjects,
+				Constants: p.iterConstants(),
+			})
+		}
 	}
 
 	// kernel lockdown rejects bpf_probe_write_user at load time
@@ -380,6 +393,7 @@ func (p *Tracer) detach() {
 
 	p.bpfObjects.Close()
 	p.bpfIterObjects.Close()
+	p.bpfClientsIterObjects.Close()
 	p.bpfFionreadFixupObjects.Close()
 }
 
@@ -461,7 +475,8 @@ func (p *Tracer) Iters() []*ebpfcommon.Iter {
 
 		// the result is cached for the tracer's life, so refuse to cache unloaded programs
 		if p.bpfIterObjects.ObiSkIterTcpListen == nil || p.bpfIterObjects.ObiSkIterTcp == nil {
-			p.log.Warn("TCP socket iterators are not loaded, socket backfill disabled")
+			p.log.Warn("TCP socket iterators are not loaded: connections opened before instrumentation will not be " +
+				"tracked for context propagation in processes whose sockets can't be duplicated")
 			p.iters = []*ebpfcommon.Iter{}
 			return
 		}

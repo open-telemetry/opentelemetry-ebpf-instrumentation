@@ -119,6 +119,26 @@ func loadAndVerify(t *testing.T, name string, loadFn func() (*ebpf.CollectionSpe
 	})
 }
 
+// requireRejected fails unless the kernel rejects, for the given reason, programs that the runtime loader skips.
+func requireRejected(t *testing.T, name string, loadFn func() (*ebpf.CollectionSpec, error), reason string) {
+	t.Helper()
+	t.Run(name, func(t *testing.T) {
+		t.Parallel()
+		spec := cachedSpec(t, loadFn)
+		for _, m := range spec.Maps {
+			m.Pinning = ebpf.PinNone
+		}
+
+		coll, err := ebpf.NewCollection(spec)
+		if err == nil {
+			coll.Close()
+		}
+		var ve *ebpf.VerifierError
+		require.ErrorAs(t, err, &ve, "the kernel accepts programs that the loader skips")
+		require.Contains(t, fmt.Sprintf("%+v", ve), reason)
+	})
+}
+
 // constOption represents one constant and its possible values to test.
 type constOption struct {
 	name   string
@@ -347,15 +367,20 @@ func TestBPFVerifierWithConstants(t *testing.T) {
 		{"pid_ns_mode", pidNamespaceModes},
 		{"enroll_instrumented_only", []any{true, false}},
 	})
-	// tpinjector/BpfIter needs bpf_iter_tcp_get_func_proto (kernel >= 5.11)
-	// for the verifier to recognize the sock_iter ctx type. Runtime loader
+	// The tpinjector iterators need bpf_iter_tcp_get_func_proto (kernel >= 5.11)
+	// for the verifier to recognize their ctx type. Runtime loader
 	// has a separate >= 6.4 gate (RCU stall) enforced in tpinjector.Iters.
 	if major, minor := ebpfcommon.KernelVersion(); major > 5 || (major == 5 && minor >= 11) {
-		forEachCombination(t, "tpinjector/BpfIter", tpinjectorbpf.LoadBpfIter, []constOption{
-			{"g_bpf_debug", []any{true, false}},
-		})
+		loadAndVerify(t, "tpinjector/BpfClientsIter", tpinjectorbpf.LoadBpfClientsIter)
+		if tpinjectorbpf.KernelAllowsTCPIterEnrollment() {
+			forEachCombination(t, "tpinjector/BpfIter", tpinjectorbpf.LoadBpfIter, []constOption{
+				{"g_bpf_debug", []any{true, false}},
+			})
+		} else {
+			requireRejected(t, "tpinjector/BpfIter/rejected", tpinjectorbpf.LoadBpfIter, "cannot update sockmap in this context")
+		}
 	} else {
-		t.Logf("skipping tpinjector/BpfIter: kernel %d.%d < 5.11", major, minor)
+		t.Logf("skipping the tpinjector iterators: kernel %d.%d < 5.11", major, minor)
 	}
 
 	// tpinjector/BpfFionreadFixup uses bpf_probe_write_user, rejected at load time

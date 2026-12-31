@@ -21,7 +21,7 @@ require (
 	github.com/aws/smithy-go v1.28.7
 	github.com/caarlos0/env/v11 v11.4.2
 	github.com/cenkalti/backoff/v7 v7.0.3
-	github.com/cilium/ebpf v0.22.0
+	github.com/cilium/ebpf v0.22.1-0.20261102151504-1aaba10f17a8
 	github.com/ebitengine/purego v0.11.1
 	github.com/emicklei/go-restful/v3 v3.13.0
 	github.com/gin-gonic/gin v1.12.0

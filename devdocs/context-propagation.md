@@ -387,8 +387,10 @@ The load-time constant `enroll_instrumented_only` turns all of the above on.
 
 | Situation | What happens |
 |---|---|
-| `pidfd_getfd` unusable for every process (no `CAP_SYS_PTRACE`, Yama `ptrace_scope=3`, missing from the kernel), cgroup v1 `net_cls`/`net_prio` in use, or OBI's `/proc` from a pid namespace other than its own | `enroll_instrumented_only` is off: every outgoing connection on the host is added, and the `iter/tcp` iterator (`bpf/tpinjector/sock_iter.c`, kernels >= 6.4) adds the existing ones |
-| One process's sockets can't be copied (ptrace denied, other `net_cls`/`net_prio` groups) | The iterator adds every outgoing connection of that process's network namespace (kernels >= 6.4) |
+| `pidfd_getfd` unusable for every process (no `CAP_SYS_PTRACE`, Yama `ptrace_scope=3`, missing from the kernel), cgroup v1 `net_cls`/`net_prio` in use, or OBI's `/proc` from a pid namespace other than its own | `enroll_instrumented_only` is off: every outgoing connection on the host is added, and the `iter/tcp` iterator (`bpf/tpinjector/sock_iter.c`, kernels 6.4 to 7.3) adds the existing ones |
+| One process's sockets can't be copied (ptrace denied, other `net_cls`/`net_prio` groups) | The iterator adds every outgoing connection of that process's network namespace (kernels 6.4 to 7.3) |
+
+Linux 7.4 lets only `iter/sockmap` programs update a sockhash, so OBI does not load the iterator there. In both situations above, connections opened before instrumentation then stay untracked. OBI probes for this instead of checking the version, because a stable kernel can backport the restriction.
 
 ### TCP options
 

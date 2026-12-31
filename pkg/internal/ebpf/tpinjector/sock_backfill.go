@@ -290,7 +290,7 @@ func (p *Tracer) tcpTable(pid app.PID, since time.Time) (*tcpTable, error) {
 	}
 
 	var table *tcpTable
-	if p.bpfIterObjects.ObiSkIterTcpClients != nil {
+	if p.bpfClientsIterObjects.ObiSkIterTcpClients != nil {
 		table, err = p.iterTCPTable(pid)
 	} else {
 		table, err = readTCPTable(pid)
@@ -306,7 +306,7 @@ func (p *Tracer) tcpTable(pid app.PID, since time.Time) (*tcpTable, error) {
 
 func (p *Tracer) iterTCPTable(pid app.PID) (*tcpTable, error) {
 	if p.clientsIter == nil {
-		lnk, err := link.AttachIter(link.IterOptions{Program: p.bpfIterObjects.ObiSkIterTcpClients})
+		lnk, err := link.AttachIter(link.IterOptions{Program: p.bpfClientsIterObjects.ObiSkIterTcpClients})
 		if err != nil {
 			return nil, err
 		}
