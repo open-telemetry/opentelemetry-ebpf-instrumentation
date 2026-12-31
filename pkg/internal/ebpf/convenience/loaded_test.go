@@ -26,8 +26,9 @@ type testObjects struct {
 	testMaps
 }
 
-func TestAssignedProgramsReadsTaggedProgramFields(t *testing.T) {
+func TestAssignedObjectsReadsTaggedFields(t *testing.T) {
 	first, nested := new(ebpf.Program), new(ebpf.Program)
+	events := new(ebpf.Map)
 	objects := struct {
 		testObjects
 		Nested struct {
@@ -37,29 +38,34 @@ func TestAssignedProgramsReadsTaggedProgramFields(t *testing.T) {
 	}{
 		testObjects: testObjects{
 			testPrograms: testPrograms{First: first},
-			testMaps:     testMaps{Events: new(ebpf.Map)},
+			testMaps:     testMaps{Events: events},
 		},
 		Untagged: new(ebpf.Program),
 	}
 	objects.Nested.Program = nested
 
-	programs := assignedPrograms(&objects)
+	programs := assignedObjects[*ebpf.Program](&objects)
 
 	require.Len(t, programs, 2)
 	require.Same(t, first, programs["first"])
 	require.Same(t, nested, programs["nested"])
+
+	maps := assignedObjects[*ebpf.Map](&objects)
+
+	require.Len(t, maps, 1)
+	require.Same(t, events, maps["events"])
 }
 
-func TestAssignedProgramsIgnoresNonStructs(t *testing.T) {
+func TestAssignedObjectsIgnoresNonStructs(t *testing.T) {
 	var nilObjects *testObjects
 	for _, objects := range []any{nil, nilObjects, 42} {
-		require.Empty(t, assignedPrograms(objects))
+		require.Empty(t, assignedObjects[*ebpf.Program](objects))
 	}
 }
 
 func TestForgetLoadedProgram(t *testing.T) {
-	clearLoadedPrograms(t)
-	recordTestIDs(30, 10, 20)
+	clearLoadedObjects(t)
+	recordTestIDs(loadedPrograms, 30, 10, 20)
 	require.Equal(t, []ebpf.ProgramID{10, 20, 30}, LoadedProgramIDs())
 
 	ForgetLoadedProgram(20)
@@ -68,80 +74,122 @@ func TestForgetLoadedProgram(t *testing.T) {
 	require.Equal(t, []ebpf.ProgramID{10, 30}, LoadedProgramIDs())
 }
 
-func TestRecordLoadedProgramsStopsWhenTheKernelRefusesToListIDs(t *testing.T) {
-	clearLoadedPrograms(t)
-	stubProgramGetNextID(t, func(ebpf.ProgramID) (ebpf.ProgramID, error) {
+func TestForgetLoadedMap(t *testing.T) {
+	clearLoadedObjects(t)
+	recordTestIDs(loadedMaps, 30, 10, 20)
+	require.Equal(t, []ebpf.MapID{10, 20, 30}, LoadedMapIDs())
+
+	ForgetLoadedMap(20)
+	ForgetLoadedMap(40)
+
+	require.Equal(t, []ebpf.MapID{10, 30}, LoadedMapIDs())
+}
+
+func TestRecordLoadedObjectsStopsWhenTheKernelRefusesToListProgramIDs(t *testing.T) {
+	clearLoadedObjects(t)
+	stubGetNextID(t, loadedPrograms, func(ebpf.ProgramID) (ebpf.ProgramID, error) {
 		return 0, unix.EPERM
 	})
-	recordTestIDs(10, 20)
+	stubGetNextID(t, loadedMaps, func(id ebpf.MapID) (ebpf.MapID, error) {
+		return id + 1, nil
+	})
+	recordTestIDs(loadedPrograms, 10, 20)
+	recordTestIDs(loadedMaps, 30)
 
-	recordLoadedPrograms(&struct{}{})
+	recordLoadedObjects(&struct{}{})
 
 	require.Empty(t, LoadedProgramIDs())
-	require.True(t, recordingDisabled)
+	require.True(t, loadedPrograms.disabled)
+	require.Equal(t, []ebpf.MapID{30}, LoadedMapIDs())
+	require.False(t, loadedMaps.disabled)
 }
 
-func TestRecordLoadedProgramsKeepsIDsOnOtherErrors(t *testing.T) {
-	clearLoadedPrograms(t)
-	stubProgramGetNextID(t, func(ebpf.ProgramID) (ebpf.ProgramID, error) {
+func TestRecordLoadedObjectsStopsWhenTheKernelRefusesToListMapIDs(t *testing.T) {
+	clearLoadedObjects(t)
+	stubGetNextID(t, loadedPrograms, func(id ebpf.ProgramID) (ebpf.ProgramID, error) {
+		return id + 1, nil
+	})
+	stubGetNextID(t, loadedMaps, func(ebpf.MapID) (ebpf.MapID, error) {
+		return 0, unix.EPERM
+	})
+	recordTestIDs(loadedPrograms, 10)
+	recordTestIDs(loadedMaps, 30)
+
+	recordLoadedObjects(&struct{}{})
+
+	require.Equal(t, []ebpf.ProgramID{10}, LoadedProgramIDs())
+	require.False(t, loadedPrograms.disabled)
+	require.Empty(t, LoadedMapIDs())
+	require.True(t, loadedMaps.disabled)
+}
+
+func TestRecordLoadedObjectsKeepsIDsOnOtherErrors(t *testing.T) {
+	clearLoadedObjects(t)
+	stubGetNextID(t, loadedPrograms, func(ebpf.ProgramID) (ebpf.ProgramID, error) {
 		return 0, unix.EACCES
 	})
-	recordTestIDs(10, 20)
+	stubGetNextID(t, loadedMaps, func(ebpf.MapID) (ebpf.MapID, error) {
+		return 0, unix.EACCES
+	})
+	recordTestIDs(loadedPrograms, 10, 20)
+	recordTestIDs(loadedMaps, 30)
 
-	recordLoadedPrograms(&struct{}{})
+	recordLoadedObjects(&struct{}{})
 
 	require.Equal(t, []ebpf.ProgramID{10, 20}, LoadedProgramIDs())
-	require.False(t, recordingDisabled)
+	require.Equal(t, []ebpf.MapID{30}, LoadedMapIDs())
+	require.False(t, loadedPrograms.disabled)
+	require.False(t, loadedMaps.disabled)
 }
 
-func TestRecordLoadedProgramsDoesNothingOnceDisabled(t *testing.T) {
-	clearLoadedPrograms(t)
+func TestRecordLoadedObjectsDoesNothingOnceDisabled(t *testing.T) {
+	clearLoadedObjects(t)
 	calls := 0
-	stubProgramGetNextID(t, func(ebpf.ProgramID) (ebpf.ProgramID, error) {
+	stubGetNextID(t, loadedPrograms, func(ebpf.ProgramID) (ebpf.ProgramID, error) {
 		calls++
 		return 0, unix.EPERM
 	})
-	recordTestIDs(10)
-	recordLoadedPrograms(&struct{}{})
+	recordTestIDs(loadedPrograms, 10)
+	recordLoadedObjects(&struct{}{})
 	require.Equal(t, 1, calls)
 
-	recordTestIDs(20)
-	recordLoadedPrograms(&struct{}{})
+	recordTestIDs(loadedPrograms, 20)
+	recordLoadedObjects(&struct{}{})
 
 	require.Equal(t, 1, calls)
 	require.Equal(t, []ebpf.ProgramID{20}, LoadedProgramIDs())
 }
 
-// clearLoadedPrograms empties the shared set before and after a test that compares it whole.
-func clearLoadedPrograms(t *testing.T) {
+// clearLoadedObjects empties the shared sets before and after a test that compares them whole.
+func clearLoadedObjects(t *testing.T) {
 	t.Helper()
 
-	clearSet := func() {
+	clearSets := func() {
 		loadedMu.Lock()
 		defer loadedMu.Unlock()
 
-		clear(loadedPrograms)
-		recordingDisabled = false
+		clear(loadedPrograms.ids)
+		clear(loadedMaps.ids)
+		loadedPrograms.disabled = false
+		loadedMaps.disabled = false
 	}
-	clearSet()
-	t.Cleanup(clearSet)
+	clearSets()
+	t.Cleanup(clearSets)
 }
 
-func recordTestIDs(ids ...ebpf.ProgramID) {
+func recordTestIDs[ID objectID](set *idSet[ID], ids ...ID) {
 	loadedMu.Lock()
 	defer loadedMu.Unlock()
 
-	for _, id := range ids {
-		loadedPrograms[id] = struct{}{}
-	}
+	set.add(ids)
 }
 
-func stubProgramGetNextID(t *testing.T, stub func(ebpf.ProgramID) (ebpf.ProgramID, error)) {
+func stubGetNextID[ID objectID](t *testing.T, set *idSet[ID], stub func(ID) (ID, error)) {
 	t.Helper()
 
-	original := programGetNextID
+	original := set.getNextID
 	t.Cleanup(func() {
-		programGetNextID = original
+		set.getNextID = original
 	})
-	programGetNextID = stub
+	set.getNextID = stub
 }

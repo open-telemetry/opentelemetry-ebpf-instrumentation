@@ -320,6 +320,14 @@ section empty once drained.
   HttpClient instrumentation or the `System.Net.NameResolution` meter is enabled. Go programs
   on the Go tracer produce no DNS lookup metrics, so nothing changes for them. See "DNS lookup
   metrics are kept" in [exclude-otel-instrumented-services.md](exclude-otel-instrumented-services.md).
+- The BPF map metrics (`ebpf` metrics feature and internal metrics) cover every map type
+  instead of only LRU hash maps. `bpf_map_max_entries`, `obi.bpf.map.max_entries` and
+  `obi_bpf_map_max_entries` gain series for every type except global-data maps (`.rodata`,
+  `.data`, `.bss`, `.kconfig`), and `bpf_map_entries`, `obi.bpf.map.entries` and
+  `obi_bpf_map_entries` gain series for `Hash`, `PerCPUHash` and `LRUCPUHash` maps. A hash map
+  whose entry count fails still reports its maximum entries; before, it was not reported.
+  The internal map metrics cover only the maps OBI loaded: series of other eBPF tools' maps on
+  the node, and of other components in a Collector, disappear.
 
 ## Hosting notes
 
