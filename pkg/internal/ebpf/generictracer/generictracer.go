@@ -70,7 +70,6 @@ type Tracer struct {
 	seenNetns        *expirable.LRU[uint64, struct{}]
 	eventCtx         *ebpfcommon.EBPFEventContext
 	jvmUSDTManager   ebpfcommon.USDTSpecManager
-	pythonRuntime    *pythonRuntimeController
 	rustRuntime      *rustController
 	rustOffHint      sync.Once
 	pythonExceptions *pythonExceptionController
@@ -102,7 +101,6 @@ func New(pidFilter ebpfcommon.ServiceFilter, cfg *obi.Config, metrics imetrics.R
 		iters:              []*ebpfcommon.Iter{},
 		seenNetns:          expirable.NewLRU[uint64, struct{}](seenNetnsCacheLen, nil, seenNetnsTTL),
 	}
-	tracer.pythonRuntime = newPythonRuntimeController(tracer)
 	tracer.rustRuntime = newRustController(tracer)
 	tracer.pythonExceptions = newPythonExceptionController(tracer)
 	return tracer
@@ -146,9 +144,6 @@ func (p *Tracer) AllowPID(pid app.PID, ns uint32, fi *exec.FileInfo) {
 		p.rustOffHint.Do(func() {
 			p.log.Info("Rust Tokio task tracking is off; enable it with capture.runtimes.rust.enabled (Config v2)", "pid", pid)
 		})
-	}
-	if p.pythonRuntime != nil {
-		p.pythonRuntime.allow(pid, ns, fi, serviceSource)
 	}
 	p.pythonExceptions.allow(pid, serviceSource)
 
@@ -235,14 +230,6 @@ func (p *Tracer) BlockPID(pid app.PID, ns uint32) {
 	if err := p.rebuildValidPids(); err != nil {
 		p.log.Error("rebuilding the BPF PID filter", "error", err)
 	}
-}
-
-// BlockPIDLifecycle removes Python state only for the matching process lifecycle.
-func (p *Tracer) BlockPIDLifecycle(pid app.PID, ns uint32, lifecycle *exec.FileInfo) {
-	if p.pythonRuntime != nil {
-		p.pythonRuntime.block(pid, ns, lifecycle)
-	}
-	p.BlockPID(pid, ns)
 }
 
 func (p *Tracer) LoadSpecs() ([]*ebpfcommon.SpecBundle, error) {
@@ -848,9 +835,6 @@ func (p *Tracer) Run(
 	eventsChan *msg.Queue[[]request.Span],
 ) {
 	p.eventCtx = ebpfEventContext
-	if p.pythonRuntime != nil {
-		defer p.pythonRuntime.close()
-	}
 	defer p.pythonExceptions.close()
 
 	// At this point we now have loaded the bpf objects, which means we should insert any

@@ -7,9 +7,11 @@
 #include <bpfcore/bpf_helpers.h>
 
 #include <common/pin_internal.h>
-#include <generictracer/types/python_runtime.h>
+
 #include <pid/maps/map_sizing.h>
 #include <pid/types/pid_info.h>
+
+#include <pythontracer/types/python_runtime.h>
 
 struct {
     __uint(type, BPF_MAP_TYPE_HASH);

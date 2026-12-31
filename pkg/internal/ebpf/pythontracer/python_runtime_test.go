@@ -3,7 +3,7 @@
 
 //go:build linux
 
-package generictracer
+package pythontracer
 
 import (
 	"bytes"
@@ -29,6 +29,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/export"
 	cpythonruntime "go.opentelemetry.io/obi/pkg/internal/cpython/runtime"
 	ebpfconvenience "go.opentelemetry.io/obi/pkg/internal/ebpf/convenience"
+	"go.opentelemetry.io/obi/pkg/obi"
 )
 
 func TestPythonRuntimeBPFABI(t *testing.T) {
@@ -57,8 +58,9 @@ func TestPythonRuntimeBPFObjects(t *testing.T) {
 
 	assert.NotZero(t, spec.Maps["python_runtime_metric_targets"].Flags&bpfFlagNoPrealloc)
 	assert.Zero(t, spec.Maps["python_runtime_metric_snapshots"].Flags&bpfFlagNoPrealloc)
-	assert.NotZero(t, spec.Maps["python_exception_procs"].Flags&bpfFlagNoPrealloc)
-	assert.NotZero(t, spec.Maps["pid_samplers"].Flags&bpfFlagNoPrealloc)
+
+	tracer := New(&obi.DefaultConfig, nil)
+	require.NoError(t, ebpfconvenience.RewriteConstants(spec, tracer.constants(spec.Maps[BpfMapEvents].MaxEntries)))
 }
 
 func TestPythonRuntimeProbeAttachmentOptions(t *testing.T) {
@@ -82,43 +84,43 @@ func TestPythonRuntimeProbeAttachmentOptions(t *testing.T) {
 }
 
 func TestPythonRuntimeAllowIsIdempotent(t *testing.T) {
-	controller, resolver, targets, _ := pythonRuntimeTestController()
+	tracer, resolver, targets, _ := pythonRuntimeTestTracer()
 	pid := app.PID(os.Getpid())
 	lifecycle := pythonRuntimeTestFile(pid, 100)
 
-	controller.allow(pid, 42, lifecycle, lifecycle)
-	controller.allow(pid, 42, lifecycle, lifecycle)
+	tracer.AllowPID(pid, 42, lifecycle)
+	tracer.AllowPID(pid, 42, lifecycle)
 	require.Eventually(t, func() bool { return resolver.calls.Load() == 1 && targets.hasEntries() }, time.Second, time.Millisecond)
-	controller.close()
+	require.NoError(t, tracer.Close())
 }
 
 func TestPythonRuntimeResolutionFailureDoesNotRetry(t *testing.T) {
-	controller, resolver, targets, snapshots := pythonRuntimeTestController()
+	tracer, resolver, targets, snapshots := pythonRuntimeTestTracer()
 	resolver.err = errors.New("resolve failed")
 	lifecycle := pythonRuntimeTestFile(123, 100)
 
-	controller.allow(123, 42, lifecycle, lifecycle)
+	tracer.AllowPID(123, 42, lifecycle)
 	require.Eventually(t, func() bool {
-		controller.mu.Lock()
-		defer controller.mu.Unlock()
-		return resolver.calls.Load() == 1 && len(controller.targets) == 0
+		tracer.mu.Lock()
+		defer tracer.mu.Unlock()
+		return resolver.calls.Load() == 1 && len(tracer.targets) == 0
 	}, time.Second, time.Millisecond)
 	assert.False(t, targets.hasEntries())
 	assert.False(t, snapshots.hasEntries())
 }
 
 func TestPythonRuntimeAttachmentFailureRollsBackMapState(t *testing.T) {
-	controller, _, targets, snapshots := pythonRuntimeTestController()
-	controller.attach = func(*cpythonruntime.MetricTarget, *ebpf.Program, int) (io.Closer, cpythonruntime.GCCompletionProbe, error) {
+	tracer, _, targets, snapshots := pythonRuntimeTestTracer()
+	tracer.attach = func(*cpythonruntime.MetricTarget, *ebpf.Program, int) (io.Closer, cpythonruntime.GCCompletionProbe, error) {
 		return nil, cpythonruntime.GCCompletionProbe{}, errors.New("attach failed")
 	}
 	lifecycle := pythonRuntimeTestFile(123, 100)
 
-	controller.allow(123, 42, lifecycle, lifecycle)
+	tracer.AllowPID(123, 42, lifecycle)
 	require.Eventually(t, func() bool {
-		controller.mu.Lock()
-		defer controller.mu.Unlock()
-		return len(controller.targets) == 0
+		tracer.mu.Lock()
+		defer tracer.mu.Unlock()
+		return len(tracer.targets) == 0
 	}, time.Second, time.Millisecond)
 	assert.False(t, targets.hasEntries())
 	assert.False(t, snapshots.hasEntries())
@@ -131,8 +133,8 @@ func TestPythonRuntimeAttachmentLogUsesAttachedProbe(t *testing.T) {
 			name = "fallback"
 		}
 		t.Run(name, func(t *testing.T) {
-			controller, resolver, _, _ := pythonRuntimeTestController()
-			defer controller.close()
+			tracer, resolver, _, _ := pythonRuntimeTestTracer()
+			defer tracer.Close()
 			primary := cpythonruntime.GCCompletionProbe{
 				Kind:       cpythonruntime.GCCompletionProbeUSDT,
 				Source:     cpythonruntime.GCCompletionProbeSourceUSDT,
@@ -151,21 +153,21 @@ func TestPythonRuntimeAttachmentLogUsesAttachedProbe(t *testing.T) {
 				probe = secondary
 				wantKind, wantSource, wantOffset = "private-return", "derived", "0x400"
 			}
-			controller.attach = func(*cpythonruntime.MetricTarget, *ebpf.Program, int) (io.Closer, cpythonruntime.GCCompletionProbe, error) {
+			tracer.attach = func(*cpythonruntime.MetricTarget, *ebpf.Program, int) (io.Closer, cpythonruntime.GCCompletionProbe, error) {
 				return &testCloser{}, probe, nil
 			}
 			var logs bytes.Buffer
-			controller.tracer.log = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			tracer.log = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 			pid := app.PID(os.Getpid())
 			lifecycle := pythonRuntimeTestFile(pid, 100)
-			controller.allow(pid, 42, lifecycle, lifecycle)
+			tracer.AllowPID(pid, 42, lifecycle)
 			require.Eventually(t, func() bool {
-				controller.mu.Lock()
-				defer controller.mu.Unlock()
-				target := controller.targets[pid]
+				tracer.mu.Lock()
+				defer tracer.mu.Unlock()
+				target := tracer.targets[pid]
 				return target != nil && target.link != nil
 			}, time.Second, time.Millisecond)
-			controller.close()
+			require.NoError(t, tracer.Close())
 
 			var record map[string]any
 			require.NoError(t, json.Unmarshal(logs.Bytes(), &record))
@@ -178,7 +180,7 @@ func TestPythonRuntimeAttachmentLogUsesAttachedProbe(t *testing.T) {
 }
 
 func TestPythonRuntimeBlockRemovesExactLifecycle(t *testing.T) {
-	controller, _, targets, snapshots := pythonRuntimeTestController()
+	tracer, _, targets, snapshots := pythonRuntimeTestTracer()
 	lifecycle := pythonRuntimeTestFile(123, 100)
 	generation := uint64(77)
 	lifecycle.SetRuntimeMetricGeneration(123, generation)
@@ -186,7 +188,7 @@ func TestPythonRuntimeBlockRemovesExactLifecycle(t *testing.T) {
 	closed := &testCloser{}
 	cancelCtx, cancel := context.WithCancel(context.Background())
 	_ = cancelCtx
-	controller.targets[123] = &pythonRuntimeLifecycle{
+	tracer.targets[123] = &pythonRuntimeLifecycle{
 		pid: 123, ns: 42, startTime: 100, generation: generation,
 		lifecycle: lifecycle, serviceSource: lifecycle, key: key, link: closed, cancel: cancel,
 	}
@@ -194,7 +196,7 @@ func TestPythonRuntimeBlockRemovesExactLifecycle(t *testing.T) {
 	raw := BpfPythonRuntimeMetricSnapshot{Generation: generation}
 	raw.Generations[0].Collections = 12
 	require.NoError(t, snapshots.Put(key, raw))
-	controller.block(123, 42, lifecycle)
+	tracer.BlockPIDLifecycle(123, 42, lifecycle)
 
 	assert.True(t, closed.closed.Load())
 	assert.False(t, targets.hasEntries())
@@ -207,28 +209,28 @@ func TestPythonRuntimeBlockRemovesExactLifecycle(t *testing.T) {
 }
 
 func TestPythonRuntimeBlockRejectsStaleLifecycle(t *testing.T) {
-	controller, _, targets, snapshots := pythonRuntimeTestController()
+	tracer, _, targets, snapshots := pythonRuntimeTestTracer()
 	current := pythonRuntimeTestFile(123, 200)
 	stale := pythonRuntimeTestFile(123, 100)
 	current.SetRuntimeMetricGeneration(123, 8)
 	key := BpfPidInfoT{HostPid: 123, UserPid: 123, Ns: 42}
 	_, cancel := context.WithCancel(context.Background())
-	controller.targets[123] = &pythonRuntimeLifecycle{
+	tracer.targets[123] = &pythonRuntimeLifecycle{
 		pid: 123, ns: 42, startTime: 200, generation: 8,
 		lifecycle: current, serviceSource: current, key: key, cancel: cancel,
 	}
 	require.NoError(t, targets.Put(key, BpfPythonRuntimeMetricTarget{Generation: 8}))
 	require.NoError(t, snapshots.Put(key, BpfPythonRuntimeMetricSnapshot{Generation: 8}))
 
-	controller.block(123, 42, stale)
+	tracer.BlockPIDLifecycle(123, 42, stale)
 
 	assert.True(t, targets.hasEntries())
 	assert.True(t, snapshots.hasEntries())
-	controller.close()
+	require.NoError(t, tracer.Close())
 }
 
 func TestPythonRuntimeChildCleanupDoesNotRemoveParent(t *testing.T) {
-	controller, _, targets, snapshots := pythonRuntimeTestController()
+	tracer, _, targets, snapshots := pythonRuntimeTestTracer()
 	parent := pythonRuntimeTestFile(123, 100)
 	child := pythonRuntimeTestFile(124, 101)
 	parent.SetRuntimeMetricGeneration(123, 8)
@@ -237,11 +239,11 @@ func TestPythonRuntimeChildCleanupDoesNotRemoveParent(t *testing.T) {
 	childKey := BpfPidInfoT{HostPid: 124, UserPid: 124, Ns: 42}
 	_, parentCancel := context.WithCancel(context.Background())
 	_, childCancel := context.WithCancel(context.Background())
-	controller.targets[123] = &pythonRuntimeLifecycle{
+	tracer.targets[123] = &pythonRuntimeLifecycle{
 		pid: 123, ns: 42, startTime: 100, generation: 8,
 		lifecycle: parent, serviceSource: parent, key: parentKey, cancel: parentCancel,
 	}
-	controller.targets[124] = &pythonRuntimeLifecycle{
+	tracer.targets[124] = &pythonRuntimeLifecycle{
 		pid: 124, ns: 42, startTime: 101, generation: 9,
 		lifecycle: child, serviceSource: parent, key: childKey, cancel: childCancel,
 	}
@@ -250,24 +252,49 @@ func TestPythonRuntimeChildCleanupDoesNotRemoveParent(t *testing.T) {
 	require.NoError(t, snapshots.Put(parentKey, BpfPythonRuntimeMetricSnapshot{Generation: 8}))
 	require.NoError(t, snapshots.Put(childKey, BpfPythonRuntimeMetricSnapshot{Generation: 9}))
 
-	controller.block(124, 42, child)
+	tracer.BlockPIDLifecycle(124, 42, child)
 
 	assert.True(t, targets.hasKey(parentKey))
 	assert.True(t, snapshots.hasKey(parentKey))
 	assert.False(t, targets.hasKey(childKey))
 	assert.False(t, snapshots.hasKey(childKey))
-	assert.Contains(t, controller.targets, app.PID(123))
-	assert.NotContains(t, controller.targets, app.PID(124))
+	assert.Contains(t, tracer.targets, app.PID(123))
+	assert.NotContains(t, tracer.targets, app.PID(124))
 	final, ok := parent.TakePythonRuntimeMetricFinal(124)
 	require.True(t, ok)
 	assert.Equal(t, uint64(9), final.Generation)
 	_, ok = child.TakePythonRuntimeMetricFinal(124)
 	assert.False(t, ok)
-	controller.close()
+	require.NoError(t, tracer.Close())
 }
 
-func pythonRuntimeTestController() (
-	*pythonRuntimeController,
+func TestPythonRuntimeCloseReleasesLinksBeforeObjects(t *testing.T) {
+	tracer, _, targets, _ := pythonRuntimeTestTracer()
+	lifecycle := pythonRuntimeTestFile(123, 100)
+	key := BpfPidInfoT{HostPid: 123, UserPid: 123, Ns: 42}
+	link := &testCloser{}
+	_, cancel := context.WithCancel(context.Background())
+	tracer.targets[123] = &pythonRuntimeLifecycle{
+		pid: 123, ns: 42, startTime: 100, generation: 8,
+		lifecycle: lifecycle, serviceSource: lifecycle, key: key, link: link, cancel: cancel,
+	}
+	require.NoError(t, targets.Put(key, BpfPythonRuntimeMetricTarget{Generation: 8}))
+	var linkClosedFirst atomic.Bool
+	tracer.AddCloser(closerFunc(func() error {
+		linkClosedFirst.Store(link.closed.Load())
+		return nil
+	}))
+
+	require.NoError(t, tracer.Close())
+
+	assert.True(t, linkClosedFirst.Load())
+	assert.False(t, targets.hasEntries())
+	assert.Empty(t, tracer.targets)
+	require.NoError(t, tracer.Close())
+}
+
+func pythonRuntimeTestTracer() (
+	*Tracer,
 	*testPythonResolver,
 	*testPythonMap,
 	*testPythonMap,
@@ -282,10 +309,8 @@ func pythonRuntimeTestController() (
 	}}
 	targets := newTestPythonMap()
 	snapshots := newTestPythonMap()
-	tracer := &Tracer{log: slog.Default()}
-	tracer.bpfObjects.ObiUprobePythonGcDone = &ebpf.Program{}
-	controller := &pythonRuntimeController{
-		tracer: tracer, resolver: resolver,
+	tracer := &Tracer{
+		log: slog.Default(), resolver: resolver,
 		targetMap: targets, snapshotMap: snapshots,
 		attach: func(target *cpythonruntime.MetricTarget, _ *ebpf.Program, _ int) (io.Closer, cpythonruntime.GCCompletionProbe, error) {
 			return &testCloser{}, target.PrimaryProbe, nil
@@ -293,7 +318,7 @@ func pythonRuntimeTestController() (
 		startTime: func(app.PID) (uint64, error) { return 100, nil },
 		targets:   map[app.PID]*pythonRuntimeLifecycle{},
 	}
-	return controller, resolver, targets, snapshots
+	return tracer, resolver, targets, snapshots
 }
 
 func pythonRuntimeTestFile(pid app.PID, startTime uint64) *discexec.FileInfo {
@@ -380,3 +405,7 @@ func (c *testCloser) Close() error {
 	c.closed.Store(true)
 	return nil
 }
+
+type closerFunc func() error
+
+func (f closerFunc) Close() error { return f() }

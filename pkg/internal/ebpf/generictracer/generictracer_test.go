@@ -51,6 +51,19 @@ func TestSocketFiltersAvoidCurrentPIDHelper(t *testing.T) {
 	}
 }
 
+func TestMetadataMapSpecsUseNoPrealloc(t *testing.T) {
+	const bpfFlagNoPrealloc uint32 = 1
+
+	spec, err := LoadBpf()
+	require.NoError(t, err)
+
+	for _, name := range []string{"python_exception_procs", "pid_samplers"} {
+		m, ok := spec.Maps[name]
+		require.True(t, ok, "expected map %s in generictracer spec", name)
+		assert.NotZero(t, m.Flags&bpfFlagNoPrealloc, "map %s should set BPF_F_NO_PREALLOC", name)
+	}
+}
+
 func TestLegacyProgramsAvoidBPFLoop(t *testing.T) {
 	spec, err := LoadBpf()
 	require.NoError(t, err)

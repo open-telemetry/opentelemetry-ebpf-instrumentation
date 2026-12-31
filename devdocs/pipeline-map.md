@@ -67,7 +67,7 @@ flowchart TD
     end
     TA -.-> |Python PID lifecycle| PYTHON
     subgraph Python runtime metrics pipeline
-        PYTHON("Generic tracer Python controller"):::optional -.-> |Attaches PID probe| PYBPF("Python GC eBPF probe"):::optional
+        PYTHON("Python tracer"):::optional -.-> |Attaches PID probe| PYBPF("Python GC eBPF probe"):::optional
         PYBPF --> |Ring-buffer snapshots| PYQUEUE("Runtime metrics queue"):::optional
         PYBPF --> PYMAP("Latest snapshot map"):::optional
         PYMAP -.-> |Read on process exit| PYTHON
