@@ -290,6 +290,13 @@ func TestBPFVerifierWithConstants(t *testing.T) {
 		{"g_exceptions_enabled", []any{true}},
 		{"pid_ns_mode", pidNamespaceModes},
 	})
+	forEachCombination(t, "pythontracer/BpfAsyncio", pythontracerbpf.LoadBpf, []constOption{
+		{"g_bpf_debug", []any{true, false}},
+		{"g_exceptions_enabled", []any{false}},
+		{"filter_pids", []any{int32(0), int32(1)}},
+		{"g_traces_ctx_v1_enabled", []any{true, false}},
+		{"pid_ns_mode", pidNamespaceModes},
+	})
 
 	// gotracer
 	forEachCombination(t, "gotracer/Bpf", gotracerbpf.LoadBpf, []constOption{

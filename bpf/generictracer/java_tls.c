@@ -20,7 +20,6 @@
 #include <generictracer/k_tracer_defs.h>
 #include <generictracer/maps/java_http1_requests.h>
 #include <generictracer/java_http1_reserve.h>
-#include <generictracer/maps/pid_tid_to_conn.h>
 
 #include <logger/bpf_dbg.h>
 
@@ -28,6 +27,7 @@
 #include <maps/java_tasks.h>
 #include <maps/ongoing_http.h>
 #include <maps/java_vt_threads.h>
+#include <maps/pid_tid_to_conn.h>
 #include <maps/tp_char_buf_mem.h>
 
 #include <pid/valid_pid.h>

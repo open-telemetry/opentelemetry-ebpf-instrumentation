@@ -238,9 +238,5 @@ func newGoTracersGroup(
 }
 
 func newGenericTracersGroup(pidFilter ebpfcommon.ServiceFilter, cfg *obi.Config, metrics imetrics.Reporter) []ebpf.Tracer {
-	var tracers []ebpf.Tracer
-	if cfg.AppRuntimeMetricsEnabled() || (cfg.ExceptionsEnabled() && cfg.Logs.Enabled()) {
-		tracers = append(tracers, pythontracer.New(cfg, metrics))
-	}
-	return append(tracers, generictracer.New(pidFilter, cfg, metrics))
+	return []ebpf.Tracer{pythontracer.New(cfg, metrics), generictracer.New(pidFilter, cfg, metrics)}
 }

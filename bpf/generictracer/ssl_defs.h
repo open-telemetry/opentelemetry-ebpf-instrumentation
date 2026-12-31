@@ -13,10 +13,10 @@
 #include <generictracer/k_tracer_defs.h>
 #include <generictracer/protocol_http.h>
 
-#include <generictracer/maps/pid_tid_to_conn.h>
 #include <generictracer/maps/ssl_to_pid_tid.h>
 #include <generictracer/tls_prefix.h>
 
+#include <maps/pid_tid_to_conn.h>
 #include <maps/ssl_to_conn.h>
 
 #include <logger/bpf_dbg.h>

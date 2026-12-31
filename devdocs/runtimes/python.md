@@ -28,7 +28,8 @@ The Python tracer owns Python metric collection, with its own BPF collection,
 probe links, and process lifecycle. A PID-scoped probe runs when CPython
 completes a GC collection. The eBPF program then reads all nine cumulative
 counters. The same tracer also captures
-[Python exceptions](../exceptions/python.md).
+[Python exceptions](../exceptions/python.md) and tracks asyncio tasks for
+[context propagation](../python-asyncio-context-propagation.md).
 
 The Python tracer reads no ring buffer of its own. It writes snapshots to the
 shared `events` ring buffer, and the tracer that reads that buffer forwards them
