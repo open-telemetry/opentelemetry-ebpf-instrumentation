@@ -3200,6 +3200,7 @@ func BenchmarkOnSpanHTTP(b *testing.B) {
 		msg.NewQueue[exec.ProcessEvent](msg.ChannelBufferLen(10)),
 	)
 	require.NoError(b, err)
+	b.Cleanup(reporter.close)
 
 	spans := []request.Span{{
 		Service: svc.Attrs{Features: features, UID: svc.UID{Instance: "foo"}},
