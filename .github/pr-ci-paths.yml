@@ -5,6 +5,20 @@ all:
   - ".github/pr-ci-paths.yml"
   - ".github/scripts/pr-ci/**"
 
+compatibility:
+  - ".github/workflows/compatibility.yml"
+  - ".github/actions/generate-bpf/**"
+  - "**/*.go"
+  - "go.mod"
+  - "go.sum"
+  - "bpf/**"
+  - "docs/apidiffs/**"
+  - "internal/tools/go.mod"
+  - "internal/tools/go.sum"
+  - "scripts/compatibility*"
+  - "Makefile"
+  - "versions.yaml"
+
 checks:
   - ".github/workflows/pull_request.yml"
   - ".github/actions/generate-bpf/**"
