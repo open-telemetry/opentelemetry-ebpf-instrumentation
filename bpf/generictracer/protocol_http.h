@@ -327,11 +327,11 @@ static __always_inline void process_http_request(http_info_t *info,
         task_pid(&info->pid);
     }
 
-    fixup_connection_info(&info->conn_info, info->type == k_event_type_http_client, orig_dport);
-
     u64 start_time = bpf_ktime_get_ns();
     u64 req_time = start_time;
 
+    // connection_tracker is keyed by the sorted connection, so this lookup has to come before
+    // fixup_connection_info puts the pair in client to server order for user space
     tracked_connection_t *t_conn = bpf_map_lookup_elem(&connection_tracker, &info->conn_info);
     if (t_conn) {
         if (t_conn->time) {
@@ -352,6 +352,8 @@ static __always_inline void process_http_request(http_info_t *info,
         // in the socket filter
         t_conn->time = 0;
     }
+
+    fixup_connection_info(&info->conn_info, info->type == k_event_type_http_client, orig_dport);
 
     info->start_monotime_ns = start_time;
     info->req_monotime_ns = req_time;
