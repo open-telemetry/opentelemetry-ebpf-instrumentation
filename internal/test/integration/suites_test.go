@@ -906,6 +906,21 @@ func TestSuite_JavaKafkaTLS(t *testing.T) {
 	require.NoError(t, compose.Close())
 }
 
+func TestSuite_JavaSQLTLS(t *testing.T) {
+	compose, err := docker.ComposeSuite("docker-compose-java-sql-tls.yml", path.Join(pathOutput, "test-suite-java-sql-tls.log"))
+	require.NoError(t, err)
+	compose.Env = append(compose.Env, `OTEL_EBPF_OPEN_PORT=8080`, `OTEL_EBPF_EXECUTABLE_PATH=`, `TEST_SERVICE_PORTS=8381:8080`)
+	require.NoError(t, compose.Up())
+	t.Run("Java MySQL TLS tests", func(t *testing.T) {
+		testSQLNewConnection(t, "javasql-1.0.0", "http://localhost:8381/mysql/newconnquery_tls", "mysql", "sakila", "film")
+	})
+	t.Run("Java PostgreSQL TLS tests", func(t *testing.T) {
+		testSQLNewConnection(t, "javasql-1.0.0", "http://localhost:8381/postgres/newconnquery_tls", "postgresql", "sqltest", "accounting.contacts")
+	})
+	runWeaverValidation(t)
+	require.NoError(t, compose.Close())
+}
+
 func TestSuite_JavaKafkaLargeBuffer(t *testing.T) {
 	compose, err := docker.ComposeSuite("docker-compose-java-kafka-400-lb.yml", path.Join(pathOutput, "test-suite-java-kafka-lb.log"))
 	require.NoError(t, err)

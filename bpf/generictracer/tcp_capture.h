@@ -123,6 +123,18 @@ static __always_inline u32 tcp_captured_bytes(const tcp_req_t *req, u8 direction
     return req->lb_res_bytes;
 }
 
+static __always_inline bool tcp_req_answered(const tcp_req_t *req) {
+    return req->end_monotime_ns != 0;
+}
+
+// A connection may be identified as TLS only by its first decrypted bytes, as with the Java agent.
+// The handshake before them is then read off the socket as an unknown request. Decrypted bytes,
+// from any TLS source, never continue that request.
+static __always_inline bool tcp_req_holds_tls_handshake(const tcp_req_t *req,
+                                                        const call_protocol_args_t *args) {
+    return args->ssl && !req->ssl && !tcp_req_answered(req);
+}
+
 // Record the opening I/O using the timestamp and inline bytes already saved by the TCP handler.
 static __always_inline void tcp_capture_first(tcp_req_t *req, call_protocol_args_t *args) {
     tcp_send_large_buffer(req,

@@ -171,9 +171,15 @@ static __always_inline void handle_unknown_tcp_connection(void *ctx, call_protoc
     // for example if an unrelated service is bound to the process port (like the metrics server)
     const u32 netns = task_netns();
     u64 previous_record = 0;
-    if (existing) {
-        if (existing->direction == direction && existing->end_monotime_ns != 0) {
+    if (existing && existing->direction == direction) {
+        if (tcp_req_answered(existing)) {
             previous_record = existing->start_monotime_ns;
+            bpf_map_delete_elem(&ongoing_tcp_req, pid_conn);
+            existing = 0;
+        } else if (tcp_req_holds_tls_handshake(existing, args)) {
+            if (direction == TCP_RECV) {
+                cleanup_trace_info(existing, pid_conn);
+            }
             bpf_map_delete_elem(&ongoing_tcp_req, pid_conn);
             existing = 0;
         }
