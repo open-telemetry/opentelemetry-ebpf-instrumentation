@@ -45,6 +45,7 @@ volatile const u32 high_request_volume = 0;
 #define OBI_TEST_REAL_TRACE_LIFECYCLE 1
 #define OBI_TEST_REAL_TRACE_PARENT 1
 #include <maps/job_contexts.h>
+#include <maps/ongoing_http2_connections.h>
 #define g_job_traces_enabled true
 #include <common/trace_lifecycle.h>
 #include <common/trace_parent.h>
@@ -146,6 +147,11 @@ static long mock_delete(void *map, const void *key) {
 
 static void reset_maps(void) {
     num_test_maps = 0;
+    register_map(
+        &ongoing_http2_connections, sizeof(pid_connection_info_t), sizeof(http2_conn_info_data_t));
+    register_map(&http2_server_claims, sizeof(u64), sizeof(http2_server_claims_t));
+    register_map(&http2_server_claims_init_storage, sizeof(u32), sizeof(http2_server_claims_t));
+    mock_update(&http2_server_claims_init_storage, &(u32){0}, &(http2_server_claims_t){0}, BPF_ANY);
     register_map(&server_traces, sizeof(trace_key_t), sizeof(tp_info_pid_t));
     register_map(&server_trace_spans, sizeof(server_trace_span_key_t), sizeof(trace_key_t));
     register_map(&trace_map, sizeof(trace_map_key_t), sizeof(tp_info_pid_t));
@@ -485,8 +491,8 @@ static void test_owner_checked_tcp_trace_cleanup(void) {
     assert(mock_lookup(&server_traces, &t_key) == NULL);
     assert(mock_lookup(&traces_ctx_v1, &pid_tgid) == NULL);
 
-    // Cross-thread TCP cleanup must clear the original TCP owner's obi_ctx while
-    // preserving a newer HTTP connection trace and the cleaner thread's own obi_ctx.
+    // Cross-thread TCP cleanup must preserve a newer HTTP connection trace and the
+    // obi_ctx of both threads: only the owner can tell whether its own is current.
     reset_maps();
     tp_info_pid_t tcp_orig = make_tp(0x01, k_event_type_tcp_request, 1000);
     tp_info_pid_t http_new = make_tp(0x02, k_event_type_http_request, 1010);
@@ -503,7 +509,7 @@ static void test_owner_checked_tcp_trace_cleanup(void) {
                                     &http_new.tp));
     assert(mock_lookup(&server_traces, &t_key) == NULL);
     assert(mock_lookup(&traces_ctx_v1, &cleaner) != NULL);
-    assert(mock_lookup(&traces_ctx_v1, &owner) == NULL);
+    assert(obi_ctx_matches_owner(obi_ctx__get(owner), &tcp_orig.tp));
 }
 
 static void assert_all_fallbacks_resolve(const trace_key_t *worker_key,
@@ -673,14 +679,14 @@ static void test_unclaimed_single_request_release_never_underflows(void) {
 
     pid_info_t pid_info = {0};
     bpf_map_delete_elem_hook = fail_span_delete_hook;
-    release_http2_server_thread_trace(&pid_info, &r1.tp, false);
+    release_http2_server_thread_trace(0, &pid_info, &r1.tp, false);
     bpf_map_delete_elem_hook = mock_delete;
     assert(st->valid == 1 && st->response_sent == 0 && st->in_flight == 1);
 
     // Winner claims and drains 1->0; losing fallback (saved_key==NULL) stays at 0.
-    release_http2_server_thread_trace(&pid_info, &r1.tp, true);
+    release_http2_server_thread_trace(0, &pid_info, &r1.tp, true);
     assert(st->valid == 1 && st->response_sent == 1 && st->in_flight == 0);
-    release_http2_server_thread_trace(&pid_info, &r1.tp, false);
+    release_http2_server_thread_trace(0, &pid_info, &r1.tp, false);
     assert(st->valid == 0 && st->in_flight == 0);
 
     // (C) Rare server_trace_spans LRU eviction on a valid single request: release
@@ -710,6 +716,186 @@ static void test_unclaimed_single_request_release_never_underflows(void) {
            st->tp.trace_id[0] == 0x22);
 }
 
+static void claim_server_request(tp_info_pid_t *tp) {
+    connection_info_t conn = {.s_port = 40020, .d_port = 8080};
+    server_or_client_trace(
+        k_event_type_http_request, &conn, k_lw_thread_none, tp, 0, 8080, 0, BPF_ANY);
+}
+
+static tp_info_pid_t make_same_trace_tp(const tp_info_pid_t *first, u8 span, u64 ts) {
+    tp_info_pid_t tp = make_tp(span, k_event_type_http_request, ts);
+    memcpy(tp.tp.trace_id, first->tp.trace_id, TRACE_ID_SIZE_BYTES);
+    tp.tp.parent_id[0] = span + 1;
+    return tp;
+}
+
+// Concurrent streams of one trace on one thread share a parent. The newest one
+// wins, and the entry stays live until the last of them responds.
+static void test_overlapping_requests_of_one_trace_keep_a_parent(bool newest_first) {
+    reset_maps();
+    trace_key_t t_key = {0};
+    tp_info_pid_t a = make_tp(0x11, k_event_type_http_request, 1000);
+    tp_info_pid_t b = make_same_trace_tp(&a, 0x22, 1010);
+    claim_server_request(&a);
+    claim_server_request(&b);
+
+    tp_info_pid_t *st = mock_lookup(&server_traces, &t_key);
+    assert(st && st->valid && st->in_flight == 2 && !st->response_sent);
+    assert(trace_info_matches_owner(st, &b.tp));
+    assert(st->tp.parent_id[0] == 0x23);
+    assert(obi_ctx_matches_owner(obi_ctx__get(bpf_get_current_pid_tgid()), &b.tp));
+
+    release_server_thread_trace_by_key(&t_key, newest_first ? &b.tp : &a.tp, true);
+    assert(st->valid && st->in_flight == 1 && !st->response_sent);
+
+    release_server_thread_trace_by_key(&t_key, newest_first ? &a.tp : &b.tp, true);
+    assert(st->valid && st->in_flight == 0 && st->response_sent);
+}
+
+// A different trace still conflicts with the requests that share one, even after
+// the newest of them responded.
+static void test_other_trace_conflicts_with_shared_trace(void) {
+    reset_maps();
+    trace_key_t t_key = {0};
+    tp_info_pid_t a = make_tp(0x11, k_event_type_http_request, 1000);
+    tp_info_pid_t b = make_same_trace_tp(&a, 0x22, 1010);
+    tp_info_pid_t c = make_tp(0x33, k_event_type_http_request, 1020);
+    claim_server_request(&a);
+    claim_server_request(&b);
+    release_server_thread_trace_by_key(&t_key, &b.tp, true);
+    claim_server_request(&c);
+
+    tp_info_pid_t *st = mock_lookup(&server_traces, &t_key);
+    assert(st && !st->valid && st->in_flight == 2);
+
+    // The first request is older than the parent it was replaced by, and still counts.
+    release_server_thread_trace_by_key(&t_key, &a.tp, true);
+    assert(!st->valid && st->in_flight == 1);
+    release_server_thread_trace_by_key(&t_key, &c.tp, true);
+    assert(!st->valid && st->in_flight == 0);
+}
+
+static void open_http2_connection(pid_connection_info_t *pid_conn, u64 conn_id) {
+    http2_conn_info_data_t conn = {.id = conn_id};
+    mock_update(&ongoing_http2_connections, pid_conn, &conn, BPF_ANY);
+}
+
+static void claim_http2_stream(u64 conn_id, tp_info_pid_t *tp) {
+    const pid_info_t pid = {0};
+    claim_server_request(tp);
+    track_http2_server_claim(conn_id, &pid, &tp->tp);
+}
+
+static void assert_thread_recovers(u64 ts) {
+    trace_key_t t_key = {0};
+    for (int i = 0; i < 5; i++) {
+        tp_info_pid_t next = make_tp(0x60 + i, k_event_type_http_request, ts + i);
+        claim_server_request(&next);
+        tp_info_pid_t *st = mock_lookup(&server_traces, &t_key);
+        assert(st && st->valid && st->in_flight == 1 && trace_info_matches_owner(st, &next.tp));
+        release_server_thread_trace_by_key(&t_key, &next.tp, true);
+        assert(st->in_flight == 0);
+    }
+}
+
+// Streams still open when their connection closes give their claims back once.
+static void test_http2_close_releases_open_streams(void) {
+    reset_maps();
+    const pid_info_t pid = {0};
+    trace_key_t t_key = {0};
+    pid_connection_info_t pid_conn = {.pid = 7};
+    tp_info_pid_t a = make_tp(0x11, k_event_type_http_request, 1000);
+    tp_info_pid_t b = make_tp(0x22, k_event_type_http_request, 1010);
+    tp_info_pid_t c = make_tp(0x33, k_event_type_http_request, 1020);
+    tp_info_pid_t other = make_tp(0x44, k_event_type_http_request, 1030);
+
+    open_http2_connection(&pid_conn, 17);
+    claim_http2_stream(17, &a);
+    claim_http2_stream(17, &b);
+    claim_http2_stream(17, &c);
+    claim_server_request(&other);
+    release_http2_server_thread_trace(17, &pid, &b.tp, true);
+    tp_info_pid_t *st = mock_lookup(&server_traces, &t_key);
+    assert(st && !st->valid && st->in_flight == 3);
+
+    close_http2_connection(&pid_conn);
+    assert(!mock_lookup(&ongoing_http2_connections, &pid_conn));
+    assert(!st->valid && st->in_flight == 1);
+
+    // A new connection reuses the address. Late events of the old one change nothing.
+    open_http2_connection(&pid_conn, 18);
+    release_http2_server_thread_trace(17, &pid, &a.tp, true);
+    release_http2_server_thread_trace(17, &pid, &c.tp, false);
+    assert(!st->valid && st->in_flight == 1);
+
+    release_server_thread_trace_by_key(&t_key, &other.tp, true);
+    assert(st->in_flight == 0);
+    assert_thread_recovers(1040);
+}
+
+static void test_http2_close_retires_lone_stream(void) {
+    reset_maps();
+    trace_key_t t_key = {0};
+    pid_connection_info_t pid_conn = {.pid = 7};
+    tp_info_pid_t a = make_tp(0x11, k_event_type_http_request, 1000);
+    open_http2_connection(&pid_conn, 17);
+    claim_http2_stream(17, &a);
+    close_http2_connection(&pid_conn);
+
+    tp_info_pid_t *st = mock_lookup(&server_traces, &t_key);
+    assert(st && !st->valid && st->in_flight == 0);
+    assert(!obi_ctx__get(bpf_get_current_pid_tgid()));
+    assert_thread_recovers(1010);
+}
+
+// Closing must not touch an entry installed after the claims expired.
+static void test_http2_close_ignores_replaced_entry(void) {
+    reset_maps();
+    trace_key_t t_key = {0};
+    pid_connection_info_t pid_conn = {.pid = 7};
+    tp_info_pid_t a = make_tp(0x11, k_event_type_http_request, 1000);
+    tp_info_pid_t later = make_tp(0x22, k_event_type_http_request, 1000 + 6000000000ULL);
+    open_http2_connection(&pid_conn, 17);
+    claim_http2_stream(17, &a);
+    claim_server_request(&later);
+    close_http2_connection(&pid_conn);
+
+    tp_info_pid_t *st = mock_lookup(&server_traces, &t_key);
+    assert(st && st->valid && st->in_flight == 1 && trace_info_matches_owner(st, &later.tp));
+}
+
+static u64 publishing_owner;
+static long publish_before_delete(void *map, const void *key) {
+    if (map == &traces_ctx_v1 && *(const u64 *)key == publishing_owner) {
+        tp_info_pid_t client = make_tp(0x77, k_event_type_http_client, 1010);
+        obi_ctx__set(publishing_owner, &client.tp);
+    }
+    return mock_delete(map, key);
+}
+
+// The owner publishes a client context while another thread releases its request.
+static void test_release_from_other_thread_keeps_owner_context(bool tcp) {
+    reset_maps();
+    const u64 owner = bpf_current_pid_tgid_value;
+    publishing_owner = owner;
+    pid_connection_info_t pid_conn = {0};
+    trace_key_t t_key = {0};
+    tp_info_pid_t a =
+        make_tp(0x11, tcp ? k_event_type_tcp_request : k_event_type_http_request, 1000);
+    claim_server_request(&a);
+
+    bpf_current_pid_tgid_value++;
+    bpf_map_delete_elem_hook = publish_before_delete;
+    if (tcp) {
+        delete_server_trace(&pid_conn, &t_key, &a.tp);
+    } else {
+        release_server_thread_trace_by_key(&t_key, &a.tp, true);
+    }
+    bpf_map_delete_elem_hook = mock_delete;
+    bpf_current_pid_tgid_value = owner;
+    assert(obi_ctx__get(owner));
+}
+
 int main(void) {
     test_sticky_conflict_and_out_of_order_drain();
     test_rolling_window_drain_and_recovery();
@@ -720,6 +906,14 @@ int main(void) {
     test_owner_checked_tcp_trace_cleanup();
     test_tombstone_does_not_shadow_fallbacks_but_active_conflict_does();
     test_unclaimed_single_request_release_never_underflows();
+    test_overlapping_requests_of_one_trace_keep_a_parent(false);
+    test_overlapping_requests_of_one_trace_keep_a_parent(true);
+    test_other_trace_conflicts_with_shared_trace();
+    test_http2_close_releases_open_streams();
+    test_http2_close_retires_lone_stream();
+    test_http2_close_ignores_replaced_entry();
+    test_release_from_other_thread_keeps_owner_context(false);
+    test_release_from_other_thread_keeps_owner_context(true);
     printf("PASS: test_server_trace_lifecycle\n");
     return 0;
 }

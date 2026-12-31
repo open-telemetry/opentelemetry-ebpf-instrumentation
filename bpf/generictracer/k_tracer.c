@@ -873,7 +873,7 @@ static __always_inline void finish_tcp_close(struct sock *sk) {
         terminate_http_request_if_needed(&info, &current_key);
         tcp_req_t *req = bpf_map_lookup_elem(&ongoing_tcp_req, &info);
         finish_ongoing_tcp_req(&info, req);
-        bpf_map_delete_elem(&ongoing_http2_connections, &info);
+        close_http2_connection(&info);
         bpf_map_delete_elem(&connection_tracker, &info.conn);
         rustls_forget_connection(&info);
 

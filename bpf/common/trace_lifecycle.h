@@ -31,6 +31,10 @@ static __always_inline bool trace_info_matches_owner(const tp_info_pid_t *existi
            bpf_memcmp(existing->tp.span_id, owner_tp->span_id, SPAN_ID_SIZE_BYTES) == 0;
 }
 
+static __always_inline bool same_trace_id(const tp_info_t *a, const tp_info_t *b) {
+    return bpf_memcmp(a->trace_id, b->trace_id, TRACE_ID_SIZE_BYTES) == 0;
+}
+
 static __always_inline bool obi_ctx_matches_owner(const obi_ctx_info_t *current,
                                                   const tp_info_t *owner_tp) {
     return current && bpf_memcmp(current->trace_id, owner_tp->trace_id, TRACE_ID_SIZE_BYTES) == 0 &&
@@ -81,12 +85,8 @@ static __always_inline void delete_server_trace(pid_connection_info_t *pid_conn,
         delete_trace_info_for_connection(&pid_conn->conn, TRACE_TYPE_SERVER);
     }
 
-    u64 owner_ctx_id = 0;
     const tp_info_pid_t *server_tp = bpf_map_lookup_elem(&server_traces, t_key);
     if (!owner_tp || trace_info_matches_owner(server_tp, owner_tp)) {
-        if (server_tp) {
-            owner_ctx_id = server_tp->owner_pid_tgid;
-        }
         int res = bpf_map_delete_elem(&server_traces, t_key);
         (void)res;
         bpf_dbg_printk("Deleting server span for id=%llx, pid=%d, ns=%x",
@@ -97,11 +97,8 @@ static __always_inline void delete_server_trace(pid_connection_info_t *pid_conn,
     }
 
     if (!(t_key->p_key.tid & JAVA_VT_TID_FLAG)) {
-        const u64 id = bpf_get_current_pid_tgid();
-        if (owner_ctx_id && owner_ctx_id != id) {
-            obi_ctx__del_if_owner(owner_ctx_id, owner_tp);
-        }
-        obi_ctx__del_if_owner(id, owner_tp);
+        // Only the current thread: another thread may be publishing a newer context.
+        obi_ctx__del_if_owner(bpf_get_current_pid_tgid(), owner_tp);
     }
 }
 
@@ -272,7 +269,13 @@ static __always_inline void server_or_client_trace(const u8 type,
                                  *(volatile u8 *)&existing->response_sent)) {
                     // Drained concurrently; fall through to install fresh entry.
                 } else {
-                    existing->valid = 0;
+                    // Overlapping requests of one trace can share a parent: any of
+                    // their spans keeps the children in the right trace.
+                    const bool same_trace = existing->valid && cur < 0xffffffffU &&
+                                            same_trace_id(&existing->tp, &tp_p->tp);
+                    if (!same_trace) {
+                        existing->valid = 0;
+                    }
                     if (cur < 0xffffffffU) {
                         // Single-thread incrementer per t_key: cur cannot grow concurrently,
                         // so guarding cur < UINT32_MAX guarantees wrap-free saturation.
@@ -285,6 +288,17 @@ static __always_inline void server_or_client_trace(const u8 type,
                         server_trace_span_key_init(
                             &span_key, t_key.p_key.pid, t_key.p_key.ns, &tp_p->tp);
                         bpf_map_update_elem(&server_trace_spans, &span_key, &t_key, BPF_ANY);
+                    }
+                    if (same_trace) {
+                        // The newest request becomes the parent. Keep the first
+                        // timestamp: it tells which claims belong to this entry.
+                        const u64 first_ts = existing->tp.ts;
+                        existing->tp = tp_p->tp;
+                        existing->tp.ts = first_ts;
+                        if (!vt_keyed) {
+                            obi_ctx__set(id, &tp_p->tp);
+                        }
+                        return;
                     }
                     if (!vt_keyed) {
                         obi_ctx__del(id);

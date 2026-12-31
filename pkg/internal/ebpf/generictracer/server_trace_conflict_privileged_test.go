@@ -561,9 +561,8 @@ func TestHTTP1InterimResponseKeepsConflictActive(t *testing.T) {
 }
 
 // Split-packet Traceparent continuations arriving on another thread must update
-// both server_traces and traces_ctx_v1 for the owning thread, preserve the
-// continuation thread's trace and context, and leave zero leaked traces_ctx_v1
-// entries after the owning request responds on both legacy and bpf_loop paths.
+// both server_traces and traces_ctx_v1 for the owning thread and preserve the
+// continuation thread's trace and context on both legacy and bpf_loop paths.
 func TestHTTP1LateTraceparentPreservesForeignThread(t *testing.T) {
 	for _, useLoop := range []bool{false, true} {
 		name := "legacy"
@@ -618,7 +617,7 @@ func TestHTTP1LateTraceparentPreservesForeignThread(t *testing.T) {
 
 			var ctxAAfterResp BpfObiCtxInfoT
 			require.ErrorIs(t, objects.ThreadContexts.Lookup(ownerID, &ctxAAfterResp), ebpf.ErrKeyNotExist,
-				"owning thread A traces_ctx_v1 must be deleted cleanly after response")
+				"owning thread A must clear its own traces_ctx_v1 after responding")
 			require.NoError(t, objects.ThreadContexts.Lookup(otherID, &ctxBAfterLate))
 			require.Equal(t, br.Tp.TraceId, ctxBAfterLate.TraceId, "A's response must preserve B's traces_ctx_v1")
 		})
@@ -626,7 +625,8 @@ func TestHTTP1LateTraceparentPreservesForeignThread(t *testing.T) {
 }
 
 // Sending an HTTP/1 response for thread A's request from thread B must preserve
-// thread B's traces_ctx_v1 entry while clearing thread A's.
+// both traces_ctx_v1 entries. Thread A may be publishing a newer context, so only
+// A clears its own.
 func TestHTTP1CrossThreadResponsePreservesForeignContext(t *testing.T) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -660,8 +660,9 @@ func TestHTTP1CrossThreadResponsePreservesForeignContext(t *testing.T) {
 	require.Equal(t, lookupHTTPInfo(t, objects.HTTP, 41436).Tp.TraceId, afterB.TraceId)
 
 	var afterA BpfObiCtxInfoT
-	require.ErrorIs(t, objects.ThreadContexts.Lookup(ownerID, &afterA), ebpf.ErrKeyNotExist,
-		"A's response must clear A's thread context")
+	require.NoError(t, objects.ThreadContexts.Lookup(ownerID, &afterA),
+		"B must not clear A's thread context")
+	require.Equal(t, lookupHTTPInfo(t, objects.HTTP, 41435).Tp.TraceId, afterA.TraceId)
 }
 
 // A rolling window of overlapping requests whose total span exceeds

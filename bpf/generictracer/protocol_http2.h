@@ -238,6 +238,7 @@ static __always_inline void http2_grpc_start_finalize_server(http2_conn_stream_t
                            orig_dport,
                            0,
                            BPF_ANY);
+    track_http2_server_claim(h2g_info->new_conn_id, &h2g_info->pid, &h2g_info->tp);
 
     if (bpf_map_update_elem(&ongoing_http2_grpc, s_key, h2g_info, BPF_ANY) == 0 &&
         http_server_index_enabled()) {
@@ -412,7 +413,8 @@ static __always_inline void http2_grpc_end(http2_conn_stream_t *stream,
         if (prev_info->type == k_event_type_http_client) {
             obi_ctx__restore_server(&prev_info->tp);
         } else if (prev_info->type == k_event_type_http_request) {
-            release_http2_server_thread_trace(&prev_info->pid, &prev_info->tp, true);
+            release_http2_server_thread_trace(
+                prev_info->new_conn_id, &prev_info->pid, &prev_info->tp, true);
             if (stream_ended) {
                 rust_end_server_span(&prev_info->tp);
             } else {
@@ -633,7 +635,7 @@ static __always_inline void h2_end_rust_stream(grpc_frames_ctx_t *g_ctx,
         if (info->type == k_event_type_http_client) {
             obi_ctx__restore_server(&info->tp);
         } else if (info->type == k_event_type_http_request) {
-            release_http2_server_thread_trace(&info->pid, &info->tp, false);
+            release_http2_server_thread_trace(info->new_conn_id, &info->pid, &info->tp, false);
             if (!ended_rust_h2) {
                 rust_end_server_span(&info->tp);
             }
