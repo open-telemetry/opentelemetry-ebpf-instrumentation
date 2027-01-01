@@ -231,6 +231,81 @@ func TestPRAndReleaseResults(t *testing.T) {
 	}
 }
 
+func TestBitmaskReleaseClassification(t *testing.T) {
+	const original = "package options;type Capabilities uint;const Read Capabilities=1;const Everything Capabilities=^Capabilities(0)"
+	const added = ";const Write Capabilities=2;const Execute Capabilities=4"
+	const masked = "package options;type Capabilities uint;const Read Capabilities=1;const Everything Capabilities=^Capabilities(0)&^(Write|Execute)" + added
+	const clearedOld = "package options;type Capabilities uint;const Read Capabilities=1;const Everything Capabilities=^Capabilities(0)&^(Read|Write|Execute)" + added
+	for _, tc := range []struct {
+		name, released, target, candidate, proposed string
+		code                                        int
+		prClass, releaseClass                       releaseClass
+		unclassified                                int
+	}{
+		{name: "new flag exclusions", target: original, candidate: masked, prClass: releaseMinor, releaseClass: releaseMinor},
+		{name: "minor accepts new flag exclusions", target: original, candidate: masked, proposed: "v1.1.0", prClass: releaseMinor, releaseClass: releaseMinor},
+		{name: "patch rejects new flag exclusions", target: original, candidate: masked, proposed: "v1.0.1", code: exitBreak, prClass: releaseMinor, releaseClass: releaseMinor},
+		{name: "inherited new flag exclusions", target: masked, candidate: masked, prClass: releasePatch, releaseClass: releaseMinor},
+		{name: "released flag exclusion remains unresolved", target: original, candidate: clearedOld, code: exitError, prClass: releaseIncomplete, releaseClass: releaseIncomplete, unclassified: 1},
+		{name: "released flag value change remains unresolved", target: original, candidate: strings.Replace(masked, "Read Capabilities=1", "Read Capabilities=8", 1), code: exitError, prClass: releaseIncomplete, releaseClass: releaseIncomplete, unclassified: 2},
+		{name: "uint8 flag exclusions", released: strings.Replace(original, "uint", "uint8", 1), target: strings.Replace(original, "uint", "uint8", 1), candidate: strings.Replace(masked, "uint", "uint8", 1), prClass: releaseMinor, releaseClass: releaseMinor},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.released == "" {
+				tc.released = original
+			}
+			mockReleasesAt(t, coreModule, "pkg/options/api.go", map[string]string{"v1.0.0": tc.released})
+			root := t.TempDir()
+			writeFile(t, filepath.Join(root, "go.mod"), "module "+coreModule+"\n\ngo 1.26.0\n")
+			writeFile(t, filepath.Join(root, "pkg/options/api.go"), tc.target)
+			writeFile(t, filepath.Join(root, "versions.yaml"), "module-sets:\n  obi:\n    version: v1.0.0\n")
+			writeFile(t, filepath.Join(root, "Makefile"), "docker-generate:\n\t@true\n")
+			for _, args := range [][]string{{"init", "--quiet"}, {"add", "."}, {"-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Establish target"}} {
+				if _, err := git(t.Context(), root, args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			target, err := git(t.Context(), root, "rev-parse", "HEAD")
+			if err != nil {
+				t.Fatal(err)
+			}
+			target = strings.TrimSpace(target)
+			writeFile(t, filepath.Join(root, "pkg/options/api.go"), tc.candidate)
+			path := filepath.Join(t.TempDir(), "report.json")
+			dir := filepath.Join(root, "docs/apidiffs")
+			var output bytes.Buffer
+			code := run(t.Context(), []string{"--repo", root, "--target", target, "--arch", "amd64", "--release-version", tc.proposed, "--report", path, "--api-report-dir", dir}, &output, &output)
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var r report
+			if err := json.Unmarshal(data, &r); err != nil {
+				t.Fatal(err)
+			}
+			if code != tc.code || r.RequiredRelease != tc.prClass || r.ReleaseRequired != tc.releaseClass || len(r.Findings) != 0 || len(r.ExistingFindings) != 0 || len(r.Unclassified) != tc.unclassified || len(r.ExistingUnclassified) != 0 || (r.Error != "") != (tc.code == exitError) {
+				t.Fatalf("exit=%d, want %d; report=%s\n%s", code, tc.code, data, &output)
+			}
+			if r.BaseCommit != target || r.ReleaseBase != "v1.0.0" || len(r.Baselines) != 1 || r.Baselines[0].Version != "v1.0.0" || !r.APIReportsGenerated {
+				t.Fatalf("incorrect baseline or report status: %s", data)
+			}
+			apiReport, err := os.ReadFile(filepath.Join(dir, "current_vs_latest/linux-amd64.txt"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			compatible, unresolved, _ := strings.Cut(string(apiReport), "\nUnresolved changes:\n")
+			compatible, _, _ = strings.Cut(compatible, "\nIncompatible changes:\n")
+			section := compatible
+			if tc.unclassified != 0 {
+				section = unresolved
+			}
+			if !strings.Contains(section, coreModule+"/pkg/options: Everything: value changed") {
+				t.Fatalf("Everything change missing from expected report section:\n%s", apiReport)
+			}
+		})
+	}
+}
+
 type fixtureTransport func(*http.Request) (*http.Response, error)
 
 func (f fixtureTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
@@ -244,6 +319,11 @@ func mockRelease(t *testing.T, version, module, source string) {
 
 func mockReleases(t *testing.T, module string, sources map[string]string) {
 	t.Helper()
+	mockReleasesAt(t, module, "pkg/public/api.go", sources)
+}
+
+func mockReleasesAt(t *testing.T, module, sourcePath string, sources map[string]string) {
+	t.Helper()
 	bin := t.TempDir()
 	writeFile(t, filepath.Join(bin, "cosign"), "#!/bin/sh\nexit 0\n")
 	if err := os.Chmod(filepath.Join(bin, "cosign"), 0o755); err != nil {
@@ -256,7 +336,7 @@ func mockReleases(t *testing.T, module string, sources map[string]string) {
 		var buf bytes.Buffer
 		gz := gzip.NewWriter(&buf)
 		tw := tar.NewWriter(gz)
-		for name, body := range map[string]string{"go.mod": "module " + module + "\n\ngo 1.26.0\n", "pkg/public/api.go": source} {
+		for name, body := range map[string]string{"go.mod": "module " + module + "\n\ngo 1.26.0\n", sourcePath: source} {
 			if err := tw.WriteHeader(&tar.Header{Name: "obi-" + version + "-source-generated/" + name, Mode: 0o644, Size: int64(len(body))}); err != nil {
 				t.Fatal(err)
 			}
