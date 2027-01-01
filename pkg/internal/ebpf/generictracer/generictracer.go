@@ -797,6 +797,13 @@ func (p *Tracer) runItersForPID(pid app.PID) {
 		return
 	}
 
+	// capture the witness before iterating so a process that exits and gets its
+	// PID and namespace inode reused during the iteration is not recorded
+	witness, witnessErr := newNetnsBackfillWitness(pid)
+	if witnessErr != nil {
+		p.log.Debug("netns backfill witness unavailable", "pid", pid, "error", witnessErr)
+	}
+
 	for _, it := range p.iters {
 		if err := netns.WithNetNS(int(pid), func() error {
 			return it.Run(p.log)
@@ -810,7 +817,10 @@ func (p *Tracer) runItersForPID(pid app.PID) {
 		}
 	}
 
-	p.rememberNetnsBackfill(inode, pid)
+	if witnessErr != nil {
+		return
+	}
+	p.rememberNetnsBackfill(inode, witness)
 }
 
 func (p *Tracer) netnsAlreadyBackfilled(inode uint64) bool {
@@ -825,13 +835,20 @@ func (p *Tracer) netnsAlreadyBackfilled(inode uint64) bool {
 	return false
 }
 
-func (p *Tracer) rememberNetnsBackfill(inode uint64, pid app.PID) {
+func newNetnsBackfillWitness(pid app.PID) (netnsBackfillWitness, error) {
 	startTime, err := processStartTime(pid)
 	if err != nil {
-		p.log.Debug("netns backfill witness gone", "pid", pid, "error", err)
+		return netnsBackfillWitness{}, err
+	}
+	return netnsBackfillWitness{pid: pid, startTime: startTime}, nil
+}
+
+func (p *Tracer) rememberNetnsBackfill(inode uint64, witness netnsBackfillWitness) {
+	if !witness.stillInNetNS(inode) {
+		p.log.Debug("netns backfill witness gone or reused", "pid", witness.pid)
 		return
 	}
-	p.seenNetns.Add(inode, netnsBackfillWitness{pid: pid, startTime: startTime})
+	p.seenNetns.Add(inode, witness)
 }
 
 func (w netnsBackfillWitness) stillInNetNS(inode uint64) bool {
