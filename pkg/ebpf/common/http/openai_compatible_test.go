@@ -347,6 +347,70 @@ func TestOpenAICompatibleSpan_EmptyGateways(t *testing.T) {
 	assert.False(t, ok)
 }
 
+func TestOpenAICompatibleSpan_AzureOpenAIHost(t *testing.T) {
+	const azureHost = "alpha.openai.azure.com"
+	litellm := []config.OpenAICompatibleGateway{{Host: "litellm.local", Provider: "litellm"}}
+
+	tests := []struct {
+		name     string
+		host     string
+		gateways []config.OpenAICompatibleGateway
+		// wantProvider is the reported gen_ai.provider.name; empty means the
+		// request must not be detected.
+		wantProvider string
+	}{
+		{name: "no gateways", host: azureHost, wantProvider: "azure.ai.openai"},
+		{name: "another resource", host: "beta.openai.azure.com", wantProvider: "azure.ai.openai"},
+		{name: "uppercase with port", host: "BETA.OPENAI.AZURE.COM:443", wantProvider: "azure.ai.openai"},
+		{name: "unrelated gateway configured", host: azureHost, gateways: litellm, wantProvider: "azure.ai.openai"},
+		{name: "configured gateway unchanged", host: "litellm.local", gateways: litellm, wantProvider: "litellm"},
+		{
+			name:         "configured gateway overrides built-in",
+			host:         azureHost,
+			gateways:     []config.OpenAICompatibleGateway{{Host: azureHost, Provider: "litellm"}},
+			wantProvider: "litellm",
+		},
+		{
+			name:         "configured gateway without provider overrides built-in",
+			host:         azureHost,
+			gateways:     []config.OpenAICompatibleGateway{{Host: azureHost}},
+			wantProvider: "custom",
+		},
+		{
+			name:         "configured gateway on another port does not apply",
+			host:         azureHost + ":443",
+			gateways:     []config.OpenAICompatibleGateway{{Host: azureHost, Port: 8443, Provider: "litellm"}},
+			wantProvider: "azure.ai.openai",
+		},
+		{name: "suffix inside another domain", host: "alpha.openai.azure.com.example.org"},
+		{name: "no resource name", host: "openai.azure.com"},
+		{name: "empty resource name", host: ".openai.azure.com"},
+		{name: "no label boundary", host: "evilopenai.azure.com"},
+		{name: "multiple resource labels", host: "a.b.openai.azure.com"},
+		{name: "dot as resource name", host: "..openai.azure.com"},
+		{name: "trailing dot", host: "alpha.openai.azure.com."},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := makeRequest(t, http.MethodPost, "http://"+tt.host+"/openai/v1/chat/completions", compatibleChatRequestBody)
+			resp := makeCompatibleResponse(compatibleChatResponseBody)
+
+			span, ok := OpenAICompatibleSpan(&request.Span{Type: request.EventTypeHTTPClient}, req, resp, tt.gateways)
+
+			if tt.wantProvider == "" {
+				assert.False(t, ok)
+				assert.Nil(t, span.GenAI)
+				return
+			}
+			require.True(t, ok)
+			assert.Equal(t, request.HTTPSubtypeOpenAICompatible, span.SubType)
+			assert.Equal(t, tt.wantProvider, span.GenAIProviderName())
+			assert.Equal(t, request.ChatOperationName, span.GenAI.OpenAICompatible.OperationName)
+		})
+	}
+}
+
 func TestOpenAICompatibleSpan_TextCompletions(t *testing.T) {
 	gateways := []config.OpenAICompatibleGateway{
 		{Host: "litellm.local", Provider: "litellm"},

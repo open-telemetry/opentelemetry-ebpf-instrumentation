@@ -2441,7 +2441,7 @@
             "$ref": "#/$defs/OpenAICompatibleGateway"
           },
           "type": "array",
-          "description": "Opt-in allowlist of gateway destinations to match by host (case-insensitive) with optional port and provider name"
+          "description": "Gateway destinations to match by host (case-insensitive) with optional port and provider name. Azure OpenAI resource hosts (RESOURCE.openai.azure.com) are matched automatically when extraction is enabled; a gateway configured here for the same host takes precedence."
         }
       },
       "type": "object"
