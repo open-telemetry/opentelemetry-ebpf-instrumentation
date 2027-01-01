@@ -345,8 +345,8 @@ func TestContainerInfoWithTemplate(t *testing.T) {
 			podAMeta := map[attr.Name]string{"service.name": "customName", "service.namespace": "boo", "other.attr": "goo"}
 
 			// these two are missing - unresolved: unresolved=$(unresolved),other.unresolved.attr=${not_sure}
-			if !reflect.DeepEqual(oMeta.OTELResourceMeta, podAMeta) {
-				t.Errorf("Metadata = %#v, want %#v", oMeta.OTELResourceMeta, podAMeta)
+			if !reflect.DeepEqual(oMeta.ContainerOTELResourceMeta[""], podAMeta) {
+				t.Errorf("Metadata = %#v, want %#v", oMeta.ContainerOTELResourceMeta[""], podAMeta)
 			}
 
 			qName = qualifiedName{name: "service", namespace: "namespaceA", kind: "Service"}
@@ -1783,7 +1783,49 @@ func TestStore_PercentEncodedResourceAttrs(t *testing.T) {
 		"service.name":      "$payments",
 		"service.namespace": "$ns",
 		"team":              "payments core",
-	}, oMeta.OTELResourceMeta)
+	}, oMeta.ContainerOTELResourceMeta[""])
+}
+
+func TestStore_ContainerOTELResourceMetaIsolated(t *testing.T) {
+	store := NewStore(&fakeInformer{}, ResourceLabels{}, nil, imetrics.NoopReporter{})
+
+	pod := &informer.ObjectMeta{
+		Name:      "multi-pod",
+		Namespace: "default",
+		Kind:      "Pod",
+		Annotations: map[string]string{
+			ResourceAttributesPrefix + "pod.attr": "pod-val",
+		},
+		Pod: &informer.PodInfo{
+			Containers: []*informer.ContainerInfo{
+				{
+					Id:   "cid-app",
+					Name: "app",
+					Env: map[string]string{
+						"OTEL_RESOURCE_ATTRIBUTES": "k8s.container.name=app,custom.attr=from-app",
+						"OTEL_SERVICE_NAME":        "app-svc",
+						"OTEL_SERVICE_NAMESPACE":   "app-ns",
+					},
+				},
+				{
+					Id:   "cid-other",
+					Name: "other",
+				},
+			},
+		},
+	}
+	require.NoError(t, store.On(&informer.Event{Type: informer.EventType_CREATED, Resource: pod}))
+
+	oMeta, ok := store.objectMetaByQName[qualifiedName{name: "multi-pod", namespace: "default", kind: "Pod"}]
+	require.True(t, ok)
+	assert.Equal(t, map[attr.Name]string{"pod.attr": "pod-val"}, oMeta.OTELResourceMeta)
+	assert.Equal(t, map[attr.Name]string{
+		attr.K8sContainerName: "app",
+		"custom.attr":         "from-app",
+		"service.name":        "app-svc",
+		"service.namespace":   "app-ns",
+	}, oMeta.ContainerOTELResourceMeta["app"])
+	assert.Empty(t, oMeta.ContainerOTELResourceMeta["other"])
 }
 
 // BenchmarkServiceNameNamespaceForMetadata measures resolving the service name

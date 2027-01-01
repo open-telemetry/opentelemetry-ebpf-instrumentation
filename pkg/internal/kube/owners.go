@@ -21,6 +21,7 @@ func TopOwner(pod *informer.PodInfo) *informer.Owner {
 // CachedObjMeta is a wrapper around the informer.ObjectMeta that also contains
 // the OTEL resource metadata.
 type CachedObjMeta struct {
-	Meta             *informer.ObjectMeta
-	OTELResourceMeta map[attr.Name]string
+	Meta                      *informer.ObjectMeta
+	OTELResourceMeta          map[attr.Name]string
+	ContainerOTELResourceMeta map[string]map[attr.Name]string
 }

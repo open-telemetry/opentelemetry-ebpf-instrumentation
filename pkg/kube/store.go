@@ -175,8 +175,9 @@ func (s *Store) ID() string { return "unique-metadata-observer" }
 func (s *Store) cacheResourceMetadata(meta *informer.ObjectMeta) *kube.CachedObjMeta {
 	// store metadata from labels, if set
 	com := kube.CachedObjMeta{
-		Meta:             meta,
-		OTELResourceMeta: map[attr.Name]string{},
+		Meta:                      meta,
+		OTELResourceMeta:          map[attr.Name]string{},
+		ContainerOTELResourceMeta: map[string]map[attr.Name]string{},
 	}
 	if len(meta.Labels) > 0 {
 		for propertyName, labels := range s.resourceLabels {
@@ -196,21 +197,28 @@ func (s *Store) cacheResourceMetadata(meta *informer.ObjectMeta) *kube.CachedObj
 		propertyName := labelName[len(ResourceAttributesPrefix):]
 		com.OTELResourceMeta[attr.Name(propertyName)] = labelValue
 	}
-	// override with metadata from OTEL_RESOURCE_ATTRIBUTES, OTEL_SERVICE_NAME and OTEL_SERVICE_NAMESPACE
+	// store per-container metadata from OTEL_RESOURCE_ATTRIBUTES, OTEL_SERVICE_NAME and OTEL_SERVICE_NAMESPACE
 	for _, cnt := range meta.GetPod().GetContainers() {
 		if len(cnt.Env) == 0 {
 			continue
 		}
+		cMeta := com.ContainerOTELResourceMeta[cnt.Name]
+		if cMeta == nil {
+			cMeta = map[attr.Name]string{}
+		}
 		otelenv.ParseKeyValues(cnt.Env[EnvResourceAttributes], func(k, v string) {
 			if v != "" && !strings.HasPrefix(v, "$") {
-				com.OTELResourceMeta[attr.Name(k)] = otelenv.DecodeValue(v)
+				cMeta[attr.Name(k)] = otelenv.DecodeValue(v)
 			}
 		})
 		if val := cnt.Env[EnvServiceName]; val != "" && !strings.HasPrefix(val, "$") {
-			com.OTELResourceMeta[serviceNameKey] = val
+			cMeta[serviceNameKey] = val
 		}
 		if val := cnt.Env[EnvServiceNamespace]; val != "" && !strings.HasPrefix(val, "$") {
-			com.OTELResourceMeta[serviceNamespaceKey] = val
+			cMeta[serviceNamespaceKey] = val
+		}
+		if len(cMeta) > 0 {
+			com.ContainerOTELResourceMeta[cnt.Name] = cMeta
 		}
 	}
 
