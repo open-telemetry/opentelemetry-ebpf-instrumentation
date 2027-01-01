@@ -3,8 +3,8 @@ namespaceOverride: obi-apache-example
 image:
   registry: docker.io
   repository: otel/ebpf-instrument
-  tag: v0.7.1
-  digest: sha256:2a4df79f8af2d33090963b928bff4b38b691cb692fd75f02842d68b1359a4757
+  tag: v1.0.1
+  digest: sha256:a400abf1dabc2edae346adcb607e8e7b0f4f9885158906e27faaa9f33543cafe
 
 preset: application
 privileged: true

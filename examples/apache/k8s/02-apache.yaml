@@ -28,7 +28,7 @@ spec:
     spec:
       containers:
         - name: httpd
-          image: httpd:2.4.65-alpine@sha256:07b2fabb7029a0b8aeb2e0fd02651c28fe22c21c5b5a59d6ff5b022791fcd89e
+          image: httpd:2.4.71-alpine@sha256:32bd0639bcc4917ef1fd9363a1d9dd2dd9c498565118b062a10d51e43a5c3a24
           ports:
             - containerPort: 8080
           readinessProbe:
@@ -93,7 +93,7 @@ spec:
     spec:
       containers:
         - name: httpd
-          image: httpd:2.4.65-alpine@sha256:07b2fabb7029a0b8aeb2e0fd02651c28fe22c21c5b5a59d6ff5b022791fcd89e
+          image: httpd:2.4.71-alpine@sha256:32bd0639bcc4917ef1fd9363a1d9dd2dd9c498565118b062a10d51e43a5c3a24
           ports:
             - containerPort: 8081
           readinessProbe:
@@ -158,7 +158,7 @@ spec:
     spec:
       containers:
         - name: httpd
-          image: httpd:2.4.65-alpine@sha256:07b2fabb7029a0b8aeb2e0fd02651c28fe22c21c5b5a59d6ff5b022791fcd89e
+          image: httpd:2.4.71-alpine@sha256:32bd0639bcc4917ef1fd9363a1d9dd2dd9c498565118b062a10d51e43a5c3a24
           ports:
             - containerPort: 8082
           readinessProbe:
