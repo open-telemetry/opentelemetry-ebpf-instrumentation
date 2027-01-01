@@ -196,7 +196,9 @@ type CohereConfig struct {
 type OpenAICompatibleConfig struct {
 	// Enable OpenAI-compatible gateway payload extraction and parsing
 	Enabled bool `yaml:"enabled" env:"OTEL_EBPF_HTTP_OPENAI_COMPATIBLE_ENABLED" validate:"boolean"`
-	// Opt-in allowlist of gateway destinations to match by host (case-insensitive) with optional port and provider name
+	// Gateway destinations to match by host (case-insensitive) with optional port and provider name.
+	// Azure OpenAI resource hosts (RESOURCE.openai.azure.com) are matched automatically when extraction
+	// is enabled; a gateway configured here for the same host takes precedence.
 	Gateways []OpenAICompatibleGateway `yaml:"gateways" validate:"dive"`
 }
 

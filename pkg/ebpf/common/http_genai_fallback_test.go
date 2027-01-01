@@ -117,6 +117,32 @@ func TestPostProcessHTTPSpanGenAIHTTP1GatewayExtractionEnabled(t *testing.T) {
 	assertGenAIHTTP1Classified(t, span, request.HTTPSubtypeOpenAICompatible)
 }
 
+// The built-in Azure OpenAI host applies only with gateway extraction enabled.
+// With it disabled, the HTTP/1.1 fallback still claims the exchange.
+func TestPostProcessHTTPSpanGenAIHTTP1AzureOpenAIHost(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		extractionEnabled bool
+		wantSubtype       int
+		wantProvider      string
+	}{
+		{"extraction_enabled", true, request.HTTPSubtypeOpenAICompatible, "azure.ai.openai"},
+		{"extraction_disabled", false, request.HTTPSubtypeOpenAI, "openai"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parseCtx := newGenAIHTTP1ParseContext()
+			parseCtx.payloadExtraction.HTTP.GenAI.OpenAICompatible.Enabled = tc.extractionEnabled
+			req, resp := newGenAIHTTP1Exchange(t, "/v1/chat/completions", genAIHTTP1OpenAIRequest, genAIHTTP1OpenAIResponse)
+			req.Host = "alpha.openai.azure.com"
+
+			span := httpRequestResponseToSpan(parseCtx, &BPFHTTPInfo{Type: uint8(request.EventTypeHTTPClient)}, req, resp)
+
+			assertGenAIHTTP1Classified(t, span, tc.wantSubtype)
+			assert.Equal(t, tc.wantProvider, span.GenAIProviderName())
+		})
+	}
+}
+
 // With gateway extraction disabled, vendor headers still let the existing
 // OpenAI detector claim a gateway exchange on any path.
 func TestPostProcessHTTPSpanGenAIHTTP1GatewayVendorHeaders(t *testing.T) {

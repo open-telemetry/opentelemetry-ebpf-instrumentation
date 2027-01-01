@@ -13,6 +13,23 @@ import (
 	"go.opentelemetry.io/obi/pkg/config"
 )
 
+const (
+	azureOpenAIHostSuffix = ".openai.azure.com"
+	azureOpenAIProvider   = "azure.ai.openai"
+)
+
+// isAzureOpenAIHost reports whether the request targets an Azure OpenAI
+// resource host (<resource>.openai.azure.com). It is kept out of
+// matchOpenAICompatibleGateway because GenAIHTTP1Fallback skips the hosts that
+// function matches even when gateway extraction is disabled.
+func isAzureOpenAIHost(req *http.Request) bool {
+	host := extractHostname(req)
+	resourceLen := len(host) - len(azureOpenAIHostSuffix)
+	return resourceLen > 0 &&
+		strings.IndexByte(host[:resourceLen], '.') < 0 &&
+		strings.EqualFold(host[resourceLen:], azureOpenAIHostSuffix)
+}
+
 func matchOpenAICompatibleGateway(req *http.Request, gateways []config.OpenAICompatibleGateway) *config.OpenAICompatibleGateway {
 	if len(gateways) == 0 {
 		return nil
@@ -52,9 +69,12 @@ func matchOpenAICompatibleGateway(req *http.Request, gateways []config.OpenAICom
 }
 
 func OpenAICompatibleSpan(baseSpan *request.Span, req *http.Request, resp *http.Response, gateways []config.OpenAICompatibleGateway) (request.Span, bool) {
-	matchedGateway := matchOpenAICompatibleGateway(req, gateways)
-
-	if matchedGateway == nil {
+	var provider string
+	if matchedGateway := matchOpenAICompatibleGateway(req, gateways); matchedGateway != nil {
+		provider = matchedGateway.Provider
+	} else if isAzureOpenAIHost(req) {
+		provider = azureOpenAIProvider
+	} else {
 		return *baseSpan, false
 	}
 
@@ -92,7 +112,7 @@ func OpenAICompatibleSpan(baseSpan *request.Span, req *http.Request, resp *http.
 	// (e.g. /litellm/v1/chat/completions).
 	parsedResponse.OperationName, parsedResponse.APIType = openAIOperation(requestPath(req))
 
-	parsedResponse.ProviderName = matchedGateway.Provider
+	parsedResponse.ProviderName = provider
 	baseSpan.SubType = request.HTTPSubtypeOpenAICompatible
 	baseSpan.GenAI = &request.GenAI{
 		OpenAICompatible: parsedResponse,
