@@ -3,8 +3,8 @@ namespaceOverride: obi-nginx-example
 image:
   registry: docker.io
   repository: otel/ebpf-instrument
-  tag: v0.5.0
-  digest: sha256:8c7de125d3aea0e442d84ab0a89ff23ff4a7fbc8ccf0a0e8919bb9ecaf8a52ea
+  tag: v1.0.1
+  digest: sha256:a400abf1dabc2edae346adcb607e8e7b0f4f9885158906e27faaa9f33543cafe
 
 preset: application
 privileged: true
