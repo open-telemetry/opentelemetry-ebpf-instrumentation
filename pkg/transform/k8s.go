@@ -520,6 +520,13 @@ func applyKubeMetadata(store *kube.Store, s *svc.Attrs, meta *ikube.CachedObjMet
 	}
 
 	maps.Copy(m, meta.OTELResourceMeta)
+	if containerName == "" {
+		for _, cm := range meta.ContainerOTELResourceMeta {
+			maps.Copy(m, cm)
+		}
+	} else {
+		maps.Copy(m, meta.ContainerOTELResourceMeta[containerName])
+	}
 
 	s.Metadata = m
 	s.HostName = meta.Meta.Name

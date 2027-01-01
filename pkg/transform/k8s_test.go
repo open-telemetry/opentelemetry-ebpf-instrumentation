@@ -1199,3 +1199,58 @@ func BenchmarkMetadataDecorator(b *testing.B) {
 		})
 	}
 }
+
+func TestApplyKubeMetadataIsolatesContainerEnv(t *testing.T) {
+	inf := &fakeInformer{}
+	store, err := kube.NewStore(inf, kube.ResourceLabels{}, nil, imetadata.NoOpReporter{})
+	require.NoError(t, err)
+
+	pod := &informer.ObjectMeta{
+		Name:      "multi-pod",
+		Namespace: "default",
+		Kind:      "Pod",
+		Labels: map[string]string{
+			"app.kubernetes.io/name": "pod-app",
+		},
+		Pod: &informer.PodInfo{
+			NodeName: "node-1",
+			Uid:      "pod-uid-1",
+			Containers: []*informer.ContainerInfo{
+				{
+					Id:   "cid-app",
+					Name: "app",
+					Env: map[string]string{
+						"OTEL_RESOURCE_ATTRIBUTES": "k8s.container.name=app,custom.attr=from-app",
+						"OTEL_SERVICE_NAME":        "app-svc",
+						"OTEL_SERVICE_NAMESPACE":   "app-ns",
+					},
+				},
+				{
+					Id:   "cid-other",
+					Name: "other",
+				},
+			},
+		},
+	}
+	require.NoError(t, store.On(&informer.Event{Type: informer.EventType_CREATED, Resource: pod}))
+
+	appMeta, appContainer := store.PodContainerByContainerID("cid-app")
+	require.NotNil(t, appMeta)
+	appSvc := svc.Attrs{}
+	appSvc.SetAutoName()
+	require.True(t, applyKubeMetadata(store, &appSvc, appMeta, "the-cluster", appContainer))
+	assert.Equal(t, "app", appSvc.Metadata[attr.K8sContainerName])
+	assert.Equal(t, "from-app", appSvc.Metadata["custom.attr"])
+	assert.Equal(t, "app-svc", appSvc.Metadata["service.name"])
+	assert.Equal(t, "app-ns", appSvc.Metadata["service.namespace"])
+
+	otherMeta, otherContainer := store.PodContainerByContainerID("cid-other")
+	require.NotNil(t, otherMeta)
+	otherSvc := svc.Attrs{}
+	otherSvc.SetAutoName()
+	require.True(t, applyKubeMetadata(store, &otherSvc, otherMeta, "the-cluster", otherContainer))
+	assert.Equal(t, "other", otherSvc.Metadata[attr.K8sContainerName])
+	assert.NotContains(t, otherSvc.Metadata, attr.Name("custom.attr"))
+	assert.NotContains(t, otherSvc.Metadata, attr.Name("service.name"))
+	assert.NotContains(t, otherSvc.Metadata, attr.Name("service.namespace"))
+}
