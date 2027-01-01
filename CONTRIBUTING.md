@@ -121,6 +121,16 @@ make docker-clang-tidy # or make clang-tidy
 
 CI formats and lints the C code with the `clang-format` and `clang-tidy` from the generator image, the same LLVM build as the clang that `make docker-generate` uses. The `docker-` targets run that same version. `make clang-format`, `make clang-tidy` and the pre-commit hook use the local tools instead: install the same major version as the generator image, and point `CLANG_FORMAT` and `CLANG_TIDY` at them if they are not the default `clang-format` and `clang-tidy` in your `PATH`.
 
+#### Checking the eBPF code with Coccinelle
+
+```sh
+make docker-coccicheck # or make coccicheck, with a local spatch
+```
+
+CI runs the [Coccinelle](https://coccinelle.gitlabpages.inria.fr/website/) rules in `scripts/coccinelle/` on the eBPF code. Each rule describes a bug pattern, such as a map value read after its entry is deleted, and the check fails on every match. Fix the code as the header comment of the rule says, for example by using or copying the data before the delete. A rule finds only the shape it describes. The check also fails when spatch can't parse a function that deletes a map entry; `scripts/coccinelle/macros.h` gives spatch simple definitions of OBI's macros.
+
+A new rule `NAME.cocci` needs a test file `scripts/coccinelle/tests/NAME.c`: each line that must be reported ends with `// REPORT`, and no other line may be reported.
+
 #### Formatting the Go code
 
 ```sh
