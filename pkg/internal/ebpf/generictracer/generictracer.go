@@ -38,6 +38,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/internal/goexec"
 	"go.opentelemetry.io/obi/pkg/internal/netns"
 	"go.opentelemetry.io/obi/pkg/internal/netolly/ifaces"
+	"go.opentelemetry.io/obi/pkg/internal/procs"
 	"go.opentelemetry.io/obi/pkg/obi"
 	"go.opentelemetry.io/obi/pkg/pipe/msg"
 )
@@ -67,7 +68,7 @@ type Tracer struct {
 	validPids        ebpfcommon.PIDBitmap
 	pidSamplers      ebpfcommon.PIDSamplers
 	jobTracePIDs     ebpfcommon.JobTracePIDs
-	seenNetns        *expirable.LRU[uint64, struct{}]
+	seenNetns        *expirable.LRU[uint64, netnsBackfillWitness]
 	eventCtx         *ebpfcommon.EBPFEventContext
 	jvmUSDTManager   ebpfcommon.USDTSpecManager
 	pythonRuntime    *pythonRuntimeController
@@ -87,6 +88,26 @@ const (
 	validPidsWords = ebpfcommon.PIDBitmapWords
 )
 
+// A netns inode can be reused once the old namespace is gone. Remember a process
+// from the namespace that was backfilled and only trust the entry while that
+// process still exists in the same namespace.
+type netnsBackfillWitness struct {
+	pid       app.PID
+	startTime uint64
+}
+
+// overridden in tests
+var (
+	processStartTime = procs.StartTime
+	netnsInode       = func(pid app.PID) (uint64, error) {
+		info, err := os.Stat(fmt.Sprintf("/proc/%d/ns/net", pid))
+		if err != nil {
+			return 0, err
+		}
+		return info.Sys().(*syscall.Stat_t).Ino, nil
+	}
+)
+
 func New(pidFilter ebpfcommon.ServiceFilter, cfg *obi.Config, metrics imetrics.Reporter) *Tracer {
 	tracer := &Tracer{
 		log:                tlog(),
@@ -100,7 +121,7 @@ func New(pidFilter ebpfcommon.ServiceFilter, cfg *obi.Config, metrics imetrics.R
 		instrumentedLibs:   make(ebpfcommon.InstrumentedLibsT),
 		libsMux:            sync.Mutex{},
 		iters:              []*ebpfcommon.Iter{},
-		seenNetns:          expirable.NewLRU[uint64, struct{}](seenNetnsCacheLen, nil, seenNetnsTTL),
+		seenNetns:          expirable.NewLRU[uint64, netnsBackfillWitness](seenNetnsCacheLen, nil, seenNetnsTTL),
 	}
 	tracer.pythonRuntime = newPythonRuntimeController(tracer)
 	tracer.rustRuntime = newRustController(tracer)
@@ -760,21 +781,19 @@ func (p *Tracer) runItersForPID(pid app.PID) {
 		return
 	}
 
-	info, err := os.Stat(fmt.Sprintf("/proc/%d/ns/net", pid))
+	inode, err := netnsInode(pid)
 	if err != nil {
 		p.log.Debug("netns stat failed", "pid", pid, "error", err)
 		return
 	}
 
-	inode := info.Sys().(*syscall.Stat_t).Ino
-
 	p.iterMu.Lock()
 	defer p.iterMu.Unlock()
 
 	if p.seenNetns == nil {
-		p.seenNetns = expirable.NewLRU[uint64, struct{}](seenNetnsCacheLen, nil, seenNetnsTTL)
+		p.seenNetns = expirable.NewLRU[uint64, netnsBackfillWitness](seenNetnsCacheLen, nil, seenNetnsTTL)
 	}
-	if p.seenNetns.Contains(inode) {
+	if p.netnsAlreadyBackfilled(inode) {
 		return
 	}
 
@@ -791,7 +810,37 @@ func (p *Tracer) runItersForPID(pid app.PID) {
 		}
 	}
 
-	p.seenNetns.Add(inode, struct{}{})
+	p.rememberNetnsBackfill(inode, pid)
+}
+
+func (p *Tracer) netnsAlreadyBackfilled(inode uint64) bool {
+	witness, ok := p.seenNetns.Get(inode)
+	if !ok {
+		return false
+	}
+	if witness.stillInNetNS(inode) {
+		return true
+	}
+	p.seenNetns.Remove(inode)
+	return false
+}
+
+func (p *Tracer) rememberNetnsBackfill(inode uint64, pid app.PID) {
+	startTime, err := processStartTime(pid)
+	if err != nil {
+		p.log.Debug("netns backfill witness gone", "pid", pid, "error", err)
+		return
+	}
+	p.seenNetns.Add(inode, netnsBackfillWitness{pid: pid, startTime: startTime})
+}
+
+func (w netnsBackfillWitness) stillInNetNS(inode uint64) bool {
+	startTime, err := processStartTime(w.pid)
+	if err != nil || startTime != w.startTime {
+		return false
+	}
+	witnessInode, err := netnsInode(w.pid)
+	return err == nil && witnessInode == inode
 }
 
 func (p *Tracer) Tracing() []*ebpfcommon.Tracing { return nil }
