@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -237,12 +238,12 @@ func (f fixtureTransport) RoundTrip(r *http.Request) (*http.Response, error) { r
 
 // Signature execution is stubbed here; release selection, checksum verification,
 // extraction, type loading, comparison, attribution and exit handling are real.
-func mockRelease(t *testing.T, version, module, source string) {
+func mockRelease(t *testing.T, version, module, source string, extraFiles ...map[string]string) {
 	t.Helper()
-	mockReleases(t, module, map[string]string{version: source})
+	mockReleases(t, module, map[string]string{version: source}, extraFiles...)
 }
 
-func mockReleases(t *testing.T, module string, sources map[string]string) {
+func mockReleases(t *testing.T, module string, sources map[string]string, extraFiles ...map[string]string) {
 	t.Helper()
 	bin := t.TempDir()
 	writeFile(t, filepath.Join(bin, "cosign"), "#!/bin/sh\nexit 0\n")
@@ -256,7 +257,11 @@ func mockReleases(t *testing.T, module string, sources map[string]string) {
 		var buf bytes.Buffer
 		gz := gzip.NewWriter(&buf)
 		tw := tar.NewWriter(gz)
-		for name, body := range map[string]string{"go.mod": "module " + module + "\n\ngo 1.26.0\n", "pkg/public/api.go": source} {
+		files := map[string]string{"go.mod": "module " + module + "\n\ngo 1.26.0\n", "pkg/public/api.go": source}
+		for _, extra := range extraFiles {
+			maps.Copy(files, extra)
+		}
+		for name, body := range files {
 			if err := tw.WriteHeader(&tar.Header{Name: "obi-" + version + "-source-generated/" + name, Mode: 0o644, Size: int64(len(body))}); err != nil {
 				t.Fatal(err)
 			}
