@@ -76,6 +76,7 @@ func asciiIndexFold(s, substr []byte) int {
 var sqlKeywords = [][]byte{
 	[]byte("SELECT"), []byte("UPDATE"), []byte("DELETE"),
 	[]byte("INSERT"), []byte("ALTER"), []byte("CREATE"), []byte("DROP"),
+	[]byte("WITH"),
 }
 
 var sqlExecuteKeyword = []byte("EXECUTE ")

@@ -376,3 +376,27 @@ func TestFirstSQLRun(t *testing.T) {
 		assert.Equal(t, 8, firstSQLRun(buf, 8))
 	})
 }
+
+func TestDetectSQLWithClause(t *testing.T) {
+	for _, tt := range []struct {
+		name, input string
+		sql         string // same as input if empty
+	}{
+		{name: "simple", input: "WITH x AS (SELECT id FROM t) SELECT * FROM x"},
+		{name: "lower case and newlines", input: "with x as (\n  select id from t\n)\nselect * from x"},
+		{name: "recursive with columns", input: "WITH RECURSIVE x (id, n) AS (SELECT id, 1 FROM t) SELECT * FROM x"},
+		{name: "name containing a keyword", input: "WITH updated_rows AS (SELECT id FROM t) SELECT * FROM updated_rows"},
+		{name: "data-modifying", input: "WITH x AS (SELECT id FROM t) INSERT INTO u SELECT * FROM x"},
+		{name: "after a binary header", input: "Q\x00\x00\x00\x31WITH x AS (SELECT id FROM t) SELECT * FROM x", sql: "WITH x AS (SELECT id FROM t) SELECT * FROM x"},
+		{name: "with after the keyword", input: "CREATE VIEW v AS WITH x AS (SELECT id FROM t) SELECT * FROM x"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			want := tt.sql
+			if want == "" {
+				want = tt.input
+			}
+			_, _, sql := detectSQL([]byte(tt.input + "\x00"))
+			assert.Equal(t, want, sql)
+		})
+	}
+}
