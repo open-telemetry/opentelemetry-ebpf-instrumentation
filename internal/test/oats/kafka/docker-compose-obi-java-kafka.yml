@@ -13,7 +13,7 @@ services:
       - "2181:2181"
 
   kafka:
-    image: confluentinc/cp-kafka:7.9.11@sha256:f7a89f291c0e151783240d3a87f1469b0cdbffd32a18330d5a0ecd3efb120305
+    image: confluentinc/cp-kafka:7.9.12@sha256:163d77b9d5881da172f3f5bf6fcb368e320c60cdbb6a804f6146ac9f0e469afd
     depends_on:
       zookeeper:
         condition: service_healthy
